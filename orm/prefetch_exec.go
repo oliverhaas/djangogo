@@ -29,7 +29,7 @@ func isStepFetched(parentModel *Model, sv reflect.Value, step prefetchStep, cach
 	switch step.kind {
 	case stepForwardFK, stepForwardO2O:
 		fv := sv.Field(step.field.Index)
-		if keyed, ok := fv.Interface().(interface{ PK() int64 }); ok && keyed.PK() == 0 {
+		if keyed, ok := fv.Interface().(interface{ Key() any }); ok && keyed.Key() == nil {
 			return true
 		}
 		objFn := fv.MethodByName("Object")
@@ -219,23 +219,23 @@ func prefetchForwardToOne(
 	nestedSpecs []Prefetch,
 ) ([]reflect.Value, error) {
 	targetModel := step.targetModel
-	seenPK := make(map[int64]bool, len(parents))
-	pks := make([]int64, 0, len(parents))
-	parentFKPKs := make([]int64, len(parents))
+	seenPK := make(map[any]bool, len(parents))
+	pks := make([]any, 0, len(parents))
+	parentFKPKs := make([]any, len(parents))
 	for i, sv := range parents {
-		keyed, ok := sv.Field(step.field.Index).Interface().(interface{ PK() int64 })
+		keyed, ok := sv.Field(step.field.Index).Interface().(interface{ Key() any })
 		if !ok {
 			continue
 		}
-		pk := keyed.PK()
+		pk := keyed.Key()
 		parentFKPKs[i] = pk
-		if pk != 0 && !seenPK[pk] {
+		if pk != nil && !seenPK[pk] {
 			seenPK[pk] = true
 			pks = append(pks, pk)
 		}
 	}
 
-	targetByPK := make(map[int64]reflect.Value, len(pks))
+	targetByPK := make(map[any]reflect.Value, len(pks))
 	var nextObjs []reflect.Value
 	if len(pks) > 0 {
 		base := customQ
@@ -247,8 +247,8 @@ func prefetchForwardToOne(
 			chunk := pks[start:min(start+bs, len(pks))]
 			q := base.filter([]any{"pk__in", chunk}, false)
 			err := q.fetch(ctx, func(row reflect.Value, _ *rowPlan, _ []any) {
-				pk, pkErr := extractModelPKInt64(targetModel, row)
-				if pkErr != nil || pk == 0 {
+				pk, zero, pkErr := extractModelPK(targetModel, row)
+				if pkErr != nil || zero {
 					return
 				}
 				ptr := row.Addr()
@@ -279,7 +279,7 @@ func prefetchForwardToOne(
 			}
 			continue
 		}
-		if fkPK == 0 {
+		if fkPK == nil {
 			continue
 		}
 		if found {
@@ -367,10 +367,8 @@ func prefetchReverseO2O(
 			continue
 		}
 		setReverseOneCacheModel(parentModel, sv, cacheKey, childPtr.Interface(), targetModel, false)
-		if populateBackRef && !isForwardLoaded(childPtr.Elem(), step.rev.Field) {
-			if pkInt, ok := pk.(int64); ok {
-				setForwardObject(childPtr.Elem(), step.rev.Field, sv.Addr(), pkInt)
-			}
+		if populateBackRef && pk != nil && !isForwardLoaded(childPtr.Elem(), step.rev.Field) {
+			setForwardObject(childPtr.Elem(), step.rev.Field, sv.Addr(), pk)
 		}
 	}
 	return nextObjs, nil
@@ -441,14 +439,13 @@ func prefetchReverseFK(
 		pk := parentPKs[i]
 		rows := childrenByParent[pk]
 		typedSlice := reflect.MakeSlice(sliceType, len(rows), len(rows))
-		pkInt, hasIntPK := pk.(int64)
 		for j, child := range rows {
 			// Ensure shared RelCache pointer if child is copied across parents.
 			getRelCache(targetModel, child, true)
 			slot := typedSlice.Index(j)
 			slot.Set(child)
-			if populateBackRef && hasIntPK && !isForwardLoaded(slot, step.rev.Field) {
-				setForwardObject(slot, step.rev.Field, sv.Addr(), pkInt)
+			if populateBackRef && pk != nil && !isForwardLoaded(slot, step.rev.Field) {
+				setForwardObject(slot, step.rev.Field, sv.Addr(), pk)
 			}
 			nextObjs = append(nextObjs, slot)
 		}
@@ -557,11 +554,12 @@ func prefetchGenericRows(ctx context.Context, db *DB, jobs []genericJob, customQ
 	collect := func(row reflect.Value, _ *rowPlan, _ []any) {
 		job := 0
 		if multi {
-			ct, ok := row.Field(gr.ContentType.Index).Interface().(interface{ PK() int64 })
+			ct, ok := row.Field(gr.ContentType.Index).Interface().(interface{ Key() any })
 			if !ok {
 				return
 			}
-			if job, ok = jobByCT[ct.PK()]; !ok {
+			ctKey, _ := ct.Key().(int64)
+			if job, ok = jobByCT[ctKey]; !ok {
 				return
 			}
 		}
@@ -667,8 +665,11 @@ func prefetchGenericOwners(
 	var pks []any
 	seen := make(map[any]bool, len(parents))
 	for i, sv := range parents {
-		ct, ok := sv.Field(gr.ContentType.Index).Interface().(interface{ PK() int64 })
-		if !ok || ct.PK() != ctID {
+		ct, ok := sv.Field(gr.ContentType.Index).Interface().(interface{ Key() any })
+		if !ok {
+			continue
+		}
+		if ctKey, _ := ct.Key().(int64); ctKey != ctID {
 			continue
 		}
 		fv := sv.Field(gr.ObjectID.Index)
@@ -954,9 +955,9 @@ func prefetchM2M(
 // extractForwardFKKey returns the non-zero primary key stored in forward FK/O2O
 // field f of struct value sv.
 func extractForwardFKKey(sv reflect.Value, f *Field) (any, bool) {
-	if keyed, ok := sv.Field(f.Index).Interface().(interface{ PK() int64 }); ok {
-		pk := keyed.PK()
-		if pk == 0 {
+	if keyed, ok := sv.Field(f.Index).Interface().(interface{ Key() any }); ok {
+		pk := keyed.Key()
+		if pk == nil {
 			return nil, false
 		}
 		return pk, true
@@ -983,7 +984,7 @@ func convertPrefetchParentKey(parentPKField *Field, raw any) (any, error) {
 		return nil, nil
 	}
 	if parentPKField.Rel != nil {
-		return toInt64(raw)
+		return convertPrefetchParentKey(targetRootPK(parentPKField), raw)
 	}
 	switch parentPKField.Kind {
 	case KindAuto, KindInt, KindSmallInt, KindBigInt, KindPositiveSmallInt, KindPositiveInt, KindPositiveBigInt:

@@ -1,0 +1,327 @@
+package orm_test
+
+import (
+	"context"
+	"testing"
+
+	"github.com/oliverhaas/djangogo/djangotest"
+	"github.com/oliverhaas/djangogo/orm"
+)
+
+// cpkEmployee is Django's custom_pk.Employee.
+type cpkEmployee struct {
+	EmployeeCode int64  `orm:"pk;type=int;column=code"`
+	FirstName    string `orm:"max_length=20"`
+	LastName     string `orm:"max_length=20"`
+}
+
+// Meta returns the model metadata for cpkEmployee.
+func (cpkEmployee) Meta() orm.Meta {
+	return orm.Meta{Ordering: []string{"last_name", "first_name"}}
+}
+
+// String returns the employee's full name.
+func (e cpkEmployee) String() string {
+	return e.FirstName + " " + e.LastName
+}
+
+// cpkBusiness is Django's custom_pk.Business.
+type cpkBusiness struct {
+	Name      string `orm:"pk;max_length=20"`
+	Employees orm.M2M[cpkEmployee]
+}
+
+// Meta returns the model metadata for cpkBusiness.
+func (cpkBusiness) Meta() orm.Meta {
+	return orm.Meta{VerboseNamePlural: "businesses"}
+}
+
+// cpkModels returns the models of Django's custom_pk test app.
+func cpkModels() []any {
+	return []any{djangotest.App("custom_pk", &cpkEmployee{}, &cpkBusiness{})}
+}
+
+// cpkFixture holds the rows created by BasicCustomPKTests.setUpTestData.
+type cpkFixture struct {
+	dan      *cpkEmployee
+	fran     *cpkEmployee
+	business *cpkBusiness
+}
+
+// cpkSetUp creates the rows of BasicCustomPKTests.setUpTestData.
+func cpkSetUp(t *testing.T, db *orm.DB) cpkFixture {
+	t.Helper()
+	dan := create(t, db, &cpkEmployee{
+		EmployeeCode: 123,
+		FirstName:    "Dan",
+		LastName:     "Jones",
+	})
+	fran := create(t, db, &cpkEmployee{
+		EmployeeCode: 456,
+		FirstName:    "Fran",
+		LastName:     "Bones",
+	})
+	business := create(t, db, &cpkBusiness{Name: "Sears"})
+	if err := orm.Many[cpkEmployee](db, business, "employees").Add(context.Background(), dan, fran); err != nil {
+		t.Fatalf("business.employees.Add: %v", err)
+	}
+	return cpkFixture{dan: dan, fran: fran, business: business}
+}
+
+// cpkBusinessName returns the Name of a cpkBusiness row for AssertQuerySetEqual.
+func cpkBusinessName(b cpkBusiness) string { return b.Name }
+
+// Ported from Django: tests/custom_pk/tests.py::BasicCustomPKTests.test_querysets
+func TestBasicCustomPKQuerysets(t *testing.T) {
+	djangotest.EachDB(t, cpkModels(), func(t *testing.T, db *orm.DB) {
+		fx := cpkSetUp(t, db)
+
+		djangotest.AssertSequenceEqual(t,
+			mustAll(t, orm.Query[cpkEmployee](db).Filter("pk", 123)),
+			[]cpkEmployee{*fx.dan})
+		djangotest.AssertSequenceEqual(t,
+			mustAll(t, orm.Query[cpkEmployee](db).Filter("employee_code", 123)),
+			[]cpkEmployee{*fx.dan})
+		djangotest.AssertSequenceEqual(t,
+			mustAll(t, orm.Query[cpkEmployee](db).Filter("pk__in", []int64{123, 456})),
+			[]cpkEmployee{*fx.fran, *fx.dan})
+		djangotest.AssertSequenceEqual(t,
+			mustAll(t, orm.Query[cpkEmployee](db)),
+			[]cpkEmployee{*fx.fran, *fx.dan})
+
+		djangotest.AssertQuerySetEqual(t,
+			orm.Query[cpkBusiness](db).Filter("name", "Sears"),
+			[]string{"Sears"}, cpkBusinessName)
+		djangotest.AssertQuerySetEqual(t,
+			orm.Query[cpkBusiness](db).Filter("pk", "Sears"),
+			[]string{"Sears"}, cpkBusinessName)
+	})
+}
+
+// Ported from Django: tests/custom_pk/tests.py::BasicCustomPKTests.test_querysets_related_name
+func TestBasicCustomPKQuerysetsRelatedName(t *testing.T) {
+	djangotest.EachDB(t, cpkModels(), func(t *testing.T, db *orm.DB) {
+		fx := cpkSetUp(t, db)
+
+		djangotest.AssertSequenceEqual(t,
+			mustAll(t, orm.Many[cpkEmployee](db, fx.business, "employees").QuerySet()),
+			[]cpkEmployee{*fx.fran, *fx.dan})
+		djangotest.AssertQuerySetEqual(t,
+			orm.Many[cpkBusiness](db, fx.fran, "cpkbusiness_set").QuerySet(),
+			[]string{"Sears"}, cpkBusinessName)
+	})
+}
+
+// Ported from Django: tests/custom_pk/tests.py::BasicCustomPKTests.test_querysets_relational
+func TestBasicCustomPKQuerysetsRelational(t *testing.T) {
+	djangotest.EachDB(t, cpkModels(), func(t *testing.T, db *orm.DB) {
+		fx := cpkSetUp(t, db)
+
+		djangotest.AssertSequenceEqual(t,
+			mustAll(t, orm.Query[cpkEmployee](db).Filter("cpkbusiness__name", "Sears")),
+			[]cpkEmployee{*fx.fran, *fx.dan})
+		djangotest.AssertSequenceEqual(t,
+			mustAll(t, orm.Query[cpkEmployee](db).Filter("cpkbusiness__pk", "Sears")),
+			[]cpkEmployee{*fx.fran, *fx.dan})
+
+		djangotest.AssertQuerySetEqual(t,
+			orm.Query[cpkBusiness](db).Filter("employees__employee_code", 123),
+			[]string{"Sears"}, cpkBusinessName)
+		djangotest.AssertQuerySetEqual(t,
+			orm.Query[cpkBusiness](db).Filter("employees__pk", 123),
+			[]string{"Sears"}, cpkBusinessName)
+
+		djangotest.AssertQuerySetEqual(t,
+			orm.Query[cpkBusiness](db).Filter("employees__first_name__startswith", "Fran"),
+			[]string{"Sears"}, cpkBusinessName)
+	})
+}
+
+// Ported from Django: tests/custom_pk/tests.py::BasicCustomPKTests.test_get
+func TestBasicCustomPKGet(t *testing.T) {
+	djangotest.EachDB(t, cpkModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		fx := cpkSetUp(t, db)
+
+		got, err := orm.Query[cpkEmployee](db).Get(ctx, "pk", 123)
+		if err != nil {
+			t.Fatalf("Get(pk=123): %v", err)
+		}
+		djangotest.AssertEqual(t, got, *fx.dan)
+
+		got, err = orm.Query[cpkEmployee](db).Get(ctx, "pk", 456)
+		if err != nil {
+			t.Fatalf("Get(pk=456): %v", err)
+		}
+		djangotest.AssertEqual(t, got, *fx.fran)
+
+		_, err = orm.Query[cpkEmployee](db).Get(ctx, "pk", 42)
+		djangotest.AssertErrorIs(t, err, orm.ErrDoesNotExist)
+
+		// Use the name of the primary key, rather than pk.
+		got, err = orm.Query[cpkEmployee](db).Get(ctx, "employee_code", 123)
+		if err != nil {
+			t.Fatalf("Get(employee_code=123): %v", err)
+		}
+		djangotest.AssertEqual(t, got, *fx.dan)
+	})
+}
+
+// Ported from Django: tests/custom_pk/tests.py::BasicCustomPKTests.test_pk_attributes
+func TestBasicCustomPKPkAttributes(t *testing.T) {
+	djangotest.EachDB(t, cpkModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		cpkSetUp(t, db)
+
+		// pk can be used as a substitute for the primary key.
+		e, err := orm.Query[cpkEmployee](db).Get(ctx, "pk", 123)
+		if err != nil {
+			t.Fatalf("Get(pk=123): %v", err)
+		}
+		djangotest.AssertEqual(t, e.EmployeeCode, int64(123))
+
+		// No default id field is added to the model.
+		m, _ := db.Registry().ModelOf(e)
+		_, hasID := m.FieldByAttr("id")
+		djangotest.AssertEqual(t, hasID, false)
+		_, err = orm.Query[cpkEmployee](db).Get(ctx, "id", 123)
+		assertFieldError(t, err, "cannot resolve keyword 'id' into field")
+	})
+}
+
+// Ported from Django: tests/custom_pk/tests.py::BasicCustomPKTests.test_in_bulk
+func TestBasicCustomPKInBulk(t *testing.T) {
+	djangotest.EachDB(t, cpkModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		fx := cpkSetUp(t, db)
+
+		emps, err := orm.InBulk(ctx, orm.Query[cpkEmployee](db), []int64{123, 456})
+		if err != nil {
+			t.Fatalf("InBulk(Employee): %v", err)
+		}
+		djangotest.AssertEqual(t, emps[123], *fx.dan)
+
+		businesses, err := orm.InBulk(ctx, orm.Query[cpkBusiness](db), []string{"Sears"})
+		if err != nil {
+			t.Fatalf("InBulk(Business): %v", err)
+		}
+		djangotest.AssertEqual(t, businesses, map[string]cpkBusiness{"Sears": *fx.business})
+	})
+}
+
+// Ported from Django: tests/custom_pk/tests.py::BasicCustomPKTests.test_save
+func TestBasicCustomPKSave(t *testing.T) {
+	djangotest.EachDB(t, cpkModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		fx := cpkSetUp(t, db)
+
+		fran, err := orm.Query[cpkEmployee](db).Get(ctx, "pk", 456)
+		if err != nil {
+			t.Fatalf("Get(pk=456): %v", err)
+		}
+		fran.LastName = "Jones"
+		if err := orm.Query[cpkEmployee](db).Save(ctx, &fran); err != nil {
+			t.Fatalf("Save: %v", err)
+		}
+
+		djangotest.AssertSequenceEqual(t,
+			mustAll(t, orm.Query[cpkEmployee](db).Filter("last_name", "Jones")),
+			[]cpkEmployee{*fx.dan, fran})
+	})
+}
+
+// Ported from Django: tests/custom_pk/tests.py::CustomPKTests.test_custom_pk_create
+//
+// A Go struct has no pk alias for its primary key field, so the creates
+// with Django's pk keyword go through GetOrCreate, which takes it.
+func TestCustomPKCustomPkCreate(t *testing.T) {
+	djangotest.EachDB(t, cpkModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		create(t, db, &cpkEmployee{EmployeeCode: 1234, FirstName: "Foo", LastName: "Bar"})
+		if _, _, err := orm.Query[cpkEmployee](db).GetOrCreate(
+			ctx, orm.Defaults{"first_name": "Foo", "last_name": "Baz"}, "pk", int64(1235),
+		); err != nil {
+			t.Fatalf("GetOrCreate(Employee pk=1235): %v", err)
+		}
+		create(t, db, &cpkBusiness{Name: "Bears"})
+		if _, _, err := orm.Query[cpkBusiness](db).GetOrCreate(ctx, nil, "pk", "Tears"); err != nil {
+			t.Fatalf("GetOrCreate(Business pk=Tears): %v", err)
+		}
+	})
+}
+
+// Ported from Django: tests/custom_pk/tests.py::CustomPKTests.test_unicode_pk
+func TestCustomPKUnicodePk(t *testing.T) {
+	djangotest.EachDB(t, cpkModels(), func(t *testing.T, db *orm.DB) {
+		create(t, db, &cpkBusiness{Name: "jaźń"})
+	})
+}
+
+// Ported from Django: tests/custom_pk/tests.py::CustomPKTests.test_unique_pk
+func TestCustomPKUniquePk(t *testing.T) {
+	djangotest.EachDB(t, cpkModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		create(t, db, &cpkEmployee{EmployeeCode: 123, FirstName: "Frank", LastName: "Jones"})
+		err := db.Atomic(ctx, func(txCtx context.Context) error {
+			return orm.Query[cpkEmployee](db).Create(txCtx, &cpkEmployee{
+				EmployeeCode: 123, FirstName: "Fred", LastName: "Jones",
+			})
+		})
+		djangotest.AssertErrorIs(t, err, orm.ErrIntegrity)
+	})
+}
+
+// Ported from Django: tests/custom_pk/tests.py::CustomPKTests.test_zero_non_autoincrement_pk
+func TestCustomPKZeroNonAutoincrementPk(t *testing.T) {
+	djangotest.EachDB(t, cpkModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		create(t, db, &cpkEmployee{EmployeeCode: 0, FirstName: "Frank", LastName: "Jones"})
+		employee, err := orm.Query[cpkEmployee](db).Get(ctx, "pk", 0)
+		if err != nil {
+			t.Fatalf("Get(pk=0): %v", err)
+		}
+		djangotest.AssertEqual(t, employee.EmployeeCode, int64(0))
+	})
+}
+
+// Ported from Django: tests/custom_pk/tests.py::CustomPKTests.test_custom_field_pk
+func TestCustomPKCustomFieldPk(t *testing.T) {
+	t.Skip("FIXME-PORT: Go: custom field classes with pre_save and from_db_value/to_python wrapper types (MyWrapperField)")
+}
+
+// No Go counterpart: CustomPKTests.test_required_pk tests creating an Employee without specifying employee_code, which leaves the Python attribute as None (SQL NULL); in Go a non-pointer int64 field has zero value 0, which is a valid non-auto primary key.
+
+// Ported from Django: tests/custom_pk/tests.py::CustomPKTests.test_auto_field_subclass_create
+func TestCustomPKAutoFieldSubclassCreate(t *testing.T) {
+	t.Skip("FIXME-PORT: Go: custom AutoField subclasses with from_db_value wrapper conversion (MyAutoField)")
+}
+
+// Ported from Django: tests/custom_pk/tests.py::CustomPKTests.test_auto_field_subclass_bulk_create
+func TestCustomPKAutoFieldSubclassBulkCreate(t *testing.T) {
+	t.Skip("FIXME-PORT: Go: custom AutoField subclasses with from_db_value wrapper conversion (MyAutoField)")
+}
+
+// cpkTypedID has an integer field named ID with a type= tag but no pk tag.
+type cpkTypedID struct {
+	ID int64 `orm:"type=int"`
+}
+
+// No Django test exists: a field tagged pk with a type= tag is a key that
+// the application sets, while a field named ID without the pk tag stays an
+// autoincrement key whatever its type= tag says.
+func TestCustomPKExplicitTypeKeyKinds(t *testing.T) {
+	reg := djangotest.NewRegistry(t, djangotest.App("custom_pk", &cpkEmployee{}, &cpkBusiness{}, &cpkTypedID{}))
+	for _, tc := range []struct {
+		model any
+		want  orm.Kind
+	}{
+		{cpkEmployee{}, orm.KindInt},
+		{cpkTypedID{}, orm.KindAuto},
+	} {
+		m, ok := reg.ModelOf(tc.model)
+		if !ok {
+			t.Fatalf("%T is not registered", tc.model)
+		}
+		djangotest.AssertEqual(t, m.PrimaryKey().Kind, tc.want)
+	}
+}

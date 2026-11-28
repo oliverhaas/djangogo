@@ -1094,6 +1094,16 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   Text lookups such as `value__key__icontains` compare the text of the
   value. A check constraint with a key transform validates in Go and
   writes its Go source to a migration.
+- ORM: a primary key that the application sets, as Django's
+  `IntegerField(primary_key=True)`. A field tagged `pk` with an explicit
+  type, such as `orm:"pk;type=int"`, keeps its integer column without
+  autoincrement. A field named `ID` without the `pk` tag stays an
+  autoincrement key.
+- ORM: foreign keys, one-to-one fields and many-to-many fields can point at
+  a model whose primary key is a string, a UUID or an integer that the
+  application sets. The column takes the type of the target's primary key,
+  as in Django. `orm.FK[T]` and `orm.O2O[T]` have `Key()` and `SetKey()`
+  for a key of any type; `PK()` returns 0 for a key that is not an integer.
 
 ### Changed
 

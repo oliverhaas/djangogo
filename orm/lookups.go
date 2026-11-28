@@ -586,6 +586,9 @@ func plainValueForModel(reg *Registry, field *Field, expectedModel *Model, value
 	if rv.Kind() == reflect.Pointer && rv.IsNil() {
 		return nil, nil
 	}
+	if keyed, ok := value.(interface{ Key() any }); ok {
+		return keyed.Key(), nil
+	}
 	if valuer, ok := value.(driver.Valuer); ok {
 		v, err := valuer.Value()
 		if err != nil {
@@ -604,26 +607,15 @@ func plainValueForModel(reg *Registry, field *Field, expectedModel *Model, value
 	if want != nil && want != m {
 		return nil, fmt.Errorf("orm: cannot query %q: must be %q instance", m.Name(), want.Name())
 	}
-	pk := m.PrimaryKey()
-	if pk == nil {
-		return nil, fmt.Errorf("orm: model %s has no primary key", m.Name())
-	}
 	if rv.Kind() == reflect.Pointer {
 		rv = rv.Elem()
 	}
-	pv := rv.Field(pk.Index)
-	if valuer, ok := pv.Interface().(driver.Valuer); ok {
-		v, err := valuer.Value()
-		if err != nil {
-			return nil, fmt.Errorf("orm: query value %T: %w", value, err)
-		}
-		if v == nil {
-			return nil, errors.New("orm: model instances passed to related filters must be saved")
-		}
-		return v, nil
+	key, zero, err := extractModelPK(m, rv)
+	if err != nil {
+		return nil, err
 	}
-	if pv.IsZero() {
+	if zero {
 		return nil, errors.New("orm: model instances passed to related filters must be saved")
 	}
-	return pv.Interface(), nil
+	return key, nil
 }

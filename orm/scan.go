@@ -214,11 +214,7 @@ func assignScanned(dst reflect.Value, v any) error {
 
 // fieldTarget returns the Scan destination for field f of the struct elem.
 func fieldTarget(d Dialect, elem reflect.Value, f *Field) any {
-	fv := elem.Field(f.Index)
-	if f.Rel == nil {
-		return fieldScanner{dialect: d, field: f, dst: fv}
-	}
-	return fv.Addr().Interface()
+	return fieldScanner{dialect: d, field: f, dst: elem.Field(f.Index)}
 }
 
 // relPlan describes one relation loaded by SelectRelated: either a forward
@@ -361,7 +357,7 @@ func (p *rowPlan) attach(elem reflect.Value, holders [][]any) error {
 			}
 			continue
 		}
-		pkInt, err := toInt64(pk)
+		pkKey, err := scanKeyForField(targetRootPK(target.pk), pk)
 		if err != nil {
 			return err
 		}
@@ -378,17 +374,13 @@ func (p *rowPlan) attach(elem reflect.Value, holders [][]any) error {
 			setReverseOneCacheModel(ownerModel, owner, r.rev.Name, obj.Interface(), target, false)
 			// Cache the back-reference on obj's forward O2O field so
 			// obj.<field>.Fetch requires no query.
-			if ownerPK, pkErr := extractModelPKInt64(ownerModel, owner); pkErr == nil && ownerPK != 0 {
+			if ownerPK, zero, pkErr := extractModelPK(ownerModel, owner); pkErr == nil && !zero {
 				setForwardObject(obj.Elem(), r.rev.Field, owner.Addr(), ownerPK)
 			}
 			objs[i] = obj
 			continue
 		}
-		set := owner.Field(r.field.Index).Addr().MethodByName("SetObject")
-		if !set.IsValid() {
-			return fmt.Errorf("field %s does not expose SetObject", r.field.Name)
-		}
-		set.Call([]reflect.Value{obj, reflect.ValueOf(pkInt)})
+		setForwardObject(owner, r.field, obj, pkKey)
 		// For a forward O2O, also cache the owning object on target's reverse
 		// RelCache so following forward then back requires no query.
 		if r.field.Rel != nil && r.field.Rel.Kind == RelO2O {

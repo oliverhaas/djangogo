@@ -2,7 +2,6 @@ package orm
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"reflect"
@@ -230,15 +229,34 @@ func setAttr(ctx context.Context, db *DB, m *Model, elem reflect.Value, key stri
 		return nil
 	}
 	if f.Rel != nil {
+		if value != nil && f.Rel.Target != nil {
+			rv := reflect.ValueOf(value)
+			if rv.Type() == reflect.PointerTo(f.Rel.Target.goType) {
+				if rv.IsNil() {
+					setForwardKey(elem, f, nil)
+					return nil
+				}
+				pk, zero, err := extractModelPK(f.Rel.Target, rv.Elem())
+				if err != nil {
+					return err
+				}
+				if zero {
+					return errors.New("orm: model instances passed to related filters must be saved")
+				}
+				setForwardObject(elem, f, rv, pk)
+				return nil
+			}
+		}
 		v, err := plainValue(reg, f, value)
 		if err != nil {
 			return err
 		}
-		sc, ok := fv.Addr().Interface().(sql.Scanner)
-		if !ok {
-			return fmt.Errorf("orm: field %s.%s cannot be assigned", m.Name(), f.Name)
+		key, err := scanKeyForField(targetRootPK(f), v)
+		if err != nil {
+			return err
 		}
-		return sc.Scan(v)
+		setForwardKey(elem, f, key)
+		return nil
 	}
 	if value == nil {
 		fv.SetZero()

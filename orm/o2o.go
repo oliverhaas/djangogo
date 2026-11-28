@@ -4,74 +4,79 @@ import (
 	"context"
 	"database/sql/driver"
 	"errors"
-	"fmt"
 	"reflect"
-	"strconv"
 )
 
 // O2O is a forward one-to-one relation to T (a unique foreign key, Django's
 // OneToOneField). It stores the related primary key and an optional loaded
 // object, and implements sql.Scanner and driver.Valuer so the underlying
-// integer column is read and written by database/sql directly.
+// column is read and written by database/sql directly.
 //
 // An O2O field is automatically marked Unique. It may also be tagged with
 // orm:"pk" to serve as the model's primary key.
 type O2O[T any] struct {
-	pk     int64
+	key    any
 	obj    *T
 	loaded bool
 }
 
-// PK returns the related primary key.
-func (o O2O[T]) PK() int64 { return o.pk }
+// PK returns the related integer primary key, or 0 when the key is unset or
+// not an integer.
+func (o O2O[T]) PK() int64 {
+	if id, ok := o.key.(int64); ok {
+		return id
+	}
+	return 0
+}
 
-// SetPK sets the related primary key and clears any loaded object.
-func (o *O2O[T]) SetPK(pk int64) { o.pk = pk; o.obj = nil; o.loaded = false }
+// SetPK sets the related integer primary key and clears any loaded object.
+func (o *O2O[T]) SetPK(pk int64) { o.SetKey(pk) }
 
-// SetObject records both a loaded object and its primary key.
-func (o *O2O[T]) SetObject(obj *T, pk int64) { o.obj = obj; o.pk = pk; o.loaded = true }
+// Key returns the related primary key, or nil when unset.
+func (o O2O[T]) Key() any { return o.key }
+
+// SetKey sets the related primary key and clears any loaded object. A nil or
+// zero-valued key (0, "", zero UUID) marks the relation as unset.
+func (o *O2O[T]) SetKey(key any) {
+	o.key = normalizeKeyValue(key)
+	o.obj = nil
+	o.loaded = false
+}
+
+// SetObject records both a loaded object and its integer primary key.
+func (o *O2O[T]) SetObject(obj *T, pk int64) {
+	o.obj = obj
+	o.key = normalizeKeyValue(pk)
+	o.loaded = true
+}
+
+// setLoadedObject records a loaded object (*T or nil) and its primary key of
+// any type.
+func (o *O2O[T]) setLoadedObject(obj any, key any) {
+	o.obj, _ = obj.(*T)
+	o.key = normalizeKeyValue(key)
+	o.loaded = true
+}
 
 // Object returns the loaded object and whether it has been loaded.
 func (o O2O[T]) Object() (*T, bool) { return o.obj, o.loaded }
 
-// Scan implements sql.Scanner. src is the integer foreign-key column, or nil.
+// Scan implements sql.Scanner.
 func (o *O2O[T]) Scan(src any) error {
-	switch v := src.(type) {
-	case nil:
-		o.pk = 0
-	case int64:
-		o.pk = v
-	case int:
-		o.pk = int64(v)
-	case int32:
-		o.pk = int64(v)
-	case []byte:
-		n, err := strconv.ParseInt(string(v), 10, 64)
-		if err != nil {
-			return fmt.Errorf("orm: O2O.Scan: cannot parse %q as int64: %w", v, err)
-		}
-		o.pk = n
-	case string:
-		n, err := strconv.ParseInt(v, 10, 64)
-		if err != nil {
-			return fmt.Errorf("orm: O2O.Scan: cannot parse %q as int64: %w", v, err)
-		}
-		o.pk = n
-	default:
-		return fmt.Errorf("orm: O2O.Scan: unsupported source type %T", src)
+	key, err := scanRelationKey(o.relTarget(), "O2O", src)
+	if err != nil {
+		return err
 	}
+	o.key = key
 	o.obj = nil
 	o.loaded = false
 	return nil
 }
 
-// Value implements driver.Valuer. It returns nil when the relation is unset
-// (pk == 0), otherwise the primary key as an int64.
+// Value implements driver.Valuer. It returns nil when the relation is unset,
+// otherwise the primary key (calling driver.Valuer when implemented).
 func (o O2O[T]) Value() (driver.Value, error) {
-	if o.pk == 0 {
-		return nil, nil
-	}
-	return o.pk, nil
+	return relationDriverValue(o.key)
 }
 
 // relKind reports RelO2O, allowing reflection to detect one-to-one fields.
@@ -82,7 +87,7 @@ func (O2O[T]) relTarget() reflect.Type { var z T; return reflect.TypeOf(z) }
 
 // Fetch loads the related object. If it is already loaded it is returned
 // directly without querying the database; otherwise it is fetched via
-// Query[T](db).Get on the stored primary key. An unset O2O (pk == 0) returns
+// Query[T](db).Get on the stored primary key. An unset O2O returns
 // ErrDoesNotExist without querying the database.
 func (o *O2O[T]) Fetch(ctx context.Context, db *DB) (*T, error) {
 	if o.loaded {
@@ -95,14 +100,14 @@ func (o *O2O[T]) Fetch(ctx context.Context, db *DB) (*T, error) {
 		}
 		return o.obj, nil
 	}
-	if o.pk == 0 {
+	if o.key == nil {
 		var zero T
 		if m, ok := db.Registry().ModelOf(zero); ok {
 			return nil, doesNotExist(m)
 		}
 		return nil, ErrDoesNotExist
 	}
-	v, err := Query[T](db).Get(ctx, "pk", o.pk)
+	v, err := Query[T](db).Get(ctx, "pk", o.key)
 	if err != nil {
 		return nil, err
 	}
@@ -130,11 +135,11 @@ func RelatedOne[Child any](ctx context.Context, db *DB, owner any, name string) 
 	if err != nil {
 		return nil, err
 	}
-	ownerPK, err := extractModelPKInt64(ownerModel, ownerVal)
+	ownerPK, zero, err := extractModelPK(ownerModel, ownerVal)
 	if err != nil {
 		return nil, err
 	}
-	if ownerPK == 0 {
+	if zero {
 		return nil, relatedDoesNotExist(ownerModel, rev.Name)
 	}
 	if cached, missing, ok := getReverseOneCache(ownerModel, ownerVal, rev.Name); ok {
@@ -166,45 +171,29 @@ func RelatedOne[Child any](ctx context.Context, db *DB, owner any, name string) 
 	return childPtr, nil
 }
 
-// setForwardObject calls SetObject(targetPtr, targetPK) on the relation field f
-// of struct value elem.
-func setForwardObject(elem reflect.Value, f *Field, targetPtr reflect.Value, targetPK int64) {
-	set := elem.Field(f.Index).Addr().MethodByName("SetObject")
-	if !set.IsValid() {
-		return
-	}
-	set.Call([]reflect.Value{targetPtr, reflect.ValueOf(targetPK)})
+// relationLoader is implemented by *FK[T] and *O2O[T] to set a key or a loaded
+// object with a key of any type.
+type relationLoader interface {
+	SetKey(key any)
+	setLoadedObject(obj any, key any)
 }
 
-// setForwardPK calls SetPK(pk) on the relation field f of struct value elem.
-func setForwardPK(elem reflect.Value, f *Field, pk int64) {
-	set := elem.Field(f.Index).Addr().MethodByName("SetPK")
-	if !set.IsValid() {
-		return
+// setForwardObject records targetPtr and targetKey as the loaded object on the
+// relation field f of struct value elem.
+func setForwardObject(elem reflect.Value, f *Field, targetPtr reflect.Value, targetKey any) {
+	var obj any
+	if targetPtr.IsValid() {
+		obj = targetPtr.Interface()
 	}
-	set.Call([]reflect.Value{reflect.ValueOf(pk)})
+	if loader, ok := elem.Field(f.Index).Addr().Interface().(relationLoader); ok {
+		loader.setLoadedObject(obj, targetKey)
+	}
 }
 
-// extractModelPKInt64 reads the integer primary key of struct value sv,
-// supporting both plain integer PKs and O2O primary keys.
-func extractModelPKInt64(m *Model, sv reflect.Value) (int64, error) {
-	pk := m.PrimaryKey()
-	if pk == nil {
-		return 0, fmt.Errorf("orm: model %s has no primary key", m.Name())
-	}
-	fv := sv.Field(pk.Index)
-	if pk.Rel != nil {
-		if keyed, ok := fv.Interface().(interface{ PK() int64 }); ok {
-			return keyed.PK(), nil
-		}
-		return 0, fmt.Errorf("orm: model %s primary key %s has no PK() method", m.Name(), pk.Name)
-	}
-	switch fv.Kind() {
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		return fv.Int(), nil
-	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		return int64(fv.Uint()), nil
-	default:
-		return 0, fmt.Errorf("orm: model %s primary key %s is not an integer", m.Name(), pk.Name)
+// setForwardKey sets the primary key on the relation field f of struct value
+// elem and clears any loaded object.
+func setForwardKey(elem reflect.Value, f *Field, key any) {
+	if loader, ok := elem.Field(f.Index).Addr().Interface().(relationLoader); ok {
+		loader.SetKey(key)
 	}
 }

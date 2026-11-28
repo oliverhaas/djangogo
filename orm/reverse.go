@@ -246,7 +246,7 @@ type RelatedManager[Child any] struct {
 	ownerModel *Model
 	ownerVal   reflect.Value
 	ownerPtr   reflect.Value
-	ownerPK    int64
+	ownerPK    any
 	rev        *ReverseRelation
 	err        error
 }
@@ -265,12 +265,12 @@ func RelatedSet[Child any](db *DB, owner any, name string) *RelatedManager[Child
 		mgr.err = err
 		return mgr
 	}
-	pk, err := extractModelPKInt64(ownerModel, ownerVal)
+	pk, zero, err := extractModelPK(ownerModel, ownerVal)
 	if err != nil {
 		mgr.err = err
 		return mgr
 	}
-	if pk == 0 {
+	if zero {
 		mgr.err = fmt.Errorf(
 			"orm: '%s' instance needs to have a primary key value before this relationship can be used",
 			ownerModel.Name(),
@@ -366,7 +366,7 @@ func (m *RelatedManager[Child]) Create(ctx context.Context, obj *Child) error {
 	if m.ownerPtr.IsValid() {
 		setForwardObject(elem, m.rev.Field, m.ownerPtr, m.ownerPK)
 	} else {
-		setForwardPK(elem, m.rev.Field, m.ownerPK)
+		setForwardKey(elem, m.rev.Field, m.ownerPK)
 	}
 	if err := Query[Child](m.db).Create(ctx, obj); err != nil {
 		return err
@@ -429,7 +429,7 @@ func (m *RelatedManager[Child]) Add(ctx context.Context, objs ...*Child) error {
 		if m.ownerPtr.IsValid() {
 			setForwardObject(elem, m.rev.Field, m.ownerPtr, m.ownerPK)
 		} else {
-			setForwardPK(elem, m.rev.Field, m.ownerPK)
+			setForwardKey(elem, m.rev.Field, m.ownerPK)
 		}
 	}
 	m.clearPrefetch()
@@ -450,7 +450,7 @@ func (m *RelatedManager[Child]) AddSave(ctx context.Context, objs ...*Child) err
 		if m.ownerPtr.IsValid() {
 			setForwardObject(elem, m.rev.Field, m.ownerPtr, m.ownerPK)
 		} else {
-			setForwardPK(elem, m.rev.Field, m.ownerPK)
+			setForwardKey(elem, m.rev.Field, m.ownerPK)
 		}
 		if err := Query[Child](m.db).Save(ctx, obj); err != nil {
 			return err
@@ -483,7 +483,7 @@ func (m *RelatedManager[Child]) Remove(ctx context.Context, objs ...*Child) erro
 		return err
 	}
 	for _, obj := range objs {
-		setForwardPK(reflect.ValueOf(obj).Elem(), m.rev.Field, 0)
+		setForwardKey(reflect.ValueOf(obj).Elem(), m.rev.Field, nil)
 	}
 	m.clearPrefetch()
 	return nil
@@ -543,17 +543,17 @@ func (m *RelatedManager[Child]) Set(ctx context.Context, objs []*Child) error {
 
 // collectSavedPKs extracts the primary keys of objs and errors if any element
 // is nil or unsaved (zero primary key).
-func collectSavedPKs[Child any](model *Model, objs []*Child) ([]int64, error) {
-	pks := make([]int64, len(objs))
+func collectSavedPKs[Child any](model *Model, objs []*Child) ([]any, error) {
+	pks := make([]any, len(objs))
 	for i, obj := range objs {
 		if obj == nil {
 			return nil, fmt.Errorf("orm: related operation requires non-nil %s instances", model.Name())
 		}
-		pk, err := extractModelPKInt64(model, reflect.ValueOf(obj).Elem())
+		pk, zero, err := extractModelPK(model, reflect.ValueOf(obj).Elem())
 		if err != nil {
 			return nil, err
 		}
-		if pk == 0 {
+		if zero {
 			return nil, fmt.Errorf(
 				"orm: %s instance isn't saved: use AddSave or save the object first",
 				model.Name(),

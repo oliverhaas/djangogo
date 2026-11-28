@@ -127,7 +127,7 @@ func (m *GenericRelatedManager[Child]) link(ctx context.Context, obj *Child, ctI
 		return fmt.Errorf("orm: generic related operation requires non-nil %s instances", m.gr.Related.Name())
 	}
 	elem := reflect.ValueOf(obj).Elem()
-	setForwardPK(elem, m.gr.ContentType, ctID)
+	setForwardKey(elem, m.gr.ContentType, ctID)
 	return setAttr(ctx, m.db, m.gr.Related, elem, m.gr.ObjectID.Attr, m.ownerPK)
 }
 
@@ -258,31 +258,28 @@ func (m *GenericRelatedManager[Child]) Set(ctx context.Context, objs []*Child, o
 		if err != nil {
 			return err
 		}
-		old := make(map[int64]bool, len(current))
+		pkField := m.gr.Related.PrimaryKey()
+		old := make(map[any]bool, len(current))
 		for _, pk := range current {
-			n, err := toInt64(pk)
-			if err != nil {
-				return err
-			}
-			old[n] = true
+			old[normalizePK(pkField, pk)] = true
 		}
 		var fresh []*Child
 		for _, obj := range objs {
 			if obj == nil {
 				return fmt.Errorf("orm: generic related Set requires non-nil %s instances", m.gr.Related.Name())
 			}
-			pk, err := extractModelPKInt64(m.gr.Related, reflect.ValueOf(obj).Elem())
+			pk, zero, err := extractModelPK(m.gr.Related, reflect.ValueOf(obj).Elem())
 			if err != nil {
 				return err
 			}
-			if pk != 0 && old[pk] {
+			if !zero && old[pk] {
 				delete(old, pk)
 				continue
 			}
 			fresh = append(fresh, obj)
 		}
 		if len(old) > 0 {
-			stale := make([]int64, 0, len(old))
+			stale := make([]any, 0, len(old))
 			for pk := range old {
 				stale = append(stale, pk)
 			}

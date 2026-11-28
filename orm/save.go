@@ -406,12 +406,12 @@ func writeBackAutoPK(pkField reflect.Value, id int64, modelName string) error {
 }
 
 // pkFieldIsZero reports whether the primary key field value fv is unset. For
-// an O2O primary key it inspects PK() rather than struct zero-ness, because an
-// O2O with a loaded unsaved object has loaded=true yet PK()==0.
+// an O2O primary key it inspects Key() rather than struct zero-ness, because
+// an O2O with a loaded unsaved object has loaded=true yet Key()==nil.
 func pkFieldIsZero(pk *Field, fv reflect.Value) bool {
 	if pk.Rel != nil {
-		if keyed, ok := fv.Interface().(interface{ PK() int64 }); ok {
-			return keyed.PK() == 0
+		if keyed, ok := fv.Interface().(interface{ Key() any }); ok {
+			return keyed.Key() == nil
 		}
 	}
 	return fv.IsZero()
@@ -457,8 +457,8 @@ func syncLoadedRelations(reg *Registry, m *Model, v reflect.Value, operation str
 			continue
 		}
 		fv := v.Field(f.Index)
-		keyed, ok := fv.Interface().(interface{ PK() int64 })
-		if !ok || keyed.PK() != 0 {
+		keyed, ok := fv.Interface().(interface{ Key() any })
+		if !ok || keyed.Key() != nil {
 			continue
 		}
 		objMeth := fv.MethodByName("Object")
@@ -469,11 +469,11 @@ func syncLoadedRelations(reg *Registry, m *Model, v reflect.Value, operation str
 		if len(res) != 2 || !res[1].Bool() || res[0].IsNil() {
 			continue
 		}
-		targetPK, err := extractModelPKInt64(f.Rel.Target, res[0].Elem())
+		targetPK, zero, err := extractModelPK(f.Rel.Target, res[0].Elem())
 		if err != nil {
 			return err
 		}
-		if targetPK == 0 {
+		if zero {
 			return unsavedRelatedError(operation, f.Attr)
 		}
 		setForwardObject(v, f, res[0], targetPK)

@@ -161,63 +161,70 @@ func ParseOnDelete(raw string) (OnDelete, error) {
 
 // FK is a forward foreign key to T. It stores the related primary key and an
 // optional loaded object. It implements sql.Scanner and driver.Valuer so the FK
-// column (an integer) is read and written by database/sql directly.
+// column is read and written by database/sql directly.
 type FK[T any] struct {
-	pk     int64
+	key    any
 	obj    *T
 	loaded bool
 }
 
-// PK returns the related primary key.
-func (f FK[T]) PK() int64 { return f.pk }
+// PK returns the related integer primary key, or 0 when the key is unset or
+// not an integer.
+func (f FK[T]) PK() int64 {
+	if id, ok := f.key.(int64); ok {
+		return id
+	}
+	return 0
+}
 
-// SetPK sets the related primary key and clears any loaded object.
-func (f *FK[T]) SetPK(pk int64) { f.pk = pk; f.obj = nil; f.loaded = false }
+// SetPK sets the related integer primary key and clears any loaded object.
+func (f *FK[T]) SetPK(pk int64) { f.SetKey(pk) }
 
-// SetObject records both a loaded object and its primary key.
-func (f *FK[T]) SetObject(obj *T, pk int64) { f.obj = obj; f.pk = pk; f.loaded = true }
+// Key returns the related primary key, or nil when unset.
+func (f FK[T]) Key() any { return f.key }
+
+// SetKey sets the related primary key and clears any loaded object. A nil or
+// zero-valued key (0, "", zero UUID) marks the relation as unset.
+func (f *FK[T]) SetKey(key any) {
+	f.key = normalizeKeyValue(key)
+	f.obj = nil
+	f.loaded = false
+}
+
+// SetObject records both a loaded object and its integer primary key.
+func (f *FK[T]) SetObject(obj *T, pk int64) {
+	f.obj = obj
+	f.key = normalizeKeyValue(pk)
+	f.loaded = true
+}
+
+// setLoadedObject records a loaded object (*T or nil) and its primary key of
+// any type.
+func (f *FK[T]) setLoadedObject(obj any, key any) {
+	f.obj, _ = obj.(*T)
+	f.key = normalizeKeyValue(key)
+	f.loaded = true
+}
 
 // Object returns the loaded object and whether it has been loaded.
 func (f FK[T]) Object() (*T, bool) { return f.obj, f.loaded }
 
-// Scan implements sql.Scanner. src is the integer FK column, or nil.
+// Scan implements sql.Scanner.
 func (f *FK[T]) Scan(src any) error {
-	switch v := src.(type) {
-	case nil:
-		f.pk = 0
-	case int64:
-		f.pk = v
-	case int:
-		f.pk = int64(v)
-	case int32:
-		f.pk = int64(v)
-	case []byte:
-		n, err := strconv.ParseInt(string(v), 10, 64)
-		if err != nil {
-			return fmt.Errorf("orm: FK.Scan: cannot parse %q as int64: %w", v, err)
-		}
-		f.pk = n
-	case string:
-		n, err := strconv.ParseInt(v, 10, 64)
-		if err != nil {
-			return fmt.Errorf("orm: FK.Scan: cannot parse %q as int64: %w", v, err)
-		}
-		f.pk = n
-	default:
-		return fmt.Errorf("orm: FK.Scan: unsupported source type %T", src)
+	key, err := scanRelationKey(f.relTarget(), "FK", src)
+	if err != nil {
+		return err
 	}
+	f.key = key
 	f.obj = nil
 	f.loaded = false
 	return nil
 }
 
-// Value implements driver.Valuer. It returns nil when the FK is unset (pk == 0),
-// otherwise the primary key as an int64.
+// Value implements driver.Valuer. It returns nil when the FK is unset,
+// otherwise the primary key (calling driver.Valuer when implemented).
 func (f FK[T]) Value() (driver.Value, error) {
-	if f.pk == 0 {
-		return nil, nil
-	}
-	return f.pk, nil
+	return relationDriverValue(f.key)
 }
 
 // relKind reports the relation kind, allowing reflection to detect relation fields.
@@ -242,7 +249,7 @@ func RelatedObjects[Child any](db *DB, fkColumn string, parentPK int64) *QuerySe
 }
 
 // Fetch loads the related object. If it is already loaded it is returned
-// directly; otherwise it is fetched via Query[T](db).Get on the stored pk. Any
+// directly; otherwise it is fetched via Query[T](db).Get on the stored key. Any
 // error (including ErrDoesNotExist) is propagated.
 func (f *FK[T]) Fetch(ctx context.Context, db *DB) (*T, error) {
 	if f.loaded {
@@ -255,7 +262,14 @@ func (f *FK[T]) Fetch(ctx context.Context, db *DB) (*T, error) {
 		}
 		return f.obj, nil
 	}
-	v, err := Query[T](db).Get(ctx, "pk", f.pk)
+	if f.key == nil {
+		var zero T
+		if m, ok := db.Registry().ModelOf(zero); ok {
+			return nil, doesNotExist(m)
+		}
+		return nil, ErrDoesNotExist
+	}
+	v, err := Query[T](db).Get(ctx, "pk", f.key)
 	if err != nil {
 		return nil, err
 	}
@@ -264,9 +278,9 @@ func (f *FK[T]) Fetch(ctx context.Context, db *DB) (*T, error) {
 	return &v, nil
 }
 
-// PKsOf returns the auto primary-key values of parents, read by reflection from
-// each parent's primary-key field. It returns an error when no model is
-// registered for T or the model has no primary key.
+// PKsOf returns the integer primary-key values of parents, read by reflection
+// from each parent's primary-key field. It returns an error when no model is
+// registered for T or the model has no integer primary key.
 func PKsOf[T any](db *DB, parents []T) ([]int64, error) {
 	if len(parents) == 0 {
 		return nil, nil
@@ -282,11 +296,146 @@ func PKsOf[T any](db *DB, parents []T) ([]int64, error) {
 	}
 	pks := make([]int64, len(parents))
 	for i := range parents {
-		id, err := extractModelPKInt64(m, reflect.ValueOf(parents[i]))
+		val, _, err := extractModelPK(m, reflect.ValueOf(parents[i]))
 		if err != nil {
 			return nil, fmt.Errorf("orm: PKsOf: %w", err)
+		}
+		id, ok := val.(int64)
+		if !ok && val != nil {
+			return nil, fmt.Errorf("orm: PKsOf: model %s primary key %s is not an integer", m.Name(), pk.Name)
 		}
 		pks[i] = id
 	}
 	return pks, nil
+}
+
+// normalizeKeyValue normalizes a primary key or foreign key value into a
+// comparable canonical Go value (int64 for integers, string for []byte),
+// returning nil when v is nil or the zero value of its type.
+func normalizeKeyValue(v any) any {
+	if v == nil {
+		return nil
+	}
+	if b, ok := v.([]byte); ok {
+		if len(b) == 0 {
+			return nil
+		}
+		return string(b)
+	}
+	rv := reflect.ValueOf(v)
+	if rv.Kind() == reflect.Pointer {
+		if rv.IsNil() {
+			return nil
+		}
+		rv = rv.Elem()
+	}
+	if !rv.IsValid() || rv.IsZero() {
+		return nil
+	}
+	switch rv.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return rv.Int()
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return int64(rv.Uint())
+	case reflect.String:
+		return rv.String()
+	default:
+		return rv.Interface()
+	}
+}
+
+// relationDriverValue converts a relation key to a driver.Value, returning nil
+// when the key is unset and calling driver.Valuer when implemented.
+func relationDriverValue(key any) (driver.Value, error) {
+	key = normalizeKeyValue(key)
+	if key == nil {
+		return nil, nil
+	}
+	if valuer, ok := key.(driver.Valuer); ok {
+		return valuer.Value()
+	}
+	return key, nil
+}
+
+// scanRelationKey converts a database/sql scan source into a relation key for a
+// relation targeting targetType. Integer sources and non-text targets keep
+// int64 parsing; text targets store a string for []byte and string sources.
+func scanRelationKey(targetType reflect.Type, typeName string, src any) (any, error) {
+	switch v := src.(type) {
+	case nil:
+		return nil, nil
+	case int64:
+		return normalizeKeyValue(v), nil
+	case int:
+		return normalizeKeyValue(int64(v)), nil
+	case int32:
+		return normalizeKeyValue(int64(v)), nil
+	case UUID:
+		return normalizeKeyValue(v), nil
+	case []byte:
+		if targetKeyIsText(targetType) {
+			return normalizeKeyValue(string(v)), nil
+		}
+		n, err := strconv.ParseInt(string(v), 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("orm: %s.Scan: cannot parse %q as int64: %w", typeName, v, err)
+		}
+		return normalizeKeyValue(n), nil
+	case string:
+		if targetKeyIsText(targetType) {
+			return normalizeKeyValue(v), nil
+		}
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("orm: %s.Scan: cannot parse %q as int64: %w", typeName, v, err)
+		}
+		return normalizeKeyValue(n), nil
+	default:
+		return nil, fmt.Errorf("orm: %s.Scan: unsupported source type %T", typeName, src)
+	}
+}
+
+// targetKeyIsText reports whether the primary key field of struct type rt is a
+// text field (string without type=uuid).
+func targetKeyIsText(rt reflect.Type) bool {
+	for range 8 {
+		if rt == nil || rt.Kind() != reflect.Struct {
+			return false
+		}
+		var pkField *reflect.StructField
+		var idField *reflect.StructField
+		for i := range rt.NumField() {
+			sf := rt.Field(i)
+			if sf.PkgPath != "" {
+				continue
+			}
+			tag := sf.Tag.Get("orm")
+			if tag == "-" {
+				continue
+			}
+			if tagHasToken(tag, "pk") {
+				pkField = &sf
+				break
+			}
+			if sf.Name == "ID" {
+				idField = &sf
+			}
+		}
+		if pkField == nil {
+			pkField = idField
+		}
+		if pkField == nil {
+			return false
+		}
+		if rm, ok := reflect.Zero(pkField.Type).Interface().(relationMarker); ok {
+			rt = rm.relTarget()
+			continue
+		}
+		ft := pkField.Type
+		if ft.Kind() == reflect.Pointer {
+			ft = ft.Elem()
+		}
+		return ft.Kind() == reflect.String && !tagHasToken(pkField.Tag.Get("orm"), "type=uuid")
+	}
+	return false
 }

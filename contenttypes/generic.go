@@ -298,8 +298,8 @@ func pkOf(m *orm.Model, obj any) any {
 // plainKey returns v as int64 or string so that keys of different Go types
 // compare equal, or nil for a zero or nil key.
 func plainKey(v any) any {
-	if keyed, ok := v.(interface{ PK() int64 }); ok {
-		v = keyed.PK()
+	if keyed, ok := v.(interface{ Key() any }); ok {
+		v = keyed.Key()
 	}
 	rv := reflect.ValueOf(v)
 	if rv.Kind() == reflect.Pointer {

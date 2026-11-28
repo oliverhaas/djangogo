@@ -3,6 +3,7 @@ package orm
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 )
 
@@ -157,10 +158,12 @@ func (r *Registry) RegisterApp(app string, model any) (*Model, error) {
 			)
 		}
 	}
-	// Promote the pk field. Relation primary keys (O2O) remain KindInt rather
-	// than becoming autoincrementing KindAuto columns.
+	// Promote the pk field. Relation primary keys (O2O) and fields tagged pk
+	// with an explicit type= tag keep their declared kind rather than
+	// becoming autoincrementing KindAuto columns.
+	explicitPK := pkCount == 1 && pkField.explicitType
 	pkField.PrimaryKey = true
-	if pkField.Kind == KindInt && pkField.Rel == nil {
+	if pkField.Kind == KindInt && pkField.Rel == nil && !explicitPK {
 		pkField.Kind = KindAuto
 	}
 	if pkField.Kind == KindAuto && pkField.HasDefault {
@@ -266,6 +269,7 @@ func (r *Registry) Resolve() error {
 				)
 			}
 			f.Rel.Target = tm
+			applyFKTargetKind(f, r.rootPrimaryKey(tm))
 		}
 	}
 	if err := r.resolveM2MRelations(); err != nil {
@@ -273,6 +277,41 @@ func (r *Registry) Resolve() error {
 	}
 	r.resolveReverseRelations()
 	return r.resolvePrivateFields()
+}
+
+// rootPrimaryKey returns the scalar primary key field that tm's primary key
+// ultimately refers to, following any chain of O2O primary keys.
+func (r *Registry) rootPrimaryKey(tm *Model) *Field {
+	var seen []*Model
+	cur := tm
+	for cur != nil {
+		if slices.Contains(seen, cur) {
+			return cur.PrimaryKey()
+		}
+		seen = append(seen, cur)
+		pk := cur.PrimaryKey()
+		if pk == nil || pk.Rel == nil {
+			return pk
+		}
+		cur = r.byType[pk.Rel.targetType]
+	}
+	return nil
+}
+
+// applyFKTargetKind sets the column kind and type attributes of a foreign
+// key or one-to-one field f from its target model's primary key pk, matching
+// Django's ForeignKey.db_type / Field.rel_db_type.
+func applyFKTargetKind(f, pk *Field) {
+	if pk == nil {
+		return
+	}
+	f.Kind = fkKindForPK(pk)
+	f.MaxLength = pk.MaxLength
+	f.MaxDigits = pk.MaxDigits
+	f.DecimalPlaces = pk.DecimalPlaces
+	f.Protocol = pk.Protocol
+	f.UnpackIPv4 = pk.UnpackIPv4
+	f.AllowUnicode = pk.AllowUnicode
 }
 
 // Freeze marks the registry as read-only. After Freeze, Register will return

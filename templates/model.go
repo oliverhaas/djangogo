@@ -448,9 +448,9 @@ func (c converter) instance(m *orm.Model, rv reflect.Value, depth int) map[strin
 		pfv := sv.Field(pkField.Index)
 		if pkField.Rel != nil {
 			if pfv.CanInterface() {
-				if keyed, ok := pfv.Interface().(interface{ PK() int64 }); ok {
-					if id := keyed.PK(); id != 0 {
-						pk, hasPK = id, true
+				if keyed, ok := pfv.Interface().(interface{ Key() any }); ok {
+					if key := keyed.Key(); key != nil {
+						pk, hasPK = key, true
 					}
 				}
 			}
@@ -649,9 +649,9 @@ func (c converter) relation(out map[string]any, f *orm.Field, fv reflect.Value, 
 	if !fv.CanInterface() {
 		return
 	}
-	if keyed, ok := fv.Interface().(interface{ PK() int64 }); ok {
-		if pk := keyed.PK(); pk != 0 {
-			out[f.Attr+"_id"] = pk
+	if keyed, ok := fv.Interface().(interface{ Key() any }); ok {
+		if key := keyed.Key(); key != nil {
+			out[f.Attr+"_id"] = key
 		}
 	}
 	object := fv.MethodByName("Object")

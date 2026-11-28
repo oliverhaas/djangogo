@@ -169,6 +169,8 @@ type Field struct {
 	// ErrorMessages holds per-code custom error message templates declared via
 	// Meta.ErrorMessages.
 	ErrorMessages map[string]string
+	// explicitType reports whether a type= tag option was explicitly specified.
+	explicitType bool
 }
 
 // timeType is the reflect.Type for time.Time, used for KindDateTime inference.

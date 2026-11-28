@@ -362,11 +362,11 @@ func fieldValueState(f *Field, value any) (unwrapped any, isNull, isEmpty bool) 
 		value = rv.Interface()
 	}
 	if f != nil && f.Rel != nil {
-		if pk, ok := extractRelationPK(rv); ok {
-			if pk == 0 {
+		if key, ok := extractRelationKey(rv); ok {
+			if key == nil {
 				return nil, true, true
 			}
-			return pk, false, false
+			return key, false, false
 		}
 	}
 	switch v := value.(type) {
@@ -395,21 +395,16 @@ func fieldValueState(f *Field, value any) (unwrapped any, isNull, isEmpty bool) 
 	return value, false, false
 }
 
-// extractRelationPK extracts the int64 primary key from a relation field value
-// (such as FK[T]) via its PK() int64 method.
-func extractRelationPK(rv reflect.Value) (int64, bool) {
+// extractRelationKey extracts the related primary key from a relation field
+// value (such as FK[T] or O2O[T]) via its Key() any method.
+func extractRelationKey(rv reflect.Value) (any, bool) {
 	if !rv.IsValid() {
-		return 0, false
+		return nil, false
 	}
-	method := rv.MethodByName("PK")
-	if !method.IsValid() {
-		return 0, false
+	if keyed, ok := rv.Interface().(interface{ Key() any }); ok {
+		return keyed.Key(), true
 	}
-	out := method.Call(nil)
-	if len(out) != 1 || !out[0].CanInt() {
-		return 0, false
-	}
-	return out[0].Int(), true
+	return nil, false
 }
 
 // CleanFields validates every non-excluded field on instance, returning a
@@ -763,7 +758,7 @@ func validateUniqueInternal(ctx context.Context, db *DB, m *Model, instance any,
 		}
 
 		q := newQuery(db, m).filter(filterArgs, false)
-		if !adding && pk != nil && !rv.Field(pk.Index).IsZero() {
+		if !adding && pk != nil && !pkFieldIsZero(pk, rv.Field(pk.Index)) {
 			q = q.filter([]any{pk.Column, rv.Field(pk.Index).Interface()}, true)
 		}
 		exists, err := queryExists(ctx, q)

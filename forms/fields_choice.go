@@ -530,8 +530,8 @@ func instanceKey(m *orm.Model, key *orm.Field, value any) (string, bool) {
 	v := rv.Field(key.Index).Interface()
 	// A key that is a relation, such as a one-to-one primary key, is the
 	// primary key of its row.
-	if rel, ok := v.(interface{ PK() int64 }); ok && key.Rel != nil {
-		return strconv.FormatInt(rel.PK(), 10), true
+	if rel, ok := v.(interface{ Key() any }); ok && key.Rel != nil {
+		return pyString(rel.Key()), true
 	}
 	return pyString(v), true
 }

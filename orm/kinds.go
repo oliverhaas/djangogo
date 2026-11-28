@@ -42,13 +42,19 @@ Go Type Decisions (stdlib only, zero external go.mod dependencies):
   - Binary: []byte (inferred automatically, defaults to Editable=false).
   - GenericIPAddress: stdlib net/netip.Addr (inferred automatically) or string
     tagged orm:"type=ip" / orm:"type=generic_ip".
+  - Primary keys: an integer field named ID or tagged pk becomes an
+    autoincrement KindAuto key. A field tagged pk with an explicit type=
+    tag, such as orm:"pk;type=int", keeps its kind and is not autoincrement
+    (Django's IntegerField(primary_key=True)). A foreign key, a one-to-one field and
+    the columns of an M2M join table take the column kind of the primary
+    key they point at, as Django's ForeignKey.db_type does.
 
 Kind Table:
 
   Kind                 | Go type(s)                   | Tag spelling                                   | SQLite column                                     | PostgreSQL column                    | Bind / Scan                                             | Default form field        | Migrations default
   ---------------------+------------------------------+------------------------------------------------+---------------------------------------------------+--------------------------------------+---------------------------------------------------------+---------------------------+-------------------------------
-  KindAuto             | int, int32, int64 (ID or pk) | pk (or field named ID)                         | INTEGER PRIMARY KEY AUTOINCREMENT                 | BIGSERIAL PRIMARY KEY                | int64                                                   | (excluded)                | none
-  KindInt              | int, int32, int64            | default (or type=int)                          | INTEGER                                           | BIGINT                               | int64                                                   | forms.IntegerField        | int64(n)
+  KindAuto             | int, int32, int64 (ID or pk) | pk without type=, or a field named ID          | INTEGER PRIMARY KEY AUTOINCREMENT                 | BIGSERIAL PRIMARY KEY                | int64                                                   | (excluded)                | none
+  KindInt              | int, int32, int64            | default, type=int (pk;type=int: not auto)      | INTEGER                                           | BIGINT                               | int64                                                   | forms.IntegerField        | int64(n)
   KindSmallInt         | int8, int16 (or signed int)  | inferred / type=smallint                       | SMALLINT                                          | SMALLINT                             | int64 [-32768, 32767]                                   | forms.IntegerField        | int64(n)
   KindBigInt           | int, int64                   | type=bigint                                    | BIGINT                                            | BIGINT                               | int64 [-9223372036854775808, 9223372036854775807]       | forms.IntegerField        | int64(n)
   KindPositiveSmallInt | uint8, uint16 (or int/uint)  | inferred / type=positive_smallint              | SMALLINT UNSIGNED CHECK ("col" >= 0)              | SMALLINT CHECK ("col" >= 0)          | int64 [0, 32767]                                        | forms.IntegerField        | int64(n)
@@ -271,6 +277,7 @@ func inferFieldKind(f *Field, rt reflect.Type, fieldName, tag string) error {
 	// Explicit type=json allows any Go struct, slice, map, or interface.
 	if tagHasToken(tag, "type=json") {
 		f.Kind = KindJSON
+		f.explicitType = true
 		return nil
 	}
 
@@ -498,6 +505,7 @@ func applyTypeTag(f *Field, fieldName, typeName string) error {
 	default:
 		return fmt.Errorf("orm: field %s: unknown field type %q", fieldName, typeName)
 	}
+	f.explicitType = true
 	return nil
 }
 
@@ -756,6 +764,12 @@ func bindField(d Dialect, f *Field, v any) (any, error) {
 			return nil, nil
 		}
 		v = rv.Elem().Interface()
+	}
+	if keyed, ok := v.(interface{ Key() any }); ok {
+		v = keyed.Key()
+		if v == nil {
+			return nil, nil
+		}
 	}
 	if f == nil {
 		return bindUntyped(v)
@@ -1056,6 +1070,19 @@ func assignFieldScanned(d Dialect, f *Field, dst reflect.Value, v any) error {
 	if f == nil {
 		return assignScanned(dst, v)
 	}
+	if f.Rel != nil {
+		key, err := scanKeyForField(targetRootPK(f), v)
+		if err != nil {
+			return err
+		}
+		if dst.CanAddr() {
+			if loader, ok := dst.Addr().Interface().(relationLoader); ok {
+				loader.SetKey(key)
+				return nil
+			}
+		}
+		return assignScanned(dst, key)
+	}
 
 	switch f.Kind {
 	case KindDateTime:
@@ -1125,6 +1152,47 @@ func assignFieldScanned(d Dialect, f *Field, dst reflect.Value, v any) error {
 	}
 
 	return assignScanned(dst, v)
+}
+
+// targetRootPK follows any O2O primary-key chain from f to the concrete root
+// primary key field.
+func targetRootPK(f *Field) *Field {
+	seen := make(map[*Field]bool)
+	cur := f
+	for cur != nil && cur.Rel != nil && cur.Rel.Target != nil && !seen[cur] {
+		seen[cur] = true
+		cur = cur.Rel.Target.PrimaryKey()
+	}
+	return cur
+}
+
+// scanKeyForField converts the raw column value of a relation into the Go
+// key value that the target primary key field pkField holds: int64 for an
+// integer key, a string for a text key and a UUID for a UUID key.
+func scanKeyForField(pkField *Field, raw any) (any, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	if pkField != nil {
+		switch pkField.Kind {
+		case KindChar, KindText, KindSlug, KindEmail, KindURL:
+			switch s := raw.(type) {
+			case string:
+				return s, nil
+			case []byte:
+				return string(s), nil
+			default:
+				return fmt.Sprint(raw), nil
+			}
+		case KindUUID:
+			return toUUID(raw)
+		case KindAuto, KindInt, KindSmallInt, KindBigInt, KindPositiveSmallInt, KindPositiveInt, KindPositiveBigInt:
+			return toInt64(raw)
+		default:
+			return normalizeKeyValue(raw), nil
+		}
+	}
+	return toInt64(raw)
 }
 
 // scanDuration converts a driver value (SQLite int64 microseconds, a float of

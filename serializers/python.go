@@ -218,7 +218,7 @@ func serializeOneObject(
 func handleFKField(ctx context.Context, db *orm.DB, sv reflect.Value, f *orm.Field, o *Options) (any, error) {
 	fv := sv.Field(f.Index)
 	pk, loadedObj := extractRelationState(f.Rel.Target, fv)
-	if pk == 0 && loadedObj == nil {
+	if pk == nil && loadedObj == nil {
 		return nil, nil
 	}
 	if o.UseNaturalForeignKeys && modelHasNaturalKey(f.Rel.Target) {
@@ -238,9 +238,6 @@ func handleFKField(ctx context.Context, db *orm.DB, sv reflect.Value, f *orm.Fie
 			return nil, err
 		}
 		return nk, nil
-	}
-	if pk == 0 {
-		return nil, nil
 	}
 	return pk, nil
 }
@@ -321,22 +318,20 @@ func embedsRelCache(m *orm.Model) bool {
 	return false
 }
 
-// extractRelationState reads the integer primary key and optional loaded object
-// from an orm.FK[T] or orm.O2O[T] struct field.
-func extractRelationState(targetModel *orm.Model, fv reflect.Value) (int64, any) {
-	var pk int64
-	if keyed, ok := fv.Interface().(interface{ PK() int64 }); ok {
-		pk = keyed.PK()
+// extractRelationState reads the primary key, nil when unset, and the
+// optional loaded object from an orm.FK[T] or orm.O2O[T] struct field.
+func extractRelationState(targetModel *orm.Model, fv reflect.Value) (any, any) {
+	var pk any
+	if keyed, ok := fv.Interface().(interface{ Key() any }); ok {
+		pk = keyed.Key()
 	}
 	var loadedObj any
 	if objMeth := fv.MethodByName("Object"); objMeth.IsValid() {
 		res := objMeth.Call(nil)
 		if len(res) == 2 && res[1].Bool() && !res[0].IsNil() {
 			loadedObj = res[0].Interface()
-			if pk == 0 && targetModel != nil {
-				if p, ok := instancePKForDisplay(targetModel, res[0].Elem()).(int64); ok {
-					pk = p
-				}
+			if pk == nil && targetModel != nil {
+				pk = instancePKForDisplay(targetModel, res[0].Elem())
 			}
 		}
 	}
@@ -367,9 +362,6 @@ func valueFromField(_ *orm.Model, sv reflect.Value, f *orm.Field) (any, error) {
 	fv := sv.Field(f.Index)
 	if f.Rel != nil {
 		pk, _ := extractRelationState(f.Rel.Target, fv)
-		if pk == 0 {
-			return nil, nil
-		}
 		return pk, nil
 	}
 	if fv.Kind() == reflect.Pointer {

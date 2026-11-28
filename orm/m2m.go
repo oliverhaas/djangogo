@@ -280,8 +280,8 @@ func (r *Registry) synthesizeThroughModel(src *Model, f *Field, target *Model, a
 		dstFieldName = target.name
 	}
 
-	srcPK := src.PrimaryKey()
-	dstPK := target.PrimaryKey()
+	srcPK := r.rootPrimaryKey(src)
+	dstPK := r.rootPrimaryKey(target)
 
 	idField := &Field{
 		Name:       "ID",
@@ -293,14 +293,10 @@ func (r *Registry) synthesizeThroughModel(src *Model, f *Field, target *Model, a
 	}
 	srcCol := srcAttr + "_id"
 	srcField := &Field{
-		Name:          srcFieldName,
-		Attr:          srcAttr,
-		Column:        srcCol,
-		Kind:          fkKindForPK(srcPK),
-		MaxLength:     srcPK.MaxLength,
-		MaxDigits:     srcPK.MaxDigits,
-		DecimalPlaces: srcPK.DecimalPlaces,
-		Index:         -1,
+		Name:   srcFieldName,
+		Attr:   srcAttr,
+		Column: srcCol,
+		Index:  -1,
 		Rel: &Relation{
 			Kind:       RelFK,
 			Column:     srcCol,
@@ -309,16 +305,13 @@ func (r *Registry) synthesizeThroughModel(src *Model, f *Field, target *Model, a
 			Target:     src,
 		},
 	}
+	applyFKTargetKind(srcField, srcPK)
 	dstCol := dstAttr + "_id"
 	dstField := &Field{
-		Name:          dstFieldName,
-		Attr:          dstAttr,
-		Column:        dstCol,
-		Kind:          fkKindForPK(dstPK),
-		MaxLength:     dstPK.MaxLength,
-		MaxDigits:     dstPK.MaxDigits,
-		DecimalPlaces: dstPK.DecimalPlaces,
-		Index:         -1,
+		Name:   dstFieldName,
+		Attr:   dstAttr,
+		Column: dstCol,
+		Index:  -1,
 		Rel: &Relation{
 			Kind:       RelFK,
 			Column:     dstCol,
@@ -327,6 +320,7 @@ func (r *Registry) synthesizeThroughModel(src *Model, f *Field, target *Model, a
 			Target:     target,
 		},
 	}
+	applyFKTargetKind(dstField, dstPK)
 
 	fields := []*Field{idField, srcField, dstField}
 	byName := map[string]*Field{idField.Name: idField, srcField.Name: srcField, dstField.Name: dstField}
@@ -363,11 +357,11 @@ func extractModelPK(m *Model, sv reflect.Value) (val any, zero bool, err error) 
 	}
 	fv := sv.Field(pk.Index)
 	if pk.Rel != nil {
-		if keyed, ok := fv.Interface().(interface{ PK() int64 }); ok {
-			id := keyed.PK()
-			return id, id == 0, nil
+		if keyed, ok := fv.Interface().(interface{ Key() any }); ok {
+			key := keyed.Key()
+			return key, key == nil, nil
 		}
-		return nil, true, fmt.Errorf("orm: model %s primary key %s has no PK() method", m.Name(), pk.Name)
+		return nil, true, fmt.Errorf("orm: model %s primary key %s has no Key() method", m.Name(), pk.Name)
 	}
 	switch fv.Kind() {
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
@@ -411,9 +405,18 @@ func normalizePKArg(reg *Registry, targetModel *Model, raw any) (any, error) {
 		}
 		return pk, nil
 	}
-	pkField := targetModel.PrimaryKey()
+	pkField := targetRootPK(targetModel.PrimaryKey())
 	if pkField == nil {
 		return nil, fmt.Errorf("orm: model %s has no primary key", targetModel.Name())
+	}
+	if keyed, ok := raw.(interface{ Key() any }); ok {
+		raw = keyed.Key()
+		if raw == nil {
+			return nil, fmt.Errorf("orm: M2M primary key must not be nil")
+		}
+	}
+	if pkField.Kind == KindUUID {
+		return toUUID(raw)
 	}
 	if valuer, ok := raw.(driver.Valuer); ok {
 		v, err := valuer.Value()
