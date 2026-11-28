@@ -281,6 +281,69 @@ type Photo struct {
 	UpdatedBy    string `orm:"max_length=100"`
 }
 
+// InlinesAuthor stands in for tests/admin_inlines/models.py::Author without
+// the books and person fields, which only the skipped tests reach. Its Go
+// name differs from Author of admin_test.go, so its admin URLs are
+// admin_inlines_inlinesauthor_*.
+type InlinesAuthor struct {
+	ID   int64
+	Name string `orm:"max_length=50"`
+}
+
+// NonAutoPKBook stands in for tests/admin_inlines/models.py::NonAutoPKBook.
+// Django's save picks a random rand_pk; the ported tests save no book.
+type NonAutoPKBook struct {
+	RandPK int64                 `orm:"pk;type=int;editable=false"`
+	Author orm.FK[InlinesAuthor] `orm:"on_delete=cascade"`
+	Title  string                `orm:"max_length=50"`
+}
+
+// EditablePKBook stands in for tests/admin_inlines/models.py::EditablePKBook.
+type EditablePKBook struct {
+	ManualPK int64                 `orm:"pk;type=int"`
+	Author   orm.FK[InlinesAuthor] `orm:"on_delete=cascade"`
+	Title    string                `orm:"max_length=50"`
+}
+
+// ParentModelWithCustomPk stands in for
+// tests/admin_inlines/models.py::ParentModelWithCustomPk.
+type ParentModelWithCustomPk struct {
+	MyOwnPK string `orm:"pk;max_length=100"`
+	Name    string `orm:"max_length=100"`
+}
+
+// ChildModel1 stands in for tests/admin_inlines/models.py::ChildModel1.
+type ChildModel1 struct {
+	MyOwnPK string                          `orm:"pk;max_length=100"`
+	Name    string                          `orm:"max_length=100"`
+	Parent  orm.FK[ParentModelWithCustomPk] `orm:"on_delete=cascade"`
+}
+
+// GetAbsoluteURL returns the URL of the "View on site" link.
+func (ChildModel1) GetAbsoluteURL() string { return "/child_model1/" }
+
+// ChildModel2 stands in for tests/admin_inlines/models.py::ChildModel2.
+type ChildModel2 struct {
+	MyOwnPK string                          `orm:"pk;max_length=100"`
+	Name    string                          `orm:"max_length=100"`
+	Parent  orm.FK[ParentModelWithCustomPk] `orm:"on_delete=cascade"`
+}
+
+// GetAbsoluteURL returns the URL of the "View on site" link.
+func (ChildModel2) GetAbsoluteURL() string { return "/child_model2/" }
+
+// UUIDParent stands in for tests/admin_inlines/models.py::UUIDParent.
+type UUIDParent struct {
+	ID int64
+}
+
+// UUIDChild stands in for tests/admin_inlines/models.py::UUIDChild.
+type UUIDChild struct {
+	ID     orm.UUID           `orm:"pk;default=uuid4"`
+	Title  string             `orm:"max_length=128"`
+	Parent orm.FK[UUIDParent] `orm:"on_delete=cascade"`
+}
+
 // inlinesModels returns the model set of the ported admin_inlines tests.
 func inlinesModels() []any {
 	return []any{auth.App{}, contenttypes.App{}, admin.App{}, djangotest.App("admin_inlines",
@@ -291,6 +354,8 @@ func inlinesModels() []any {
 		&SomeParentModel{}, &SomeChildModel{}, &ShowInlineParent{}, &ShowInlineChild{},
 		&ProfileCollection{}, &Profile{}, &VerboseNameProfile{}, &VerboseNamePluralProfile{},
 		&BothVerboseNameProfile{}, &Photographer{}, &Photo{},
+		&InlinesAuthor{}, &NonAutoPKBook{}, &EditablePKBook{},
+		&ParentModelWithCustomPk{}, &ChildModel1{}, &ChildModel2{}, &UUIDParent{}, &UUIDChild{},
 	)}
 }
 
@@ -457,6 +522,19 @@ func registerInlinesAdmin(site *admin.AdminSite, db *orm.DB) {
 			admin.StackedInline[Photographer, Photo](admin.InlineModelAdmin{Extra: new(2), Classes: []string{"collapse"}}),
 		},
 	})
+	admin.Register[InlinesAuthor](site, admin.ModelAdmin{Inlines: []admin.Inline{
+		admin.TabularInline[InlinesAuthor, NonAutoPKBook](admin.InlineModelAdmin{Classes: []string{"collapse"}}),
+		admin.StackedInline[InlinesAuthor, NonAutoPKBook](admin.InlineModelAdmin{Classes: []string{"collapse"}}),
+		admin.TabularInline[InlinesAuthor, EditablePKBook](admin.InlineModelAdmin{}),
+		admin.StackedInline[InlinesAuthor, EditablePKBook](admin.InlineModelAdmin{}),
+	}})
+	admin.Register[ParentModelWithCustomPk](site, admin.ModelAdmin{Inlines: []admin.Inline{
+		admin.TabularInline[ParentModelWithCustomPk, ChildModel1](admin.InlineModelAdmin{}),
+		admin.StackedInline[ParentModelWithCustomPk, ChildModel2](admin.InlineModelAdmin{}),
+	}})
+	admin.Register[UUIDParent](site, admin.ModelAdmin{Inlines: []admin.Inline{
+		admin.StackedInline[UUIDParent, UUIDChild](admin.InlineModelAdmin{ExcludeFields: []string{"id"}}),
+	}})
 	admin.Register[ShowInlineParent](site, admin.ModelAdmin{
 		GetInlines: func(_ *http.Request, obj any) []admin.Inline {
 			if p, ok := obj.(*ShowInlineParent); ok && p.ShowInlines {
@@ -613,8 +691,15 @@ func TestInlineReadonlyStackedInlineLabel(t *testing.T) {
 
 // Ported from Django: tests/admin_inlines/tests.py::TestInline.test_excluded_id_for_inlines_uses_hidden_field
 func TestInlineExcludedIDUsesHiddenField(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: the ORM has no UUID primary key with a callable default, " +
-		"Django: an excluded UUID id is rendered as a hidden input")
+	djangotest.EachDB(t, inlinesModels(), func(t *testing.T, db *orm.DB) {
+		env := inlinesSuperEnv(t, db)
+		parent := create(t, db, &UUIDParent{})
+		child := create(t, db, &UUIDChild{Title: "foo", Parent: fk[UUIDParent](parent.ID)})
+		resp := env.client.Get(mustReverse(t, env.router, "admin:admin_inlines_uuidparent_change", parent.ID))
+		djangotest.AssertContains(t, resp, fmt.Sprintf(
+			`<input type="hidden" name="uuidchild_set-0-id" value="%s" id="id_uuidchild_set-0-id">`, child.ID),
+			djangotest.HTML())
+	})
 }
 
 // Ported from Django: tests/admin_inlines/tests.py::TestInline.test_many_to_many_inlines
@@ -913,9 +998,33 @@ func TestInlineLocalizePKShortcut(t *testing.T) {
 }
 
 // Ported from Django: tests/admin_inlines/tests.py::TestInline.test_custom_pk_shortcut
+//
+// The "View on Site" link is correct for models with a custom primary key
+// field.
 func TestInlineCustomPKShortcut(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: orm.FK and the admin need an integer primary key, " +
-		"Django: a CharField primary key")
+	t.Skip("FIXME-PORT: Go: the admin views look objects up by an integer primary key, " +
+		"Django: ParentModelWithCustomPk has a CharField primary key")
+	djangotest.EachDB(t, inlinesModels(), func(t *testing.T, db *orm.DB) {
+		env := inlinesSuperEnv(t, db)
+		parent := createCustomPKFamily(t, db)
+		resp := env.client.Get(mustReverse(t, env.router, "admin:admin_inlines_parentmodelwithcustompk_change", parent.MyOwnPK))
+		djangotest.AssertContains(t, resp, fmt.Sprintf("r/%d/%s/", contentTypeID(t, db, &ChildModel1{}), "bar"))
+		djangotest.AssertContains(t, resp, fmt.Sprintf("r/%d/%s/", contentTypeID(t, db, &ChildModel2{}), "baz"))
+	})
+}
+
+// createCustomPKFamily creates the ParentModelWithCustomPk "foo" with the
+// children "bar" and "baz" of the custom primary key tests.
+func createCustomPKFamily(t *testing.T, db *orm.DB) *ParentModelWithCustomPk {
+	t.Helper()
+	parent := create(t, db, &ParentModelWithCustomPk{MyOwnPK: "foo", Name: "Foo"})
+	child1 := &ChildModel1{MyOwnPK: "bar", Name: "Bar"}
+	child1.Parent.SetKey(parent.MyOwnPK)
+	create(t, db, child1)
+	child2 := &ChildModel2{MyOwnPK: "baz", Name: "Baz"}
+	child2.Parent.SetKey(parent.MyOwnPK)
+	create(t, db, child2)
+	return parent
 }
 
 // Ported from Django: tests/admin_inlines/tests.py::TestInline.test_create_inlines_on_inherited_model
@@ -1001,8 +1110,16 @@ func TestInlineCustomMinNum(t *testing.T) {
 
 // Ported from Django: tests/admin_inlines/tests.py::TestInline.test_inline_nonauto_noneditable_pk
 func TestInlineNonAutoNonEditablePK(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: an integer primary key that a save hook fills is not supported, " +
-		"Django: NonAutoPKBook.save picks a random rand_pk")
+	djangotest.EachDB(t, inlinesModels(), func(t *testing.T, db *orm.DB) {
+		env := inlinesSuperEnv(t, db)
+		resp := env.client.Get(mustReverse(t, env.router, "admin:admin_inlines_inlinesauthor_add"))
+		djangotest.AssertContains(t, resp,
+			`<input id="id_nonautopkbook_set-0-rand_pk" name="nonautopkbook_set-0-rand_pk" type="hidden">`,
+			djangotest.HTML())
+		djangotest.AssertContains(t, resp,
+			`<input id="id_nonautopkbook_set-2-0-rand_pk" name="nonautopkbook_set-2-0-rand_pk" type="hidden">`,
+			djangotest.HTML())
+	})
 }
 
 // Ported from Django: tests/admin_inlines/tests.py::TestInline.test_inline_nonauto_noneditable_inherited_pk
@@ -1012,8 +1129,18 @@ func TestInlineNonAutoNonEditableInheritedPK(t *testing.T) {
 
 // Ported from Django: tests/admin_inlines/tests.py::TestInline.test_inline_editable_pk
 func TestInlineEditablePK(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: Author has a many-to-many field and a one-to-one to Person that the " +
-		"other skipped tests need, Django: AuthorAdmin with six inlines")
+	djangotest.EachDB(t, inlinesModels(), func(t *testing.T, db *orm.DB) {
+		env := inlinesSuperEnv(t, db)
+		resp := env.client.Get(mustReverse(t, env.router, "admin:admin_inlines_inlinesauthor_add"))
+		djangotest.AssertContains(t, resp,
+			`<input class="vIntegerField" id="id_editablepkbook_set-0-manual_pk" `+
+				`name="editablepkbook_set-0-manual_pk" type="number">`,
+			djangotest.HTML(), djangotest.Count(1))
+		djangotest.AssertContains(t, resp,
+			`<input class="vIntegerField" id="id_editablepkbook_set-2-0-manual_pk" `+
+				`name="editablepkbook_set-2-0-manual_pk" type="number">`,
+			djangotest.HTML(), djangotest.Count(1))
+	})
 }
 
 // Ported from Django: tests/admin_inlines/tests.py::TestInline.test_stacked_inline_edit_form_contains_has_original_class
@@ -1051,9 +1178,19 @@ func TestInlineShowChangeLinkRegistered(t *testing.T) {
 }
 
 // Ported from Django: tests/admin_inlines/tests.py::TestInline.test_inlines_show_change_link_unregistered
+//
+// Inlines `show_change_link` disabled for unregistered models.
 func TestInlineShowChangeLinkUnregistered(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: orm.FK needs an integer primary key, Django: ParentModelWithCustomPk " +
-		"has a CharField primary key")
+	t.Skip("FIXME-PORT: Go: the admin views look objects up by an integer primary key, " +
+		"Django: ParentModelWithCustomPk has a CharField primary key")
+	djangotest.EachDB(t, inlinesModels(), func(t *testing.T, db *orm.DB) {
+		env := inlinesSuperEnv(t, db)
+		parent := createCustomPKFamily(t, db)
+		resp := env.client.Get(mustReverse(t, env.router, "admin:admin_inlines_parentmodelwithcustompk_change", parent.MyOwnPK))
+		sets := inlineSets(t, resp)
+		djangotest.AssertEqual(t, sets[len(sets)-1]["has_registered_model"], any(false))
+		djangotest.AssertNotContains(t, resp, inlineChangeLinkHTML)
+	})
 }
 
 // Ported from Django: tests/admin_inlines/tests.py::TestInline.test_tabular_inline_show_change_link_false_registered

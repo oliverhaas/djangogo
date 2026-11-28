@@ -1103,7 +1103,8 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   a model whose primary key is a string, a UUID or an integer that the
   application sets. The column takes the type of the target's primary key,
   as in Django. `orm.FK[T]` and `orm.O2O[T]` have `Key()` and `SetKey()`
-  for a key of any type; `PK()` returns 0 for a key that is not an integer.
+  for a key of any type, and `SetObject()` takes a key of any type; `PK()`
+  returns 0 for a key that is not an integer.
 
 ### Changed
 

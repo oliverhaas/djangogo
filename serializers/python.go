@@ -1486,19 +1486,21 @@ func setModelField(f *orm.Field, fv reflect.Value, val any) error {
 		return nil
 	}
 	if f != nil && f.Rel != nil && (f.Rel.Kind == orm.RelFK || f.Rel.Kind == orm.RelO2O) {
-		pk, ok := val.(int64)
-		if !ok {
-			converted, err := toPythonInteger(f, val)
+		// Convert with the target's primary key, as Django's
+		// deserialize_fk_value calls to_python of the target field.
+		key := val
+		if f.Rel.Target != nil && f.Rel.Target.PrimaryKey() != nil {
+			converted, err := toPythonPK(f.Rel.Target.PrimaryKey(), val)
 			if err != nil {
 				return err
 			}
-			pk, _ = converted.(int64)
+			key = converted
 		}
-		set := fv.Addr().MethodByName("SetPK")
-		if !set.IsValid() {
-			return fmt.Errorf("relation field %s has no SetPK method", f.Name)
+		keyed, ok := fv.Addr().Interface().(interface{ SetKey(key any) })
+		if !ok {
+			return fmt.Errorf("relation field %s has no SetKey method", f.Name)
 		}
-		set.Call([]reflect.Value{reflect.ValueOf(pk)})
+		keyed.SetKey(key)
 		return nil
 	}
 	if fv.Kind() == reflect.Pointer {

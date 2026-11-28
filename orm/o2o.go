@@ -43,10 +43,11 @@ func (o *O2O[T]) SetKey(key any) {
 	o.loaded = false
 }
 
-// SetObject records both a loaded object and its integer primary key.
-func (o *O2O[T]) SetObject(obj *T, pk int64) {
+// SetObject records both a loaded object and its primary key, of any type
+// as for SetKey.
+func (o *O2O[T]) SetObject(obj *T, key any) {
 	o.obj = obj
-	o.key = normalizeKeyValue(pk)
+	o.key = normalizeKeyValue(key)
 	o.loaded = true
 }
 

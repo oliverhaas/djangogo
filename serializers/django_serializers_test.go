@@ -347,7 +347,37 @@ func TestSerializersSerializeFieldSubset(t *testing.T) {
 // Ported from Django: tests/serializers/tests.py::SerializersTestBase.test_serialize_unicode_roundtrip
 // Check that Unicode primary keys and foreign keys roundtrip intact.
 func TestSerializersSerializeUnicodeRoundtrip(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: foreign keys to non-integer primary keys, Django: test_serialize_unicode_roundtrip serializes Movie with a foreign key to Actor's CharField primary key")
+	for _, format := range testFormats {
+		t.Run(format, func(t *testing.T) {
+			djangotest.EachDB(t, serializerModels(), func(t *testing.T, db *orm.DB) {
+				ctx := context.Background()
+				actorName := "Za\u017c\u00f3\u0142\u0107"
+				movieTitle := "G\u0119\u015bl\u0105 ja\u017a\u0144"
+				ac := &Actor{Name: actorName}
+				mv := &Movie{Title: movieTitle}
+				mv.Actor.SetObject(ac, 0)
+				if err := orm.Query[Actor](db).Save(ctx, ac); err != nil {
+					t.Fatalf("Save(Actor): %v", err)
+				}
+				if err := orm.Query[Movie](db).Save(ctx, mv); err != nil {
+					t.Fatalf("Save(Movie): %v", err)
+				}
+
+				serialStr, err := serializers.Serialize(ctx, db, format, []Movie{*mv})
+				if err != nil {
+					t.Fatalf("Serialize: %v", err)
+				}
+				djangotest.AssertEqual(t, getFieldValues(t, format, serialStr, "title")[0], any(movieTitle))
+				djangotest.AssertEqual(t, getFieldValues(t, format, serialStr, "actor")[0], any(actorName))
+
+				objs, err := collectDeserialized(ctx, db, format, serialStr)
+				if err != nil {
+					t.Fatalf("Deserialize: %v", err)
+				}
+				djangotest.AssertEqual(t, objs[0].Object.(*Movie).Title, movieTitle)
+			})
+		})
+	}
 }
 
 // Ported from Django: tests/serializers/tests.py::SerializersTestBase.test_unicode_serialization
@@ -408,7 +438,28 @@ func TestSerializersSerializeProgressBar(t *testing.T) {
 // Ported from Django: tests/serializers/tests.py::SerializersTestBase.test_serialize_superfluous_queries
 // Check that no database queries are executed when serializing a model with a foreign key.
 func TestSerializersSerializeSuperfluousQueries(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: foreign keys to non-integer primary keys, Django: test_serialize_superfluous_queries serializes Movie with a foreign key to Actor's CharField primary key")
+	for _, format := range testFormats {
+		t.Run(format, func(t *testing.T) {
+			djangotest.EachDB(t, serializerModels(), func(t *testing.T, db *orm.DB) {
+				ctx := context.Background()
+				ac := &Actor{Name: "Actor name"}
+				if err := orm.Query[Actor](db).Save(ctx, ac); err != nil {
+					t.Fatalf("Save(Actor): %v", err)
+				}
+				mv := &Movie{Title: "Movie title"}
+				mv.Actor.SetKey(ac.Name)
+				if err := orm.Query[Movie](db).Save(ctx, mv); err != nil {
+					t.Fatalf("Save(Movie): %v", err)
+				}
+
+				djangotest.AssertNumQueries(t, db, 0, func() {
+					if _, err := serializers.Serialize(ctx, db, format, []Movie{*mv}); err != nil {
+						t.Fatalf("Serialize: %v", err)
+					}
+				})
+			})
+		})
+	}
 }
 
 // Ported from Django: tests/serializers/tests.py::SerializersTestBase.test_serialize_prefetch_related_m2m

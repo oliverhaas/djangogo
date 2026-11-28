@@ -1,6 +1,7 @@
 package modelformsets_test
 
 import (
+	"net/url"
 	"testing"
 
 	"github.com/oliverhaas/djangogo/djangotest"
@@ -8,26 +9,50 @@ import (
 	"github.com/oliverhaas/djangogo/orm"
 )
 
-// The tests of Django's tests/model_formsets/test_uuid.py whose parent has a
-// UUID primary key or a UUID alternate key are not ported: a Go relation
-// points at an integer primary key.
-
 // Ported from Django: tests/model_formsets/test_uuid.py::InlineFormsetTests.test_inlineformset_factory_nulls_default_pks
+//
+// #24377 - If we're adding a new object, a parent's auto-generated pk
+// from the model field default should be ignored as it's regenerated on
+// the save request.
+//
+// Tests the case where both the parent and child have a UUID primary key.
 func TestInlineformsetFactoryNullsDefaultPKs(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: relations point at integer primary keys only, " +
-		"Django: an inline formset of UUIDPKChild under a UUIDPKParent")
+	eachDB(t, func(t *testing.T, db *orm.DB) {
+		formSet := forms.NewInlineFormSet[UUIDPKParent, UUIDPKChild](db, "")
+		assertParentInitialNil(t, formSet.Forms()[0])
+	})
 }
 
 // Ported from Django: tests/model_formsets/test_uuid.py::InlineFormsetTests.test_inlineformset_factory_ignores_default_pks_on_submit
+//
+// #24377 - Inlines with a model field default should ignore that default
+// value to avoid triggering validation on empty forms.
 func TestInlineformsetFactoryIgnoresDefaultPKsOnSubmit(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: relations point at integer primary keys only, " +
-		"Django: an inline formset of UUIDPKChild under a UUIDPKParent")
+	eachDB(t, func(t *testing.T, db *orm.DB) {
+		formSet := forms.NewInlineFormSet[UUIDPKParent, UUIDPKChild](db, "").Bind(url.Values{
+			"uuidpkchild_set-TOTAL_FORMS":   {"3"},
+			"uuidpkchild_set-INITIAL_FORMS": {"0"},
+			"uuidpkchild_set-MAX_NUM_FORMS": {""},
+			"uuidpkchild_set-0-name":        {"Foo"},
+			"uuidpkchild_set-1-name":        {""},
+			"uuidpkchild_set-2-name":        {""},
+		})
+		djangotest.AssertEqual(t, formSet.IsValid(), true)
+		djangotest.AssertEqual(t, formSet.Instance().UUID.IsZero(), true)
+		djangotest.AssertEqual(t, formSet.ModelForms()[0].Instance().Parent.Key(), nil)
+	})
 }
 
 // Ported from Django: tests/model_formsets/test_uuid.py::InlineFormsetTests.test_inlineformset_factory_nulls_default_pks_uuid_parent_auto_child
+//
+// #24958 - Variant of test_inlineformset_factory_nulls_default_pks for
+// the case of a parent object with a UUID primary key and a child object
+// with an AutoField primary key.
 func TestInlineformsetFactoryNullsDefaultPKsUUIDParentAutoChild(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: relations point at integer primary keys only, " +
-		"Django: an inline formset of AutoPKChildOfUUIDPKParent under a UUIDPKParent")
+	eachDB(t, func(t *testing.T, db *orm.DB) {
+		formSet := forms.NewInlineFormSet[UUIDPKParent, AutoPKChildOfUUIDPKParent](db, "")
+		assertParentInitialNil(t, formSet.Forms()[0])
+	})
 }
 
 // Ported from Django: tests/model_formsets/test_uuid.py::InlineFormsetTests.test_inlineformset_factory_nulls_default_pks_auto_parent_uuid_child
@@ -38,18 +63,20 @@ func TestInlineformsetFactoryNullsDefaultPKsUUIDParentAutoChild(t *testing.T) {
 func TestInlineformsetFactoryNullsDefaultPKsAutoParentUUIDChild(t *testing.T) {
 	eachDB(t, func(t *testing.T, db *orm.DB) {
 		formSet := forms.NewInlineFormSet[AutoPKParent, UUIDPKChildOfAutoPKParent](db, "")
-		parent, ok := formSet.Forms()[0].FieldDef("parent")
-		if !ok {
-			t.Fatal("the form has no parent field")
-		}
-		djangotest.AssertEqual(t, parent.Base().Initial, nil)
+		assertParentInitialNil(t, formSet.Forms()[0])
 	})
 }
 
 // Ported from Django: tests/model_formsets/test_uuid.py::InlineFormsetTests.test_inlineformset_factory_nulls_default_pks_child_editable_pk
+//
+// #24958 - Variant of test_inlineformset_factory_nulls_default_pks for
+// the case of a parent object with a UUID primary key and a child
+// object with an editable natural key for a primary key.
 func TestInlineformsetFactoryNullsDefaultPKsChildEditablePK(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: relations point at integer primary keys only, " +
-		"Django: an inline formset of ChildWithEditablePK under a UUIDPKParent")
+	eachDB(t, func(t *testing.T, db *orm.DB) {
+		formSet := forms.NewInlineFormSet[UUIDPKParent, ChildWithEditablePK](db, "")
+		assertParentInitialNil(t, formSet.Forms()[0])
+	})
 }
 
 // Ported from Django: tests/model_formsets/test_uuid.py::InlineFormsetTests.test_inlineformset_factory_nulls_default_pks_alternate_key_relation
@@ -62,4 +89,20 @@ func TestInlineformsetFactoryNullsDefaultPKsAlternateKeyRelation(t *testing.T) {
 func TestInlineformsetFactoryNullsDefaultPKsAlternateKeyRelationData(t *testing.T) {
 	t.Skip("FIXME-PORT: Go: relations have no to_field, " +
 		"Django: ChildRelatedViaAK points at the uuid of ParentWithUUIDAlternateKey")
+}
+
+// fieldDefer is a form whose fields can be looked up by name.
+type fieldDefer interface {
+	FieldDef(name string) (forms.Field, bool)
+}
+
+// assertParentInitialNil checks that the parent field of form has no
+// initial value.
+func assertParentInitialNil(t *testing.T, form fieldDefer) {
+	t.Helper()
+	parent, ok := form.FieldDef("parent")
+	if !ok {
+		t.Fatal("the form has no parent field")
+	}
+	djangotest.AssertEqual(t, parent.Base().Initial, nil)
 }

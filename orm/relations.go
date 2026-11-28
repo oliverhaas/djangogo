@@ -191,10 +191,11 @@ func (f *FK[T]) SetKey(key any) {
 	f.loaded = false
 }
 
-// SetObject records both a loaded object and its integer primary key.
-func (f *FK[T]) SetObject(obj *T, pk int64) {
+// SetObject records both a loaded object and its primary key, of any type
+// as for SetKey.
+func (f *FK[T]) SetObject(obj *T, key any) {
 	f.obj = obj
-	f.key = normalizeKeyValue(pk)
+	f.key = normalizeKeyValue(key)
 	f.loaded = true
 }
 

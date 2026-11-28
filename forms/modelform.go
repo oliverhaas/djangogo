@@ -256,7 +256,7 @@ func PopulateStruct(m *orm.Model, cleaned map[string]any, dest any) error {
 		}
 		fv := elem.Field(mf.Index)
 		if mf.Rel != nil {
-			pk, err := relatedPK(mf, val)
+			key, err := relatedKey(mf, val)
 			if err != nil {
 				return err
 			}
@@ -267,15 +267,15 @@ func PopulateStruct(m *orm.Model, cleaned map[string]any, dest any) error {
 				obj.Elem().Type() == mf.Rel.Target.GoType() {
 				if setObject := fv.Addr().MethodByName("SetObject"); setObject.IsValid() &&
 					setObject.Type().In(0) == obj.Type() {
-					setObject.Call([]reflect.Value{obj, reflect.ValueOf(pk)})
+					setObject.Call([]reflect.Value{obj, reflect.ValueOf(&key).Elem()})
 					continue
 				}
 			}
-			setPK := fv.Addr().MethodByName("SetPK")
-			if !setPK.IsValid() {
-				return fmt.Errorf("forms: field %s: relation type %s has no SetPK method", mf.Attr, fv.Type())
+			keyed, ok := fv.Addr().Interface().(interface{ SetKey(key any) })
+			if !ok {
+				return fmt.Errorf("forms: field %s: relation type %s has no SetKey method", mf.Attr, fv.Type())
 			}
-			setPK.Call([]reflect.Value{reflect.ValueOf(pk)})
+			keyed.SetKey(key)
 			continue
 		}
 		if err := setScalar(mf, fv, val); err != nil {
@@ -285,31 +285,81 @@ func PopulateStruct(m *orm.Model, cleaned map[string]any, dest any) error {
 	return nil
 }
 
-// relatedPK converts the cleaned value of a relation to the primary key of the
-// related row; nil and "" mean no row.
-func relatedPK(mf *orm.Field, val any) (int64, error) {
+// relatedKey converts the cleaned value of a relation to the primary key of
+// the related row, typed as the target's primary key; nil and "" mean no
+// row.
+func relatedKey(mf *orm.Field, val any) (any, error) {
+	pkField := targetKeyField(mf.Rel.Target)
 	switch v := val.(type) {
 	case nil:
-		return 0, nil
+		return nil, nil
 	case string:
 		if strings.TrimSpace(v) == "" {
-			return 0, nil
+			return nil, nil
 		}
-		n, err := strconv.ParseInt(v, 10, 64)
+		key, err := parseKey(pkField, v)
 		if err != nil {
-			return 0, fmt.Errorf("forms: field %s: %q is not a primary key", mf.Attr, v)
+			return nil, fmt.Errorf("forms: field %s: %q is not a primary key", mf.Attr, v)
 		}
-		return n, nil
+		return key, nil
 	}
 	if n, ok := toInt(val); ok {
 		return n, nil
 	}
-	if s, ok := instancePK(mf.Rel.Target, val); ok {
-		if n, err := strconv.ParseInt(s, 10, 64); err == nil {
-			return n, nil
-		}
+	if key, ok := instanceKeyValue(mf.Rel.Target, val); ok {
+		return key, nil
 	}
-	return 0, fmt.Errorf("forms: field %s: cannot use %T as a primary key", mf.Attr, val)
+	if u, ok := val.(orm.UUID); ok {
+		return u, nil
+	}
+	return nil, fmt.Errorf("forms: field %s: cannot use %T as a primary key", mf.Attr, val)
+}
+
+// targetKeyField returns the field that holds the key value of m's primary
+// key: the primary key itself, or, for a primary key that is a relation, the
+// primary key of the row it points at.
+func targetKeyField(m *orm.Model) *orm.Field {
+	pk := m.PrimaryKey()
+	for pk != nil && pk.Rel != nil && pk.Rel.Target != nil {
+		pk = pk.Rel.Target.PrimaryKey()
+	}
+	return pk
+}
+
+// parseKey converts the submitted string s to a key of pkField.
+func parseKey(pkField *orm.Field, s string) (any, error) {
+	if pkField == nil {
+		return strconv.ParseInt(s, 10, 64)
+	}
+	switch pkField.Kind {
+	case orm.KindUUID:
+		return orm.ParseUUID(s)
+	case orm.KindAuto, orm.KindInt, orm.KindSmallInt, orm.KindBigInt,
+		orm.KindPositiveSmallInt, orm.KindPositiveInt, orm.KindPositiveBigInt:
+		return strconv.ParseInt(s, 10, 64)
+	}
+	return s, nil
+}
+
+// instanceKeyValue returns the primary key of value, an instance of m. The
+// second result is false when value is not an instance of m.
+func instanceKeyValue(m *orm.Model, value any) (any, bool) {
+	rv := reflect.ValueOf(value)
+	for rv.Kind() == reflect.Pointer {
+		if rv.IsNil() {
+			return nil, false
+		}
+		rv = rv.Elem()
+	}
+	pk := m.PrimaryKey()
+	if pk == nil || rv.Type() != m.GoType() {
+		return nil, false
+	}
+	key := rv.Field(pk.Index).Interface()
+	if rel, ok := key.(interface{ Key() any }); ok && pk.Rel != nil {
+		return rel.Key(), true
+	}
+	return key, true
 }
 
 // ModelForm is a form derived from the model T that saves an instance of it,

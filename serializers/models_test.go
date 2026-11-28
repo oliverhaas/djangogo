@@ -129,6 +129,29 @@ type Score struct {
 	Score float64
 }
 
+// Actor is Django's serializers.Actor, whose primary key is its name.
+type Actor struct {
+	Name string `orm:"pk;max_length=20"`
+}
+
+// Meta orders Actor rows by name.
+func (Actor) Meta() orm.Meta {
+	return orm.Meta{Ordering: []string{"name"}}
+}
+
+// Movie is Django's serializers.Movie, with a foreign key to an Actor.
+type Movie struct {
+	ID    int64
+	Actor orm.FK[Actor] `orm:"on_delete=cascade"`
+	Title string        `orm:"max_length=50"`
+	Price orm.Decimal   `orm:"max_digits=6;decimal_places=2;default=0.00"`
+}
+
+// Meta orders Movie rows by title.
+func (Movie) Meta() orm.Meta {
+	return orm.Meta{Ordering: []string{"title"}}
+}
+
 // Player is Django's serializers.Player with Team stored as a string field for
 // primary-key and integer-field error message tests.
 type Player struct {
@@ -260,6 +283,8 @@ func serializerModels() []any {
 				&Topic{},
 				&Article{},
 				&AuthorProfile{},
+				&Actor{},
+				&Movie{},
 				&Score{},
 				&Player{},
 				&ComplexModel{},

@@ -216,6 +216,36 @@ type Post struct {
 	Posted   orm.Date `orm:"type=date"`
 }
 
+// UUIDPKParent is the UUIDPKParent model of Django's
+// tests/model_formsets/models.py.
+type UUIDPKParent struct {
+	UUID orm.UUID `orm:"pk;default=uuid4;editable=false"`
+	Name string   `orm:"max_length=255"`
+}
+
+// UUIDPKChild is the UUIDPKChild model of Django's
+// tests/model_formsets/models.py.
+type UUIDPKChild struct {
+	UUID   orm.UUID `orm:"pk;default=uuid4;editable=false"`
+	Name   string   `orm:"max_length=255"`
+	Parent orm.FK[UUIDPKParent]
+}
+
+// ChildWithEditablePK is the ChildWithEditablePK model of Django's
+// tests/model_formsets/models.py.
+type ChildWithEditablePK struct {
+	Name   string `orm:"pk;max_length=255"`
+	Parent orm.FK[UUIDPKParent]
+}
+
+// AutoPKChildOfUUIDPKParent is the AutoPKChildOfUUIDPKParent model of
+// Django's tests/model_formsets/models.py.
+type AutoPKChildOfUUIDPKParent struct {
+	ID     int64
+	Name   string `orm:"max_length=255"`
+	Parent orm.FK[UUIDPKParent]
+}
+
 // AutoPKParent is the AutoPKParent model of Django's
 // tests/model_formsets/models.py.
 type AutoPKParent struct {
@@ -287,6 +317,7 @@ func models() []any {
 			&AuthorMeeting{}, &CustomPrimaryKey{}, &Place{}, &Owner{}, &Location{}, &OwnerProfile{},
 			&Product{}, &Price{}, &Repository{}, &Revision{}, &Person{}, &Team{}, &Player{},
 			&Poet{}, &Poem{}, &Post{}, &AutoPKParent{}, &UUIDPKChildOfAutoPKParent{}, &ConstraintPrice{},
+			&UUIDPKParent{}, &UUIDPKChild{}, &ChildWithEditablePK{}, &AutoPKChildOfUUIDPKParent{},
 		),
 		djangotest.App("model_formsets_regress", &User{}, &UserSite{}, &Network{}, &Host{}),
 	}
