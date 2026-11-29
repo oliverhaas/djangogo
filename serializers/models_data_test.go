@@ -305,6 +305,13 @@ type InheritAbstractModel struct {
 	ChildData  int64
 }
 
+// InheritBaseModel is Django's serializers.InheritBaseModel, a child of
+// BaseModel under multi-table inheritance.
+type InheritBaseModel struct {
+	BaseModel
+	ChildData int64
+}
+
 // serializerDataModels returns the data-test models registered in serializerModels.
 func serializerDataModels() []any {
 	return []any{
@@ -356,5 +363,6 @@ func serializerDataModels() []any {
 		&AutoNowDateTimeData{},
 		&ModifyingSaveData{},
 		&InheritAbstractModel{},
+		&InheritBaseModel{},
 	}
 }

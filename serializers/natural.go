@@ -132,7 +132,18 @@ func callGetByNaturalKey(ctx context.Context, db *orm.DB, m *orm.Model, key []an
 		return nil, fmt.Errorf("serializers: model %s does not implement NaturalKeyGetter", m.Name())
 	}
 	zeroPtr := reflect.New(m.GoType()).Interface().(NaturalKeyGetter)
-	return zeroPtr.GetByNaturalKey(ctx, db, key...)
+	found, err := zeroPtr.GetByNaturalKey(ctx, db, key...)
+	if err != nil || found == nil || reflect.TypeOf(found) == reflect.PointerTo(m.GoType()) {
+		return found, err
+	}
+	// The struct of a child under multi-table inheritance promotes the
+	// getter of its parent, which returns the parent. Django's manager,
+	// which the child inherits, returns the child of that parent.
+	parent, ok := db.Registry().ModelOf(found)
+	if !ok || !slices.Contains(m.Parents(), parent.ConcreteModel()) {
+		return found, nil
+	}
+	return orm.GetByPK(ctx, db, m, instancePKForDisplay(parent, reflect.Indirect(reflect.ValueOf(found))))
 }
 
 // naturalKeyDependencies returns the explicit natural key dependencies declared

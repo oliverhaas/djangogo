@@ -121,7 +121,45 @@ func TestNaturalKeySerializerNaturalKeys(t *testing.T) {
 // Ported from Django: tests/serializers/test_natural.py::natural_pk_mti_test
 // Check that multi-table inheritance child models serialize and deserialize their parent link using natural primary keys.
 func TestNaturalKeySerializerNaturalPKMTI(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: multi-table model inheritance, Django: natural_pk_mti_test serializes and deserializes Child and Parent models with natural primary keys")
+	for _, format := range testFormats {
+		t.Run(format, func(t *testing.T) {
+			djangotest.EachDB(t, serializerModels(), func(t *testing.T, db *orm.DB) {
+				ctx := context.Background()
+				child1 := mustCreate(t, db, &Child{Parent: Parent{ParentData: "1"}, ChildData: "1"})
+				child2 := mustCreate(t, db, &Child{Parent: Parent{ParentData: "2"}, ChildData: "2"})
+				stringData, err := serializers.Serialize(
+					ctx, db, format, []any{&child1.Parent, &child2.Parent, child2, child1},
+					serializers.NaturalForeignKeys(),
+					serializers.NaturalPrimaryKeys(),
+				)
+				if err != nil {
+					t.Fatalf("Serialize: %v", err)
+				}
+				for _, child := range []*Child{child1, child2} {
+					if _, err := orm.Query[Child](db).Filter("pk", child.ID).Delete(ctx); err != nil {
+						t.Fatalf("Delete: %v", err)
+					}
+				}
+				for obj, err := range serializers.Deserialize(ctx, db, format, strings.NewReader(stringData)) {
+					if err != nil {
+						t.Fatalf("Deserialize: %v", err)
+					}
+					if err := obj.Save(ctx, db); err != nil {
+						t.Fatalf("Save: %v", err)
+					}
+				}
+				children, err := orm.Query[Child](db).All(ctx)
+				if err != nil {
+					t.Fatalf("All: %v", err)
+				}
+				djangotest.AssertEqual(t, len(children), 2)
+				for _, child := range children {
+					// The child finds its parent, the right one.
+					djangotest.AssertEqual(t, child.ChildData, child.ParentData)
+				}
+			})
+		})
+	}
 }
 
 // Ported from Django: tests/serializers/test_natural.py::forward_ref_fk_test

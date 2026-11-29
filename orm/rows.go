@@ -143,7 +143,7 @@ func GetByPK(ctx context.Context, db *DB, m *Model, pk any) (any, error) {
 	if pkf == nil {
 		return nil, fmt.Errorf("orm: model %s has no primary key", m.Name())
 	}
-	if mgr := m.BaseManager(); !mgr.plain() {
+	if mgr := m.BaseManager(); !mgr.plain() || m.parentLink != nil {
 		return getByPKManager(ctx, db, m, mgr, pk)
 	}
 	w := newSQLWriter(db.dialect)
@@ -179,8 +179,9 @@ func GetByPK(ctx context.Context, db *DB, m *Model, pk any) (any, error) {
 	return elem.Addr().Interface(), nil
 }
 
-// getByPKManager is GetByPK for a base manager that is not plain: it reads
-// the row through the queryset of mgr.
+// getByPKManager is GetByPK for a base manager that is not plain or a model
+// with parents under multi-table inheritance: it reads the row through the
+// queryset of mgr.
 func getByPKManager(ctx context.Context, db *DB, m *Model, mgr AnyManager, pk any) (any, error) {
 	objs, err := (&ModelQuerySet{q: managerQuery(db, m, mgr)}).Filter("pk", pk).All(ctx)
 	if err != nil {

@@ -744,7 +744,24 @@ func TestSerializersSerializeProxyModel(t *testing.T) {
 // Ported from Django: tests/serializers/tests.py::SerializersTestBase.test_serialize_inherited_fields
 // Check that multi-table inheritance child models serialize only their local fields.
 func TestSerializersSerializeInheritedFields(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: multi-table model inheritance, Django: test_serialize_inherited_fields omits parent model fields when serializing a child model")
+	for _, format := range testFormats {
+		t.Run(format, func(t *testing.T) {
+			djangotest.EachDB(t, serializerModels(), func(t *testing.T, db *orm.DB) {
+				ctx := context.Background()
+				child1 := mustCreate(t, db, &Child{Parent: Parent{ParentData: "a"}, ChildData: "b"})
+				child2 := mustCreate(t, db, &Child{Parent: Parent{ParentData: "c"}, ChildData: "d"})
+				if err := orm.Many[Parent](db, child1, "parent_m2m").Add(ctx, &child2.Parent); err != nil {
+					t.Fatalf("Add: %v", err)
+				}
+				childData, err := serializers.Serialize(ctx, db, format, []*Child{child1, child2})
+				if err != nil {
+					t.Fatalf("Serialize: %v", err)
+				}
+				djangotest.AssertEqual(t, len(getFieldValues(t, format, childData, "parent_m2m")), 0)
+				djangotest.AssertEqual(t, len(getFieldValues(t, format, childData, "parent_data")), 0)
+			})
+		})
+	}
 }
 
 // Ported from Django: tests/serializers/tests.py::SerializersTestBase.test_serialize_only_pk

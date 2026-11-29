@@ -1212,8 +1212,7 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   of its parent when it declares none, and takes the related objects that
   its parent has loaded, as Django's descriptors read them from an ancestor.
   The parent of a child can be a proxy model, as Django's child of a proxy.
-  `Create`
-  and `Save` write the table of each ancestor first, as Django's
+  `Create` and `Save` write the table of each ancestor first, as Django's
   `_save_parents` does, `ValidateUnique` checks the fields of a parent
   against the table of the parent with its verbose name in the message, and
   an inherited many-to-many relation uses the key of the parent.
@@ -1225,9 +1224,12 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   new option `orm.KeepParents()` of `QuerySet.Delete` keeps them, as
   Django's `keep_parents=True` does. Deleting a parent deletes its children
   through the parent links. `QuerySet.Update` on the fields of a parent
-  writes one `UPDATE` per table, as Django's related updates do. A model has
-  one concrete parent at most, there is no explicit `parent_link=True`
-  field, and the serializers, model forms and the admin do not handle
+  writes one `UPDATE` per table, as Django's related updates do. The
+  serializers and `dumpdata` write the fields and many-to-many relations
+  that a child declares itself, and with `NaturalPrimaryKeys` its parent
+  link, as Django's serializers do, and loading a child writes its own
+  table only. A model has one concrete parent at most, there is no explicit
+  `parent_link=True` field, and model forms and the admin do not handle
   multi-table inheritance yet.
 
 ### Changed

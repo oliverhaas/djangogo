@@ -289,6 +289,38 @@ type ProxyProxyBaseModel struct{ ProxyBaseModel }
 // Meta makes ProxyProxyBaseModel a proxy.
 func (ProxyProxyBaseModel) Meta() orm.Meta { return orm.Meta{Proxy: true} }
 
+// Parent is Django's serializers.Parent from models/multi_table.py.
+type Parent struct {
+	orm.RelCache
+	ID         int64
+	ParentData string `orm:"max_length=30;unique"`
+	// ParentM2m is spelled so that its attribute is Django's parent_m2m.
+	ParentM2m orm.M2M[Parent]
+}
+
+// NaturalKey returns the natural key (parent_data,) of Parent.
+func (p Parent) NaturalKey() []any { return []any{p.ParentData} }
+
+// GetByNaturalKey looks up a Parent row by parent_data, Django's
+// ParentManager.get_by_natural_key.
+func (*Parent) GetByNaturalKey(ctx context.Context, db *orm.DB, key ...any) (any, error) {
+	if len(key) != 1 {
+		return nil, orm.ErrDoesNotExist
+	}
+	row, err := orm.Query[Parent](db).Get(ctx, "parent_data", key[0])
+	if err != nil {
+		return nil, err
+	}
+	return &row, nil
+}
+
+// Child is Django's serializers.Child from models/multi_table.py, a child of
+// Parent under multi-table inheritance.
+type Child struct {
+	Parent
+	ChildData string `orm:"max_length=30;unique"`
+}
+
 // serializerModels returns the test models registered under the "serializers" app.
 func serializerModels() []any {
 	return []any{
@@ -315,6 +347,8 @@ func serializerModels() []any {
 				&BaseModel{},
 				&ProxyBaseModel{},
 				&ProxyProxyBaseModel{},
+				&Parent{},
+				&Child{},
 			}, serializerDataModels()...)...,
 		),
 	}

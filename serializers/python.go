@@ -170,12 +170,28 @@ func serializeOneObject(
 		}
 	}
 
-	fields := m.Fields()
-	m2mFields := m.ManyToMany()
+	// With natural primary keys, the parent link of a child under
+	// multi-table inheritance is written as a field, as the deserializer
+	// finds the parent of the child through it.
+	var pkParent *orm.Field
+	if o.UseNaturalPrimaryKeys && pkField != nil && pkField.Rel != nil && pkField.Rel.ParentLink {
+		pkParent = pkField
+	}
+	// Write the local fields only, as Django reads
+	// concrete_model._meta.local_fields: the fields of the parents of a
+	// child under multi-table inheritance belong to the objects of the
+	// parents.
+	fields := m.LocalFields()
+	var m2mFields []*orm.Field
+	for _, f := range m.ManyToMany() {
+		if f.InheritedFrom() == nil {
+			m2mFields = append(m2mFields, f)
+		}
+	}
 	out.Fields = make([]FieldValue, 0, len(fields)+len(m2mFields))
 
 	for _, f := range fields {
-		if f == pkField {
+		if f == pkField && f != pkParent {
 			continue
 		}
 		if o.SelectedFields != nil && !slices.Contains(o.SelectedFields, f.Attr) {
@@ -188,7 +204,7 @@ func serializeOneObject(
 			}
 			out.Fields = append(out.Fields, FieldValue{Name: f.Attr, Value: val})
 		} else {
-			val, err := handleFKField(ctx, db, sv, f, o)
+			val, err := handleFKField(ctx, db, m, sv, f, o)
 			if err != nil {
 				return nil, err
 			}
@@ -212,12 +228,20 @@ func serializeOneObject(
 	return out, nil
 }
 
-// handleFKField serializes a ForeignKey or OneToOneField value as its target
-// primary key or, when NaturalForeignKeys is active and the target implements
-// NaturalKeyer or ContextNaturalKeyer, the target's natural key slice.
-func handleFKField(ctx context.Context, db *orm.DB, sv reflect.Value, f *orm.Field, o *Options) (any, error) {
-	fv := sv.FieldByIndex(f.Index)
-	pk, loadedObj := extractRelationState(f.Rel.Target, fv)
+// handleFKField serializes a ForeignKey or OneToOneField value of sv, a value
+// of m, as its target primary key or, when NaturalForeignKeys is active and
+// the target implements NaturalKeyer or ContextNaturalKeyer, the target's
+// natural key slice.
+func handleFKField(ctx context.Context, db *orm.DB, m *orm.Model, sv reflect.Value, f *orm.Field, o *Options) (any, error) {
+	var pk, loadedObj any
+	if f.Rel.ParentLink {
+		pk, _ = valueFromField(m, sv, f)
+		if pk != nil {
+			loadedObj = parentObject(m, sv, f.Rel.Target)
+		}
+	} else {
+		pk, loadedObj = extractRelationState(f.Rel.Target, sv.FieldByIndex(f.Index))
+	}
 	if pk == nil && loadedObj == nil {
 		return nil, nil
 	}
@@ -355,10 +379,41 @@ func instancePKForDisplay(m *orm.Model, sv reflect.Value) any {
 	return val
 }
 
+// parentObject returns a new instance of parent, a parent of m under
+// multi-table inheritance, with the values of the fields that sv, a value of
+// m, inherits from it, as Django's ForwardOneToOneDescriptor builds the
+// parent of a child without a query.
+func parentObject(m *orm.Model, sv reflect.Value, parent *orm.Model) any {
+	ptr := reflect.New(parent.GoType())
+	for _, pf := range parent.Fields() {
+		if cf, ok := m.FieldByAttr(pf.Attr); ok {
+			ptr.Elem().FieldByIndex(pf.Index).Set(sv.FieldByIndex(cf.Index))
+		}
+	}
+	return ptr.Interface()
+}
+
+// parentLinkKey returns the field that describes the struct field of link, a
+// parent link under multi-table inheritance: the primary key at the root of
+// the chain of parents, with the index of link. A parent link has no struct
+// field of its own and holds the primary key of the embedded parent.
+func parentLinkKey(link *orm.Field) *orm.Field {
+	pk := link
+	for pk.Rel != nil && pk.Rel.ParentLink {
+		pk = pk.Rel.Target.PrimaryKey()
+	}
+	cp := *pk
+	cp.Index = link.Index
+	return &cp
+}
+
 // valueFromField extracts the Python-layer value for field f from struct value
 // sv: protected values pass through, and other types convert via Django's
 // value_to_string rules.
-func valueFromField(_ *orm.Model, sv reflect.Value, f *orm.Field) (any, error) {
+func valueFromField(m *orm.Model, sv reflect.Value, f *orm.Field) (any, error) {
+	if f.Rel != nil && f.Rel.ParentLink {
+		return valueFromField(m, sv, parentLinkKey(f))
+	}
 	fv := sv.FieldByIndex(f.Index)
 	if f.Rel != nil {
 		pk, _ := extractRelationState(f.Rel.Target, fv)
@@ -660,6 +715,11 @@ func buildInstance(
 	ptr := reflect.New(m.GoType())
 	elem := ptr.Elem()
 	m.ApplyDefaults(ptr.Interface())
+	if v, ok := fieldValues[pkField]; ok && v != nil && !hasExplicitPK {
+		// A field set the primary key, as the parent link of a child under
+		// multi-table inheritance does with natural primary keys.
+		pkVal, hasExplicitPK = v, true
+	}
 
 	for _, f := range m.Fields() {
 		val, present := fieldValues[f]
@@ -1484,6 +1544,9 @@ func setModelField(f *orm.Field, fv reflect.Value, val any) error {
 	if val == nil {
 		fv.SetZero()
 		return nil
+	}
+	if f != nil && f.Rel != nil && f.Rel.ParentLink {
+		return setModelField(parentLinkKey(f), fv, val)
 	}
 	if f != nil && f.Rel != nil && (f.Rel.Kind == orm.RelFK || f.Rel.Kind == orm.RelO2O) {
 		// Convert with the target's primary key, as Django's

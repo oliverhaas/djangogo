@@ -115,8 +115,8 @@ var pkObj = dataTestHelper{
 	compareObject: pkCompare,
 }
 
-// inheritedObj creates and compares an InheritAbstractModel instance, like
-// Django's inherited_obj helper.
+// inheritedObj creates and compares an InheritAbstractModel or InheritBaseModel
+// instance, like Django's inherited_obj helper.
 var inheritedObj = dataTestHelper{
 	name:          "inherited_obj",
 	createObject:  inheritedCreate,
@@ -508,38 +508,70 @@ func pkCompare(ctx context.Context, t *testing.T, db *orm.DB, pk int64, proto an
 	assertDataValueEqual(t, pk, data, got)
 }
 
-// inheritedData holds parent_data and child_data for InheritAbstractModel.
+// inheritedData holds parent_data and child_data for InheritAbstractModel
+// and InheritBaseModel.
 type inheritedData struct {
 	childData  int64
 	parentData int64
 }
 
-// inheritedCreate creates an InheritAbstractModel row with ID=pk.
-func inheritedCreate(ctx context.Context, t *testing.T, db *orm.DB, pk int64, _ any, data any) []any {
+// inheritedCreate saves an InheritAbstractModel or InheritBaseModel row with
+// ID=pk, as proto names, and returns it with the rows of its parents. The
+// save is not raw, so that saving a child under multi-table inheritance
+// creates the row of its parent.
+func inheritedCreate(ctx context.Context, t *testing.T, db *orm.DB, pk int64, proto any, data any) []any {
 	t.Helper()
 	d := data.(inheritedData)
-	instance := &InheritAbstractModel{
-		ID:         pk,
-		ChildData:  d.childData,
-		ParentData: d.parentData,
+	switch proto.(type) {
+	case *InheritBaseModel:
+		instance := &InheritBaseModel{
+			BaseModel: BaseModel{ID: pk, ParentData: d.parentData},
+			ChildData: d.childData,
+		}
+		if err := orm.Query[InheritBaseModel](db).Save(ctx, instance); err != nil {
+			t.Fatalf("Save(InheritBaseModel pk=%d): %v", pk, err)
+		}
+		parent, err := orm.Query[BaseModel](db).Get(ctx, "id", pk)
+		if err != nil {
+			t.Fatalf("Get(BaseModel id=%d): %v", pk, err)
+		}
+		return []any{instance, &parent}
+	default:
+		instance := &InheritAbstractModel{
+			ID:         pk,
+			ChildData:  d.childData,
+			ParentData: d.parentData,
+		}
+		if err := orm.Query[InheritAbstractModel](db).Save(ctx, instance); err != nil {
+			t.Fatalf("Save(InheritAbstractModel pk=%d): %v", pk, err)
+		}
+		return []any{instance}
 	}
-	if err := orm.Query[InheritAbstractModel](db).Save(ctx, instance); err != nil {
-		t.Fatalf("Save(InheritAbstractModel pk=%d): %v", pk, err)
-	}
-	return []any{instance}
 }
 
-// inheritedCompare fetches the InheritAbstractModel row with id=pk and compares
-// its ChildData and ParentData fields.
-func inheritedCompare(ctx context.Context, t *testing.T, db *orm.DB, pk int64, _ any, data any) {
+// inheritedCompare fetches the InheritAbstractModel or InheritBaseModel row
+// with id=pk, as proto names, and compares its ChildData and ParentData
+// fields.
+func inheritedCompare(ctx context.Context, t *testing.T, db *orm.DB, pk int64, proto any, data any) {
 	t.Helper()
 	d := data.(inheritedData)
-	instance, err := orm.Query[InheritAbstractModel](db).Get(ctx, "id", pk)
-	if err != nil {
-		t.Fatalf("Get(InheritAbstractModel id=%d): %v", pk, err)
+	var childData, parentData int64
+	switch proto.(type) {
+	case *InheritBaseModel:
+		instance, err := orm.Query[InheritBaseModel](db).Get(ctx, "id", pk)
+		if err != nil {
+			t.Fatalf("Get(InheritBaseModel id=%d): %v", pk, err)
+		}
+		childData, parentData = instance.ChildData, instance.ParentData
+	default:
+		instance, err := orm.Query[InheritAbstractModel](db).Get(ctx, "id", pk)
+		if err != nil {
+			t.Fatalf("Get(InheritAbstractModel id=%d): %v", pk, err)
+		}
+		childData, parentData = instance.ChildData, instance.ParentData
 	}
-	djangotest.AssertEqual(t, instance.ChildData, d.childData)
-	djangotest.AssertEqual(t, instance.ParentData, d.parentData)
+	djangotest.AssertEqual(t, childData, d.childData)
+	djangotest.AssertEqual(t, parentData, d.parentData)
 }
 
 // serializerTestData is the ported table of rows from Django's
@@ -663,6 +695,8 @@ var serializerTestData = []dataTestRow{
 	{dataObj, 800, &AutoNowDateTimeData{}, time.Date(2006, time.June, 16, 10, 42, 37, 0, time.UTC)},
 	{dataObj, 810, &ModifyingSaveData{}, int64(42)},
 	{inheritedObj, 900, &InheritAbstractModel{}, inheritedData{childData: 37, parentData: 42}},
+	// No Go counterpart: (inherited_obj, 910, ExplicitInheritBaseModel, ...): a parent link declared as a field with parent_link=True; the parent link of a Go child is always the embedded struct.
+	{inheritedObj, 920, &InheritBaseModel{}, inheritedData{childData: 37, parentData: 42}},
 	// Rows 910 (ExplicitInheritBaseModel) and 920 (InheritBaseModel) are in unsupportedSerializerTestData.
 	{dataObj, 1000, &BigIntegerData{}, int64(9223372036854775807)},
 	{dataObj, 1001, &BigIntegerData{}, int64(-9223372036854775808)},
@@ -684,8 +718,6 @@ var unsupportedSerializerTestData = []unsupportedDataTestRow{
 	{feature: "ForeignKey to_field and non-integer target", helper: "fk_obj", pk: 452, modelName: "FKDataToField", data: nil},
 	{feature: "FilePathField", helper: "pk_obj", pk: 660, modelName: "FilePathPKData", data: "/foo/bar/whiz.txt"},
 	{feature: "ForeignKey to non-integer primary key", helper: "fk_obj", pk: 792, modelName: "FKToUUID", data: dataUUIDObj},
-	{feature: "multi-table model inheritance", helper: "inherited_obj", pk: 910, modelName: "ExplicitInheritBaseModel", data: inheritedData{childData: 37, parentData: 42}},
-	{feature: "multi-table model inheritance", helper: "inherited_obj", pk: 920, modelName: "InheritBaseModel", data: inheritedData{childData: 37, parentData: 42}},
 	{feature: "ImageField", helper: "data_obj", pk: 86, modelName: "ImageData", data: "file:///foo/bar/whiz.png"},
 	{feature: "ImageField", helper: "data_obj", pk: 88, modelName: "ImageData", data: ""},
 	{feature: "an integer primary key that is not an auto field (an int64 pk is always auto, and an auto key of 0 counts as unset)", helper: "pk_obj", pk: 682, modelName: "IntegerPKData", data: int64(0)},
