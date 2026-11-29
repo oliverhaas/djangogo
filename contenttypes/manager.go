@@ -108,14 +108,43 @@ func ClearCache(db *orm.DB) {
 	cacheFor(db).reset()
 }
 
+// Option changes a lookup of GetForModel, GetForInstance or GetForModels.
+type Option func(*lookup)
+
+// lookup holds the options of a content type lookup.
+type lookup struct {
+	concrete bool
+}
+
+// ForConcreteModel sets whether a proxy model gets the content type of its
+// concrete model, Django's for_concrete_model argument. The default is true.
+// With false, a proxy model gets a content type of its own.
+func ForConcreteModel(concrete bool) Option {
+	return func(l *lookup) { l.concrete = concrete }
+}
+
+// lookupModel returns the model whose content type a lookup for m with opts
+// returns.
+func lookupModel(m *orm.Model, opts []Option) *orm.Model {
+	l := lookup{concrete: true}
+	for _, opt := range opts {
+		opt(&l)
+	}
+	if l.concrete {
+		return m.ConcreteModel()
+	}
+	return m
+}
+
 // GetForModel returns the content type of model, creating the row when it does
-// not exist yet. Lookups are cached per database handle, so only the first one
-// for a model reaches the database.
-func GetForModel(ctx context.Context, db *orm.DB, model *orm.Model) (ContentType, error) {
+// not exist yet. A proxy model gets the content type of its concrete model,
+// unless opts set ForConcreteModel(false). Lookups are cached per database
+// handle, so only the first one for a model reaches the database.
+func GetForModel(ctx context.Context, db *orm.DB, model *orm.Model, opts ...Option) (ContentType, error) {
 	if model == nil {
 		return ContentType{}, errors.New("contenttypes: GetForModel: nil model")
 	}
-	key := keyOf(model)
+	key := keyOf(lookupModel(model, opts))
 	c := cacheFor(db)
 	if ct, ok := c.get(key); ok {
 		return ct, nil
@@ -131,19 +160,22 @@ func GetForModel(ctx context.Context, db *orm.DB, model *orm.Model) (ContentType
 }
 
 // GetForInstance returns the content type of the model of instance, which is a
-// model struct or a pointer to one. It fails for a type that is not registered.
-func GetForInstance(ctx context.Context, db *orm.DB, instance any) (ContentType, error) {
+// model struct or a pointer to one, as GetForModel does. It fails for a type
+// that is not registered.
+func GetForInstance(ctx context.Context, db *orm.DB, instance any, opts ...Option) (ContentType, error) {
 	model, ok := db.Registry().ModelOf(instance)
 	if !ok {
 		return ContentType{}, fmt.Errorf("contenttypes: %T is not a registered model", instance)
 	}
-	return GetForModel(ctx, db, model)
+	return GetForModel(ctx, db, model, opts...)
 }
 
-// GetForModels returns the content type of every given model, keyed by model.
-// The models missing from the cache are read with one query, and the ones
-// missing from the database are created.
-func GetForModels(ctx context.Context, db *orm.DB, models ...*orm.Model) (map[*orm.Model]ContentType, error) {
+// GetForModels returns the content type of every given model, keyed by model,
+// Django's get_for_models. A proxy model gets the content type of its
+// concrete model, unless opts set ForConcreteModel(false). The models missing
+// from the cache are read with one query, and the ones missing from the
+// database are created.
+func GetForModels(ctx context.Context, db *orm.DB, models []*orm.Model, opts ...Option) (map[*orm.Model]ContentType, error) {
 	results := make(map[*orm.Model]ContentType, len(models))
 	c := cacheFor(db)
 
@@ -157,7 +189,7 @@ func GetForModels(ctx context.Context, db *orm.DB, models ...*orm.Model) (map[*o
 		if m == nil {
 			return nil, errors.New("contenttypes: GetForModels: nil model")
 		}
-		key := keyOf(m)
+		key := keyOf(lookupModel(m, opts))
 		if ct, ok := c.get(key); ok {
 			results[m] = ct
 			continue

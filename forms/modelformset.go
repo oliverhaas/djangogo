@@ -793,6 +793,9 @@ type inlineSpec struct {
 	parentModel      *orm.Model // nil for a generic relation without a parent
 	parent           any        // a pointer to the parent instance
 	saveAsNew        *bool
+	// forConcrete points at the ForConcreteModel field of a generic inline
+	// formset.
+	forConcrete *bool
 }
 
 // fkAttr returns the attribute name of the foreign key to the parent, "" for

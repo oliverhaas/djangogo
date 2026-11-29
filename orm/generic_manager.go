@@ -137,7 +137,7 @@ func (m *GenericRelatedManager[Child]) Exists(ctx context.Context) (bool, error)
 
 // contentTypeID returns the primary key of the owner's content type.
 func (m *GenericRelatedManager[Child]) contentTypeID(ctx context.Context) (int64, error) {
-	id, err := m.gr.impl.ContentTypeID(ctx, m.db, m.ownerModel)
+	id, err := m.gr.impl.ContentTypeID(ctx, m.db, m.gr.contentTypeModel(m.ownerModel))
 	if err != nil {
 		return 0, err
 	}

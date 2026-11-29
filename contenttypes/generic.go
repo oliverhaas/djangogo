@@ -24,6 +24,11 @@ import (
 //		ContentObject contenttypes.GenericForeignKey `orm:"ct_field=content_type;fk_field=object_id"`
 //	}
 //
+// An object of a proxy model gets the content type of its concrete model, so
+// GetObject returns an instance of the concrete model. The tag
+// for_concrete_model=false, Django's for_concrete_model=False, gives it the
+// content type of the proxy model instead.
+//
 // Read the object with GetObject and assign it with SetObject. GetOrCreate
 // and UpdateOrCreate accept the field name in their defaults.
 type GenericForeignKey struct {
@@ -102,20 +107,11 @@ func (GenericForeignKey) CacheObject(pf *orm.PrivateField, instance, obj any) {
 // field of the generic foreign key pf of m, the fields that the ct_field and
 // fk_field of Django's GenericForeignKey name.
 func GenericForeignKeyFields(m *orm.Model, pf *orm.PrivateField) (ct, fk *orm.Field, err error) {
-	ctName, fkName := "content_type", "object_id"
-	for token := range strings.SplitSeq(pf.Tag, ";") {
-		token = strings.TrimSpace(token)
-		key, value, _ := strings.Cut(token, "=")
-		switch key {
-		case "":
-		case "ct_field":
-			ctName = value
-		case "fk_field":
-			fkName = value
-		default:
-			return nil, nil, fmt.Errorf("unknown generic foreign key option %q", token)
-		}
+	tag, err := parseGFKTag(pf.Tag)
+	if err != nil {
+		return nil, nil, err
 	}
+	ctName, fkName := tag.ctField, tag.fkField
 	fk, ok := m.FieldByAttr(fkName)
 	if !ok {
 		return nil, nil, fmt.Errorf("the generic foreign key object id references the nonexistent field '%s'", fkName)
@@ -132,12 +128,49 @@ func GenericForeignKeyFields(m *orm.Model, pf *orm.PrivateField) (ct, fk *orm.Fi
 	return ct, fk, nil
 }
 
+// gfkTag holds the options of the tag of a generic foreign key.
+type gfkTag struct {
+	ctField, fkField string
+	forConcrete      bool
+}
+
+// parseGFKTag parses the tag of a generic foreign key.
+func parseGFKTag(s string) (gfkTag, error) {
+	tag := gfkTag{ctField: "content_type", fkField: "object_id", forConcrete: true}
+	for token := range strings.SplitSeq(s, ";") {
+		token = strings.TrimSpace(token)
+		key, value, _ := strings.Cut(token, "=")
+		switch key {
+		case "":
+		case "ct_field":
+			tag.ctField = value
+		case "fk_field":
+			tag.fkField = value
+		case "for_concrete_model":
+			switch value {
+			case "true":
+				tag.forConcrete = true
+			case "false":
+				tag.forConcrete = false
+			default:
+				return gfkTag{}, fmt.Errorf("invalid %q: for_concrete_model must be true or false", token)
+			}
+		default:
+			return gfkTag{}, fmt.Errorf("unknown generic foreign key option %q", token)
+		}
+	}
+	return tag, nil
+}
+
 // GenericRelation is the reverse side of the generic foreign key of T,
 // Django's GenericRelation: the rows of T that refer to an instance of the
 // model that declares the field. It has no column. The tag sets
 // related_query_name, the name that leads from T back to the model in
-// filters, and object_id_field and content_type_field, the fields of T that
-// the generic foreign key uses (default object_id and content_type):
+// filters, object_id_field and content_type_field, the fields of T that the
+// generic foreign key uses (default object_id and content_type), and
+// for_concrete_model=false, which makes the rows of an instance of a proxy
+// model refer to the content type of the proxy model instead of the one of
+// its concrete model:
 //
 //	type Animal struct {
 //		ID   int64
@@ -155,16 +188,18 @@ func (GenericRelation[T]) PrivateField() {}
 // GenericRelationTarget returns the struct type T.
 func (GenericRelation[T]) GenericRelationTarget() reflect.Type { return reflect.TypeFor[T]() }
 
-// ContentTypeFilter returns the filter that selects the content type of m.
+// ContentTypeFilter returns the filter that selects the content type of m
+// itself, also for a proxy model.
 func (GenericRelation[T]) ContentTypeFilter(m *orm.Model) []any {
 	key := keyOf(m)
 	return []any{"app_label", key.appLabel, "model", key.model}
 }
 
-// ContentTypeID returns the primary key of the content type of m, creating
-// the content type when it does not exist yet.
+// ContentTypeID returns the primary key of the content type of m itself,
+// also for a proxy model, creating the content type when it does not exist
+// yet.
 func (GenericRelation[T]) ContentTypeID(ctx context.Context, db *orm.DB, m *orm.Model) (any, error) {
-	ct, err := GetForModel(ctx, db, m)
+	ct, err := GetForModel(ctx, db, m, ForConcreteModel(false))
 	if err != nil {
 		return nil, err
 	}
@@ -185,6 +220,8 @@ type gfkTarget struct {
 	elem   reflect.Value
 	gfk    reflect.Value
 	ct, fk *orm.Field
+	// forConcrete is the for_concrete_model option of the tag.
+	forConcrete bool
 }
 
 // lookupGFK returns the generic foreign key name of instance, a pointer to a
@@ -206,8 +243,9 @@ func lookupGFK(db *orm.DB, instance any, name string) (gfkTarget, error) {
 	if err != nil {
 		return gfkTarget{}, fmt.Errorf("contenttypes: model %s field %s: %w", m.Name(), pf.Name, err)
 	}
+	tag, _ := parseGFKTag(pf.Tag)
 	elem := rv.Elem()
-	return gfkTarget{elem: elem, gfk: elem.FieldByIndex(pf.Index), ct: ct, fk: fk}, nil
+	return gfkTarget{elem: elem, gfk: elem.FieldByIndex(pf.Index), ct: ct, fk: fk, forConcrete: tag.forConcrete}, nil
 }
 
 // GetObject returns the object the generic foreign key name of instance
@@ -227,7 +265,7 @@ func GetObject(ctx context.Context, db *orm.DB, instance any, name string) (any,
 		if cached.obj == nil {
 			return nil, nil
 		}
-		match, err := matches(ctx, db, cached.obj, ctID, objectID)
+		match, err := matches(ctx, db, cached.obj, ctID, objectID, t.forConcrete)
 		if err != nil {
 			return nil, err
 		}
@@ -269,13 +307,14 @@ func objectForType(ctx context.Context, db *orm.DB, ctID int64, pk any) (any, er
 }
 
 // matches reports whether obj has the content type ctID and the primary key
-// objectID.
-func matches(ctx context.Context, db *orm.DB, obj any, ctID int64, objectID any) (bool, error) {
+// objectID. forConcrete is the for_concrete_model option of the generic
+// foreign key.
+func matches(ctx context.Context, db *orm.DB, obj any, ctID int64, objectID any, forConcrete bool) (bool, error) {
 	m, ok := db.Registry().ModelOf(obj)
 	if !ok {
 		return false, fmt.Errorf("contenttypes: %T is not a registered model", obj)
 	}
-	ct, err := GetForModel(ctx, db, m)
+	ct, err := GetForModel(ctx, db, m, ForConcreteModel(forConcrete))
 	if err != nil {
 		return false, err
 	}
@@ -326,8 +365,10 @@ func plainKey(v any) any {
 // SetObject assigns obj to the generic foreign key name of instance, Django's
 // instance.<name> = obj: it sets the content type field to the content type
 // of obj, creating it when needed, and the object id field to the primary
-// key of obj. A nil obj clears both fields. instance is a pointer to a model
-// struct and obj a model struct or a pointer to one.
+// key of obj. An object of a proxy model gets the content type of its
+// concrete model, unless the tag sets for_concrete_model=false. A nil obj
+// clears both fields. instance is a pointer to a model struct and obj a
+// model struct or a pointer to one.
 func SetObject(ctx context.Context, db *orm.DB, instance any, name string, obj any) error {
 	t, err := lookupGFK(db, instance, name)
 	if err != nil {
@@ -345,7 +386,7 @@ func SetObject(ctx context.Context, db *orm.DB, instance any, name string, obj a
 	if !ok {
 		return fmt.Errorf("contenttypes: %T is not a registered model", obj)
 	}
-	ct, err := GetForModel(ctx, db, m)
+	ct, err := GetForModel(ctx, db, m, ForConcreteModel(t.forConcrete))
 	if err != nil {
 		return err
 	}

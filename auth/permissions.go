@@ -61,7 +61,8 @@ func SyncPermissions(ctx context.Context, db *orm.DB) ([]Permission, error) {
 		return nil, err
 	}
 	models := reg.Models()
-	cts, err := contenttypes.GetForModels(ctx, db, models...)
+	// A proxy model gets permissions of its own, on its own content type.
+	cts, err := contenttypes.GetForModels(ctx, db, models, contenttypes.ForConcreteModel(false))
 	if err != nil {
 		return nil, err
 	}

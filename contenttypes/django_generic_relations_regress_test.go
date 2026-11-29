@@ -20,12 +20,19 @@ type RegressLink struct {
 	ContentObject contenttypes.GenericForeignKey
 }
 
-// RegressPlace is tests/generic_relations_regress/models.py::Place without
-// link_proxy, a relation to a proxy model.
+// RegressLinkProxy is tests/generic_relations_regress/models.py::LinkProxy,
+// a proxy of RegressLink.
+type RegressLinkProxy struct{ RegressLink }
+
+// Meta makes RegressLinkProxy a proxy model.
+func (RegressLinkProxy) Meta() orm.Meta { return orm.Meta{Proxy: true} }
+
+// RegressPlace is tests/generic_relations_regress/models.py::Place.
 type RegressPlace struct {
-	ID    int64
-	Name  string                                    `orm:"max_length=100"`
-	Links contenttypes.GenericRelation[RegressLink] `orm:"related_query_name=places"`
+	ID        int64
+	Name      string                                    `orm:"max_length=100"`
+	Links     contenttypes.GenericRelation[RegressLink] `orm:"related_query_name=places"`
+	LinkProxy contenttypes.GenericRelation[RegressLinkProxy]
 }
 
 // RegressAddress is tests/generic_relations_regress/models.py::Address.
@@ -197,7 +204,7 @@ func regressModels() []any {
 	return []any{
 		contenttypes.App{},
 		djangotest.App("generic_relations_regress",
-			&RegressLink{}, &RegressPlace{}, &RegressAddress{}, &RegressPerson{},
+			&RegressLink{}, &RegressLinkProxy{}, &RegressPlace{}, &RegressAddress{}, &RegressPerson{},
 			&RegressCharLink{}, &RegressTextLink{}, &RegressOddRelation1{}, &RegressOddRelation2{},
 			&RegressNote{}, &RegressContact{}, &RegressOrganization{}, &RegressCompany{},
 			&RegressTag{}, &RegressBoard{}, &RegressHasLinkThing{},
@@ -542,6 +549,19 @@ func TestGenericRegressTicket22998(t *testing.T) {
 	})
 }
 
+// Ported from Django: tests/generic_relations_regress/tests.py::GenericRelationTests.test_filter_on_related_proxy_model
+func TestGenericRegressFilterOnRelatedProxyModel(t *testing.T) {
+	djangotest.EachDB(t, regressModels(), func(t *testing.T, db *orm.DB) {
+		place := mustCreate(t, db, &RegressPlace{})
+		createWithObject(t, db, &RegressLink{}, place)
+		got, err := orm.Query[RegressPlace](db).Get(context.Background(), "link_proxy__object_id", place.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, got.ID, place.ID)
+	})
+}
+
 // Ported from Django: tests/generic_relations_regress/tests.py::GenericRelationTests.test_generic_reverse_relation_with_mti
 func TestGenericRegressReverseRelationFilter(t *testing.T) {
 	djangotest.EachDB(t, regressModels(), func(t *testing.T, db *orm.DB) {
@@ -624,7 +644,3 @@ func fkOf[T any](pk int64) orm.FK[T] {
 //
 // No Go counterpart: tests/generic_relations_regress/tests.py::GenericRelationTests.test_ticket_22982
 // checks the repr of a Python manager.
-//
-// No Go counterpart: tests/generic_relations_regress/tests.py::GenericRelationTests.test_filter_on_related_proxy_model
-// follows a generic relation to a proxy model, and the orm has no proxy
-// models.

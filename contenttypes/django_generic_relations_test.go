@@ -1319,6 +1319,171 @@ func TestGenericPrefetchRawQuerySet(t *testing.T) {
 	})
 }
 
+// ForProxyModelModel is tests/generic_relations/models.py::ForProxyModelModel:
+// its generic foreign key gives an object of a proxy model the content type
+// of the proxy model.
+type ForProxyModelModel struct {
+	ID          int64
+	ContentType orm.FK[contenttypes.ContentType]
+	ObjectID    int64                          `orm:"type=positive_int"`
+	Obj         contenttypes.GenericForeignKey `orm:"for_concrete_model=false"`
+	Title       *string                        `orm:"max_length=255"`
+}
+
+// ForConcreteModelModel is
+// tests/generic_relations/models.py::ForConcreteModelModel.
+type ForConcreteModelModel struct {
+	ID          int64
+	ContentType orm.FK[contenttypes.ContentType]
+	ObjectID    int64 `orm:"type=positive_int"`
+	Obj         contenttypes.GenericForeignKey
+}
+
+// ConcreteRelatedModel is
+// tests/generic_relations/models.py::ConcreteRelatedModel.
+type ConcreteRelatedModel struct {
+	ID    int64
+	Bases contenttypes.GenericRelation[ForProxyModelModel] `orm:"for_concrete_model=false"`
+}
+
+// ProxyRelatedModel is tests/generic_relations/models.py::ProxyRelatedModel,
+// a proxy of ConcreteRelatedModel.
+type ProxyRelatedModel struct{ ConcreteRelatedModel }
+
+// Meta makes ProxyRelatedModel a proxy model.
+func (ProxyRelatedModel) Meta() orm.Meta { return orm.Meta{Proxy: true} }
+
+// proxyRelatedModels is the registry of ProxyRelatedModelTest.
+func proxyRelatedModels() []any {
+	return []any{
+		contenttypes.App{},
+		djangotest.App("generic_relations",
+			&ForProxyModelModel{}, &ForConcreteModelModel{}, &ConcreteRelatedModel{}, &ProxyRelatedModel{}),
+	}
+}
+
+// reload returns the row of obj read again.
+func reload[T any](t *testing.T, db *orm.DB, id int64) *T {
+	t.Helper()
+	obj, err := orm.Query[T](db).Get(context.Background(), "pk", id)
+	if err != nil {
+		t.Fatalf("get %T %d: %v", obj, id, err)
+	}
+	return &obj
+}
+
+// Ported from Django: tests/generic_relations/tests.py::ProxyRelatedModelTest.test_default_behavior
+func TestProxyRelatedModelDefaultBehavior(t *testing.T) {
+	djangotest.EachDB(t, proxyRelatedModels(), func(t *testing.T, db *orm.DB) {
+		base := &ForConcreteModelModel{}
+		rel := mustCreate(t, db, &ProxyRelatedModel{})
+		setObject(t, db, base, "obj", rel)
+		mustCreate(t, db, base)
+
+		base = reload[ForConcreteModelModel](t, db, base.ID)
+		concrete := reload[ConcreteRelatedModel](t, db, rel.ID)
+		assertSameObject(t, getObject(t, db, base, "obj"), concrete)
+	})
+}
+
+// Ported from Django: tests/generic_relations/tests.py::ProxyRelatedModelTest.test_works_normally
+func TestProxyRelatedModelWorksNormally(t *testing.T) {
+	djangotest.EachDB(t, proxyRelatedModels(), func(t *testing.T, db *orm.DB) {
+		base := &ForProxyModelModel{}
+		rel := mustCreate(t, db, &ConcreteRelatedModel{})
+		setObject(t, db, base, "obj", rel)
+		mustCreate(t, db, base)
+
+		base = reload[ForProxyModelModel](t, db, base.ID)
+		assertSameObject(t, getObject(t, db, base, "obj"), rel)
+	})
+}
+
+// Ported from Django: tests/generic_relations/tests.py::ProxyRelatedModelTest.test_proxy_is_returned
+func TestProxyRelatedModelProxyIsReturned(t *testing.T) {
+	djangotest.EachDB(t, proxyRelatedModels(), func(t *testing.T, db *orm.DB) {
+		base := &ForProxyModelModel{}
+		setObject(t, db, base, "obj", mustCreate(t, db, &ProxyRelatedModel{}))
+		mustCreate(t, db, base)
+
+		base = reload[ForProxyModelModel](t, db, base.ID)
+		if _, ok := getObject(t, db, base, "obj").(*ProxyRelatedModel); !ok {
+			t.Fatalf("obj is %T, want *ProxyRelatedModel", getObject(t, db, base, "obj"))
+		}
+	})
+}
+
+// Ported from Django: tests/generic_relations/tests.py::ProxyRelatedModelTest.test_query
+func TestProxyRelatedModelQuery(t *testing.T) {
+	djangotest.EachDB(t, proxyRelatedModels(), func(t *testing.T, db *orm.DB) {
+		base := &ForProxyModelModel{}
+		rel := mustCreate(t, db, &ConcreteRelatedModel{})
+		setObject(t, db, base, "obj", rel)
+		mustCreate(t, db, base)
+
+		got, err := orm.Query[ConcreteRelatedModel](db).Get(context.Background(), "bases__id", base.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertSameObject(t, &got, rel)
+	})
+}
+
+// Ported from Django: tests/generic_relations/tests.py::ProxyRelatedModelTest.test_query_proxy
+func TestProxyRelatedModelQueryProxy(t *testing.T) {
+	djangotest.EachDB(t, proxyRelatedModels(), func(t *testing.T, db *orm.DB) {
+		base := &ForProxyModelModel{}
+		rel := mustCreate(t, db, &ProxyRelatedModel{})
+		setObject(t, db, base, "obj", rel)
+		mustCreate(t, db, base)
+
+		got, err := orm.Query[ProxyRelatedModel](db).Get(context.Background(), "bases__id", base.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertSameObject(t, &got, rel)
+	})
+}
+
+// Ported from Django: tests/generic_relations/tests.py::ProxyRelatedModelTest.test_generic_relation
+func TestProxyRelatedModelGenericRelation(t *testing.T) {
+	djangotest.EachDB(t, proxyRelatedModels(), func(t *testing.T, db *orm.DB) {
+		base := &ForProxyModelModel{}
+		setObject(t, db, base, "obj", mustCreate(t, db, &ProxyRelatedModel{}))
+		mustCreate(t, db, base)
+
+		base = reload[ForProxyModelModel](t, db, base.ID)
+		obj := getObject(t, db, base, "obj").(*ProxyRelatedModel)
+		rel := reload[ProxyRelatedModel](t, db, obj.ID)
+		got, err := orm.GenericSet[ForProxyModelModel](db, rel, "bases").Get(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertSameObject(t, &got, base)
+	})
+}
+
+// Ported from Django: tests/generic_relations/tests.py::ProxyRelatedModelTest.test_generic_relation_set
+func TestProxyRelatedModelGenericRelationSet(t *testing.T) {
+	djangotest.EachDB(t, proxyRelatedModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		base := &ForProxyModelModel{}
+		setObject(t, db, base, "obj", mustCreate(t, db, &ConcreteRelatedModel{}))
+		mustCreate(t, db, base)
+		newrel := mustCreate(t, db, &ConcreteRelatedModel{})
+
+		if err := orm.GenericSet[ForProxyModelModel](db, newrel, "bases").Set(ctx, []*ForProxyModelModel{base}); err != nil {
+			t.Fatal(err)
+		}
+		newrel = reload[ConcreteRelatedModel](t, db, newrel.ID)
+		got, err := orm.GenericSet[ForProxyModelModel](db, newrel, "bases").Get(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertSameObject(t, &got, base)
+	})
+}
+
 // No Go counterpart: these GenericRelationsTests and the other test classes of
 // tests/generic_relations/tests.py cover Python concepts.
 //   - The async tests (test_generic_async_acreate, test_aadd, test_aset,
@@ -1334,7 +1499,6 @@ func TestGenericPrefetchRawQuerySet(t *testing.T) {
 //     test_subclasses_with_gen_rel and test_subclasses_with_parent_gen_rel:
 //     there is no multi-table inheritance.
 //   - test_gfk_manager: a model has no custom default manager.
-//   - ProxyRelatedModelTest: there are no proxy models.
 //
 // No Go counterpart: tests/contenttypes_tests/test_models.py::GenericPrefetchTests.test_querysets_required
 // checks a Python TypeError for a missing argument; Prefetch.QuerySets is an

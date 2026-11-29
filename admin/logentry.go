@@ -235,7 +235,9 @@ func LogActions(ctx context.Context, db *orm.DB, userID int64, objs []any, flag 
 		if !ok {
 			return nil, fmt.Errorf("admin: log %T: the model is not registered", obj)
 		}
-		ct, err := contenttypes.GetForModel(ctx, db, m)
+		// The entry of an object of a proxy model refers to the content type
+		// of the proxy model, as Django's log_actions does.
+		ct, err := contenttypes.GetForModel(ctx, db, m, contenttypes.ForConcreteModel(false))
 		if err != nil {
 			return nil, err
 		}
@@ -499,7 +501,7 @@ func (s *AdminSite) historyContext(r *http.Request, e *entry, objectID string, c
 		return nil
 	}
 	rctx := r.Context()
-	ct, err := contenttypes.GetForModel(rctx, s.db, e.model)
+	ct, err := contenttypes.GetForModel(rctx, s.db, e.model, contenttypes.ForConcreteModel(false))
 	if err != nil {
 		return err
 	}

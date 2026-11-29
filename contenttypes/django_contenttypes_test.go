@@ -9,7 +9,7 @@ import (
 	"github.com/oliverhaas/djangogo/orm"
 )
 
-// Site, Author, ConcreteModel and FooWithURL are the models of
+// Site, Author, ConcreteModel, ProxyModel and FooWithURL are the models of
 // tests/contenttypes_tests/models.py the ported tests use.
 type Site struct {
 	ID     int64
@@ -22,11 +22,20 @@ type Author struct {
 	Name string `orm:"max_length=100"`
 }
 
-// ConcreteModel is tests/contenttypes_tests/models.py::ConcreteModel.
+// ConcreteModel is tests/contenttypes_tests/models.py::ConcreteModel. The
+// RelCache records the fields that Only defers.
 type ConcreteModel struct {
 	ID   int64
 	Name string `orm:"max_length=10"`
+	orm.RelCache
 }
+
+// ProxyModel is tests/contenttypes_tests/models.py::ProxyModel, a proxy of
+// ConcreteModel.
+type ProxyModel struct{ ConcreteModel }
+
+// Meta makes ProxyModel a proxy model.
+func (ProxyModel) Meta() orm.Meta { return orm.Meta{Proxy: true} }
 
 // FooWithURL is tests/contenttypes_tests/models.py::FooWithUrl.
 type FooWithURL struct {
@@ -39,7 +48,7 @@ type FooWithURL struct {
 func testModels() []any {
 	return []any{
 		contenttypes.App{},
-		djangotest.App("contenttypes_tests", &Site{}, &Author{}, &ConcreteModel{}, &FooWithURL{}),
+		djangotest.App("contenttypes_tests", &Site{}, &Author{}, &ConcreteModel{}, &ProxyModel{}, &FooWithURL{}),
 	}
 }
 
@@ -118,29 +127,29 @@ func TestLookupCache(t *testing.T) {
 
 // Ported from Django: tests/contenttypes_tests/test_models.py::ContentTypesTests.test_get_for_models_creation
 //
-// One SELECT finds nothing, then every model is created. Django needs one
-// INSERT per model, four statements in all; here an INSERT is followed by a
-// SELECT that stands in for the unique constraint (see the package
-// documentation), which makes seven. Django passes a proxy model as a fourth
-// argument, which shares the row of its concrete model; there are no proxy
-// models here.
+// One SELECT finds nothing, then every model is created. The proxy model
+// shares the row of its concrete model. Django needs one INSERT per row, four
+// statements in all; here an INSERT is followed by a SELECT that stands in
+// for the unique constraint (see the package documentation), which makes
+// seven.
 func TestGetForModelsCreation(t *testing.T) {
 	djangotest.EachDB(t, testModels(), func(t *testing.T, db *orm.DB) {
 		ctx := context.Background()
 		models := []*orm.Model{
 			model(t, db, &contenttypes.ContentType{}),
 			model(t, db, &FooWithURL{}),
+			model(t, db, &ProxyModel{}),
 			model(t, db, &ConcreteModel{}),
 		}
 		var cts map[*orm.Model]contenttypes.ContentType
 		djangotest.AssertNumQueries(t, db, 7, func() {
 			var err error
-			cts, err = contenttypes.GetForModels(ctx, db, models...)
+			cts, err = contenttypes.GetForModels(ctx, db, models)
 			if err != nil {
 				t.Fatalf("GetForModels: %v", err)
 			}
 		})
-		assertContentTypes(t, db, cts, &contenttypes.ContentType{}, &FooWithURL{}, &ConcreteModel{})
+		assertContentTypes(t, db, cts, &contenttypes.ContentType{}, &FooWithURL{}, &ProxyModel{}, &ConcreteModel{})
 	})
 }
 
@@ -155,13 +164,14 @@ func TestGetForModelsEmptyCache(t *testing.T) {
 
 		var cts map[*orm.Model]contenttypes.ContentType
 		djangotest.AssertNumQueries(t, db, 1, func() {
-			cts, _ = contenttypes.GetForModels(ctx, db,
+			cts, _ = contenttypes.GetForModels(ctx, db, []*orm.Model{
 				model(t, db, &contenttypes.ContentType{}),
 				model(t, db, &FooWithURL{}),
+				model(t, db, &ProxyModel{}),
 				model(t, db, &ConcreteModel{}),
-			)
+			})
 		})
-		assertContentTypes(t, db, cts, &contenttypes.ContentType{}, &FooWithURL{}, &ConcreteModel{})
+		assertContentTypes(t, db, cts, &contenttypes.ContentType{}, &FooWithURL{}, &ProxyModel{}, &ConcreteModel{})
 	})
 }
 
@@ -177,10 +187,10 @@ func TestGetForModelsPartialCache(t *testing.T) {
 		mustGet(t, db, &contenttypes.ContentType{})
 		var cts map[*orm.Model]contenttypes.ContentType
 		djangotest.AssertNumQueries(t, db, 1, func() {
-			cts, _ = contenttypes.GetForModels(ctx, db,
+			cts, _ = contenttypes.GetForModels(ctx, db, []*orm.Model{
 				model(t, db, &contenttypes.ContentType{}),
 				model(t, db, &FooWithURL{}),
-			)
+			})
 		})
 		assertContentTypes(t, db, cts, &contenttypes.ContentType{}, &FooWithURL{})
 	})
@@ -194,12 +204,88 @@ func TestGetForModelsFullCache(t *testing.T) {
 		mustGet(t, db, &FooWithURL{})
 		var cts map[*orm.Model]contenttypes.ContentType
 		djangotest.AssertNumQueries(t, db, 0, func() {
-			cts, _ = contenttypes.GetForModels(ctx, db,
+			cts, _ = contenttypes.GetForModels(ctx, db, []*orm.Model{
 				model(t, db, &contenttypes.ContentType{}),
 				model(t, db, &FooWithURL{}),
-			)
+			})
 		})
 		assertContentTypes(t, db, cts, &contenttypes.ContentType{}, &FooWithURL{})
+	})
+}
+
+// Ported from Django: tests/contenttypes_tests/test_models.py::ContentTypesTests.test_get_for_concrete_model
+//
+// Django's deferred models are classes of their own; a Go instance loaded
+// with Only keeps its type, and GetForInstance looks it up.
+func TestGetForConcreteModel(t *testing.T) {
+	djangotest.EachDB(t, testModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		get := func(instance any, opts ...contenttypes.Option) contenttypes.ContentType {
+			t.Helper()
+			ct, err := contenttypes.GetForInstance(ctx, db, instance, opts...)
+			if err != nil {
+				t.Fatalf("GetForInstance(%T): %v", instance, err)
+			}
+			return ct
+		}
+		concreteModelCT := get(&ConcreteModel{})
+		djangotest.AssertEqual(t, get(&ProxyModel{}), concreteModelCT)
+		djangotest.AssertEqual(t, get(&ConcreteModel{}, contenttypes.ForConcreteModel(false)), concreteModelCT)
+
+		proxyModelCT := get(&ProxyModel{}, contenttypes.ForConcreteModel(false))
+		if proxyModelCT == concreteModelCT {
+			t.Fatalf("the proxy model has the content type %v of its concrete model", proxyModelCT)
+		}
+		djangotest.AssertEqual(t, proxyModelCT.Model, "proxymodel")
+
+		// Make sure deferred models are correctly handled.
+		mustCreate(t, db, &ConcreteModel{Name: "Concrete"})
+		deferredConcrete, err := orm.Query[ConcreteModel](db).Only("pk").Get(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		deferredProxy, err := orm.Query[ProxyModel](db).Only("pk").Get(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, get(&deferredConcrete), concreteModelCT)
+		djangotest.AssertEqual(t, get(&deferredConcrete, contenttypes.ForConcreteModel(false)), concreteModelCT)
+		djangotest.AssertEqual(t, get(&deferredProxy), concreteModelCT)
+		djangotest.AssertEqual(t, get(&deferredProxy, contenttypes.ForConcreteModel(false)), proxyModelCT)
+	})
+}
+
+// Ported from Django: tests/contenttypes_tests/test_models.py::ContentTypesTests.test_get_for_concrete_models
+//
+// The deferred part of Django's test looks up the same models again: a Go
+// instance loaded with Only keeps the model of its type.
+func TestGetForConcreteModels(t *testing.T) {
+	djangotest.EachDB(t, testModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		concrete, proxy := model(t, db, &ConcreteModel{}), model(t, db, &ProxyModel{})
+		concreteModelCT := mustGet(t, db, &ConcreteModel{})
+
+		cts, err := contenttypes.GetForModels(ctx, db, []*orm.Model{concrete, proxy})
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, cts, map[*orm.Model]contenttypes.ContentType{
+			concrete: concreteModelCT,
+			proxy:    concreteModelCT,
+		})
+
+		proxyModelCT, err := contenttypes.GetForModel(ctx, db, proxy, contenttypes.ForConcreteModel(false))
+		if err != nil {
+			t.Fatal(err)
+		}
+		cts, err = contenttypes.GetForModels(ctx, db, []*orm.Model{concrete, proxy}, contenttypes.ForConcreteModel(false))
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, cts, map[*orm.Model]contenttypes.ContentType{
+			concrete: concreteModelCT,
+			proxy:    proxyModelCT,
+		})
 	})
 }
 
@@ -307,10 +393,10 @@ func TestMissingModelWithExistingModelName(t *testing.T) {
 		}
 		contenttypes.ClearCache(db)
 
-		cts, err := contenttypes.GetForModels(ctx, db,
+		cts, err := contenttypes.GetForModels(ctx, db, []*orm.Model{
 			model(t, db, &contenttypes.ContentType{}),
 			model(t, db, &Author{}),
-		)
+		})
 		if err != nil {
 			t.Fatalf("GetForModels: %v", err)
 		}
@@ -368,6 +454,7 @@ func TestSyncCreatesMissingContentTypes(t *testing.T) {
 			"contenttypes_tests.site",
 			"contenttypes_tests.author",
 			"contenttypes_tests.concretemodel",
+			"contenttypes_tests.proxymodel",
 			"contenttypes_tests.foowithurl",
 		})
 
@@ -381,7 +468,7 @@ func TestSyncCreatesMissingContentTypes(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Count: %v", err)
 		}
-		djangotest.AssertEqual(t, n, int64(5))
+		djangotest.AssertEqual(t, n, int64(6))
 	})
 }
 

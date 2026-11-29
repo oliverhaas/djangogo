@@ -1162,8 +1162,17 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `Model.ConcreteModel` are Django's `proxy`, `proxy_for_model` and
   `concrete_model`. `CreateTables`, the migrations and the model checks skip
   proxy models. Registration refuses a struct that embeds a registered model
-  without `Meta.Proxy`, Django's multi-table inheritance. Content types,
-  permissions, the admin and the serializers do not handle proxy models yet.
+  without `Meta.Proxy`, Django's multi-table inheritance. As in Django, a
+  proxy model gets the content type of its concrete model from
+  `contenttypes.GetForModel`, `GetForInstance` and `GetForModels`, and a
+  content type of its own with the option
+  `contenttypes.ForConcreteModel(false)`. The tag `for_concrete_model=false`
+  of a `GenericForeignKey` or a `GenericRelation` and
+  `GenericInlineFormSet.ForConcreteModel` give the rows of a proxy instance
+  the content type of the proxy model. The admin log and the "view on
+  site" link use the content type of the proxy model, as Django's
+  `get_content_type_for_model` does. Permissions, the admin and the
+  serializers do not handle proxy models yet.
 
 ### Changed
 
@@ -1353,6 +1362,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   sequences for `reflect.Value.FieldByIndex`, so that a field can come from
   an embedded struct. Code that reads a field with `Field(f.Index)` must
   call `FieldByIndex(f.Index)`.
+- **BREAKING**: `contenttypes.GetForModels` takes the models as a slice,
+  followed by options: `GetForModels(ctx, db, []*orm.Model{a, b})`. Calls
+  that pass the models as separate arguments no longer compile.
 
 ### Fixed
 

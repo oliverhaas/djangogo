@@ -533,7 +533,7 @@ func prefetchGenericRows(ctx context.Context, db *DB, jobs []genericJob, customQ
 			}
 		}
 		if multi {
-			id, err := job.step.generic.impl.ContentTypeID(ctx, db, job.group.model)
+			id, err := job.step.generic.impl.ContentTypeID(ctx, db, job.step.generic.contentTypeModel(job.group.model))
 			if err != nil {
 				return err
 			}
@@ -653,7 +653,7 @@ func prefetchGenericOwners(
 ) ([]reflect.Value, error) {
 	gr := step.generic
 	targetModel := step.targetModel
-	id, err := gr.impl.ContentTypeID(ctx, db, targetModel)
+	id, err := gr.impl.ContentTypeID(ctx, db, gr.contentTypeModel(targetModel))
 	if err != nil {
 		return nil, err
 	}

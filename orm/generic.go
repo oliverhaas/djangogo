@@ -31,10 +31,12 @@ type GenericRelationType interface {
 	GenericRelationTarget() reflect.Type
 	// ContentTypeFilter returns the Filter arguments, attribute names and
 	// values, that select the content type of m among the rows of the content
-	// type model.
+	// type model. m is the concrete model for a relation with
+	// ForConcreteModel.
 	ContentTypeFilter(m *Model) []any
 	// ContentTypeID returns the primary key of the content type of m. It
-	// creates the content type when it does not exist yet.
+	// creates the content type when it does not exist yet. m is the concrete
+	// model for a relation with ForConcreteModel.
 	ContentTypeID(ctx context.Context, db *DB, m *Model) (any, error)
 }
 
@@ -117,6 +119,11 @@ type GenericRelation struct {
 	// ObjectID is the field of Related that holds the primary key of a row
 	// of Model, the object_id_field option (default object_id).
 	ObjectID *Field
+	// ForConcreteModel is Django's for_concrete_model: the rows of an
+	// instance of a proxy model refer to the content type of the concrete
+	// model. The tag for_concrete_model=false clears it, and the rows refer
+	// to the content type of the proxy model.
+	ForConcreteModel bool
 
 	impl         GenericRelationType
 	targetType   reflect.Type
@@ -156,11 +163,12 @@ func parsePrivateField(sf reflect.StructField, index []int) (*PrivateField, *Gen
 		return pf, nil, true, nil
 	}
 	gr := &GenericRelation{
-		Name:         pf.Attr,
-		impl:         impl,
-		targetType:   impl.GenericRelationTarget(),
-		ctFieldName:  "content_type",
-		objFieldName: "object_id",
+		Name:             pf.Attr,
+		ForConcreteModel: true,
+		impl:             impl,
+		targetType:       impl.GenericRelationTarget(),
+		ctFieldName:      "content_type",
+		objFieldName:     "object_id",
 	}
 	for token := range strings.SplitSeq(pf.Tag, ";") {
 		token = strings.TrimSpace(token)
@@ -173,6 +181,15 @@ func parsePrivateField(sf reflect.StructField, index []int) (*PrivateField, *Gen
 			gr.ctFieldName = value
 		case "related_query_name":
 			gr.QueryName = value
+		case "for_concrete_model":
+			switch value {
+			case "true":
+				gr.ForConcreteModel = true
+			case "false":
+				gr.ForConcreteModel = false
+			default:
+				return nil, nil, false, fmt.Errorf("field %s: invalid %q: for_concrete_model must be true or false", sf.Name, token)
+			}
 		default:
 			return nil, nil, false, fmt.Errorf("field %s: unknown generic relation option %q", sf.Name, token)
 		}
@@ -259,7 +276,7 @@ func (r *Registry) resolveGenericRelation(m *Model, gr *GenericRelation) error {
 			m.name, gr.Name, related.name, gr.objFieldName)
 	}
 	gr.ContentType, gr.ObjectID = ct, obj
-	gr.ctFilter = gr.impl.ContentTypeFilter(m)
+	gr.ctFilter = gr.impl.ContentTypeFilter(gr.contentTypeModel(m))
 	conds, err := ctConditions(ct.Rel.Target, gr.ctFilter)
 	if err != nil {
 		return fmt.Errorf("orm: model %s field %s: %w", m.name, gr.Name, err)
@@ -274,6 +291,15 @@ func (r *Registry) resolveGenericRelation(m *Model, gr *GenericRelation) error {
 		related.byGenericQuery[gr.QueryName] = gr
 	}
 	return nil
+}
+
+// contentTypeModel returns the model whose content type the related rows of
+// an instance of m refer to: m, or with ForConcreteModel its concrete model.
+func (gr *GenericRelation) contentTypeModel(m *Model) *Model {
+	if gr.ForConcreteModel {
+		return m.ConcreteModel()
+	}
+	return m
 }
 
 // ctConditions maps the attribute names of a content type filter to the

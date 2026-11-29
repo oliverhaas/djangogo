@@ -7,7 +7,10 @@
 //
 //	ContentType.objects.get_for_model(Model)       contenttypes.GetForModel(ctx, db, model)
 //	ContentType.objects.get_for_model(instance)    contenttypes.GetForInstance(ctx, db, instance)
-//	ContentType.objects.get_for_models(A, B)       contenttypes.GetForModels(ctx, db, a, b)
+//	ContentType.objects.get_for_models(A, B)       contenttypes.GetForModels(ctx, db, []*orm.Model{a, b})
+//	get_for_model(M, for_concrete_model=False)     contenttypes.GetForModel(ctx, db, m, contenttypes.ForConcreteModel(false))
+//	GenericForeignKey(for_concrete_model=False)    the tag for_concrete_model=false
+//	GenericRelation(T, for_concrete_model=False)   the tag for_concrete_model=false
 //	ContentType.objects.get_for_id(id)             contenttypes.GetForID(ctx, db, id)
 //	ContentType.objects.get_by_natural_key(a, m)   contenttypes.GetByNaturalKey(ctx, db, a, m)
 //	ContentType.objects.clear_cache()              contenttypes.ClearCache(db)

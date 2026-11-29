@@ -219,9 +219,54 @@ func TestGenericInlineFormsetSaveNewUsesFormSave(t *testing.T) {
 	})
 }
 
-// No Go counterpart: tests/generic_relations/test_forms.py::GenericInlineFormsetTests.test_save_new_for_proxy
-// and test_save_new_for_concrete test for_concrete_model with a proxy model,
-// and the orm has no proxy models.
+// saveNewForProxyModel saves one new row of a generic inline formset of
+// ForProxyModelModel for a ProxyRelatedModel, with the formset's
+// ForConcreteModel set to forConcrete, and returns the object of the row.
+func saveNewForProxyModel(t *testing.T, db *orm.DB, forConcrete bool) (obj any, instance *ProxyRelatedModel) {
+	t.Helper()
+	ctx := context.Background()
+	formset := forms.NewGenericInlineFormSet[ForProxyModelModel](db, "", "", forms.WithFields(forms.AllFields))
+	formset.ForConcreteModel = forConcrete
+	formset.Prefix = "form"
+	instance = mustCreate(t, db, &ProxyRelatedModel{})
+	bound := formset.WithInstance(instance).Bind(url.Values{
+		"form-TOTAL_FORMS":   {"1"},
+		"form-INITIAL_FORMS": {"0"},
+		"form-MAX_NUM_FORMS": {""},
+		"form-0-title":       {"foo"},
+	})
+	djangotest.AssertEqual(t, bound.IsValid(), true)
+	saved, err := bound.Save(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	djangotest.AssertEqual(t, len(saved), 1)
+	return getObject(t, db, saved[0], "obj"), instance
+}
+
+// Ported from Django: tests/generic_relations/test_forms.py::GenericInlineFormsetTests.test_save_new_for_proxy
+//
+// Django's save_new gives the new row the content type of the concrete
+// model whatever for_concrete_model says, and its test passes because a
+// proxy instance equals the concrete instance with the same primary key. The
+// Go formset uses the content type that selects the initial rows, so the
+// object is an instance of the proxy model.
+func TestGenericInlineFormsetSaveNewForProxy(t *testing.T) {
+	djangotest.EachDB(t, proxyRelatedModels(), func(t *testing.T, db *orm.DB) {
+		obj, instance := saveNewForProxyModel(t, db, false)
+		assertSameObject(t, obj, instance)
+	})
+}
+
+// Ported from Django: tests/generic_relations/test_forms.py::GenericInlineFormsetTests.test_save_new_for_concrete
+func TestGenericInlineFormsetSaveNewForConcrete(t *testing.T) {
+	djangotest.EachDB(t, proxyRelatedModels(), func(t *testing.T, db *orm.DB) {
+		obj, _ := saveNewForProxyModel(t, db, true)
+		if _, ok := obj.(*ProxyRelatedModel); ok {
+			t.Fatalf("obj is a %T", obj)
+		}
+	})
+}
 
 // Ported from Django: tests/generic_relations/test_forms.py::GenericInlineFormsetTests.test_initial_count
 func TestGenericInlineFormsetInitialCount(t *testing.T) {

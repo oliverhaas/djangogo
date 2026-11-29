@@ -38,7 +38,7 @@ func (s *AdminSite) viewOnSiteURL(ctx context.Context, e *entry, show *bool, cus
 	if _, ok := obj.(views.AbsoluteURLer); !ok {
 		return ""
 	}
-	ct, err := contenttypes.GetForModel(ctx, s.db, e.model)
+	ct, err := contenttypes.GetForModel(ctx, s.db, e.model, contenttypes.ForConcreteModel(false))
 	if err != nil {
 		// Leave the link out, as reverse does for a URL it cannot build.
 		// The same database error fails the rest of the page.

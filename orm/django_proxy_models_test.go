@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/oliverhaas/djangogo/contenttypes"
 	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/orm"
 )
@@ -414,7 +415,17 @@ func TestProxyModelSignals(t *testing.T) {
 
 // Ported from Django: tests/proxy_models/tests.py::ProxyModelTests.test_content_type
 func TestProxyContentType(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: the content type of a proxy model comes with the proxy support of contenttypes, Django: Person and OtherPerson share a content type")
+	djangotest.EachDB(t, append([]any{contenttypes.App{}}, pmModels()...), func(t *testing.T, db *orm.DB) {
+		ctype := func(instance any) contenttypes.ContentType {
+			t.Helper()
+			ct, err := contenttypes.GetForInstance(context.Background(), db, instance)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return ct
+		}
+		djangotest.AssertEqual(t, ctype(&pmPerson{}), ctype(&pmOtherPerson{}))
+	})
 }
 
 // Ported from Django: tests/proxy_models/tests.py::ProxyModelTests.test_user_proxy_models

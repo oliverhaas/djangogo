@@ -34,6 +34,11 @@ type GenericInlineFormSet[T any] struct {
 	// SaveAsNew makes every form add a row, for an object that is saved as
 	// a new row ("save as new" in the admin), Django's save_as_new.
 	SaveAsNew bool
+	// ForConcreteModel makes the rows of an object of a proxy model refer to
+	// the content type of its concrete model, Django's for_concrete_model.
+	// It is true by default. With false, the rows refer to the content type
+	// of the proxy model.
+	ForConcreteModel bool
 }
 
 // NewGenericInlineFormSet returns an unbound generic inline formset of T for
@@ -57,7 +62,7 @@ func NewGenericInlineFormSet[T any](db *orm.DB, ctField, fkField string, opts ..
 			opts = append(slices.Clip(opts), WithExclude(ct.Attr, fk.Attr))
 		}
 	}
-	s := &GenericInlineFormSet[T]{ModelFormSet: NewModelFormSet[T](db, opts...)}
+	s := &GenericInlineFormSet[T]{ModelFormSet: NewModelFormSet[T](db, opts...), ForConcreteModel: true}
 	s.Extra, s.CanDelete = 3, true
 	if s.model == nil {
 		return s
@@ -67,7 +72,7 @@ func NewGenericInlineFormSet[T any](db *orm.DB, ctField, fkField string, opts ..
 		return s
 	}
 	s.Prefix = strings.Join([]string{s.model.App(), strings.ToLower(s.model.Name()), ct.Attr, fk.Attr}, "-")
-	s.inline = &inlineSpec{ctField: ct, idField: fk, saveAsNew: &s.SaveAsNew}
+	s.inline = &inlineSpec{ctField: ct, idField: fk, saveAsNew: &s.SaveAsNew, forConcrete: &s.ForConcreteModel}
 	return s
 }
 
@@ -100,7 +105,7 @@ func (s *GenericInlineFormSet[T]) WithInstance(parent any) *GenericInlineFormSet
 		return &c
 	}
 	c.inline.parent, c.inline.parentModel = nil, nil
-	c.inline.saveAsNew = &c.SaveAsNew
+	c.inline.saveAsNew, c.inline.forConcrete = &c.SaveAsNew, &c.ForConcreteModel
 	if rv := reflect.ValueOf(parent); parent == nil || (rv.Kind() == reflect.Pointer && rv.IsNil()) {
 		return &c
 	}
@@ -119,7 +124,7 @@ func (s *GenericInlineFormSet[T]) Bind(data url.Values) *GenericInlineFormSet[T]
 	c := *s
 	c.ModelFormSet = s.ModelFormSet.Bind(data)
 	if c.inline != nil {
-		c.inline.saveAsNew = &c.SaveAsNew
+		c.inline.saveAsNew, c.inline.forConcrete = &c.SaveAsNew, &c.ForConcreteModel
 	}
 	return &c
 }
@@ -134,9 +139,11 @@ func (s *GenericInlineFormSet[T]) Instance() any {
 
 // contentType returns the content type of the parent of a generic inline
 // formset, creating it when it does not exist yet, as Django's
-// get_for_model does.
+// get_for_model does. Django's save_new ignores for_concrete_model; the rows
+// that Save adds here refer to the content type that selects the initial
+// rows.
 func (in *inlineSpec) contentType(ctx context.Context, db *orm.DB) (int64, error) {
-	ct, err := contenttypes.GetForModel(ctx, db, in.parentModel)
+	ct, err := contenttypes.GetForModel(ctx, db, in.parentModel, contenttypes.ForConcreteModel(*in.forConcrete))
 	if err != nil {
 		return 0, err
 	}
