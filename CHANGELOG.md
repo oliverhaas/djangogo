@@ -1371,6 +1371,18 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   form, as a method of a Django form that reads `self._meta.model`.
   `orm.Model.UniqueErrorMessage` returns the error of a repeated unique
   value, Django's `Model.unique_error_message`.
+- `createsuperuser` creates a superuser of a custom user model. It asks for
+  the `USERNAME_FIELD` and the `REQUIRED_FIELDS` of the model, has a flag for
+  each, such as `--date_of_birth`, and reads `DJANGO_SUPERUSER_<FIELD>` with
+  `--noinput`. A foreign key takes the value of the field that it refers to,
+  and the row must exist. A many-to-many field takes keys separated by
+  commas, or a repeated flag. A required many-to-many field with a `through`
+  model is a command error, as in Django. `auth.CreateModelSuperuser`
+  creates the superuser of any user model, Django's `create_superuser` of
+  the user manager, and a model that implements `auth.SuperuserMaker` sets
+  its own fields on the new superuser. `orm.Field.ToPython` converts a value
+  to the Go value of a field, Django's `Field.to_python`, and
+  `orm.Field.ValidateRelated` checks that the row of a foreign key exists.
 
 ### Changed
 
@@ -1424,6 +1436,14 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   Name the model, as in `auth.NewUserChangeForm[auth.User](db, nil)`.
   `auth.UserCreationForm` is now an alias of
   `auth.BaseUserCreationForm[auth.User]`.
+- **BREAKING**: the user forms and the admin accepted an email address that
+  is not valid. The email field of `auth.User` and `auth.AbstractUser` is
+  now an email field, as Django's `EmailField`: forms render it with
+  `type="email"` and reject an address that is not valid. In a project that
+  keeps the migrations of the auth app, `makemigrations` writes an
+  `AlterField` for it; the column stays `VARCHAR(254)`. `auth.EmailFieldErrors`
+  and `auth.EmailMaxLength` are removed; clean a value with the field of the
+  model, `orm.Field.Clean`.
 - **BREAKING**: `admin.LogEntry.User` is an `orm.AnyFK`, so its `Object` and
   `Fetch` return `any`; assert the result to `*auth.User`. The column and the
   migrations stay the same.

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oliverhaas/djangogo/apps"
 	"github.com/oliverhaas/djangogo/auth"
 	"github.com/oliverhaas/djangogo/conf"
 	_ "github.com/oliverhaas/djangogo/djangotest" // makes the fast MD5 hasher the preferred one
@@ -22,10 +23,18 @@ import (
 // unique per test so the in-memory database is not shared across tests.
 func newSuperuserApp(t *testing.T) *Application {
 	t.Helper()
+	return buildSuperuserApp(t, "")
+}
+
+// buildSuperuserApp is newSuperuserApp with AUTH_USER_MODEL set to
+// userModel and the apps extra installed after auth and sessions.
+func buildSuperuserApp(t *testing.T, userModel string, extra ...apps.Config) *Application {
+	t.Helper()
 	app, err := New(conf.Settings{
-		SecretKey: "k",
-		Database:  conf.Database{Driver: "sqlite", DSN: "file:" + t.Name() + "?mode=memory&cache=shared"},
-	}, auth.App{}, sessions.App{})
+		SecretKey:     "k",
+		Database:      conf.Database{Driver: "sqlite", DSN: "file:" + t.Name() + "?mode=memory&cache=shared"},
+		AuthUserModel: userModel,
+	}, append([]apps.Config{auth.App{}, sessions.App{}}, extra...)...)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

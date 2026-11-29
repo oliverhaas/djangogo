@@ -8,11 +8,15 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"reflect"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/term"
 
 	"github.com/oliverhaas/djangogo/auth"
+	"github.com/oliverhaas/djangogo/forms"
 	"github.com/oliverhaas/djangogo/manage"
 	"github.com/oliverhaas/djangogo/orm"
 )
@@ -63,10 +67,13 @@ func (c *commandInput) getpass(prompt string) (string, error) {
 }
 
 // optionalString is a string flag that remembers whether it was given, as
-// Django's options are None when absent.
+// Django's options are None when absent. A flag with many set collects the
+// values of every use, as an argparse option with action="append".
 type optionalString struct {
-	value string
-	set   bool
+	value  string
+	values []string
+	set    bool
+	many   bool
 }
 
 // String returns the value.
@@ -75,14 +82,28 @@ func (o *optionalString) String() string { return o.value }
 // Set stores the value given on the command line.
 func (o *optionalString) Set(v string) error {
 	o.value, o.set = v, true
+	o.values = append(o.values, v)
 	return nil
 }
 
-// createsuperuserCommand creates a superuser (Django's createsuperuser). It
-// prompts for the username, the email address and the password, or takes
-// them from flags and the DJANGO_SUPERUSER_* environment variables with
-// --noinput. Unlike Django it does not stop when the input is not a terminal:
-// it reads the answers line by line then.
+// option returns the value as Django's options dict holds it: nil when the
+// flag was not given, the values of a flag with many set, else the value.
+func (o *optionalString) option() any {
+	switch {
+	case !o.set:
+		return nil
+	case o.many:
+		return o.values
+	}
+	return o.value
+}
+
+// createsuperuserCommand creates a superuser of the user model (Django's
+// createsuperuser). It prompts for the USERNAME_FIELD, the REQUIRED_FIELDS
+// and the password, or takes them from flags named after the fields and from
+// the DJANGO_SUPERUSER_* environment variables with --noinput. Unlike Django
+// it does not stop when the input is not a terminal: it reads the answers
+// line by line then.
 type createsuperuserCommand struct {
 	app *Application
 	// stderr receives the error messages of the prompts; nil means os.Stderr.
@@ -101,22 +122,75 @@ func (*createsuperuserCommand) Name() string { return "createsuperuser" }
 // Help returns Django's help text of the command.
 func (*createsuperuserCommand) Help() string { return "Used to create a superuser." }
 
+// superuserModel is the user model with the fields that createsuperuser
+// asks for.
+type superuserModel struct {
+	model    *orm.Model
+	username *orm.Field
+	required []*orm.Field
+}
+
+// newSuperuserModel returns the user model of the application with its
+// USERNAME_FIELD and REQUIRED_FIELDS. A required many-to-many field with a
+// through model is a command error, as in Django.
+func (c *createsuperuserCommand) newSuperuserModel() (*superuserModel, error) {
+	m, err := auth.GetUserModel(c.app.Models)
+	if err != nil {
+		return nil, err
+	}
+	name := auth.UsernameFieldName(m)
+	username, ok := m.FieldByAttr(name)
+	if !ok {
+		return nil, fmt.Errorf("createsuperuser: the user model %s has no field %s", m.Name(), name)
+	}
+	sm := &superuserModel{model: m, username: username}
+	for _, name := range auth.RequiredFields(m) {
+		f, ok := m.FieldByAttr(name)
+		if !ok {
+			f, ok = m.ManyToManyField(name)
+		}
+		if !ok {
+			return nil, fmt.Errorf("createsuperuser: the user model %s has no field %s", m.Name(), name)
+		}
+		if isManyToMany(f) && f.Rel.Through != nil && !f.Rel.AutoCreated {
+			return nil, &manage.CommandError{Msg: fmt.Sprintf(
+				"Required field '%s' specifies a many-to-many relation through model, which is not supported.", name)}
+		}
+		sm.required = append(sm.required, f)
+	}
+	return sm, nil
+}
+
 // Run creates the superuser from args, the prompts and the environment.
 func (c *createsuperuserCommand) Run(args []string) error {
 	if c.app.DB == nil {
 		return errNoDatabase
 	}
+	sm, err := c.newSuperuserModel()
+	if err != nil {
+		return err
+	}
+	usernameName := sm.username.Attr
 	fs := flag.NewFlagSet("createsuperuser", flag.ContinueOnError)
 	fs.SetOutput(c.app.Out)
-	var username, email optionalString
-	fs.Var(&username, "username", "Specifies the login for the superuser.")
-	fs.Var(&email, "email", "Specifies the email for the superuser.")
+	var username optionalString
+	fs.Var(&username, usernameName, "Specifies the login for the superuser.")
 	var noInput bool
 	noInputHelp := "Tells Django to NOT prompt the user for input of any kind. You must use " +
-		"--username with --noinput, along with an option for any other required field. " +
+		"--" + usernameName + " with --noinput, along with an option for any other required field. " +
 		"Superusers created with --noinput will not be able to log in until they're given a valid password."
 	fs.BoolVar(&noInput, "noinput", false, noInputHelp)
 	fs.BoolVar(&noInput, "no-input", false, noInputHelp)
+	options := make(map[string]*optionalString, len(sm.required))
+	for _, f := range sm.required {
+		o := &optionalString{many: isManyToMany(f)}
+		help := fmt.Sprintf("Specifies the %s for the superuser.", f.Attr)
+		if o.many {
+			help += " Can be used multiple times."
+		}
+		fs.Var(o, f.Attr, help)
+		options[f.Attr] = o
+	}
 	verbosity := fs.Int("verbosity", 1, "Verbosity level; 0=minimal output, 1=normal output.")
 	fs.IntVar(verbosity, "v", 1, "Verbosity level (short form).")
 	if err := fs.Parse(args); err != nil {
@@ -127,26 +201,21 @@ func (c *createsuperuserCommand) Run(args []string) error {
 	}
 
 	ctx := context.Background()
-	var data superuserData
-	var err error
+	var data map[string]any
 	if noInput {
-		data, err = c.collectNoInput(ctx, username, email)
+		data, err = c.collectNoInput(ctx, sm, username, options)
 	} else {
-		data, err = c.collectInteractive(ctx, username, email)
+		data, err = c.collectInteractive(ctx, sm, username, options)
+	}
+	if err == nil {
+		_, err = auth.CreateModelSuperuser(ctx, c.app.DB, sm.model, data)
 	}
 	if err != nil {
-		return err
-	}
-	u, err := auth.CreateSuperuser(ctx, c.app.DB, data.username, data.email, data.password)
-	if err != nil {
-		return err
-	}
-	if data.emptyPassword {
-		// DJANGO_SUPERUSER_PASSWORD was set to "": Django hashes the empty
-		// password, where CreateSuperuser leaves the password unusable.
-		if err := auth.ChangePassword(ctx, c.app.DB, u, ""); err != nil {
-			return err
+		var ve *orm.ValidationError
+		if errors.As(err, &ve) {
+			return &manage.CommandError{Msg: strings.Join(ve.Messages(), "; ")}
 		}
+		return err
 	}
 	if *verbosity >= 1 {
 		_, _ = fmt.Fprintln(c.app.Out, "Superuser created successfully.")
@@ -154,124 +223,166 @@ func (c *createsuperuserCommand) Run(args []string) error {
 	return nil
 }
 
-// superuserData is what createsuperuser collected. An empty password gives
-// the user an unusable password unless emptyPassword is set.
-type superuserData struct {
-	username, email, password string
-	emptyPassword             bool
-}
-
-// collectNoInput reads the data of --noinput from the flags and the
-// environment.
-func (c *createsuperuserCommand) collectNoInput(ctx context.Context, username, email optionalString) (superuserData, error) {
-	var data superuserData
+// collectNoInput reads the values of --noinput from the flags and the
+// environment. The username stays the text it was given as; a value of a
+// required field is cleaned as the model field cleans it.
+func (c *createsuperuserCommand) collectNoInput(ctx context.Context, sm *superuserModel, username optionalString, options map[string]*optionalString) (map[string]any, error) {
+	data := map[string]any{"password": nil}
 	if p, ok := os.LookupEnv("DJANGO_SUPERUSER_PASSWORD"); ok {
-		data.password, data.emptyPassword = p, p == ""
+		data["password"] = p
+	}
+	name := sm.username.Attr
+	if !username.set {
+		username.value, username.set = os.LookupEnv("DJANGO_SUPERUSER_" + strings.ToUpper(name))
 	}
 	if !username.set {
-		username.value, username.set = os.LookupEnv("DJANGO_SUPERUSER_USERNAME")
+		return nil, &manage.CommandError{Msg: fmt.Sprintf("You must use --%s with --noinput.", name)}
 	}
-	if !username.set {
-		return data, &manage.CommandError{Msg: "You must use --username with --noinput."}
-	}
-	msg, err := c.validateUsername(ctx, username.value)
+	msg, err := c.validateUsername(ctx, sm, username.value)
 	if err != nil {
-		return data, err
+		return nil, err
 	}
 	if msg != "" {
-		return data, &manage.CommandError{Msg: msg}
+		return nil, &manage.CommandError{Msg: msg}
 	}
-	data.username = username.value
+	data[name] = username.value
 
-	envEmail, envSet := os.LookupEnv("DJANGO_SUPERUSER_EMAIL")
-	value := email.value
-	if value == "" {
-		value = envEmail
-	}
-	if value == "" {
-		if (email.set && email.value == "") || (envSet && envEmail == "") {
-			return data, nil
+	for _, f := range sm.required {
+		o := options[f.Attr]
+		env, envSet := os.LookupEnv("DJANGO_SUPERUSER_" + strings.ToUpper(f.Attr))
+		value := o.option()
+		if !truthy(value) && envSet {
+			value = env
 		}
-		return data, &manage.CommandError{Msg: "You must use --email with --noinput."}
+		if !truthy(value) {
+			if f.Blank && ((o.set && o.value == "") || (envSet && env == "")) {
+				continue
+			}
+			return nil, &manage.CommandError{Msg: fmt.Sprintf("You must use --%s with --noinput.", f.Attr)}
+		}
+		cleaned, err := c.cleanField(ctx, f, value)
+		if err != nil {
+			return nil, err
+		}
+		if s, ok := cleaned.(string); ok && isManyToMany(f) {
+			cleaned = splitKeys(s)
+		}
+		data[f.Attr] = cleaned
 	}
-	if msgs := auth.EmailFieldErrors(value); len(msgs) > 0 {
-		return data, &manage.CommandError{Msg: strings.Join(msgs, "; ")}
-	}
-	data.email = value
 	return data, nil
 }
 
 // collectInteractive asks for every value that the flags do not give.
-func (c *createsuperuserCommand) collectInteractive(ctx context.Context, username, email optionalString) (superuserData, error) {
-	var data superuserData
+func (c *createsuperuserCommand) collectInteractive(ctx context.Context, sm *superuserModel, username optionalString, options map[string]*optionalString) (map[string]any, error) {
+	// fake holds the values that the user gets before it is saved, for the
+	// password validators: data without the many-to-many fields.
+	data := map[string]any{"password": nil}
+	fake := map[string]any{}
 	in := c.inputs()
-	system := auth.SystemUsername
-	if c.systemUsername != nil {
-		system = c.systemUsername
-	}
-	defaultUsername, err := auth.DefaultUsername(ctx, c.app.DB, system())
+	defaultUsername, err := c.defaultUsername(ctx, sm.model)
 	if err != nil {
-		return data, err
+		return nil, err
 	}
-	if username.set {
-		if username.value == "" {
-			return data, &manage.CommandError{Msg: "Username cannot be blank."}
-		}
-		msg, err := c.validateUsername(ctx, username.value)
+	verbose := fieldVerboseName(sm.username)
+	var name any
+	switch {
+	case username.set && username.value == "":
+		return nil, &manage.CommandError{Msg: capfirst(verbose) + " cannot be blank."}
+	case username.set:
+		msg, err := c.validateUsername(ctx, sm, username.value)
 		if err != nil {
-			return data, err
+			return nil, err
 		}
 		if msg != "" {
 			c.printErr(msg)
-			username.set = false
+		} else {
+			name = username.value
 		}
 	}
-	for !username.set {
-		prompt := "Username: "
-		if defaultUsername != "" {
-			prompt = fmt.Sprintf("Username (leave blank to use '%s'): ", defaultUsername)
-		}
-		value, ok, err := c.inputField(in.input, prompt, defaultUsername, auth.UsernameFieldErrors)
+	for name == nil {
+		value, ok, err := c.inputData(ctx, in.input, sm.username, inputMessage(sm.username, defaultUsername), defaultUsername)
 		if err != nil {
-			return data, err
+			return nil, err
 		}
 		if !ok {
 			continue
 		}
-		msg, err := c.validateUsername(ctx, value)
-		if err != nil {
-			return data, err
+		if truthy(value) {
+			msg, err := c.validateUsername(ctx, sm, value)
+			if err != nil {
+				return nil, err
+			}
+			if msg != "" {
+				c.printErr(msg)
+				continue
+			}
 		}
-		if msg != "" {
-			c.printErr(msg)
-			continue
-		}
-		username.value, username.set = value, true
+		name = value
 	}
-	data.username = username.value
+	data[sm.username.Attr] = name
+	fake[sm.username.Attr] = name
 
-	if email.set {
-		if msgs := auth.EmailFieldErrors(email.value); len(msgs) > 0 {
-			return data, &manage.CommandError{Msg: strings.Join(msgs, "; ")}
+	for _, f := range sm.required {
+		value := options[f.Attr].option()
+		if value != nil {
+			if value, err = c.cleanField(ctx, f, value); err != nil {
+				return nil, err
+			}
+		}
+		for value == nil {
+			input, ok, err := c.inputData(ctx, in.input, f, inputMessage(f, ""), "")
+			if err != nil {
+				return nil, err
+			}
+			if !ok {
+				continue
+			}
+			value = input
+			if s, isString := input.(string); isString && isManyToMany(f) && s != "" {
+				if strings.TrimSpace(s) == "" {
+					value = nil
+					c.printErr("Error: This field cannot be blank.")
+					continue
+				}
+				value = splitKeys(s)
+			}
+		}
+		data[f.Attr] = value
+		if !isManyToMany(f) {
+			fake[f.Attr] = value
 		}
 	}
-	for !email.set {
-		value, ok, err := c.inputField(in.input, "Email address: ", "", auth.EmailFieldErrors)
-		if err != nil {
-			return data, err
-		}
-		email.value, email.set = value, ok
-	}
-	data.email = email.value
 
-	data.password, err = c.promptPassword(in, &auth.User{Username: data.username, Email: data.email})
-	return data, err
+	user, err := newUnsavedUser(sm.model, fake)
+	if err != nil {
+		return nil, err
+	}
+	password, err := c.promptPassword(in, user)
+	if err != nil {
+		return nil, err
+	}
+	data["password"] = password
+	return data, nil
+}
+
+// newUnsavedUser returns a user of m with the values, which the password
+// validators compare the password with (Django's self.UserModel(**fake_user_data)).
+func newUnsavedUser(m *orm.Model, values map[string]any) (auth.BaseUser, error) {
+	obj := reflect.New(m.GoType()).Interface()
+	if err := forms.PopulateStruct(m, values, obj); err != nil {
+		return nil, err
+	}
+	user, ok := obj.(auth.BaseUser)
+	if !ok {
+		return nil, fmt.Errorf("createsuperuser: %s is not a user model", m.Name())
+	}
+	return user, nil
 }
 
 // promptPassword asks for the password twice until both match, are not
 // blank and pass the password validators, or the user bypasses the
 // validators.
-func (c *createsuperuserCommand) promptPassword(in promptFuncs, fake *auth.User) (string, error) {
+func (c *createsuperuserCommand) promptPassword(in promptFuncs, user auth.BaseUser) (string, error) {
 	for {
 		p1, err := in.getpass("Password: ")
 		if err != nil {
@@ -290,7 +401,7 @@ func (c *createsuperuserCommand) promptPassword(in promptFuncs, fake *auth.User)
 			continue
 		}
 		var perrs auth.PasswordErrors
-		if err := auth.ValidatePassword(p2, fake, nil); errors.As(err, &perrs) {
+		if err := auth.ValidatePassword(p2, user, nil); errors.As(err, &perrs) {
 			c.printErr(strings.Join(perrs.Messages(), "\n"))
 			answer, err := in.input("Bypass password validation and create user anyway? [y/N]: ")
 			if err != nil {
@@ -306,48 +417,184 @@ func (c *createsuperuserCommand) promptPassword(in promptFuncs, fake *auth.User)
 	}
 }
 
-// inputField asks for one field value (Django's get_input_data): an empty
-// answer takes def when def is not empty, and a value that fails clean is
-// reported as "Error: <messages>" and gives ok false.
-func (c *createsuperuserCommand) inputField(input func(string) (string, error), prompt, def string, clean func(string) []string) (value string, ok bool, err error) {
-	value, err = input(prompt)
+// inputData asks for the value of f (Django's get_input_data): an empty
+// answer takes def when def is not empty, and the answer is cleaned as the
+// model field cleans it. A value that fails is reported as
+// "Error: <messages>" and gives ok false.
+func (c *createsuperuserCommand) inputData(ctx context.Context, input func(string) (string, error), f *orm.Field, prompt, def string) (value any, ok bool, err error) {
+	raw, err := input(prompt)
 	if err != nil {
-		return "", false, err
+		return nil, false, err
 	}
-	if def != "" && value == "" {
-		value = def
+	if def != "" && raw == "" {
+		raw = def
 	}
-	if msgs := clean(value); len(msgs) > 0 {
-		c.printErr("Error: " + strings.Join(msgs, "; "))
-		return "", false, nil
+	value, err = c.cleanField(ctx, f, raw)
+	var ve *orm.ValidationError
+	if errors.As(err, &ve) {
+		c.printErr("Error: " + strings.Join(ve.Messages(), "; "))
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
 	}
 	return value, true, nil
 }
 
-// validateUsername returns the message for a username that is taken, blank
-// or invalid, and "" for a username that can be created (Django's
-// _validate_username).
-func (c *createsuperuserCommand) validateUsername(ctx context.Context, username string) (string, error) {
-	taken, err := usernameTaken(ctx, c.app, username)
+// cleanField converts and checks value for f as Django's field.clean(value,
+// None) does, with the check of a foreign key against the database. A
+// many-to-many field only refuses an empty value without blank.
+func (c *createsuperuserCommand) cleanField(ctx context.Context, f *orm.Field, value any) (any, error) {
+	if isManyToMany(f) {
+		if !f.Blank && !truthy(value) {
+			return nil, orm.NewValidationError(f.ErrorMessage("blank"), "blank")
+		}
+		return value, nil
+	}
+	value, err := f.ToPython(value)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	if taken {
-		return "Error: That username is already taken.", nil
+	if value, err = f.Clean(value, nil); err != nil {
+		return nil, err
 	}
-	if username == "" {
-		return "Username cannot be blank.", nil
+	if err := f.ValidateRelated(ctx, c.app.DB, value); err != nil {
+		return nil, err
 	}
-	return strings.Join(auth.UsernameFieldErrors(username), "; "), nil
+	return value, nil
 }
 
-// usernameTaken reports whether a user with exactly this username exists.
-func usernameTaken(ctx context.Context, app *Application, username string) (bool, error) {
-	taken, err := orm.Query[auth.User](app.DB).Filter("username", username).Exists(ctx)
-	if err != nil {
-		return false, fmt.Errorf("djangogo: look up username: %w", err)
+// inputMessage returns the prompt for f (Django's _get_input_message): the
+// verbose name, the default and, for a relation, the model and the field
+// that the value refers to, such as "Group (Group.id): ".
+func inputMessage(f *orm.Field, def string) string {
+	msg := capfirst(fieldVerboseName(f))
+	if def != "" {
+		msg += fmt.Sprintf(" (leave blank to use '%s')", def)
 	}
-	return taken, nil
+	if f.Rel != nil && f.Rel.Target != nil {
+		if key := f.Rel.TargetKey(); key != nil {
+			msg += fmt.Sprintf(" (%s.%s)", f.Rel.Target.Name(), key.Attr)
+		}
+	}
+	return msg + ": "
+}
+
+// validateUsername returns the message for a username that is taken, blank
+// or invalid, and "" for a username that can be created (Django's
+// _validate_username). Only a unique username can be taken.
+func (c *createsuperuserCommand) validateUsername(ctx context.Context, sm *superuserModel, username any) (string, error) {
+	verbose := fieldVerboseName(sm.username)
+	if usernameIsUnique(sm) {
+		taken, err := c.usernameTaken(ctx, sm, username)
+		if err != nil {
+			return "", err
+		}
+		if taken {
+			return fmt.Sprintf("Error: That %s is already taken.", verbose), nil
+		}
+	}
+	if !truthy(username) {
+		return capfirst(verbose) + " cannot be blank.", nil
+	}
+	_, err := c.cleanField(ctx, sm.username, username)
+	var ve *orm.ValidationError
+	if errors.As(err, &ve) {
+		return strings.Join(ve.Messages(), "; "), nil
+	}
+	return "", err
+}
+
+// usernameIsUnique reports whether the username field is unique, by itself
+// or by a unique constraint on it alone that holds for every row.
+func usernameIsUnique(sm *superuserModel) bool {
+	if sm.username.Unique {
+		return true
+	}
+	for _, check := range sm.model.UniqueChecksWithConstraints() {
+		if len(check) == 1 && check[0] == sm.username.Attr {
+			return true
+		}
+	}
+	return false
+}
+
+// usernameTaken reports whether a user with exactly this username exists
+// (Django's get_by_natural_key). A username that is no value of the field
+// is not taken.
+func (c *createsuperuserCommand) usernameTaken(ctx context.Context, sm *superuserModel, username any) (bool, error) {
+	key, err := sm.username.ToPython(username)
+	if err != nil {
+		return false, nil //nolint:nilerr // A value of another type matches no user.
+	}
+	n, err := orm.DefaultQueryModel(c.app.DB, sm.model).Filter(sm.username.Attr, key).Count(ctx)
+	if err != nil {
+		return false, fmt.Errorf("djangogo: look up %s: %w", sm.username.Attr, err)
+	}
+	return n > 0, nil
+}
+
+// defaultUsername returns the username that the prompt offers: the one of
+// auth.DefaultUsername for auth.User, and none for another user model, as
+// Django makes no assumption about it.
+func (c *createsuperuserCommand) defaultUsername(ctx context.Context, m *orm.Model) (string, error) {
+	if m.GoType() != reflect.TypeFor[auth.User]() {
+		return "", nil
+	}
+	system := auth.SystemUsername
+	if c.systemUsername != nil {
+		system = c.systemUsername
+	}
+	return auth.DefaultUsername(ctx, c.app.DB, system())
+}
+
+// isManyToMany reports whether f is a many-to-many field.
+func isManyToMany(f *orm.Field) bool {
+	return f.Rel != nil && f.Rel.Kind == orm.RelM2M
+}
+
+// fieldVerboseName returns the verbose name of f: its tag, or its attribute
+// name with spaces for underscores, as Django derives it.
+func fieldVerboseName(f *orm.Field) string {
+	if f.VerboseName != "" {
+		return f.VerboseName
+	}
+	return strings.ReplaceAll(f.Attr, "_", " ")
+}
+
+// capfirst returns s with its first letter in upper case (Django's
+// capfirst).
+func capfirst(s string) string {
+	r, size := utf8.DecodeRuneInString(s)
+	if size == 0 {
+		return s
+	}
+	return string(unicode.ToUpper(r)) + s[size:]
+}
+
+// truthy reports whether value is true in Python: not None, not empty and
+// not zero.
+func truthy(value any) bool {
+	switch v := value.(type) {
+	case nil:
+		return false
+	case string:
+		return v != ""
+	case []string:
+		return len(v) > 0
+	case int64:
+		return v != 0
+	}
+	return true
+}
+
+// splitKeys splits the comma-separated keys s of a many-to-many field.
+func splitKeys(s string) []string {
+	keys := strings.Split(s, ",")
+	for i, k := range keys {
+		keys[i] = strings.TrimSpace(k)
+	}
+	return keys
 }
 
 // promptFuncs are the two ways of reading an answer.

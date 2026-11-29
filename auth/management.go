@@ -17,9 +17,6 @@ import (
 // UsernameMaxLength is the length limit of the username column.
 const UsernameMaxLength = 150
 
-// EmailMaxLength is the length limit of the email column.
-const EmailMaxLength = 254
-
 // SystemUsername returns the name of the operating system user running the
 // program, or "" when it cannot be found (Django's get_system_username, which
 // uses Python's getpass.getuser). The environment variables LOGNAME, USER,
@@ -83,21 +80,6 @@ func UsernameFieldErrors(username string) []string {
 		msgs = append(msgs, err.Error())
 	}
 	return appendMaxLength(msgs, username, UsernameMaxLength)
-}
-
-// EmailFieldErrors returns the messages that cleaning a value of the email
-// column gives: none for an empty value, which the column allows, otherwise
-// the messages of ValidateEmail and of the length limit. It returns nil for a
-// valid value.
-func EmailFieldErrors(email string) []string {
-	if email == "" {
-		return nil
-	}
-	var msgs []string
-	if err := ValidateEmail(email); err != nil {
-		msgs = append(msgs, err.Error())
-	}
-	return appendMaxLength(msgs, email, EmailMaxLength)
 }
 
 // msgFieldBlank is Django's message of a model field without blank=True.

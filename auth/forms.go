@@ -498,7 +498,7 @@ func (f *BaseUserCreationForm[T]) Save(ctx context.Context) (*T, error) {
 			return nil, fmt.Errorf("auth: %T is not a user model", f.Instance())
 		}
 		if f.Adding() {
-			applyUserDefaults(user, f.Form)
+			applyUserDefaults(user, formHasField(f.Form))
 		}
 		if err := SetPasswordFromForm(user, f.Form); err != nil {
 			return nil, err
@@ -512,7 +512,7 @@ func (f *BaseUserCreationForm[T]) Save(ctx context.Context) (*T, error) {
 // is_active and date_joined, and the password of SetPasswordFromForm. The
 // admin of users calls it before it creates the user.
 func PrepareNewUser(user BaseUser, form *forms.Form) error {
-	applyUserDefaults(user, form)
+	applyUserDefaults(user, formHasField(form))
 	return SetPasswordFromForm(user, form)
 }
 
@@ -525,10 +525,10 @@ type abstractUserEmbedder interface {
 func (u *AbstractUser) abstractUser() *AbstractUser { return u }
 
 // applyUserDefaults gives a new auth.User, or a user of a model that embeds
-// AbstractUser, the defaults of Django's AbstractUser for the fields that
-// form does not have: is_active true and date_joined now. Another user model
-// keeps its own defaults.
-func applyUserDefaults(user BaseUser, form *forms.Form) {
+// AbstractUser, the defaults of Django's AbstractUser for the fields that has
+// reports as not given: is_active true and date_joined now. Another user
+// model keeps its own defaults.
+func applyUserDefaults(user BaseUser, has func(attr string) bool) {
 	var isActive *bool
 	var dateJoined *time.Time
 	switch u := user.(type) {
@@ -540,11 +540,19 @@ func applyUserDefaults(user BaseUser, form *forms.Form) {
 	default:
 		return
 	}
-	if _, ok := form.FieldDef("is_active"); !ok {
+	if !has("is_active") {
 		*isActive = true
 	}
-	if _, ok := form.FieldDef("date_joined"); !ok && dateJoined.IsZero() {
+	if !has("date_joined") && dateJoined.IsZero() {
 		*dateJoined = time.Now().UTC()
+	}
+}
+
+// formHasField returns a func that reports whether form has the field.
+func formHasField(form *forms.Form) func(attr string) bool {
+	return func(attr string) bool {
+		_, ok := form.FieldDef(attr)
+		return ok
 	}
 }
 

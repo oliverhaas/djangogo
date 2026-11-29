@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"time"
 
 	"golang.org/x/text/unicode/norm"
 
+	"github.com/oliverhaas/djangogo/forms"
 	"github.com/oliverhaas/djangogo/orm"
 )
 
@@ -81,4 +83,142 @@ func CreateUser(ctx context.Context, db *orm.DB, username, email, password strin
 // create_superuser).
 func CreateSuperuser(ctx context.Context, db *orm.DB, username, email, password string) (*User, error) {
 	return CreateUser(ctx, db, username, email, password, true, true, true)
+}
+
+// SuperuserMaker is a user model whose superusers need more than the fields
+// is_staff and is_superuser, such as a model with an is_admin field.
+// CreateModelSuperuser calls MakeSuperuser on the new user before it saves
+// it, as the create_superuser of a custom user manager in Django sets such
+// fields.
+type SuperuserMaker interface {
+	MakeSuperuser()
+}
+
+// CreateModelSuperuser creates a superuser of the user model m from fields
+// and returns it (the create_superuser of Django's user managers, which the
+// createsuperuser command calls with the values it collected). fields maps
+// attribute names to values: a foreign key takes the value of the field it
+// refers to, and a many-to-many field a slice of keys, which are added after
+// the user is saved. The key "password" holds the raw password, which is
+// hashed; without it, or with nil, the user gets an unusable password.
+//
+// A string username is normalized with NormalizeUsername and a string email
+// with NormalizeEmail. The bool fields is_staff and is_superuser become true
+// unless fields gives them, a user of a model that embeds AbstractUser is
+// active and joined now, and a model that implements SuperuserMaker sets its
+// own fields last.
+func CreateModelSuperuser(ctx context.Context, db *orm.DB, m *orm.Model, fields map[string]any) (BaseUser, error) {
+	obj := reflect.New(m.GoType()).Interface()
+	user, ok := obj.(BaseUser)
+	if !ok {
+		return nil, fmt.Errorf("auth: %s is not a user model", m.Name())
+	}
+	if err := m.ApplyDefaults(ctx, obj); err != nil {
+		return nil, fmt.Errorf("auth: create superuser: %w", err)
+	}
+	values := map[string]any{}
+	var many []*orm.Field
+	for attr, value := range fields {
+		if attr == "password" {
+			continue
+		}
+		if f, ok := m.ManyToManyField(attr); ok {
+			many = append(many, f)
+			continue
+		}
+		f, ok := m.FieldByAttr(attr)
+		if !ok {
+			return nil, fmt.Errorf("auth: %s has no field %s", m.Name(), attr)
+		}
+		values[attr] = normalizeUserValue(m, f, value)
+	}
+	for _, attr := range []string{"is_staff", "is_superuser"} {
+		if _, given := fields[attr]; given {
+			continue
+		}
+		if f, ok := m.FieldByAttr(attr); ok && f.Rel == nil && f.Kind == orm.KindBool {
+			values[attr] = true
+		}
+	}
+	if err := forms.PopulateStruct(m, values, obj); err != nil {
+		return nil, fmt.Errorf("auth: create superuser: %w", err)
+	}
+	applyUserDefaults(user, func(attr string) bool {
+		_, given := fields[attr]
+		return given
+	})
+	if err := setRawPassword(user, fields["password"]); err != nil {
+		return nil, err
+	}
+	if maker, ok := user.(SuperuserMaker); ok {
+		maker.MakeSuperuser()
+	}
+	if err := orm.DefaultQueryModel(db, m).Create(ctx, obj); err != nil {
+		return nil, fmt.Errorf("auth: create superuser: %w", err)
+	}
+	for _, f := range many {
+		keys, err := keyList(f, fields[f.Attr])
+		if err != nil {
+			return nil, err
+		}
+		if err := orm.SetManyPKs(ctx, db, obj, f, keys); err != nil {
+			return nil, fmt.Errorf("auth: create superuser: %w", err)
+		}
+	}
+	return user, nil
+}
+
+// normalizeUserValue returns value normalized as Django's user managers do
+// when f is the username or the email field of m and value is a string.
+func normalizeUserValue(m *orm.Model, f *orm.Field, value any) any {
+	s, ok := value.(string)
+	if !ok || f.Rel != nil {
+		return value
+	}
+	switch f.Attr {
+	case UsernameFieldName(m):
+		return NormalizeUsername(s)
+	case EmailFieldName(m):
+		return NormalizeEmail(s)
+	}
+	return value
+}
+
+// setRawPassword hashes raw, a string, as the password of user, or gives
+// user an unusable password when raw is nil.
+func setRawPassword(user BaseUser, raw any) error {
+	switch p := raw.(type) {
+	case nil:
+		return user.SetUnusablePassword()
+	case string:
+		return user.SetPassword(p)
+	}
+	return fmt.Errorf("auth: the password is a %T, not a string", raw)
+}
+
+// keyList returns the keys in value, a slice, for the many-to-many field f,
+// converted to the type of the key of its target, so that "1" adds the row
+// with the integer key 1 as Django's add does.
+func keyList(f *orm.Field, value any) ([]any, error) {
+	if value == nil {
+		return nil, nil
+	}
+	rv := reflect.ValueOf(value)
+	if rv.Kind() != reflect.Slice {
+		return nil, fmt.Errorf("auth: field %s: %T is not a slice of keys", f.Attr, value)
+	}
+	target := f.Rel.TargetKey()
+	keys := make([]any, rv.Len())
+	for i := range keys {
+		key := rv.Index(i).Interface()
+		if target != nil {
+			converted, err := target.ToPython(key)
+			if err != nil {
+				return nil, fmt.Errorf("auth: field %s: %w", f.Attr, err)
+			}
+			key = converted
+		}
+		keys[i] = key
+	}
+	return keys, nil
 }

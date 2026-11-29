@@ -176,7 +176,7 @@ type AbstractUser struct {
 	Username  string `orm:"unique;max_length=150;help_text=Required. 150 characters or fewer. Letters, digits and @/./+/-/_ only."`
 	FirstName string `orm:"max_length=150;blank"`
 	LastName  string `orm:"max_length=150;blank"`
-	Email     string `orm:"max_length=254;blank;verbose_name=email address"`
+	Email     string `orm:"type=email;blank;verbose_name=email address"`
 	IsStaff   bool   `orm:"verbose_name=staff status;help_text=Designates whether the user can log into this admin site."`
 	//nolint:lll // The help text is Django's.
 	IsActive   bool `orm:"verbose_name=active;help_text=Designates whether this user should be treated as active. Unselect this instead of deleting accounts."`

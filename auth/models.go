@@ -35,7 +35,7 @@ type User struct {
 	Username        string              `orm:"unique;max_length=150;help_text=Required. 150 characters or fewer. Letters, digits and @/./+/-/_ only."`
 	FirstName       string              `orm:"max_length=150;blank"`
 	LastName        string              `orm:"max_length=150;blank"`
-	Email           string              `orm:"max_length=254;blank;verbose_name=email address"`
+	Email           string              `orm:"type=email;blank;verbose_name=email address"`
 	IsStaff         bool                `orm:"verbose_name=staff status;help_text=Designates whether the user can log into this admin site."`
 	//nolint:lll // The help text is Django's.
 	IsActive   bool `orm:"verbose_name=active;help_text=Designates whether this user should be treated as active. Unselect this instead of deleting accounts."`
@@ -78,6 +78,10 @@ func (u *User) IsAuthenticated() bool { return u != nil && u.ID != 0 }
 
 // IsAnonymous reports whether u is the anonymous user (Django's is_anonymous).
 func (u *User) IsAnonymous() bool { return !u.IsAuthenticated() }
+
+// RequiredFields names the field email, which createsuperuser asks for
+// (Django's REQUIRED_FIELDS).
+func (*User) RequiredFields() []string { return []string{"email"} }
 
 // GetUsername returns the username (Django's get_username).
 func (u *User) GetUsername() string { return u.Username }

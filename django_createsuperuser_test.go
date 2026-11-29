@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/oliverhaas/djangogo/auth"
+	"github.com/oliverhaas/djangogo/orm"
 )
 
 // withCreatesuperuserValidators is the class decorator of
@@ -374,108 +376,281 @@ func TestCreatesuperuserCommandSuggestedUsernameWithDatabaseOption(t *testing.T)
 }
 
 // Ported from Django: tests/auth_tests/test_management.py::CreatesuperuserManagementCommandTestCase.test_swappable_user
+//
+// A superuser can be created when a custom user model is in use.
 func TestCreatesuperuserSwappableUser(t *testing.T) {
-	t.Skip("Djan-Go-Go has no custom user models")
+	withCreatesuperuserValidators(t)
+	c, out := newCustomCreatesuperuser(t, "CustomUser", nil)
+	err := c.Run([]string{
+		"--noinput", "--email", "joe@somewhere.org", "--date_of_birth", "1976-04-01", "--first_name", "Joe",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertTrimmed(t, out, "Superuser created successfully.")
+	u, err := orm.Query[CustomUser](c.app.DB).Get(context.Background(), "email", "joe@somewhere.org")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (orm.Date{Year: 1976, Month: time.April, Day: 1}); u.DateOfBirth != want {
+		t.Errorf("date of birth = %v, want %v", u.DateOfBirth, want)
+	}
+	// created password should be unusable
+	if u.HasUsablePassword() {
+		t.Error("the password should be unusable")
+	}
+	// The create_superuser of the manager of CustomUser makes an admin.
+	if !u.IsAdmin {
+		t.Error("the superuser is no admin")
+	}
 }
 
 // Ported from Django: tests/auth_tests/test_management.py::CreatesuperuserManagementCommandTestCase.test_swappable_user_missing_required_field
+//
+// A custom superuser won't be created when a required field isn't provided.
 func TestCreatesuperuserSwappableUserMissingRequiredField(t *testing.T) {
-	t.Skip("Djan-Go-Go has no custom user models")
+	withCreatesuperuserValidators(t)
+	c, _ := newCustomCreatesuperuser(t, "CustomUser", nil)
+	assertCommandError(t, c.Run([]string{"--noinput"}), "You must use --email with --noinput.")
+	n, err := orm.Query[CustomUser](c.app.DB).Count(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Errorf("count = %d, want 0", n)
+	}
 }
 
 // Ported from Django: tests/auth_tests/test_management.py::CreatesuperuserManagementCommandTestCase.test_swappable_user_username_non_unique
+//
+// Django also sets AUTHENTICATION_BACKENDS, which silences the system check
+// of the username that is not unique; the command runs no checks.
 func TestCreatesuperuserSwappableUserUsernameNonUnique(t *testing.T) {
-	t.Skip("Djan-Go-Go has no custom user models")
-}
-
-// Ported from Django: tests/auth_tests/test_management.py::CreatesuperuserManagementCommandTestCase.test_swappable_user_no_natural_key_non_interactive
-func TestCreatesuperuserSwappableUserNoNaturalKeyNonInteractive(t *testing.T) {
-	t.Skip("Djan-Go-Go has no custom user models")
-}
-
-// Ported from Django: tests/auth_tests/test_management.py::CreatesuperuserManagementCommandTestCase.test_swappable_user_no_natural_key_interactive
-func TestCreatesuperuserSwappableUserNoNaturalKeyInteractive(t *testing.T) {
-	t.Skip("Djan-Go-Go has no custom user models")
-}
-
-// Ported from Django: tests/auth_tests/test_management.py::CreatesuperuserManagementCommandTestCase.test_swappable_user_no_natural_key_duplicate_allowed
-func TestCreatesuperuserSwappableUserNoNaturalKeyDuplicateAllowed(t *testing.T) {
-	t.Skip("Djan-Go-Go has no custom user models")
+	withCreatesuperuserValidators(t)
+	c, out := newCustomCreatesuperuser(t, "CustomUserNonUniqueUsername", mockInputs{
+		"username": "joe", "password": "nopasswd",
+	})
+	for range 2 {
+		out.Reset()
+		if err := c.Run([]string{"--email", "joe@somewhere.org"}); err != nil {
+			t.Fatal(err)
+		}
+		assertTrimmed(t, out, "Superuser created successfully.")
+	}
+	n, err := orm.Query[CustomUserNonUniqueUsername](c.app.DB).Filter("username", "joe").Count(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 2 {
+		t.Errorf("count = %d, want 2", n)
+	}
 }
 
 // Ported from Django: tests/auth_tests/test_management.py::CreatesuperuserManagementCommandTestCase.test_fields_with_fk
 func TestCreatesuperuserFieldsWithFK(t *testing.T) {
-	t.Skip("Djan-Go-Go has no custom user models")
+	withCreatesuperuserValidators(t)
+	c, out := newCustomCreatesuperuser(t, "CustomUserWithFK", nil)
+	group := mustCreate(t, c.app, &auth.Group{Name: "mygroup"})
+	email := mustCreate(t, c.app, &Email{Email: "mymail@gmail.com"})
+	err := c.Run([]string{
+		"--noinput", "--username", fmt.Sprint(email.ID), "--email", email.Email, "--group", fmt.Sprint(group.ID),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertTrimmed(t, out, "Superuser created successfully.")
+	assertUserWithFK(t, c.app, email, group)
+
+	nonExistentEmail := "mymail2@gmail.com"
+	err = c.Run([]string{"--noinput", "--username", fmt.Sprint(email.ID), "--email", nonExistentEmail})
+	assertCommandError(t, err, fmt.Sprintf("email instance with email '%s' is not a valid choice.", nonExistentEmail))
 }
 
 // Ported from Django: tests/auth_tests/test_management.py::CreatesuperuserManagementCommandTestCase.test_fields_with_fk_interactive
 func TestCreatesuperuserFieldsWithFKInteractive(t *testing.T) {
-	t.Skip("Djan-Go-Go has no custom user models")
+	withCreatesuperuserValidators(t)
+	c, out := newCustomCreatesuperuser(t, "CustomUserWithFK", nil)
+	group := mustCreate(t, c.app, &auth.Group{Name: "mygroup"})
+	email := mustCreate(t, c.app, &Email{Email: "mymail@gmail.com"})
+	mockInputs{
+		"password":              "nopasswd",
+		"Username (Email.id): ": fmt.Sprint(email.ID),
+		"Email (Email.email): ": email.Email,
+		"Group (Group.id): ":    fmt.Sprint(group.ID),
+	}.install(t, c, nil)
+	if err := c.Run(nil); err != nil {
+		t.Fatal(err)
+	}
+	assertTrimmed(t, out, "Superuser created successfully.")
+	assertUserWithFK(t, c.app, email, group)
 }
 
 // Ported from Django: tests/auth_tests/test_management.py::CreatesuperuserManagementCommandTestCase.test_fields_with_fk_via_option_interactive
 func TestCreatesuperuserFieldsWithFKViaOptionInteractive(t *testing.T) {
-	t.Skip("Djan-Go-Go has no custom user models")
+	withCreatesuperuserValidators(t)
+	c, out := newCustomCreatesuperuser(t, "CustomUserWithFK", mockInputs{"password": "nopasswd"})
+	group := mustCreate(t, c.app, &auth.Group{Name: "mygroup"})
+	email := mustCreate(t, c.app, &Email{Email: "mymail@gmail.com"})
+	err := c.Run([]string{"--username", fmt.Sprint(email.ID), "--email", email.Email, "--group", fmt.Sprint(group.ID)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertTrimmed(t, out, "Superuser created successfully.")
+	assertUserWithFK(t, c.app, email, group)
 }
 
 // Ported from Django: tests/auth_tests/test_management.py::CreatesuperuserManagementCommandTestCase.test_validate_fk
+//
+// The new database has no groups, as after Django's
+// Group.objects.all().delete().
 func TestCreatesuperuserValidateFK(t *testing.T) {
-	t.Skip("Djan-Go-Go has no custom user models")
+	withCreatesuperuserValidators(t)
+	c, _ := newCustomCreatesuperuser(t, "CustomUserWithFK", nil)
+	email := mustCreate(t, c.app, &Email{Email: "mymail@gmail.com"})
+	nonexistentGroupID := 1
+	err := c.Run([]string{
+		"--noinput", "--username", fmt.Sprint(email.ID), "--email", email.Email,
+		"--group", fmt.Sprint(nonexistentGroupID), "--verbosity", "0",
+	})
+	assertCommandError(t, err, fmt.Sprintf("group instance with id %d is not a valid choice.", nonexistentGroupID))
 }
 
 // Ported from Django: tests/auth_tests/test_management.py::CreatesuperuserManagementCommandTestCase.test_validate_fk_environment_variable
 func TestCreatesuperuserValidateFKEnvironmentVariable(t *testing.T) {
-	t.Skip("Djan-Go-Go has no custom user models")
+	withCreatesuperuserValidators(t)
+	c, _ := newCustomCreatesuperuser(t, "CustomUserWithFK", nil)
+	email := mustCreate(t, c.app, &Email{Email: "mymail@gmail.com"})
+	nonexistentGroupID := 1
+	t.Setenv("DJANGO_SUPERUSER_GROUP", fmt.Sprint(nonexistentGroupID))
+	err := c.Run([]string{"--noinput", "--username", fmt.Sprint(email.ID), "--email", email.Email, "--verbosity", "0"})
+	assertCommandError(t, err, fmt.Sprintf("group instance with id %d is not a valid choice.", nonexistentGroupID))
 }
 
 // Ported from Django: tests/auth_tests/test_management.py::CreatesuperuserManagementCommandTestCase.test_validate_fk_via_option_interactive
 func TestCreatesuperuserValidateFKViaOptionInteractive(t *testing.T) {
-	t.Skip("Djan-Go-Go has no custom user models")
+	withCreatesuperuserValidators(t)
+	c, _ := newCustomCreatesuperuser(t, "CustomUserWithFK", nil)
+	email := mustCreate(t, c.app, &Email{Email: "mymail@gmail.com"})
+	nonexistentGroupID := 1
+	mockInputs{
+		"password":              "nopasswd",
+		"Username (Email.id): ": fmt.Sprint(email.ID),
+		"Email (Email.email): ": email.Email,
+	}.install(t, c, nil)
+	err := c.Run([]string{"--group", fmt.Sprint(nonexistentGroupID), "--verbosity", "0"})
+	assertCommandError(t, err, fmt.Sprintf("group instance with id %d is not a valid choice.", nonexistentGroupID))
 }
 
 // Ported from Django: tests/auth_tests/test_management.py::CreatesuperuserManagementCommandTestCase.test_fields_with_m2m
 func TestCreatesuperuserFieldsWithM2M(t *testing.T) {
-	t.Skip("Djan-Go-Go has no custom user models")
+	withCreatesuperuserValidators(t)
+	c, out := newCustomCreatesuperuser(t, "CustomUserWithM2m", nil)
+	orgID1 := mustCreate(t, c.app, &Organization{Name: "Organization 1"}).ID
+	orgID2 := mustCreate(t, c.app, &Organization{Name: "Organization 2"}).ID
+	err := c.Run([]string{"--noinput", "--username", "joe", "--orgs", fmt.Sprint(orgID1), "--orgs", fmt.Sprint(orgID2)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertTrimmed(t, out, "Superuser created successfully.")
+	assertOrgCount(t, c.app, "joe", 2)
 }
 
 // Ported from Django: tests/auth_tests/test_management.py::CreatesuperuserManagementCommandTestCase.test_fields_with_m2m_interactive
 func TestCreatesuperuserFieldsWithM2MInteractive(t *testing.T) {
-	t.Skip("Djan-Go-Go has no custom user models")
+	withCreatesuperuserValidators(t)
+	c, out := newCustomCreatesuperuser(t, "CustomUserWithM2M", nil)
+	orgID1 := mustCreate(t, c.app, &Organization{Name: "Organization 1"}).ID
+	orgID2 := mustCreate(t, c.app, &Organization{Name: "Organization 2"}).ID
+	mockInputs{
+		"password":                 "nopasswd",
+		"Username: ":               "joe",
+		"Orgs (Organization.id): ": fmt.Sprintf("%d, %d", orgID1, orgID2),
+	}.install(t, c, nil)
+	if err := c.Run(nil); err != nil {
+		t.Fatal(err)
+	}
+	assertTrimmed(t, out, "Superuser created successfully.")
+	assertOrgCount(t, c.app, "joe", 2)
 }
 
 // Ported from Django: tests/auth_tests/test_management.py::CreatesuperuserManagementCommandTestCase.test_fields_with_m2m_interactive_blank
 func TestCreatesuperuserFieldsWithM2MInteractiveBlank(t *testing.T) {
-	t.Skip("Djan-Go-Go has no custom user models")
+	withCreatesuperuserValidators(t)
+	c, out := newCustomCreatesuperuser(t, "CustomUserWithM2M", nil)
+	orgID := mustCreate(t, c.app, &Organization{Name: "Organization"}).ID
+	mockInputs{
+		"password":   "nopasswd",
+		"Username: ": "joe",
+		// Django pops the entered organizations from the end.
+		"Orgs (Organization.id): ": popper(" ", fmt.Sprint(orgID)),
+	}.install(t, c, nil)
+	if err := c.Run(nil); err != nil {
+		t.Fatal(err)
+	}
+	assertTrimmed(t, out, "Error: This field cannot be blank.\nSuperuser created successfully.")
 }
 
 // Ported from Django: tests/auth_tests/test_management.py::CreatesuperuserManagementCommandTestCase.test_fields_with_m2m_and_through
 func TestCreatesuperuserFieldsWithM2MAndThrough(t *testing.T) {
-	t.Skip("Djan-Go-Go has no custom user models")
+	c, _ := newCustomCreatesuperuser(t, "CustomUserWithM2MThrough", nil)
+	assertCommandError(t, c.Run(nil),
+		"Required field 'orgs' specifies a many-to-many relation through model, which is not supported.")
 }
 
 // Ported from Django: tests/auth_tests/test_management.py::CreatesuperuserManagementCommandTestCase.test_validate_password_against_required_fields
 func TestCreatesuperuserValidatePasswordAgainstRequiredFields(t *testing.T) {
-	t.Skip("Djan-Go-Go has no custom user models")
+	withPasswordValidators(t, auth.UserAttributeSimilarityValidator{})
+	firstName := "josephine"
+	c, out := newCustomCreatesuperuser(t, "CustomUser", mockInputs{
+		"password":   popper(firstName, firstName, "superduperunguessablepassword", "superduperunguessablepassword"),
+		"username":   "whatever",
+		"first_name": firstName, "date_of_birth": "1970-01-01", "email": "joey@example.com", "bypass": "n",
+	})
+	if err := c.Run(nil); err != nil {
+		t.Fatal(err)
+	}
+	assertTrimmed(t, out, "The password is too similar to the first name.\nSuperuser created successfully.")
 }
 
 // Ported from Django: tests/auth_tests/test_management.py::CreatesuperuserManagementCommandTestCase.test_validate_password_against_required_fields_via_option
 func TestCreatesuperuserValidatePasswordAgainstRequiredFieldsViaOption(t *testing.T) {
-	t.Skip("Djan-Go-Go has no custom user models")
+	withPasswordValidators(t, auth.UserAttributeSimilarityValidator{})
+	firstName := "josephine"
+	c, out := newCustomCreatesuperuser(t, "CustomUser", mockInputs{
+		"password": popper(firstName, firstName, "superduperunguessablepassword", "superduperunguessablepassword"),
+		"bypass":   "n",
+	})
+	err := c.Run([]string{"--first_name", firstName, "--date_of_birth", "1970-01-01", "--email", "joey@example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertTrimmed(t, out, "The password is too similar to the first name.\nSuperuser created successfully.")
 }
 
 // Ported from Django: tests/auth_tests/test_management.py::CreatesuperuserManagementCommandTestCase.test_existing_username_meta_unique_constraint
+//
+// Creation fails if the username already exists and a custom user model has
+// UniqueConstraint.
 func TestCreatesuperuserExistingUsernameMetaUniqueConstraint(t *testing.T) {
-	t.Skip("Djan-Go-Go has no custom user models")
+	withCreatesuperuserValidators(t)
+	c, out := newCustomCreatesuperuser(t, "CustomUserWithUniqueConstraint", nil)
+	user := mustCreate(t, c.app, &CustomUserWithUniqueConstraint{Username: "janet"})
+	// Enter the existing username first and then a new one.
+	mockInputs{"password": popper("password", "password"), "username": popper(user.Username, "joe")}.install(t, c, nil)
+	if err := c.Run(nil); err != nil {
+		t.Fatal(err)
+	}
+	assertTrimmed(t, out, "Error: That username is already taken.\nSuperuser created successfully.")
 }
 
 // Ported from Django: tests/auth_tests/test_management.py::CreatesuperuserManagementCommandTestCase.test_usermodel_without_password
 func TestCreatesuperuserUsermodelWithoutPassword(t *testing.T) {
-	t.Skip("Djan-Go-Go has no custom user models")
+	t.Skip("Djan-Go-Go user models always have the password field of AbstractBaseUser")
 }
 
 // Ported from Django: tests/auth_tests/test_management.py::CreatesuperuserManagementCommandTestCase.test_usermodel_without_password_interactive
 func TestCreatesuperuserUsermodelWithoutPasswordInteractive(t *testing.T) {
-	t.Skip("Djan-Go-Go has no custom user models")
+	t.Skip("Djan-Go-Go user models always have the password field of AbstractBaseUser")
 }
 
 // Ported from Django: tests/auth_tests/test_management.py::CreatesuperuserManagementCommandTestCase.test_environment_variable_non_interactive
@@ -504,5 +679,14 @@ func TestCreatesuperuserEnvironmentVariableNonInteractive(t *testing.T) {
 
 // Ported from Django: tests/auth_tests/test_management.py::CreatesuperuserManagementCommandTestCase.test_environment_variable_m2m_non_interactive
 func TestCreatesuperuserEnvironmentVariableM2MNonInteractive(t *testing.T) {
-	t.Skip("Djan-Go-Go has no custom user models")
+	withCreatesuperuserValidators(t)
+	c, out := newCustomCreatesuperuser(t, "CustomUserWithM2m", nil)
+	orgID1 := mustCreate(t, c.app, &Organization{Name: "Organization 1"}).ID
+	orgID2 := mustCreate(t, c.app, &Organization{Name: "Organization 2"}).ID
+	t.Setenv("DJANGO_SUPERUSER_ORGS", fmt.Sprintf("%d,%d", orgID1, orgID2))
+	if err := c.Run([]string{"--noinput", "--username", "joe"}); err != nil {
+		t.Fatal(err)
+	}
+	assertTrimmed(t, out, "Superuser created successfully.")
+	assertOrgCount(t, c.app, "joe", 2)
 }

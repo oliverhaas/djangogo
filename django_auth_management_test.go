@@ -13,8 +13,9 @@ import (
 )
 
 // mockInputs emulates Django's mock_inputs decorator. A key is a shortcut
-// ("username", "email", "bypass", "password") or a full prompt; a value is a
-// string or a func() string that returns the answer.
+// ("username", "email", "date_of_birth", "first_name", "bypass",
+// "password") or a full prompt; a value is a string or a func() string that
+// returns the answer.
 type mockInputs map[string]any
 
 // answer returns the value of v: v itself for a string, its result for a
@@ -50,8 +51,16 @@ func (m mockInputs) install(t *testing.T, c *createsuperuserCommand, system func
 				prompts = []string{"Bypass password validation and create user anyway? [y/N]: "}
 			case "email":
 				prompts = []string{"Email address: "}
+			case "date_of_birth":
+				prompts = []string{"Date of birth: "}
+			case "first_name":
+				prompts = []string{"First name: "}
 			case "username":
-				def, err := auth.DefaultUsername(context.Background(), c.app.DB, system())
+				um, err := auth.GetUserModel(c.app.Models)
+				if err != nil {
+					return "", err
+				}
+				def, err := c.defaultUsername(context.Background(), um)
 				if err != nil {
 					return "", err
 				}

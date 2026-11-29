@@ -724,6 +724,19 @@ func writeCleanedString(fv reflect.Value, norm string) {
 	}
 }
 
+// ValidateRelated checks that db has the row that key, a value of the
+// foreign key or one-to-one field f such as ToPython returns, refers to,
+// within the limit_choices_to of f: the database part of Django's
+// ForeignKey.validate, which Clean leaves out because it has no database. A
+// missing row gives Django's message, such as "group instance with id 1 is
+// not a valid choice.". A nil key and a field that is no such relation pass.
+func (f *Field) ValidateRelated(ctx context.Context, db *DB, key any) error {
+	if f.Rel == nil || f.Rel.Kind == RelM2M || f.Rel.Target == nil || key == nil {
+		return nil
+	}
+	return validateForeignKeyExists(ctx, db, f, key)
+}
+
 // validateForeignKeyExists checks that a row of the base manager of
 // f.Rel.Target with key pk, the value of its target key, matches the
 // relation's LimitChoicesTo, as Django's ForeignKey.validate, returning

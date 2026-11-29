@@ -83,7 +83,8 @@ func (depBook) NaturalKeyDependencies() []string {
 	return []string{"serializers.depStore", "serializers.depPerson"}
 }
 
-// allKindsRecord exercises valueFromField and toPython across all ORM field kinds.
+// allKindsRecord exercises valueFromField and orm.Field.ToPython across all
+// ORM field kinds.
 type allKindsRecord struct {
 	ID       int64
 	Small    int16  `orm:"type=smallint"`
