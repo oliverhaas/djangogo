@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/oliverhaas/djangogo/files"
 	"github.com/oliverhaas/djangogo/orm"
 )
 
@@ -521,8 +522,14 @@ func hasPK(m *orm.Model, obj any) bool {
 // Bind returns a copy of the form bound to data. Without WithInstance the
 // copy edits a new instance of its own.
 func (mf *ModelForm[T]) Bind(data url.Values) *ModelForm[T] {
+	return mf.BindFiles(data, nil)
+}
+
+// BindFiles returns a copy of the form bound to data and to the uploaded
+// files, as Bind does.
+func (mf *ModelForm[T]) BindFiles(data url.Values, uploaded files.UploadedFiles) *ModelForm[T] {
 	c := *mf
-	c.Form = mf.Form.Bind(data)
+	c.Form = mf.Form.BindFiles(data, uploaded)
 	if !mf.own {
 		c.instance = mf.newInstance()
 	}
@@ -572,7 +579,7 @@ func (mf *modelSide) constructData(f *Form) map[string]any {
 			continue
 		}
 		def, ok := f.fields[field.Attr]
-		if !ok || !def.Base().Widget.ValueOmittedFromData(f.data, f.AddPrefix(field.Attr)) {
+		if !ok || !widgetOmitted(def.Base().Widget, f.data, f.files, f.AddPrefix(field.Attr)) {
 			continue
 		}
 		cloneIfNeeded()

@@ -1449,6 +1449,15 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `FILE_UPLOAD_PERMISSIONS` and `FILE_UPLOAD_DIRECTORY_PERMISSIONS`, the
   modes in octal) configure it, and the check `urls.E006` reports a
   `MEDIA_URL` without a trailing slash.
+- Forms take file uploads: `forms.FileField` with the widgets
+  `forms.FileInput` and `forms.ClearableFileInput`, as in Django. The field
+  cleans to a `*files.UploadedFile`, keeps its initial value when nothing
+  was uploaded, and gives false when the clear checkbox is checked.
+  `BindFiles` binds the uploaded files beside the data on `Form`,
+  `ModelForm` and the formsets; `files.NewUploadedFiles` reads them from a
+  parsed multipart request and cleans their names as Django does. The
+  generic views of `views` bind the uploaded files of the request, and
+  `IsMultipart` reports true for a form with a file field.
 
 ### Changed
 

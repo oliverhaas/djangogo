@@ -2,6 +2,7 @@ package forms
 
 import (
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -88,7 +89,22 @@ func (bf *BoundField) Data() any {
 	if !bf.form.bound {
 		return nil
 	}
-	return bf.field.Base().Widget.ValueFromData(bf.form.data, bf.HTMLName())
+	w := bf.withFieldState(bf.field.Base().Widget)
+	return widgetValue(w, bf.form.data, bf.form.files, bf.HTMLName())
+}
+
+// withFieldState returns w with the state of the field when w depends on it,
+// see FieldStateWidget.
+func (bf *BoundField) withFieldState(w Widget) Widget {
+	sw, ok := w.(FieldStateWidget)
+	if !ok {
+		return w
+	}
+	var data url.Values
+	if bf.form.bound {
+		data = bf.form.data
+	}
+	return sw.WithFieldState(bf.field.Base().Required, data, bf.HTMLName())
 }
 
 // Initial returns the initial value of the field: the form's entry or the
@@ -149,6 +165,7 @@ func (bf *BoundField) widget(w Widget) Widget {
 	if w == nil {
 		w = bf.field.Base().Widget
 	}
+	w = bf.withFieldState(w)
 	if cf, ok := bf.field.(choiceField); ok {
 		if cw, ok := w.(ChoiceWidget); ok {
 			choices, err := cf.widgetChoices(bf.form.Context())
@@ -165,10 +182,16 @@ func (bf *BoundField) widget(w Widget) Widget {
 // nil. attrs are added to the widget's attributes.
 func (bf *BoundField) AsWidget(w Widget, attrs Attrs) string {
 	w, built, subRequired := bf.widgetAttrs(w, attrs)
-	if subRequired != nil {
-		return w.(MultiValueWidget).RenderRequired(bf.HTMLName(), bf.Value(), built, subRequired)
+	value := bf.Value()
+	if rc, ok := w.(renderChecker); ok {
+		if err := rc.renderError(value); err != nil {
+			bf.form.fail(fmt.Errorf("forms: field %q: %w", bf.Name, err))
+		}
 	}
-	return w.Render(bf.HTMLName(), bf.Value(), built)
+	if subRequired != nil {
+		return w.(MultiValueWidget).RenderRequired(bf.HTMLName(), value, built, subRequired)
+	}
+	return w.Render(bf.HTMLName(), value, built)
 }
 
 // widgetAttrs returns the widget AsWidget renders, with its choices, and the

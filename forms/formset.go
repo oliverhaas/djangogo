@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/oliverhaas/djangogo/files"
 	"github.com/oliverhaas/djangogo/templates"
 )
 
@@ -134,6 +135,7 @@ type FormSet struct {
 
 	bound bool
 	data  url.Values
+	files files.UploadedFiles
 
 	management    *Form
 	forms         []*Form
@@ -185,11 +187,20 @@ func NewFormSet(newForm func() *Form) *FormSet {
 // passing data to a Django formset's constructor. The receiver stays unbound.
 // Nil data binds an empty submission.
 func (fs *FormSet) Bind(data url.Values) *FormSet {
+	return fs.BindFiles(data, nil)
+}
+
+// BindFiles returns a copy of the formset bound to data and to the uploaded
+// files, as Bind does; the forms read their file fields from uploaded.
+func (fs *FormSet) BindFiles(data url.Values, uploaded files.UploadedFiles) *FormSet {
 	c := fs.clone()
 	if data == nil {
 		data = url.Values{}
 	}
-	c.bound, c.data = true, data
+	if uploaded == nil {
+		uploaded = files.UploadedFiles{}
+	}
+	c.bound, c.data, c.files = true, data, uploaded
 	return c
 }
 
@@ -228,6 +239,9 @@ func (fs *FormSet) IsBound() bool { return fs.bound }
 
 // Data returns the submitted data, nil for an unbound formset.
 func (fs *FormSet) Data() url.Values { return fs.data }
+
+// Files returns the uploaded files, nil for an unbound formset.
+func (fs *FormSet) Files() files.UploadedFiles { return fs.files }
 
 // Err returns the first failure that is not a validation error: a MaxNum
 // above AbsoluteMax, a failure of a model formset such as a database error
@@ -296,7 +310,7 @@ func (fs *FormSet) ManagementForm() *Form {
 	f := newManagementForm()
 	f.Prefix, f.AutoID = fs.Prefix, fs.AutoID
 	if fs.bound {
-		f = f.Bind(fs.data)
+		f = f.BindFiles(fs.data, fs.files)
 		f.Errors()
 	} else {
 		f.Initial = map[string]any{
@@ -403,7 +417,7 @@ func (fs *FormSet) constructForm(i int) *Form {
 		if fs.hooks != nil && fs.hooks.bind != nil {
 			return fs.hooks.bind(fs, i, f)
 		}
-		return f.Bind(fs.data)
+		return f.BindFiles(fs.data, fs.files)
 	}
 	return f
 }

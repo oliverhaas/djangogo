@@ -135,9 +135,13 @@ func digitValue(r rune) int {
 	return 0
 }
 
-// pyTruth reports the truth of v as Python's bool() does: zero numbers and
-// empty slices and maps are false, everything else is true.
+// pyTruth reports the truth of v as Python's bool() does: nil, false, zero
+// numbers, nil pointers and empty strings, slices and maps are false,
+// everything else is true.
 func pyTruth(v any) bool {
+	if b, ok := v.(bool); ok {
+		return b
+	}
 	if r, ok := toRat(v); ok {
 		return r.Sign() != 0
 	}
@@ -146,6 +150,8 @@ func pyTruth(v any) bool {
 	}
 	rv := reflect.ValueOf(v)
 	switch rv.Kind() {
+	case reflect.Invalid:
+		return false
 	case reflect.Slice, reflect.Map, reflect.String:
 		return rv.Len() > 0
 	case reflect.Pointer, reflect.Interface:

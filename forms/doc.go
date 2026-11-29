@@ -29,6 +29,14 @@
 //		data := form.CleanedData()
 //	}
 //
+// BindFiles also binds the uploaded files, Django's request.FILES, which
+// files.NewUploadedFiles reads from a parsed multipart request:
+//
+//	form := newUploadForm().BindFiles(r.PostForm, files.NewUploadedFiles(r.MultipartForm))
+//
+// The generic views of package views bind the files this way. A form with a
+// file field reports IsMultipart, so the template sets the enctype.
+//
 // A field cleans a value in Django's three steps: ToGo (to_python), Validate
 // and RunValidators. The cleaned values are Go values:
 //
@@ -45,9 +53,12 @@
 //	TypedChoiceField                                         result of Coerce
 //	MultipleChoiceField                                      []string
 //	ModelChoiceField                                         *T
+//	FileField                                                *files.UploadedFile
 //
 // An empty optional value is nil, except for the text fields ("") and the
 // boolean field (false).
+// Without an upload a FileField keeps its initial value; with the clear
+// checkbox of its ClearableFileInput checked it gives false.
 //
 // A clean_<name>() method is a function registered with Form.CleanFieldWith,
 // clean() one registered with Form.CleanWith; both report errors by returning
@@ -142,6 +153,5 @@
 //
 // # Not covered
 //
-// File uploads (FileField, ImageField, ClearableFileInput) and localized
-// input formats are not part of this package.
+// Localized input formats are not part of this package.
 package forms

@@ -13,6 +13,7 @@ import (
 
 	"golang.org/x/text/unicode/norm"
 
+	"github.com/oliverhaas/djangogo/files"
 	"github.com/oliverhaas/djangogo/forms"
 	"github.com/oliverhaas/djangogo/orm"
 )
@@ -483,6 +484,12 @@ func NewAdminUserCreationForm(db *orm.DB, opts ...forms.ModelFormOption) *UserCr
 // Bind returns a copy of the form bound to data.
 func (f *BaseUserCreationForm[T]) Bind(data url.Values) *BaseUserCreationForm[T] {
 	return &BaseUserCreationForm[T]{f.ModelForm.Bind(data)}
+}
+
+// BindFiles returns a copy of the form bound to data and to the uploaded
+// files.
+func (f *BaseUserCreationForm[T]) BindFiles(data url.Values, uploaded files.UploadedFiles) *BaseUserCreationForm[T] {
+	return &BaseUserCreationForm[T]{f.ModelForm.BindFiles(data, uploaded)}
 }
 
 // Save validates the form, sets the password with SetPasswordFromForm and

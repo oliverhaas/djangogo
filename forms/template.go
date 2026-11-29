@@ -319,7 +319,7 @@ func (f *Form) TemplateValue() any {
 		"as_ul":            lazyHTML(f.AsUL),
 		"is_bound":         f.bound,
 		"is_valid":         f.IsValid,
-		"is_multipart":     false,
+		"is_multipart":     f.IsMultipart(),
 		"prefix":           f.Prefix,
 		"cleaned_data":     f.CleanedData,
 		"media":            f.Media().TemplateValue(),

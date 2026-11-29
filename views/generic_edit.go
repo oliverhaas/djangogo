@@ -226,12 +226,12 @@ func (v DeleteView[T]) form(r *http.Request) (*forms.Form, error) {
 		}
 	}
 	prepareForm(form, r, nil, "")
-	data, bound, err := formData(r)
+	data, uploaded, bound, err := formData(r)
 	if err != nil {
 		return nil, err
 	}
 	if bound {
-		form = form.Bind(data)
+		form = form.BindFiles(data, uploaded)
 	}
 	return form, nil
 }

@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+
+	"github.com/oliverhaas/djangogo/files"
 )
 
 // NamedField pairs a field with its name in a form.
@@ -74,6 +76,7 @@ type Form struct {
 
 	bound   bool
 	data    url.Values
+	files   files.UploadedFiles
 	errors  *ErrorDict
 	cleaned map[string]any
 
@@ -189,11 +192,21 @@ func (f *Form) clone() *Form {
 // data to a Django form's constructor. The receiver stays unbound. Nil data
 // binds an empty submission.
 func (f *Form) Bind(data url.Values) *Form {
+	return f.BindFiles(data, nil)
+}
+
+// BindFiles is Bind with the uploaded files of the submission, the files
+// argument of a Django form, which the file fields read. A view gets them
+// from files.NewUploadedFiles(r.MultipartForm).
+func (f *Form) BindFiles(data url.Values, uploaded files.UploadedFiles) *Form {
 	c := f.clone()
 	if data == nil {
 		data = url.Values{}
 	}
-	c.bound, c.data = true, data
+	if uploaded == nil {
+		uploaded = files.UploadedFiles{}
+	}
+	c.bound, c.data, c.files = true, data, uploaded
 	return c
 }
 
@@ -202,6 +215,10 @@ func (f *Form) IsBound() bool { return f.bound }
 
 // Data returns the submitted data, nil for an unbound form.
 func (f *Form) Data() url.Values { return f.data }
+
+// Files returns the uploaded files of the submission, nil for an unbound
+// form.
+func (f *Form) Files() files.UploadedFiles { return f.files }
 
 // SetContext sets the context for the database queries of validation and
 // rendering (model choice options, uniqueness checks). Without it the queries
@@ -402,7 +419,13 @@ func (f *Form) fullClean() {
 		if field.Base().Disabled {
 			raw = bf.Initial()
 		}
-		value, err := field.Clean(raw)
+		var value any
+		var err error
+		if ic, ok := field.(InitialCleaner); ok {
+			value, err = ic.CleanInitial(raw, bf.Initial())
+		} else {
+			value, err = field.Clean(raw)
+		}
 		if qe := (*queryError)(nil); errors.As(err, &qe) {
 			f.fail(fmt.Errorf("forms: field %q: %w", name, qe.err))
 			continue
@@ -539,9 +562,17 @@ func (f *Form) Choices(name string) []Choice {
 	return choices
 }
 
-// IsMultipart reports whether the form needs multipart encoding. No widget of
-// this package uploads files, so it is false.
-func (f *Form) IsMultipart() bool { return false }
+// IsMultipart reports whether the form needs multipart encoding: a widget
+// of a field takes its value from the uploaded files (Django's
+// is_multipart).
+func (f *Form) IsMultipart() bool {
+	for _, name := range f.names {
+		if _, ok := isFileWidget(f.fields[name].Base().Widget); ok {
+			return true
+		}
+	}
+	return false
+}
 
 // String returns AsDiv, as str() of a Django form does.
 func (f *Form) String() string { return f.AsDiv() }

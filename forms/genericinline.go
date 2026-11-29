@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/oliverhaas/djangogo/contenttypes"
+	"github.com/oliverhaas/djangogo/files"
 	"github.com/oliverhaas/djangogo/orm"
 )
 
@@ -121,8 +122,14 @@ func (s *GenericInlineFormSet[T]) WithInstance(parent any) *GenericInlineFormSet
 // Bind returns a copy of the formset bound to data. The receiver stays
 // unbound.
 func (s *GenericInlineFormSet[T]) Bind(data url.Values) *GenericInlineFormSet[T] {
+	return s.BindFiles(data, nil)
+}
+
+// BindFiles returns a copy of the formset bound to data and to the uploaded
+// files. The receiver stays unbound.
+func (s *GenericInlineFormSet[T]) BindFiles(data url.Values, uploaded files.UploadedFiles) *GenericInlineFormSet[T] {
 	c := *s
-	c.ModelFormSet = s.ModelFormSet.Bind(data)
+	c.ModelFormSet = s.ModelFormSet.BindFiles(data, uploaded)
 	if c.inline != nil {
 		c.inline.saveAsNew, c.inline.forConcrete = &c.SaveAsNew, &c.ForConcreteModel
 	}

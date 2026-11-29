@@ -1,9 +1,11 @@
 package views_test
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"maps"
+	"mime/multipart"
 	"net/http"
 	"net/url"
 	"strings"
@@ -11,6 +13,7 @@ import (
 
 	"github.com/oliverhaas/djangogo/auth"
 	"github.com/oliverhaas/djangogo/djangotest"
+	"github.com/oliverhaas/djangogo/files"
 	"github.com/oliverhaas/djangogo/forms"
 	"github.com/oliverhaas/djangogo/orm"
 	"github.com/oliverhaas/djangogo/views"
@@ -551,4 +554,41 @@ func TestCreateViewInitialAndPrefix(t *testing.T) {
 		djangotest.AssertRedirects(t, resp, "/list/authors/")
 		djangotest.AssertSequenceEqual(t, authorNames(t, db), []string{"Randall Munroe"})
 	})
+}
+
+// No Django test exists: a form view binds the uploaded files of a
+// multipart request.
+func TestFormViewUploadedFiles(t *testing.T) {
+	var got any
+	view := views.FormView{
+		Engine: genericEngine(t),
+		Form: func(*http.Request) (*forms.Form, error) {
+			return forms.New(forms.F("doc", forms.NewFileField())), nil
+		},
+		SuccessURL:   "/list/authors/",
+		TemplateName: "generic_views/form.html",
+		FormValid: func(_ *http.Request, form *forms.Form) error {
+			got = form.CleanedData()["doc"]
+			return nil
+		},
+	}
+	var body bytes.Buffer
+	w := multipart.NewWriter(&body)
+	part, err := w.CreateFormFile("doc", "notes.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := part.Write([]byte("hello")); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	resp := mount(t, "/upload/{$}", view).Post("/upload/", body.Bytes(),
+		djangotest.ContentType(w.FormDataContentType()))
+	djangotest.AssertStatus(t, resp, http.StatusFound)
+	doc, ok := got.(*files.UploadedFile)
+	if !ok || doc.Name != "notes.txt" || doc.Size != 5 {
+		t.Errorf("cleaned doc = %#v", got)
+	}
 }

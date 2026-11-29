@@ -137,14 +137,14 @@ go run . startproject --template https://example.com/blog_template.tgz blog
 | `urls`            | Route declaration, a `ServeMux` router, and named-route reverse.           |
 | `views`           | Request/response helpers, generic `ListView`/`DetailView` and the contenttypes `shortcut` view. |
 | `templates`       | A pongo2 engine with `{% static %}`, `{% url %}`, `{% csrf_token %}` tags. |
-| `forms`           | Form fields, widgets, and `ModelForm` derived from model metadata.         |
+| `forms`           | Form fields, widgets, file uploads, and `ModelForm` from model metadata.   |
 | `validators`      | Django's validators and `ValidationError`, shared by models and forms.     |
 | `admin`           | The admin site: changelist, actions, add/change/delete, history, permissions. |
 | `scaffold`        | Project and app scaffolding used by `startproject`/`startapp`.             |
 | `contenttypes`    | Content types of the installed models.                                     |
 | `messages`        | One-time messages for the next page, in a signed cookie or the session.    |
 | `mail`            | Email messages and the SMTP, console, file, locmem and dummy backends.     |
-| `files`           | File storages on disk or in memory, safe file names and `STORAGES` aliases. |
+| `files`           | File storages on disk or in memory, uploaded files and `STORAGES` aliases. |
 | `middleware`      | Host validation, security headers, X-Frame-Options, gzip, error pages.     |
 | `staticfiles`     | Static file finders, `collectstatic`, `findstatic` and debug serving.      |
 | `checks`          | The system check framework behind the `check` command.                     |

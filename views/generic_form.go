@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 
+	"github.com/oliverhaas/djangogo/files"
 	"github.com/oliverhaas/djangogo/forms"
 	"github.com/oliverhaas/djangogo/messages"
 	"github.com/oliverhaas/djangogo/templates"
@@ -16,20 +17,21 @@ import (
 // it is parsed, the default of net/http.
 const maxFormMemory = 32 << 20
 
-// formData returns the submitted data of r, the data that Django's
-// FormMixin.get_form_kwargs passes to the form: the url-encoded or multipart
-// body of a POST or PUT request. It reports false for any other method. A body
-// that cannot be parsed is a bad request. Unlike Django, which reads no form
-// data from the body of a PUT, the body of a PUT is read like that of a POST.
-func formData(r *http.Request) (url.Values, bool, error) {
+// formData returns the submitted data and the uploaded files of r, which
+// Django's FormMixin.get_form_kwargs passes to the form: the url-encoded or
+// multipart body of a POST or PUT request. It reports false for any other
+// method. A body that cannot be parsed is a bad request. Unlike Django, which
+// reads no form data from the body of a PUT, the body of a PUT is read like
+// that of a POST.
+func formData(r *http.Request) (url.Values, files.UploadedFiles, bool, error) {
 	if r.Method != http.MethodPost && r.Method != http.MethodPut {
-		return nil, false, nil
+		return nil, nil, false, nil
 	}
 	err := r.ParseMultipartForm(maxFormMemory)
 	if err != nil && !errors.Is(err, http.ErrNotMultipart) {
-		return nil, false, BadRequest("the form data cannot be parsed: " + err.Error())
+		return nil, nil, false, BadRequest("the form data cannot be parsed: " + err.Error())
 	}
-	return r.PostForm, true, nil
+	return r.PostForm, files.NewUploadedFiles(r.MultipartForm), true, nil
 }
 
 // prepareForm applies the initial values and the prefix of a view to form and
@@ -197,12 +199,12 @@ func (v FormView) form(r *http.Request) (*forms.Form, error) {
 		return nil, improperlyConfigured("FormView.Form returned no form")
 	}
 	prepareForm(form, r, v.Initial, v.Prefix)
-	data, bound, err := formData(r)
+	data, uploaded, bound, err := formData(r)
 	if err != nil {
 		return nil, err
 	}
 	if bound {
-		form = form.Bind(data)
+		form = form.BindFiles(data, uploaded)
 	}
 	return form, nil
 }

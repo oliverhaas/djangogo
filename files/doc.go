@@ -2,7 +2,9 @@
 // django.core.files does: the Storage interface, FileSystemStorage, which
 // keeps the files in a directory, InMemoryStorage, which keeps them in
 // memory for tests, the named storages of the configuration and the helpers
-// that check file names.
+// that check file names. UploadedFile is a file of a request, which
+// NewUploadedFiles reads from a parsed multipart form for the file fields
+// of package forms.
 //
 // A name of a stored file is a relative path with forward slashes, such as
 // "photos/cat.jpg". The storages reject a name that climbs out of their

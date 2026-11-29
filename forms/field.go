@@ -3,6 +3,8 @@ package forms
 import (
 	"reflect"
 	"time"
+
+	"github.com/oliverhaas/djangogo/files"
 )
 
 // Field is one field of a form, the counterpart of Django's forms.Field. It
@@ -206,6 +208,8 @@ func isEmpty(v any) bool {
 		return len(t) == 0
 	case []any:
 		return len(t) == 0
+	case []*files.UploadedFile:
+		return len(t) == 0
 	}
 	return false
 }
@@ -247,31 +251,32 @@ type fieldOptions struct {
 	validators    []Validator
 	disabled      bool
 
-	maxLength     int
-	minLength     int
-	strip         *bool
-	emptyValue    any
-	hasEmptyValue bool
-	minValue      any
-	maxValue      any
-	stepSize      any
-	choices       []Choice
-	coerce        func(string) (any, error)
-	inputFormats  []string
-	dateFormats   []string
-	timeFormats   []string
-	requireAll    *bool
-	maxDigits     int
-	decimalPlaces int
-	emptyLabel    *string
-	toFieldName   string
-	labelOf       any // func(*T) string for the model T of the field
-	allowUnicode  bool
-	assumeScheme  string
-	protocol      string
-	unpackIPv4    bool
-	jsonEncoder   func(any) ([]byte, error)
-	jsonDecoder   func([]byte) (any, error)
+	maxLength      int
+	minLength      int
+	allowEmptyFile bool
+	strip          *bool
+	emptyValue     any
+	hasEmptyValue  bool
+	minValue       any
+	maxValue       any
+	stepSize       any
+	choices        []Choice
+	coerce         func(string) (any, error)
+	inputFormats   []string
+	dateFormats    []string
+	timeFormats    []string
+	requireAll     *bool
+	maxDigits      int
+	decimalPlaces  int
+	emptyLabel     *string
+	toFieldName    string
+	labelOf        any // func(*T) string for the model T of the field
+	allowUnicode   bool
+	assumeScheme   string
+	protocol       string
+	unpackIPv4     bool
+	jsonEncoder    func(any) ([]byte, error)
+	jsonDecoder    func([]byte) (any, error)
 }
 
 // FieldOption configures a field at construction, the counterpart of a keyword

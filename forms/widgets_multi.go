@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/oliverhaas/djangogo/files"
 )
 
 // MultiValueWidget is a widget made of subwidgets, such as MultiWidget. A
@@ -132,6 +134,38 @@ func (w MultiWidget) ValueOmittedFromData(data url.Values, name string) bool {
 		}
 	}
 	return true
+}
+
+// ValueFromFiles implements FileWidget: the value of each subwidget, from
+// the uploaded files for a subwidget that reads them.
+func (w MultiWidget) ValueFromFiles(data url.Values, uploaded files.UploadedFiles, name string) any {
+	out := make([]any, len(w.Widgets))
+	for i, sub := range w.Widgets {
+		out[i] = widgetValue(sub, data, uploaded, name+w.suffix(i))
+	}
+	return out
+}
+
+// ValueOmittedFromFiles implements FileWidget: the data and the uploaded
+// files hold no value for any subwidget.
+func (w MultiWidget) ValueOmittedFromFiles(data url.Values, uploaded files.UploadedFiles, name string) bool {
+	for i, sub := range w.Widgets {
+		if !widgetOmitted(sub, data, uploaded, name+w.suffix(i)) {
+			return false
+		}
+	}
+	return true
+}
+
+// NeedsMultipartForm implements FileWidget: a subwidget reads the uploaded
+// files.
+func (w MultiWidget) NeedsMultipartForm() bool {
+	for _, sub := range w.Widgets {
+		if _, ok := isFileWidget(sub); ok {
+			return true
+		}
+	}
+	return false
 }
 
 // IDForLabel returns "": the label points at no single subwidget.

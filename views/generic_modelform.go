@@ -60,12 +60,12 @@ func (m modelFormView[T]) modelForm(r *http.Request, instance *T) (*forms.ModelF
 		return nil, err
 	}
 	prepareForm(form.Form, r, m.initial, m.prefix)
-	data, bound, err := formData(r)
+	data, uploaded, bound, err := formData(r)
 	if err != nil {
 		return nil, err
 	}
 	if bound {
-		form = form.Bind(data)
+		form = form.BindFiles(data, uploaded)
 	}
 	return form, nil
 }

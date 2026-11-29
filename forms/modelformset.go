@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/oliverhaas/djangogo/files"
 	"github.com/oliverhaas/djangogo/orm"
 )
 
@@ -136,7 +137,13 @@ func (s *ModelFormSet[T]) derive(fs *FormSet) *ModelFormSet[T] {
 // Bind returns a copy of the formset bound to data. The receiver stays
 // unbound.
 func (s *ModelFormSet[T]) Bind(data url.Values) *ModelFormSet[T] {
-	return s.derive(s.FormSet.Bind(data))
+	return s.BindFiles(data, nil)
+}
+
+// BindFiles returns a copy of the formset bound to data and to the uploaded
+// files. The receiver stays unbound.
+func (s *ModelFormSet[T]) BindFiles(data url.Values, uploaded files.UploadedFiles) *ModelFormSet[T] {
+	return s.derive(s.FormSet.BindFiles(data, uploaded))
 }
 
 // Model returns the model of the formset.
@@ -323,7 +330,7 @@ func (s *ModelFormSet[T]) bindForm(_ int, f *Form) *Form {
 		data[f.AddPrefix(s.model.PrimaryKey().Attr)] = []string{""}
 		data[f.AddPrefix(s.inline.fk.Attr)] = []string{""}
 	}
-	b := mf.Bind(data)
+	b := mf.BindFiles(data, s.files)
 	if s.inline.fkAttr() != "" {
 		s.setParentFK(b)
 	}
@@ -1072,8 +1079,14 @@ func (s *InlineFormSet[P, T]) WithInstance(parent *P) *InlineFormSet[P, T] {
 // Bind returns a copy of the formset bound to data. The receiver stays
 // unbound.
 func (s *InlineFormSet[P, T]) Bind(data url.Values) *InlineFormSet[P, T] {
+	return s.BindFiles(data, nil)
+}
+
+// BindFiles returns a copy of the formset bound to data and to the uploaded
+// files. The receiver stays unbound.
+func (s *InlineFormSet[P, T]) BindFiles(data url.Values, uploaded files.UploadedFiles) *InlineFormSet[P, T] {
 	c := *s
-	c.ModelFormSet = s.ModelFormSet.Bind(data)
+	c.ModelFormSet = s.ModelFormSet.BindFiles(data, uploaded)
 	if c.inline != nil {
 		c.inline.saveAsNew = &c.SaveAsNew
 		if c.inline.ownParent {

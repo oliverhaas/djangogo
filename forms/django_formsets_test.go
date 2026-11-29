@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oliverhaas/djangogo/files"
 	"github.com/oliverhaas/djangogo/forms"
 )
 
@@ -1353,8 +1354,30 @@ func TestEmptyFormsetMedia(t *testing.T) {
 	}
 }
 
-// test_empty_formset_is_multipart has no Go counterpart: forms has no file
-// fields, so no form is multipart.
+// Ported from Django: tests/forms_tests/tests/test_formsets.py::TestEmptyFormSet.test_empty_formset_is_multipart
+func TestEmptyFormsetIsMultipart(t *testing.T) {
+	// IsMultipart works with an empty formset.
+	fs := forms.NewFormSet(func() *forms.Form {
+		return forms.New(forms.F("file", forms.NewFileField()))
+	})
+	fs.Extra = 0
+	equal(t, fs.IsMultipart(), true)
+}
+
+// No Django test exists: a bound formset passes the uploaded files to its
+// forms.
+func TestFormsetBindFiles(t *testing.T) {
+	fs := forms.NewFormSet(func() *forms.Form {
+		return forms.New(forms.F("file", forms.NewFileField()))
+	})
+	doc := files.NewSimpleUploadedFile("a.txt", []byte("x"), "")
+	bound := fs.BindFiles(vals("form-TOTAL_FORMS", "1", "form-INITIAL_FORMS", "0"),
+		files.UploadedFiles{"form-0-file": {doc}})
+	if !bound.IsValid() {
+		t.Fatalf("errors = %v", bound.Errors())
+	}
+	equal(t, bound.Forms()[0].CleanedData()["file"], any(doc))
+}
 
 // Ported from Django: tests/forms_tests/tests/test_formsets.py::AllValidTests.test_valid
 func TestAllValidValid(t *testing.T) {
