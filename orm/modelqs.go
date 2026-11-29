@@ -59,6 +59,12 @@ func (qs *ModelQuerySet) Exclude(args ...any) *ModelQuerySet {
 	return &ModelQuerySet{q: qs.q.filter(args, true)}
 }
 
+// None returns a clone that matches no row, Django's none(); see
+// QuerySet.None.
+func (qs *ModelQuerySet) None() *ModelQuerySet {
+	return &ModelQuerySet{q: qs.q.setNone()}
+}
+
 // OrderBy returns a clone ordered by the given terms; see QuerySet.OrderBy.
 func (qs *ModelQuerySet) OrderBy(terms ...any) *ModelQuerySet {
 	return &ModelQuerySet{q: qs.q.orderByArgs(terms)}

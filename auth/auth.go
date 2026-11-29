@@ -35,11 +35,13 @@ const (
 // the request has no session: the sessions middleware must run first.
 var ErrNoSession = errors.New("auth: the request has no session; the sessions middleware must run first")
 
-// ErrMultipleBackends is returned by LoginRequest for a user that did not come
-// from Authenticate while several backends are configured: the backend that
-// loads the user on later requests is ambiguous. Set it with User.SetBackend.
+// ErrMultipleBackends is returned when several backends are configured and
+// the call names none. LoginRequest returns it for a user that did not come
+// from Authenticate, because the backend that loads the user on later
+// requests is ambiguous; set it with User.SetBackend. UsersWithPerm returns
+// it when UsersWithPermOptions.Backend is nil.
 var ErrMultipleBackends = errors.New(
-	"auth: multiple authentication backends are configured; set the backend of the user with SetBackend")
+	"auth: multiple authentication backends are configured and the backend is not given")
 
 // sessionAuthSalt is the key salt of Django's get_session_auth_hash, so that a
 // hash made here equals the one Django makes for the same key and password.

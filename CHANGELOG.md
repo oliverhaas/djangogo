@@ -1412,6 +1412,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   another form, such as one with its own checks or media.
 - `User.EmailUser` and `AbstractUser.EmailUser` send a message to the email
   address of the user, Django's `email_user`.
+- `auth.UsersWithPerm` returns the users who hold a permission, directly, by
+  a group or as superusers, Django's `UserManager.with_perm`. A backend
+  answers it by implementing `UsersWithPermFinder`; `ModelBackend` does.
+  `orm.ModelQuerySet.None` returns a queryset that matches no row.
 
 ### Changed
 
