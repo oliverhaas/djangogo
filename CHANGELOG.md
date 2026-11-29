@@ -1336,8 +1336,8 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `EMAIL_FIELD` and `REQUIRED_FIELDS`. `auth.BaseUser` is the interface of a
   user of any model, and `auth.GetUsername` reads its username. The check
   `CheckUserModel` of `auth.App` reports `auth.E002`, `auth.E003` and
-  `auth.W004`. The forms and the password views still work with `auth.User`
-  only.
+  `auth.W004`. The user creation and change forms still work with
+  `auth.User` only.
 - Users of a custom user model log in: `auth.Authenticate`, the model
   backends, `auth.Login`, the session and the auth middleware work with the
   model that `AUTH_USER_MODEL` names, with any primary key type such as a
@@ -1394,6 +1394,16 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   interface. `UserAttributeSimilarityValidator` compares with any text field
   or method of the user, by its snake_case name, and names it by its verbose
   name. Tokens made by an earlier version keep working.
+- **BREAKING**: users of a custom user model reset and change their
+  password. `PasswordResetForm` finds the users by the email field of the
+  user model, `PasswordResetConfirmView` loads the user by a primary key of
+  any type, such as a UUID, and `PasswordChangeView` serves a logged-in user
+  of any model. `SetPasswordForm.User` and `AdminPasswordChangeForm.User`
+  are `auth.BaseUser` values: `NewSetPasswordForm`, `NewPasswordChangeForm`
+  and `NewAdminPasswordChangeForm` take one, and the `Save` methods of these
+  forms return one; assert it to `*auth.User` where the code needs its
+  fields. `auth.PasswordResetUsers` returns `[]auth.BaseUser`, and
+  `auth.SetPasswordFromForm` takes an `auth.BaseUser`.
 - **BREAKING**: `admin.LogEntry.User` is an `orm.AnyFK`, so its `Object` and
   `Fetch` return `any`; assert the result to `*auth.User`. The column and the
   migrations stay the same.

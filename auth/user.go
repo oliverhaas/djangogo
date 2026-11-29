@@ -16,11 +16,19 @@ func (u *User) SetPassword(raw string) error { return setPassword(u.base(), raw)
 // finds its model. Sessions of u that were logged in with the old password
 // end; UpdateSessionAuthHash keeps the current one.
 func ChangePassword(ctx context.Context, db *orm.DB, u BaseUser, raw string) error {
-	m, pk, err := userKey(db, u)
-	if err != nil {
+	if _, _, err := userKey(db, u); err != nil {
 		return err
 	}
 	if err := u.SetPassword(raw); err != nil {
+		return err
+	}
+	return storePassword(ctx, db, u)
+}
+
+// storePassword writes the password field of u to its row.
+func storePassword(ctx context.Context, db *orm.DB, u BaseUser) error {
+	m, pk, err := userKey(db, u)
+	if err != nil {
 		return err
 	}
 	if _, err := orm.BaseQueryModel(db, m).Filter("pk", pk).Update(ctx, "password", passwordOf(u)); err != nil {

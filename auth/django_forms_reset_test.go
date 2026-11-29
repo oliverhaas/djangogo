@@ -608,7 +608,18 @@ func TestDjangoPasswordResetFormSaveSendEmailExceptionsAreCatchedAndLogged(t *te
 
 // Ported from Django: tests/auth_tests/test_forms.py::PasswordResetFormTest.test_custom_email_field
 func TestDjangoPasswordResetFormCustomEmailField(t *testing.T) {
-	t.Skip("needs a custom user model with another email field, which djangogo does not have")
+	djangotest.EachDB(t, customUserModels(&CustomEmailField{}), func(t *testing.T, db *orm.DB) {
+		djangotest.LocmemMail(t)
+		const email = "test@mail.com"
+		u := &CustomEmailField{Username: "test name", EmailAddress: new(email), IsActive: true}
+		must(t, u.SetPassword("test password"))
+		must(t, orm.Query[CustomEmailField](db).Create(t.Context(), u))
+		form := auth.NewPasswordResetForm().Bind(values("email", email))
+		djangotest.AssertEqual(t, form.IsValid(), true)
+		saveResetForm(t, db, form, nil)
+		djangotest.AssertEqual(t, form.CleanedData()["email"], any(email))
+		djangotest.AssertEqual(t, assertEmailMessageSent(t).To, []string{email})
+	})
 }
 
 // Ported from Django: tests/auth_tests/test_forms.py::PasswordResetFormTest.test_html_autocomplete_attributes

@@ -539,7 +539,7 @@ func (v *PasswordChangeView) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // validate checks the submitted fields like Django's PasswordChangeForm and
 // returns the new password. The reasons for a refusal go to errs.
-func (v *PasswordChangeView) validate(r *http.Request, u *User, errs *formErrors) string {
+func (v *PasswordChangeView) validate(r *http.Request, u BaseUser, errs *formErrors) string {
 	old := r.PostForm.Get("old_password")
 	password1, password2 := r.PostForm.Get("new_password1"), r.PostForm.Get("new_password2")
 	switch {
@@ -609,8 +609,8 @@ func (v *PasswordChangeDoneView) ServeHTTP(w http.ResponseWriter, r *http.Reques
 // requireLogin returns the user of the request when it is logged in, and
 // otherwise redirects to the login page as LoginRequired does and returns
 // false.
-func requireLogin(w http.ResponseWriter, r *http.Request) (*User, bool) {
-	u, err := GetUser(r)
+func requireLogin(w http.ResponseWriter, r *http.Request) (BaseUser, bool) {
+	u, err := RequestUser(r)
 	if err != nil {
 		serverError(w)
 		return nil, false

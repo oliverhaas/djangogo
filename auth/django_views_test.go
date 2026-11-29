@@ -1097,3 +1097,26 @@ func pythonQuote(s string) string {
 	}
 	return b.String()
 }
+
+// No Django test exists: a user of a custom user model changes the password
+// with PasswordChangeView and stays logged in.
+func TestPasswordChangeViewCustomUser(t *testing.T) {
+	djangotest.EachDB(t, customUserModels(&CustomUser{}), func(t *testing.T, db *orm.DB) {
+		noValidators(t)
+		u := &CustomUser{Email: "joe@example.com", IsActive: true, DateOfBirth: orm.NewDate(1976, 11, 8)}
+		must(t, u.SetPassword("password"))
+		must(t, orm.Query[CustomUser](db).Create(t.Context(), u))
+		s := newSite(t, db, viewsURLs())
+		if !s.Login("joe@example.com", "password") {
+			t.Fatal("Login(joe@example.com) failed")
+		}
+		resp := s.Post("/password_change/", url.Values{
+			"old_password": {"password"}, "new_password1": {"password1"}, "new_password2": {"password1"},
+		})
+		djangotest.AssertRedirects(t, resp, "/password_change/done/", djangotest.FetchRedirectResponse(false))
+		stored, err := orm.Query[CustomUser](db).Get(t.Context(), "pk", u.ID)
+		must(t, err)
+		djangotest.AssertEqual(t, stored.CheckPassword("password1"), true)
+		djangotest.AssertStatus(t, s.Get("/password_change/done/"), http.StatusOK)
+	})
+}

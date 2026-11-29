@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 
 	"golang.org/x/text/cases"
@@ -33,12 +32,12 @@ var errFormInvalid = errors.New("auth: the form data didn't validate")
 // new_password2; the password validators check the second.
 type SetPasswordForm struct {
 	*forms.Form
-	// User is the user whose password the form sets.
-	User *User
+	// User is the user whose password the form sets, of any user model.
+	User BaseUser
 }
 
 // NewSetPasswordForm returns an unbound SetPasswordForm for user.
-func NewSetPasswordForm(user *User) *SetPasswordForm {
+func NewSetPasswordForm(user BaseUser) *SetPasswordForm {
 	form := forms.New()
 	password1, password2 := newPasswordFields("New password", "New password confirmation")
 	form.AddField("new_password1", password1)
@@ -61,7 +60,7 @@ func (f *SetPasswordForm) Bind(data url.Values) *SetPasswordForm {
 // Django.
 func (f *SetPasswordForm) TemplateValue() any {
 	tv, ok := f.Form.TemplateValue().(forms.TemplateForm)
-	if ok && f.User != nil {
+	if ok && !isNilUser(f.User) {
 		tv["user"] = templateUser(nil, f.User)
 	}
 	return tv
@@ -70,7 +69,7 @@ func (f *SetPasswordForm) TemplateValue() any {
 // Save sets new_password1 as the password of User and stores it. Sessions of
 // the user that were logged in with the old password end. For a form that is
 // not valid it returns an error and changes nothing.
-func (f *SetPasswordForm) Save(ctx context.Context, db *orm.DB) (*User, error) {
+func (f *SetPasswordForm) Save(ctx context.Context, db *orm.DB) (BaseUser, error) {
 	if !f.IsValid() {
 		return nil, errFormInvalid
 	}
@@ -89,7 +88,7 @@ type PasswordChangeForm struct {
 }
 
 // NewPasswordChangeForm returns an unbound PasswordChangeForm for user.
-func NewPasswordChangeForm(user *User) *PasswordChangeForm {
+func NewPasswordChangeForm(user BaseUser) *PasswordChangeForm {
 	set := NewSetPasswordForm(user)
 	set.AddField("old_password", forms.NewCharField(
 		forms.Label("Old password"),
@@ -225,19 +224,24 @@ func (f *PasswordResetForm) Save(ctx context.Context, db *orm.DB, opts PasswordR
 		if err != nil {
 			return err
 		}
+		pk, err := sessionUserKey(db, u)
+		if err != nil {
+			return err
+		}
+		userEmail := userEmail(u)
 		data := map[string]any{
-			"email":     u.Email,
+			"email":     userEmail,
 			"domain":    domain,
 			"site_name": domain,
-			"uid":       URLSafeBase64Encode([]byte(strconv.FormatInt(u.ID, 10))),
-			"user":      templateUser(nil, u),
+			"uid":       URLSafeBase64Encode([]byte(pk)),
+			"user":      templateUser(db, u),
 			"token":     token,
 			"protocol":  protocol,
 		}
 		for k, v := range opts.ExtraEmailContext {
 			data[k] = v
 		}
-		if err := send(ctx, opts, data, u.Email); err != nil {
+		if err := send(ctx, opts, data, userEmail); err != nil {
 			return err
 		}
 	}
@@ -297,18 +301,23 @@ func withoutLineBreaks(s string) string {
 }
 
 // PasswordResetUsers returns the users that get a password reset email for
-// email (Django's PasswordResetForm.get_users): the active users with a
-// usable password whose address equals email under Unicode normalization and
-// case folding.
-func PasswordResetUsers(ctx context.Context, db *orm.DB, email string) ([]*User, error) {
-	candidates, err := orm.Query[User](db).Filter("email__iexact", email).Filter("is_active", true).All(ctx)
+// email (Django's PasswordResetForm.get_users): the active users of the user
+// model with a usable password whose email field equals email under Unicode
+// normalization and case folding. The email field is the one that
+// EmailFieldName names.
+func PasswordResetUsers(ctx context.Context, db *orm.DB, email string) ([]BaseUser, error) {
+	m, err := requireUserModel(db.Registry())
+	if err != nil {
+		return nil, err
+	}
+	candidates, err := orm.DefaultQueryModel(db, m).Filter(EmailFieldName(m)+"__iexact", email).All(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("auth: find users by email: %w", err)
 	}
-	var users []*User
-	for i := range candidates {
-		u := &candidates[i]
-		if u.HasUsablePassword() && unicodeCIEqual(email, u.Email) {
+	var users []BaseUser
+	for _, c := range candidates {
+		u := c.(BaseUser)
+		if IsActive(u) && u.HasUsablePassword() && unicodeCIEqual(email, userEmail(u)) {
 			users = append(users, u)
 		}
 	}

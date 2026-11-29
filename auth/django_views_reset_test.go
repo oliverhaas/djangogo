@@ -591,9 +591,37 @@ func TestDjangoPasswordResetAccessUnderLoginRequiredMiddleware(t *testing.T) {
 	})
 }
 
+// customResetTest runs fn on each database with a resetClient for
+// resetViewsURLs and user as the user model, after the setUpTestData of
+// CustomUserPasswordResetTest: a CustomUser staffmember@example.com with the
+// password "password". The users of AuthViewsTestCase are not created.
+func customResetTest(t *testing.T, user any, fn func(t *testing.T, c *resetClient)) {
+	t.Helper()
+	djangotest.EachDB(t, customUserModels(user), func(t *testing.T, db *orm.DB) {
+		noValidators(t)
+		djangotest.LocmemMail(t)
+		u1 := &CustomUser{Email: "staffmember@example.com", IsActive: true, DateOfBirth: orm.NewDate(1976, 11, 8)}
+		must(t, u1.SetPassword("password"))
+		must(t, orm.Query[CustomUser](db).Create(t.Context(), u1))
+		site := &viewsSite{site: newSite(t, db, resetViewsURLs(t))}
+		fn(t, &resetClient{viewsSite: site, resetURLToken: auth.DefaultResetURLToken})
+	})
+}
+
+// confirmValidCustomUser is test_confirm_valid_custom_user after
+// _test_confirm_start returned the path of the link.
+func confirmValidCustomUser(t *testing.T, c *resetClient, path string) {
+	t.Helper()
+	djangotest.AssertContains(t, c.Get(path), "Please enter your new password")
+	djangotest.AssertRedirects(t, c.Post(path, newPasswordData), "/reset/done/")
+}
+
 // Ported from Django: tests/auth_tests/test_views.py::CustomUserPasswordResetTest.test_confirm_valid_custom_user
 func TestDjangoCustomUserPasswordResetConfirmValidCustomUser(t *testing.T) {
-	t.Skip("needs a custom user model, which djangogo does not have")
+	customResetTest(t, &CustomUser{}, func(t *testing.T, c *resetClient) {
+		_, path := c.confirmStart(t)
+		confirmValidCustomUser(t, c, path)
+	})
 }
 
 // Ported from Django: tests/auth_tests/test_views.py::CustomUserCompositePrimaryKeyPasswordResetTest.test_confirm_valid_custom_user
@@ -601,12 +629,34 @@ func TestDjangoCustomUserCompositePrimaryKeyPasswordResetConfirmValidCustomUser(
 	t.Skip("needs a custom user model with a composite primary key, which djangogo does not have")
 }
 
+// uuidConfirmStart is the _test_confirm_start of UUIDUserPasswordResetTest:
+// it creates the UUIDUser that gets the email first.
+func uuidConfirmStart(t *testing.T, c *resetClient) (link, path string) {
+	t.Helper()
+	u := &UUIDUser{}
+	u.Username, u.Email, u.IsActive = "foo", "staffmember@example.com", true
+	must(t, u.SetPassword("foo"))
+	must(t, orm.Query[UUIDUser](c.db).Create(t.Context(), u))
+	return c.confirmStart(t)
+}
+
 // Ported from Django: tests/auth_tests/test_views.py::UUIDUserPasswordResetTest.test_confirm_valid_custom_user
 func TestDjangoUUIDUserPasswordResetConfirmValidCustomUser(t *testing.T) {
-	t.Skip("needs a custom user model with a UUID primary key, which djangogo does not have")
+	customResetTest(t, &UUIDUser{}, func(t *testing.T, c *resetClient) {
+		_, path := uuidConfirmStart(t, c)
+		confirmValidCustomUser(t, c, path)
+	})
 }
 
 // Ported from Django: tests/auth_tests/test_views.py::UUIDUserPasswordResetTest.test_confirm_invalid_uuid
+//
+// A uidb64 that decodes to a non-UUID doesn't crash.
 func TestDjangoUUIDUserPasswordResetConfirmInvalidUUID(t *testing.T) {
-	t.Skip("needs a custom user model with a UUID primary key, which djangogo does not have")
+	customResetTest(t, &UUIDUser{}, func(t *testing.T, c *resetClient) {
+		_, path := uuidConfirmStart(t, c)
+		invalid := auth.URLSafeBase64Encode([]byte("INVALID_UUID"))
+		parts := strings.Split(strings.Trim(path, "/"), "/")
+		path = "/" + strings.Join([]string{parts[0], invalid, parts[2]}, "/") + "/"
+		djangotest.AssertContains(t, c.Get(path), "The password reset link was invalid")
+	})
 }

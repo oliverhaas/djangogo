@@ -291,7 +291,7 @@ func validatePasswordField(form *forms.Form, user BaseUser, field string) {
 // with commit=False: an unusable password when the form disabled
 // password-based authentication, password1 otherwise. It does not save the
 // user.
-func SetPasswordFromForm(user *User, form *forms.Form) error {
+func SetPasswordFromForm(user BaseUser, form *forms.Form) error {
 	cleaned := form.CleanedData()
 	if usable, ok := cleaned["set_usable_password"].(bool); ok && !usable {
 		return user.SetUnusablePassword()
@@ -479,13 +479,13 @@ func NewUserChangeForm(db *orm.DB, user *User, opts ...forms.ModelFormOption) *f
 // fields are optional and the field usable_password can remove the password.
 type AdminPasswordChangeForm struct {
 	*forms.Form
-	// User is the user whose password the form sets.
-	User *User
+	// User is the user whose password the form sets, of any user model.
+	User BaseUser
 }
 
 // NewAdminPasswordChangeForm returns an unbound AdminPasswordChangeForm for
 // user.
-func NewAdminPasswordChangeForm(user *User) *AdminPasswordChangeForm {
+func NewAdminPasswordChangeForm(user BaseUser) *AdminPasswordChangeForm {
 	form := forms.New()
 	form.RequiredCSSClass = "required"
 	password1, password2 := newPasswordFields("Password", "Password confirmation")
@@ -524,15 +524,18 @@ func (f *AdminPasswordChangeForm) ChangedData() []string {
 // does. Sessions of the user that were logged in with the old password end;
 // UpdateSessionAuthHash keeps the current one. For a form that is not valid
 // it returns an error and changes nothing.
-func (f *AdminPasswordChangeForm) Save(ctx context.Context, db *orm.DB) (*User, error) {
+func (f *AdminPasswordChangeForm) Save(ctx context.Context, db *orm.DB) (BaseUser, error) {
 	if !f.IsValid() {
 		return nil, errors.New("auth: the password could not be changed because the data didn't validate")
+	}
+	if _, _, err := userKey(db, f.User); err != nil {
+		return nil, err
 	}
 	if err := SetPasswordFromForm(f.User, f.Form); err != nil {
 		return nil, err
 	}
-	if _, err := orm.Query[User](db).Filter("id", f.User.ID).Update(ctx, "password", f.User.Password); err != nil {
-		return nil, fmt.Errorf("auth: store password: %w", err)
+	if err := storePassword(ctx, db, f.User); err != nil {
+		return nil, err
 	}
 	return f.User, nil
 }

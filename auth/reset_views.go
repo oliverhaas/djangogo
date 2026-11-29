@@ -4,7 +4,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"github.com/oliverhaas/djangogo/orm"
@@ -251,7 +250,7 @@ func (v *PasswordResetConfirmView) ServeHTTP(w http.ResponseWriter, r *http.Requ
 }
 
 // serveForm serves the password form of a valid link for user.
-func (v *PasswordResetConfirmView) serveForm(w http.ResponseWriter, r *http.Request, db *orm.DB, sess *sessions.Session, user *User) {
+func (v *PasswordResetConfirmView) serveForm(w http.ResponseWriter, r *http.Request, db *orm.DB, sess *sessions.Session, user BaseUser) {
 	if allowMethods(w, r, http.MethodGet, http.MethodPost, http.MethodPut, http.MethodHead) {
 		return
 	}
@@ -302,32 +301,30 @@ func (v *PasswordResetConfirmView) successURL(r *http.Request) string {
 	return path + "/done/"
 }
 
-// resetUser returns the user whose id uidb64 encodes, or nil when it encodes
-// no id or no user has it (Django's PasswordResetConfirmView.get_user).
-func resetUser(r *http.Request, db *orm.DB, uidb64 string) (*User, error) {
-	id, ok := decodeUID(uidb64)
-	if !ok {
-		return nil, nil
+// resetUser returns the user of the user model whose primary key uidb64
+// encodes, or nil when it encodes no key of the model or no user has it
+// (Django's PasswordResetConfirmView.get_user).
+func resetUser(r *http.Request, db *orm.DB, uidb64 string) (BaseUser, error) {
+	m, err := requireUserModel(db.Registry())
+	if err != nil {
+		return nil, err
 	}
-	u, err := orm.Query[User](db).Get(r.Context(), "id", id)
+	raw, err := URLSafeBase64Decode(uidb64)
+	if err != nil {
+		return nil, nil //nolint:nilerr // A link that encodes no key belongs to no user.
+	}
+	pk, err := m.ParsePK(strings.TrimSpace(string(raw)))
+	if err != nil {
+		return nil, nil //nolint:nilerr // A link that encodes no key belongs to no user.
+	}
+	u, err := orm.DefaultQueryModel(db, m).Get(r.Context(), "pk", pk)
 	if errors.Is(err, orm.ErrDoesNotExist) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	return &u, nil
-}
-
-// decodeUID returns the user id that uidb64 encodes, and false when it
-// encodes no integer.
-func decodeUID(uidb64 string) (int64, bool) {
-	raw, err := URLSafeBase64Decode(uidb64)
-	if err != nil {
-		return 0, false
-	}
-	id, err := strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 64)
-	return id, err == nil
+	return u.(BaseUser), nil
 }
 
 // PasswordResetCompleteView tells the user that the password is set (Django's

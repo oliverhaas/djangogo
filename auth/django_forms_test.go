@@ -726,9 +726,9 @@ func TestAdminPasswordChangeFormEnablePasswordAuthentication(t *testing.T) {
 			"password1", "complexpassword", "password2", "complexpassword"))
 		djangotest.AssertEqual(t, slices.Contains(form.FieldNames(), "usable_password"), false)
 		djangotest.AssertEqual(t, form.IsValid(), true)
-		user, err := form.Save(context.Background(), db)
+		saved, err := form.Save(context.Background(), db)
 		must(t, err)
-		djangotest.AssertEqual(t, user.HasUsablePassword(), true)
+		djangotest.AssertEqual(t, saved.HasUsablePassword(), true)
 		djangotest.AssertEqual(t, reload(t, db, user.ID).HasUsablePassword(), true)
 	})
 }
@@ -745,9 +745,9 @@ func TestAdminPasswordChangeFormDisablePasswordAuthentication(t *testing.T) {
 			"If disabled, the current password for this user will be lost."), true)
 		// The form is valid despite the empty password and the mismatch.
 		djangotest.AssertEqual(t, form.IsValid(), true)
-		user, err := form.Save(context.Background(), db)
+		saved, err := form.Save(context.Background(), db)
 		must(t, err)
-		djangotest.AssertEqual(t, user.HasUsablePassword(), false)
+		djangotest.AssertEqual(t, saved.HasUsablePassword(), false)
 		djangotest.AssertEqual(t, reload(t, db, user.ID).HasUsablePassword(), false)
 	})
 }
