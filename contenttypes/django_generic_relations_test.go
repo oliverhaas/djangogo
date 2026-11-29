@@ -81,12 +81,27 @@ type AllowsNullGFK struct {
 	ContentObject contenttypes.GenericForeignKey
 }
 
+// Gecko is tests/generic_relations/models.py::Gecko: a model whose default
+// manager hides some rows.
+type Gecko struct {
+	ID      int64
+	HasTail bool
+}
+
+// geckoManager is Django's GeckoManager: the geckos that have a tail.
+var geckoManager = orm.NewManager("objects", func(qs *orm.QuerySet[Gecko]) *orm.QuerySet[Gecko] {
+	return qs.Filter("has_tail", true)
+})
+
+// Meta declares geckoManager as the objects manager.
+func (Gecko) Meta() orm.Meta { return orm.Meta{Managers: []orm.AnyManager{geckoManager}} }
+
 // genericModels is the registry of the ported generic relation tests.
 func genericModels() []any {
 	return []any{
 		contenttypes.App{},
 		djangotest.App("generic_relations",
-			&TaggedItem{}, &Comparison{}, &Animal{}, &Vegetable{}, &Mineral{}, &ManualPK{}, &AllowsNullGFK{}),
+			&TaggedItem{}, &Comparison{}, &Animal{}, &Vegetable{}, &Mineral{}, &ManualPK{}, &AllowsNullGFK{}, &Gecko{}),
 	}
 }
 
@@ -777,6 +792,23 @@ func TestGenericUpdateOrCreateDefaults(t *testing.T) {
 			t.Fatal(err)
 		}
 		djangotest.AssertEqual(t, stored.ObjectID, diamond.ID)
+	})
+}
+
+// Ported from Django: tests/generic_relations/tests.py::GenericRelationsTests.test_gfk_manager
+//
+// A generic foreign key reads its object through the base manager, not
+// through the default manager, which can hide the object.
+func TestGFKManager(t *testing.T) {
+	djangotest.EachDB(t, genericModels(), func(t *testing.T, db *orm.DB) {
+		tailless := mustCreate(t, db, &Gecko{HasTail: false})
+		n, err := orm.DefaultQuery[Gecko](db).Count(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, n, 0)
+		tag := createTagFor(t, db, tailless, "lizard")
+		assertSameObject(t, getObject(t, db, tag, "content_object"), tailless)
 	})
 }
 
@@ -1498,7 +1530,6 @@ func TestProxyRelatedModelGenericRelationSet(t *testing.T) {
 //   - test_gfk_subclasses, test_generic_relation_to_inherited_child,
 //     test_subclasses_with_gen_rel and test_subclasses_with_parent_gen_rel:
 //     there is no multi-table inheritance.
-//   - test_gfk_manager: a model has no custom default manager.
 //
 // No Go counterpart: tests/contenttypes_tests/test_models.py::GenericPrefetchTests.test_querysets_required
 // checks a Python TypeError for a missing argument; Prefetch.QuerySets is an

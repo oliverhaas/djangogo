@@ -14,13 +14,6 @@ import (
 	"github.com/oliverhaas/djangogo/orm"
 )
 
-// Gecko is tests/generic_relations/models.py::Gecko without GeckoManager,
-// which only hides geckos without a tail.
-type Gecko struct {
-	ID      int64
-	HasTail bool
-}
-
 // BadModel is the model of test_incorrect_content_type, whose content type
 // field is an integer.
 type BadModel struct {
