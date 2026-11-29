@@ -1429,6 +1429,8 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   replaces the message for a refused password, Django's
   `get_error_message`. It can name the values of the error params, such as
   `%(min_length)d`.
+- `auth.WithPermissionDeniedMessageFunc` gives a guard a 403 message that
+  depends on the request, Django's `get_permission_denied_message`.
 
 ### Changed
 

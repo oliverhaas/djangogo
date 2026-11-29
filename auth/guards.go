@@ -20,8 +20,9 @@ type guard struct {
 	raise bool
 	// forbidden writes the 403 response.
 	forbidden http.Handler
-	// message tells the forbidden handler why the request was denied.
-	message string
+	// message returns what tells the forbidden handler why the request was
+	// denied. Nil means no message.
+	message func(*http.Request) string
 	// db is the database of the permission check. Nil means the database
 	// of Middleware.
 	db *orm.DB
@@ -60,7 +61,14 @@ func WithForbiddenHandler(h http.Handler) GuardOption {
 // show it; a handler of WithForbiddenHandler reads it with
 // PermissionDeniedMessage.
 func WithPermissionDeniedMessage(msg string) GuardOption {
-	return func(g *guard) { g.message = msg }
+	return func(g *guard) { g.message = func(*http.Request) string { return msg } }
+}
+
+// WithPermissionDeniedMessageFunc is WithPermissionDeniedMessage with a
+// message that f returns for the denied request (Django's
+// get_permission_denied_message).
+func WithPermissionDeniedMessageFunc(f func(r *http.Request) string) GuardOption {
+	return func(g *guard) { g.message = f }
 }
 
 // permissionDeniedKey is the context key of the message of a denied request.
@@ -101,8 +109,10 @@ func forbidden(w http.ResponseWriter, _ *http.Request) {
 // outcome; an anonymous user is sent to the login page.
 func (g *guard) deny(w http.ResponseWriter, r *http.Request, u BaseUser) {
 	if g.raise || u.IsAuthenticated() {
-		if g.message != "" {
-			r = r.WithContext(context.WithValue(r.Context(), permissionDeniedKey{}, g.message))
+		if g.message != nil {
+			if msg := g.message(r); msg != "" {
+				r = r.WithContext(context.WithValue(r.Context(), permissionDeniedKey{}, msg))
+			}
 		}
 		g.forbidden.ServeHTTP(w, r)
 		return

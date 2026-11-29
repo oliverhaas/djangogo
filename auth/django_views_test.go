@@ -150,6 +150,11 @@ func (s *viewsSite) changePassword(path, old, new1, new2 string) *djangotest.Res
 	return s.Post(path, url.Values{"old_password": {old}, "new_password1": {new1}, "new_password2": {new2}})
 }
 
+// No Go counterpart: tests/auth_tests/test_views.py::RedirectURLMixinTests
+// checks get_default_redirect_url of RedirectURLMixin, which has no Go type:
+// LoginView and LogoutView fall back to their NextPage and the settings, as
+// the LoginTest and LogoutTest ports check.
+
 // Ported from Django: tests/auth_tests/test_views.py::ChangePasswordTest.test_password_change_fails_with_invalid_old_password
 func TestDjangoPasswordChangeFailsWithInvalidOldPassword(t *testing.T) {
 	eachDB(t, func(t *testing.T, db *orm.DB) {
@@ -999,6 +1004,9 @@ func TestDjangoLogoutSecurityCheckHTTPS(t *testing.T) {
 		s.assertLoggedOut(t)
 	})
 }
+
+// No Go counterpart: tests/auth_tests/test_views.py::LogoutTest.test_logout_preserve_language
+// needs the set_language view; i18n is out of scope.
 
 // Ported from Django: tests/auth_tests/test_views.py::LogoutTest.test_logout_redirect_url_setting
 func TestDjangoLogoutRedirectURLSetting(t *testing.T) {

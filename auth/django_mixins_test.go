@@ -165,6 +165,21 @@ func TestDjangoUserPassesTestRaiseExceptionCustomMessage(t *testing.T) {
 	djangotest.AssertEqual(t, got, msg)
 }
 
+// Ported from Django: tests/auth_tests/test_mixins.py::UserPassesTestTests.test_raise_exception_custom_message_function
+func TestDjangoUserPassesTestRaiseExceptionCustomMessageFunction(t *testing.T) {
+	const msg = "You don't have access here"
+	var got string
+	page := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = auth.PermissionDeniedMessage(r.Context())
+		w.WriteHeader(http.StatusForbidden)
+	})
+	guard := auth.UserPassesTest(alwaysFalse, auth.WithRaiseException(),
+		auth.WithPermissionDeniedMessageFunc(func(*http.Request) string { return msg }),
+		auth.WithForbiddenHandler(page))
+	djangotest.AssertEqual(t, serveGuarded(t, guard, nil).Code, http.StatusForbidden)
+	djangotest.AssertEqual(t, got, msg)
+}
+
 // Ported from Django: tests/auth_tests/test_mixins.py::UserPassesTestTests.test_user_passes
 func TestDjangoUserPassesTestUserPasses(t *testing.T) {
 	djangotest.AssertEqual(t, serveGuarded(t, auth.UserPassesTest(alwaysTrue), nil).Code, http.StatusOK)
