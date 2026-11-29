@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"reflect"
@@ -220,12 +221,12 @@ func decodeChange(raw json.RawMessage) decodedChange {
 	return c
 }
 
-// LogActions records flag for each of objs by the user with userID, Django's
-// LogEntry.objects.log_actions. Each object is a pointer to an instance of a
-// registered model. One object is saved with Create, which fires the save
-// signals; several are inserted with one BulkCreate, which fires none, as in
-// Django.
-func LogActions(ctx context.Context, db *orm.DB, userID int64, objs []any, flag int16, changeMessage string) ([]*LogEntry, error) {
+// LogActions records flag for each of objs by the user with the primary key
+// userID, Django's LogEntry.objects.log_actions. Each object is a pointer to
+// an instance of a registered model. One object is saved with Create, which
+// fires the save signals; several are inserted with one BulkCreate, which
+// fires none, as in Django.
+func LogActions(ctx context.Context, db *orm.DB, userID any, objs []any, flag int16, changeMessage string) ([]*LogEntry, error) {
 	now := time.Now
 	if db.Now != nil {
 		now = db.Now
@@ -254,7 +255,7 @@ func LogActions(ctx context.Context, db *orm.DB, userID int64, objs []any, flag 
 			ActionFlag:    flag,
 			ChangeMessage: changeMessage,
 		}
-		entry.User.SetPK(userID)
+		entry.User.SetKey(userID)
 		entry.ContentType.SetPK(ct.ID)
 		entries = append(entries, entry)
 	}
@@ -385,6 +386,19 @@ func (App) VerboseName() string { return "Administration" }
 // Models returns the LogEntry model.
 func (App) Models() []any { return []any{&LogEntry{}} }
 
+// userPK returns the primary key of u, a user of the user model, or false
+// for the anonymous user.
+func (s *AdminSite) userPK(u auth.BaseUser) (any, bool) {
+	if u == nil || !u.IsAuthenticated() {
+		return nil, false
+	}
+	m, ok := s.db.Registry().ModelOf(u)
+	if !ok {
+		return nil, false
+	}
+	return m.PKOf(u)
+}
+
 // logEnabled reports whether the database has LogEntry, that is whether App
 // is installed. Without it the admin records no history.
 func (s *AdminSite) logEnabled() bool {
@@ -398,11 +412,15 @@ func (s *AdminSite) logActions(ctx context.Context, r *http.Request, objs []any,
 	if !s.logEnabled() {
 		return nil
 	}
-	u, err := auth.GetUser(r)
+	u, err := auth.RequestUser(r)
 	if err != nil {
 		return err
 	}
-	_, err = LogActions(ctx, s.db, u.ID, objs, flag, message)
+	pk, ok := s.userPK(u)
+	if !ok {
+		return errors.New("admin: log an action: the user of the request is not stored")
+	}
+	_, err = LogActions(ctx, s.db, pk, objs, flag, message)
 	return err
 }
 
@@ -588,11 +606,15 @@ const recentActionsLimit = 10
 // sidebar of the index, as Django's index.html renders them.
 func (s *AdminSite) recentActions(r *http.Request) ([]map[string]any, error) {
 	ctx := r.Context()
-	u, err := auth.GetUser(r)
+	u, err := auth.RequestUser(r)
 	if err != nil {
 		return nil, err
 	}
-	entries, err := s.LogEntries(r).Filter("user", u.ID).Limit(recentActionsLimit).All(ctx)
+	pk, ok := s.userPK(u)
+	if !ok {
+		return nil, nil
+	}
+	entries, err := s.LogEntries(r).Filter("user", pk).Limit(recentActionsLimit).All(ctx)
 	if err != nil {
 		return nil, err
 	}

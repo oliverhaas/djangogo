@@ -62,7 +62,7 @@ func (f *SetPasswordForm) Bind(data url.Values) *SetPasswordForm {
 func (f *SetPasswordForm) TemplateValue() any {
 	tv, ok := f.Form.TemplateValue().(forms.TemplateForm)
 	if ok && f.User != nil {
-		tv["user"] = templateUser(f.User)
+		tv["user"] = templateUser(nil, f.User)
 	}
 	return tv
 }
@@ -226,7 +226,7 @@ func (f *PasswordResetForm) Save(ctx context.Context, db *orm.DB, opts PasswordR
 			"domain":    domain,
 			"site_name": domain,
 			"uid":       URLSafeBase64Encode([]byte(strconv.FormatInt(u.ID, 10))),
-			"user":      templateUser(u),
+			"user":      templateUser(nil, u),
 			"token":     generator.MakeToken(u),
 			"protocol":  protocol,
 		}

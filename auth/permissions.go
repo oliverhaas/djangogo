@@ -209,7 +209,7 @@ const (
 	fromGroup
 )
 
-// permCache holds the permission sets loaded for one User value.
+// permCache holds the permission sets loaded for one user value.
 type permCache struct {
 	mu   sync.Mutex
 	sets [2]map[string]struct{}
@@ -218,25 +218,35 @@ type permCache struct {
 // permCacheInit guards the creation of a user's cache.
 var permCacheInit sync.Mutex
 
-// cache returns the permission cache of u, creating it on first use.
-func (u *User) cache() *permCache {
+// permCacheOf returns the permission cache of u, creating it on first use,
+// or nil for the anonymous user, which has no cache.
+func permCacheOf(u BaseUser) *permCache {
+	st := u.base().state
+	if st == nil {
+		return nil
+	}
 	permCacheInit.Lock()
 	defer permCacheInit.Unlock()
-	if u.state.perms == nil {
-		u.state.perms = &permCache{}
+	if st.perms == nil {
+		st.perms = &permCache{}
 	}
-	return u.state.perms
+	return st.perms
 }
 
 // modelPermissions returns the permissions of u from one source as a set of
 // "<app_label>.<codename>" strings (Django's ModelBackend._get_permissions).
-// An inactive or anonymous user has none and an active superuser has all. The
-// set is cached on u and must not be changed by the caller.
-func modelPermissions(ctx context.Context, db *orm.DB, u *User, from permSource) (map[string]struct{}, error) {
-	if u == nil || !u.IsActive || u.IsAnonymous() {
+// An inactive or anonymous user has none and an active superuser has all. A
+// user model without the fields of PermissionsMixin gives no permissions
+// other than the ones of a superuser. The set is cached on u and must not be
+// changed by the caller.
+func modelPermissions(ctx context.Context, db *orm.DB, u BaseUser, from permSource) (map[string]struct{}, error) {
+	if isNilUser(u) || u.IsAnonymous() || !IsActive(u) {
 		return nil, nil
 	}
-	c := u.cache()
+	c := permCacheOf(u)
+	if c == nil {
+		return nil, nil
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if set := c.sets[from]; set != nil {
@@ -246,12 +256,12 @@ func modelPermissions(ctx context.Context, db *orm.DB, u *User, from permSource)
 	var perms []Permission
 	var err error
 	switch {
-	case u.IsSuperuser:
+	case IsSuperuser(u):
 		perms, err = orm.Query[Permission](db).All(ctx)
 	case from == fromUser:
-		perms, err = userPermissionRows(ctx, db, u.ID)
+		perms, err = userPermissionRows(ctx, db, u)
 	default:
-		perms, err = groupPermissionRows(ctx, db, u.ID)
+		perms, err = groupPermissionRows(ctx, db, u)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("auth: load permissions: %w", err)
@@ -273,15 +283,34 @@ func modelPermissions(ctx context.Context, db *orm.DB, u *User, from permSource)
 	return set, nil
 }
 
+// hasUserM2M reports whether u is a saved user of a model with the
+// many-to-many field attr, such as the groups and the user_permissions of
+// PermissionsMixin.
+func hasUserM2M(db *orm.DB, u BaseUser, attr string) bool {
+	m, _, err := userKey(db, u)
+	if err != nil {
+		return false
+	}
+	_, ok := m.ManyToManyField(attr)
+	return ok
+}
+
 // userPermissionRows returns the permissions granted to a user directly.
-func userPermissionRows(ctx context.Context, db *orm.DB, userID int64) ([]Permission, error) {
-	return orm.Query[Permission](db).Filter("user__id", userID).All(ctx)
+func userPermissionRows(ctx context.Context, db *orm.DB, u BaseUser) ([]Permission, error) {
+	if !hasUserM2M(db, u, "user_permissions") {
+		return nil, nil
+	}
+	return orm.Many[Permission](db, u, "user_permissions").All(ctx)
 }
 
 // groupPermissionRows returns the permissions granted to the groups of a
 // user, Django's Permission.objects.filter(group__user=user).
-func groupPermissionRows(ctx context.Context, db *orm.DB, userID int64) ([]Permission, error) {
-	return orm.Query[Permission](db).Filter("group__user__id", userID).All(ctx)
+func groupPermissionRows(ctx context.Context, db *orm.DB, u BaseUser) ([]Permission, error) {
+	if !hasUserM2M(db, u, "groups") {
+		return nil, nil
+	}
+	groups := orm.Many[Group](db, u, "groups").QuerySet()
+	return orm.Query[Permission](db).Filter("group__in", groups).All(ctx)
 }
 
 // sortedPerms returns the members of set in sorted order. The result is never
@@ -320,7 +349,7 @@ func collectPerms(get func(Backend) ([]string, error)) ([]string, error) {
 
 // backendUserPerms returns the user permissions of a backend, or none when it
 // has no notion of them.
-func backendUserPerms(ctx context.Context, db *orm.DB, b Backend, u *User) ([]string, error) {
+func backendUserPerms(ctx context.Context, db *orm.DB, b Backend, u BaseUser) ([]string, error) {
 	if pb, ok := b.(UserPermissionsBackend); ok {
 		return pb.GetUserPermissions(ctx, db, u)
 	}
@@ -329,7 +358,7 @@ func backendUserPerms(ctx context.Context, db *orm.DB, b Backend, u *User) ([]st
 
 // backendGroupPerms returns the group permissions of a backend, or none when
 // it has no notion of them.
-func backendGroupPerms(ctx context.Context, db *orm.DB, b Backend, u *User) ([]string, error) {
+func backendGroupPerms(ctx context.Context, db *orm.DB, b Backend, u BaseUser) ([]string, error) {
 	if pb, ok := b.(GroupPermissionsBackend); ok {
 		return pb.GetGroupPermissions(ctx, db, u)
 	}
@@ -339,20 +368,20 @@ func backendGroupPerms(ctx context.Context, db *orm.DB, b Backend, u *User) ([]s
 // GetUserPermissions returns the permissions granted to u directly, from
 // every backend, sorted, each as "<app_label>.<codename>" (Django's
 // user.get_user_permissions).
-func GetUserPermissions(ctx context.Context, db *orm.DB, u *User) ([]string, error) {
+func GetUserPermissions(ctx context.Context, db *orm.DB, u BaseUser) ([]string, error) {
 	return collectPerms(func(b Backend) ([]string, error) { return backendUserPerms(ctx, db, b, u) })
 }
 
 // GetGroupPermissions returns the permissions u has through its groups, from
 // every backend, sorted (Django's user.get_group_permissions).
-func GetGroupPermissions(ctx context.Context, db *orm.DB, u *User) ([]string, error) {
+func GetGroupPermissions(ctx context.Context, db *orm.DB, u BaseUser) ([]string, error) {
 	return collectPerms(func(b Backend) ([]string, error) { return backendGroupPerms(ctx, db, b, u) })
 }
 
 // GetAllPermissions returns the user and group permissions of u from every
 // backend, sorted (Django's user.get_all_permissions). An inactive user has
 // none and an active superuser has all.
-func GetAllPermissions(ctx context.Context, db *orm.DB, u *User) ([]string, error) {
+func GetAllPermissions(ctx context.Context, db *orm.DB, u BaseUser) ([]string, error) {
 	return collectPerms(func(b Backend) ([]string, error) {
 		user, err := backendUserPerms(ctx, db, b, u)
 		if err != nil {
@@ -366,15 +395,32 @@ func GetAllPermissions(ctx context.Context, db *orm.DB, u *User) ([]string, erro
 	})
 }
 
+// UserPermissionChecker is implemented by a user model that answers the
+// permission checks of its users itself, like a Django user model that
+// overrides has_perm and has_module_perms. HasPerm and HasModulePerms then
+// call it instead of asking the backends.
+type UserPermissionChecker interface {
+	// HasPerm reports whether the user holds perm, given as
+	// "<app_label>.<codename>".
+	HasPerm(ctx context.Context, db *orm.DB, perm string) (bool, error)
+	// HasModulePerms reports whether the user holds any permission of the
+	// app labeled appLabel.
+	HasModulePerms(ctx context.Context, db *orm.DB, appLabel string) (bool, error)
+}
+
 // HasPerm reports whether u holds the permission perm, given as
 // "<app_label>.<codename>" (Django's user.has_perm). An active superuser holds
-// every permission, an inactive user none; otherwise the backends are asked in
-// order until one grants it.
-func HasPerm(ctx context.Context, db *orm.DB, u *User, perm string) (bool, error) {
-	if u == nil {
+// every permission; otherwise the backends are asked in order until one
+// grants it. A user model that implements UserPermissionChecker decides
+// itself.
+func HasPerm(ctx context.Context, db *orm.DB, u BaseUser, perm string) (bool, error) {
+	if isNilUser(u) {
 		return false, nil
 	}
-	if u.IsActive && u.IsSuperuser {
+	if c, ok := u.(UserPermissionChecker); ok {
+		return c.HasPerm(ctx, db, perm)
+	}
+	if IsActive(u) && IsSuperuser(u) {
 		return true, nil
 	}
 	for _, b := range backends() {
@@ -394,7 +440,7 @@ func HasPerm(ctx context.Context, db *orm.DB, u *User, perm string) (bool, error
 
 // backendHasPerm asks one backend for a permission. A backend that does not
 // decide it itself holds the permission when it lists it.
-func backendHasPerm(ctx context.Context, db *orm.DB, b Backend, u *User, perm string) (bool, error) {
+func backendHasPerm(ctx context.Context, db *orm.DB, b Backend, u BaseUser, perm string) (bool, error) {
 	if pc, ok := b.(PermissionChecker); ok {
 		return pc.HasPerm(ctx, db, u, perm)
 	}
@@ -414,7 +460,7 @@ func backendHasPerm(ctx context.Context, db *orm.DB, b Backend, u *User, perm st
 
 // HasPerms reports whether u holds every one of perms (Django's
 // user.has_perms).
-func HasPerms(ctx context.Context, db *orm.DB, u *User, perms ...string) (bool, error) {
+func HasPerms(ctx context.Context, db *orm.DB, u BaseUser, perms ...string) (bool, error) {
 	for _, perm := range perms {
 		ok, err := HasPerm(ctx, db, u, perm)
 		if err != nil || !ok {
@@ -425,12 +471,16 @@ func HasPerms(ctx context.Context, db *orm.DB, u *User, perms ...string) (bool, 
 }
 
 // HasModulePerms reports whether u holds any permission of the app labeled
-// appLabel (Django's user.has_module_perms). An active superuser does.
-func HasModulePerms(ctx context.Context, db *orm.DB, u *User, appLabel string) (bool, error) {
-	if u == nil {
+// appLabel (Django's user.has_module_perms). An active superuser does. A
+// user model that implements UserPermissionChecker decides itself.
+func HasModulePerms(ctx context.Context, db *orm.DB, u BaseUser, appLabel string) (bool, error) {
+	if isNilUser(u) {
 		return false, nil
 	}
-	if u.IsActive && u.IsSuperuser {
+	if c, ok := u.(UserPermissionChecker); ok {
+		return c.HasModulePerms(ctx, db, appLabel)
+	}
+	if IsActive(u) && IsSuperuser(u) {
 		return true, nil
 	}
 	for _, b := range backends() {

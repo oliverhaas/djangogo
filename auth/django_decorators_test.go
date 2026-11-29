@@ -132,11 +132,11 @@ func TestDjangoUserPassesTestDecorator(t *testing.T) {
 
 		// The test passes for a user with a group whose name starts with
 		// the username, ignoring case.
-		hasGroup := func(u *auth.User) bool {
+		hasGroup := func(u auth.BaseUser) bool {
 			groups, err := orm.Query[auth.Group](db).All(context.Background())
 			must(t, err)
 			for _, g := range groups {
-				if strings.HasPrefix(strings.ToLower(g.Name), strings.ToLower(u.Username)) {
+				if strings.HasPrefix(strings.ToLower(g.Name), strings.ToLower(auth.GetUsername(u))) {
 					return true
 				}
 			}

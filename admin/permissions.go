@@ -16,7 +16,7 @@ func permName(m *orm.Model, action string) string {
 
 // userHasPerm reports whether the request's user holds perm in s.db.
 func (s *AdminSite) userHasPerm(r *http.Request, perm string) bool {
-	u, err := auth.GetUser(r)
+	u, err := auth.RequestUser(r)
 	if err != nil || !u.IsAuthenticated() {
 		return false
 	}
@@ -27,7 +27,7 @@ func (s *AdminSite) userHasPerm(r *http.Request, perm string) bool {
 // userHasModulePerms reports whether the request's user holds any permission
 // for appLabel in s.db.
 func (s *AdminSite) userHasModulePerms(r *http.Request, appLabel string) bool {
-	u, err := auth.GetUser(r)
+	u, err := auth.RequestUser(r)
 	if err != nil || !u.IsAuthenticated() {
 		return false
 	}

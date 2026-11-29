@@ -9,6 +9,8 @@ import (
 	"testing/fstest"
 
 	"github.com/oliverhaas/djangogo/auth"
+	"github.com/oliverhaas/djangogo/djangotest"
+	"github.com/oliverhaas/djangogo/orm"
 	"github.com/oliverhaas/djangogo/templates"
 )
 
@@ -102,4 +104,32 @@ func TestTemplatePermsShape(t *testing.T) {
 	if p["blog.add_post"] != true || p["shop.view_item"] != true {
 		t.Errorf("full permission keys missing: %v", p)
 	}
+}
+
+// TestContextProcessorCustomUser checks the template view of a user of a
+// custom user model: its fields, its username and its flags, but not its
+// password.
+func TestContextProcessorCustomUser(t *testing.T) {
+	db := djangotest.NewDB(t, customUserModels(&CustomUser{})...)
+	u := &CustomUser{
+		Email: "joe@example.com", IsActive: true, IsAdmin: true,
+		DateOfBirth: orm.NewDate(2006, 4, 25), FirstName: "Joe",
+	}
+	must(t, u.SetPassword("pw"))
+	must(t, orm.Query[CustomUser](db).Create(context.Background(), u))
+
+	engine, err := templates.NewEngineFS(fstest.MapFS{"user.html": {Data: []byte(
+		`{{ user }}|{{ user.get_username }}|{{ user.first_name }}|{{ user.pk }}|` +
+			`{% if user.is_authenticated %}in{% endif %}|{% if user.is_staff %}staff{% endif %}|` +
+			`{% if user.is_superuser %}super{% endif %}|{{ user.password }}`)}})
+	must(t, err)
+	engine.AddContextProcessor(auth.ContextProcessor)
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r = r.WithContext(auth.WithUser(r.Context(), u))
+	var got string
+	auth.Middleware(db)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		got, err = engine.RenderRequest(r, "user.html", nil)
+	})).ServeHTTP(httptest.NewRecorder(), r)
+	must(t, err)
+	djangotest.AssertEqual(t, got, "joe@example.com|joe@example.com|Joe|1|in|staff||")
 }

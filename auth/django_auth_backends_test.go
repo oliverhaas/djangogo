@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"testing"
 
 	"github.com/oliverhaas/djangogo/auth"
@@ -20,11 +21,11 @@ type simpleBackend struct{ auth.BaseBackend }
 
 func (simpleBackend) Name() string { return "auth_test.simpleBackend" }
 
-func (simpleBackend) GetUserPermissions(context.Context, *orm.DB, *auth.User) ([]string, error) {
+func (simpleBackend) GetUserPermissions(context.Context, *orm.DB, auth.BaseUser) ([]string, error) {
 	return []string{"user_perm"}, nil
 }
 
-func (simpleBackend) GetGroupPermissions(context.Context, *orm.DB, *auth.User) ([]string, error) {
+func (simpleBackend) GetGroupPermissions(context.Context, *orm.DB, auth.BaseUser) ([]string, error) {
 	return []string{"group_perm"}, nil
 }
 
@@ -43,11 +44,11 @@ func (permissionDeniedBackend) GetUser(context.Context, *orm.DB, any) (auth.Base
 	return nil, nil
 }
 
-func (permissionDeniedBackend) HasPerm(context.Context, *orm.DB, *auth.User, string) (bool, error) {
+func (permissionDeniedBackend) HasPerm(context.Context, *orm.DB, auth.BaseUser, string) (bool, error) {
 	return false, auth.ErrPermissionDenied
 }
 
-func (permissionDeniedBackend) HasModulePerms(context.Context, *orm.DB, *auth.User, string) (bool, error) {
+func (permissionDeniedBackend) HasModulePerms(context.Context, *orm.DB, auth.BaseUser, string) (bool, error) {
 	return false, auth.ErrPermissionDenied
 }
 
@@ -107,87 +108,218 @@ func TestBaseBackendHasPerm(t *testing.T) {
 	}
 }
 
-// Ported from Django: tests/auth_tests/test_auth_backends.py::ModelBackendTest.test_has_perm
-func TestModelBackendHasPerm(t *testing.T) {
-	eachDB(t, func(t *testing.T, db *orm.DB) {
+// backendCase is the user model of a subclass of Django's
+// BaseModelBackendTest.
+type backendCase struct {
+	// models returns the registry of the test.
+	models func() []any
+	// createUsers inserts the user and the superuser of create_users, both
+	// with the password "test".
+	createUsers func(t *testing.T, db *orm.DB) (user, superuser auth.BaseUser)
+}
+
+// eachDB runs fn on every available dialect with the models of c.
+func (c backendCase) eachDB(t *testing.T, fn func(t *testing.T, db *orm.DB)) {
+	t.Helper()
+	djangotest.EachDB(t, c.models(), fn)
+}
+
+// modelBackendCase is ModelBackendTest, with auth.User.
+var modelBackendCase = backendCase{
+	models: authModels,
+	createUsers: func(t *testing.T, db *orm.DB) (auth.BaseUser, auth.BaseUser) {
+		t.Helper()
+		user := createUser(t, db, "test", "test")
+		superuser, err := auth.CreateSuperuser(context.Background(), db, "test2", "test2@example.com", "test")
+		must(t, err)
+		return user, superuser
+	},
+}
+
+// extensionUserCase is ExtensionUserModelBackendTest, with ExtensionUser.
+var extensionUserCase = backendCase{
+	models: func() []any { return customUserModels(&ExtensionUser{}) },
+	createUsers: func(t *testing.T, db *orm.DB) (auth.BaseUser, auth.BaseUser) {
+		t.Helper()
+		user := &ExtensionUser{DateOfBirth: orm.NewDate(2006, 4, 25)}
+		user.Username, user.Email, user.IsActive = "test", "test@example.com", true
+		superuser := &ExtensionUser{DateOfBirth: orm.NewDate(1976, 11, 8)}
+		superuser.Username, superuser.Email, superuser.IsActive = "test2", "test2@example.com", true
+		superuser.IsStaff, superuser.IsSuperuser = true, true
+		return insertUser(t, db, user), insertUser(t, db, superuser)
+	},
+}
+
+// customPermissionsUserCase is CustomPermissionsUserModelBackendTest, with
+// CustomPermissionsUser.
+var customPermissionsUserCase = backendCase{
+	models: func() []any { return customUserModels(&CustomPermissionsUser{}) },
+	createUsers: func(t *testing.T, db *orm.DB) (auth.BaseUser, auth.BaseUser) {
+		t.Helper()
+		user := &CustomPermissionsUser{Email: "test@example.com", DateOfBirth: orm.NewDate(2006, 4, 25)}
+		superuser := &CustomPermissionsUser{Email: "test2@example.com", DateOfBirth: orm.NewDate(1976, 11, 8)}
+		superuser.IsSuperuser = true
+		return insertUser(t, db, user), insertUser(t, db, superuser)
+	},
+}
+
+// insertUser sets the password "test" on u and saves it.
+func insertUser(t *testing.T, db *orm.DB, u auth.BaseUser) auth.BaseUser {
+	t.Helper()
+	must(t, u.SetPassword("test"))
+	m := userModel(t, db.Registry(), u)
+	must(t, orm.BaseQueryModel(db, m).Create(context.Background(), u))
+	return u
+}
+
+// reloadUser returns a fresh copy of u with an empty permission cache
+// (Django's UserModel._default_manager.get(pk=user.pk)).
+func reloadUser(t *testing.T, db *orm.DB, u auth.BaseUser) auth.BaseUser {
+	t.Helper()
+	m := userModel(t, db.Registry(), u)
+	pk, ok := m.PKOf(u)
+	if !ok {
+		t.Fatalf("%T has no primary key", u)
+	}
+	got, err := orm.DefaultQueryModel(db, m).Get(context.Background(), "pk", pk)
+	must(t, err)
+	return got.(auth.BaseUser)
+}
+
+// setUserFlag sets the boolean field attr of u to value and stores it
+// (Django's user.<attr> = value and user.save()). It reports false when the
+// model of u has no such field.
+func setUserFlag(t *testing.T, db *orm.DB, u auth.BaseUser, attr string, value bool) bool {
+	t.Helper()
+	m := userModel(t, db.Registry(), u)
+	f, ok := m.FieldByAttr(attr)
+	if !ok {
+		return false
+	}
+	reflect.ValueOf(u).Elem().FieldByIndex(f.Index).SetBool(value)
+	pk, _ := m.PKOf(u)
+	_, err := orm.BaseQueryModel(db, m).Filter("pk", pk).Update(context.Background(), attr, value)
+	must(t, err)
+	return true
+}
+
+// deactivate makes u inactive (Django's user.is_active = False and
+// user.save()). On a model without an is_active field Python sets a plain
+// attribute on the instance; there deactivate wraps u in inactiveUser.
+func deactivate(t *testing.T, db *orm.DB, u auth.BaseUser) auth.BaseUser {
+	t.Helper()
+	if setUserFlag(t, db, u, "is_active", false) {
+		return u
+	}
+	return inactiveUser{u}
+}
+
+// inactiveUser is a stored user whose IsActive reports false.
+type inactiveUser struct{ auth.BaseUser }
+
+// IsActive reports false.
+func (inactiveUser) IsActive() bool { return false }
+
+// patchedAnonymous is a stored user whose IsAnonymous reports true, like
+// Django's mock.patch.object(UserModel, "is_anonymous", True).
+type patchedAnonymous struct{ auth.BaseUser }
+
+// IsAnonymous reports true.
+func (patchedAnonymous) IsAnonymous() bool { return true }
+
+// addUserPermissions grants perms to u (Django's
+// user.user_permissions.add).
+func addUserPermissions(t *testing.T, db *orm.DB, u auth.BaseUser, perms ...*auth.Permission) {
+	t.Helper()
+	must(t, orm.Many[auth.Permission](db, u, "user_permissions").Add(context.Background(), perms...))
+}
+
+// addUserGroups makes u a member of groups (Django's user.groups.add).
+func addUserGroups(t *testing.T, db *orm.DB, u auth.BaseUser, groups ...*auth.Group) {
+	t.Helper()
+	must(t, orm.Many[auth.Group](db, u, "groups").Add(context.Background(), groups...))
+}
+
+// runHasPerm is BaseModelBackendTest.test_has_perm.
+func runHasPerm(t *testing.T, c backendCase) {
+	t.Helper()
+	c.eachDB(t, func(t *testing.T, db *orm.DB) {
 		ctx := context.Background()
-		id := createUser(t, db, "test", "test").ID
-		hasPerm := func(u *auth.User) bool {
+		hasPerm := func(u auth.BaseUser) bool {
 			t.Helper()
 			ok, err := auth.HasPerm(ctx, db, u, "auth.test")
 			must(t, err)
 			return ok
 		}
 
-		user := reload(t, db, id)
+		user, _ := c.createUsers(t, db)
+		user = reloadUser(t, db, user)
 		djangotest.AssertEqual(t, hasPerm(user), false)
 
-		user.IsStaff = true
-		saveFlags(t, db, user)
+		setUserFlag(t, db, user, "is_staff", true)
 		djangotest.AssertEqual(t, hasPerm(user), false)
 
-		user.IsSuperuser = true
-		saveFlags(t, db, user)
+		setUserFlag(t, db, user, "is_superuser", true)
 		djangotest.AssertEqual(t, hasPerm(user), true)
 
-		user.IsStaff = true
-		user.IsSuperuser = true
-		user.IsActive = false
-		saveFlags(t, db, user)
+		setUserFlag(t, db, user, "is_staff", true)
+		setUserFlag(t, db, user, "is_superuser", true)
+		user = deactivate(t, db, user)
 		djangotest.AssertEqual(t, hasPerm(user), false)
 	})
 }
 
-// Ported from Django: tests/auth_tests/test_auth_backends.py::ModelBackendTest.test_custom_perms
-func TestModelBackendCustomPerms(t *testing.T) {
-	eachDB(t, func(t *testing.T, db *orm.DB) {
+// runCustomPerms is BaseModelBackendTest.test_custom_perms.
+func runCustomPerms(t *testing.T, c backendCase) {
+	t.Helper()
+	c.eachDB(t, func(t *testing.T, db *orm.DB) {
 		ctx := context.Background()
-		id := createUser(t, db, "test", "test").ID
-		all := func(u *auth.User) []string {
+		all := func(u auth.BaseUser) []string {
 			t.Helper()
 			perms, err := auth.GetAllPermissions(ctx, db, u)
 			must(t, err)
 			return perms
 		}
-		userPerms := func(u *auth.User) []string {
+		userPerms := func(u auth.BaseUser) []string {
 			t.Helper()
 			perms, err := auth.GetUserPermissions(ctx, db, u)
 			must(t, err)
 			return perms
 		}
-		groupPerms := func(u *auth.User) []string {
+		groupPerms := func(u auth.BaseUser) []string {
 			t.Helper()
 			perms, err := auth.GetGroupPermissions(ctx, db, u)
 			must(t, err)
 			return perms
 		}
-		hasPerms := func(u *auth.User, perms ...string) bool {
+		hasPerms := func(u auth.BaseUser, perms ...string) bool {
 			t.Helper()
 			ok, err := auth.HasPerms(ctx, db, u, perms...)
 			must(t, err)
 			return ok
 		}
-		hasModulePerms := func(u *auth.User, app string) bool {
+		hasModulePerms := func(u auth.BaseUser, app string) bool {
 			t.Helper()
 			ok, err := auth.HasModulePerms(ctx, db, u, app)
 			must(t, err)
 			return ok
 		}
 
-		user := reload(t, db, id)
-		must(t, user.AddPermissions(ctx, db, groupPerm(t, db, "test", "test")))
+		user, _ := c.createUsers(t, db)
+		user = reloadUser(t, db, user)
+		addUserPermissions(t, db, user, groupPerm(t, db, "test", "test"))
 
 		// Reloading the user purges the permission cache.
-		user = reload(t, db, id)
+		user = reloadUser(t, db, user)
 		djangotest.AssertSequenceEqual(t, all(user), []string{"auth.test"})
 		djangotest.AssertSequenceEqual(t, userPerms(user), []string{"auth.test"})
 		djangotest.AssertSequenceEqual(t, groupPerms(user), []string{})
 		djangotest.AssertEqual(t, hasModulePerms(user, "Group"), false)
 		djangotest.AssertEqual(t, hasModulePerms(user, "auth"), true)
 
-		must(t, user.AddPermissions(ctx, db, groupPerm(t, db, "test2", "test2")))
-		must(t, user.AddPermissions(ctx, db, groupPerm(t, db, "test3", "test3")))
-		user = reload(t, db, id)
+		addUserPermissions(t, db, user, groupPerm(t, db, "test2", "test2"))
+		addUserPermissions(t, db, user, groupPerm(t, db, "test3", "test3"))
+		user = reloadUser(t, db, user)
 		expectedUserPerms := []string{"auth.test", "auth.test2", "auth.test3"}
 		djangotest.AssertSequenceEqual(t, all(user), expectedUserPerms)
 		djangotest.AssertEqual(t, hasPerms(user, "test"), false)
@@ -196,37 +328,37 @@ func TestModelBackendCustomPerms(t *testing.T) {
 
 		group := createGroup(t, db, "test_group")
 		must(t, group.AddPermissions(ctx, db, groupPerm(t, db, "test_group", "test_group")))
-		must(t, user.AddGroups(ctx, db, group))
-		user = reload(t, db, id)
+		addUserGroups(t, db, user, group)
+		user = reloadUser(t, db, user)
 		djangotest.AssertSequenceEqual(t, all(user), []string{"auth.test", "auth.test2", "auth.test3", "auth.test_group"})
 		djangotest.AssertSequenceEqual(t, userPerms(user), expectedUserPerms)
 		djangotest.AssertSequenceEqual(t, groupPerms(user), []string{"auth.test_group"})
 		djangotest.AssertEqual(t, hasPerms(user, "auth.test3", "auth.test_group"), true)
 
-		// The zero User is the anonymous user.
-		anonymous := &auth.User{}
+		anonymous := auth.AnonymousUser{}
 		djangotest.AssertEqual(t, hasPerms(anonymous, "test"), false)
 		djangotest.AssertEqual(t, hasPerms(anonymous, "auth.test2", "auth.test3"), false)
 	})
 }
 
-// permissionFixture gives the user one direct permission and one through a
-// group, as test_anonymous_has_no_permissions and
-// test_inactive_has_no_permissions set up.
-func permissionFixture(t *testing.T, db *orm.DB) int64 {
+// permissionFixture gives the user of c one direct permission and one
+// through a group, as test_anonymous_has_no_permissions and
+// test_inactive_has_no_permissions set up, and returns the user.
+func permissionFixture(t *testing.T, db *orm.DB, c backendCase) auth.BaseUser {
 	t.Helper()
 	ctx := context.Background()
-	user := createUser(t, db, "test", "test")
-	must(t, user.AddPermissions(ctx, db, groupPerm(t, db, "test", "test_user")))
+	user, _ := c.createUsers(t, db)
+	user = reloadUser(t, db, user)
+	addUserPermissions(t, db, user, groupPerm(t, db, "test", "test_user"))
 	group := createGroup(t, db, "test_group")
-	must(t, user.AddGroups(ctx, db, group))
+	addUserGroups(t, db, user, group)
 	must(t, group.AddPermissions(ctx, db, groupPerm(t, db, "test2", "test_group")))
-	return user.ID
+	return user
 }
 
 // backendPerms returns the user, group and all permissions the model backend
 // reports for u.
-func backendPerms(t *testing.T, db *orm.DB, u *auth.User) (user, group, all []string) {
+func backendPerms(t *testing.T, db *orm.DB, u auth.BaseUser) (user, group, all []string) {
 	t.Helper()
 	ctx := context.Background()
 	backend := auth.ModelBackend{}
@@ -238,39 +370,38 @@ func backendPerms(t *testing.T, db *orm.DB, u *auth.User) (user, group, all []st
 	return user, group, all
 }
 
-// Ported from Django: tests/auth_tests/test_auth_backends.py::ModelBackendTest.test_anonymous_has_no_permissions
-//
-// Django patches is_anonymous on the user model. Here the anonymous user is
-// the User without an id, so the test asks with such a value.
-func TestModelBackendAnonymousHasNoPermissions(t *testing.T) {
-	eachDB(t, func(t *testing.T, db *orm.DB) {
-		id := permissionFixture(t, db)
-		user, group, all := backendPerms(t, db, reload(t, db, id))
+// runAnonymousHasNoPermissions is
+// BaseModelBackendTest.test_anonymous_has_no_permissions. Django patches
+// is_anonymous on the user model; the port wraps the user in
+// patchedAnonymous.
+func runAnonymousHasNoPermissions(t *testing.T, c backendCase) {
+	t.Helper()
+	c.eachDB(t, func(t *testing.T, db *orm.DB) {
+		u := permissionFixture(t, db, c)
+		user, group, all := backendPerms(t, db, u)
 		djangotest.AssertSequenceEqual(t, all, []string{"auth.test_group", "auth.test_user"})
 		djangotest.AssertSequenceEqual(t, user, []string{"auth.test_user"})
 		djangotest.AssertSequenceEqual(t, group, []string{"auth.test_group"})
 
-		anonymous := reload(t, db, id)
-		anonymous.ID = 0
-		user, group, all = backendPerms(t, db, anonymous)
+		user, group, all = backendPerms(t, db, patchedAnonymous{u})
 		djangotest.AssertSequenceEqual(t, all, []string{})
 		djangotest.AssertSequenceEqual(t, user, []string{})
 		djangotest.AssertSequenceEqual(t, group, []string{})
 	})
 }
 
-// Ported from Django: tests/auth_tests/test_auth_backends.py::ModelBackendTest.test_inactive_has_no_permissions
-func TestModelBackendInactiveHasNoPermissions(t *testing.T) {
-	eachDB(t, func(t *testing.T, db *orm.DB) {
-		id := permissionFixture(t, db)
-		u := reload(t, db, id)
+// runInactiveHasNoPermissions is
+// BaseModelBackendTest.test_inactive_has_no_permissions.
+func runInactiveHasNoPermissions(t *testing.T, c backendCase) {
+	t.Helper()
+	c.eachDB(t, func(t *testing.T, db *orm.DB) {
+		u := permissionFixture(t, db, c)
 		user, group, all := backendPerms(t, db, u)
 		djangotest.AssertSequenceEqual(t, all, []string{"auth.test_group", "auth.test_user"})
 		djangotest.AssertSequenceEqual(t, user, []string{"auth.test_user"})
 		djangotest.AssertSequenceEqual(t, group, []string{"auth.test_group"})
 
-		u.IsActive = false
-		saveFlags(t, db, u)
+		u = deactivate(t, db, u)
 		user, group, all = backendPerms(t, db, u)
 		djangotest.AssertSequenceEqual(t, all, []string{})
 		djangotest.AssertSequenceEqual(t, user, []string{})
@@ -278,18 +409,18 @@ func TestModelBackendInactiveHasNoPermissions(t *testing.T) {
 	})
 }
 
-// Ported from Django: tests/auth_tests/test_auth_backends.py::ModelBackendTest.test_get_all_superuser_permissions
-//
-// A superuser has all permissions. Refs #14795.
-func TestModelBackendGetAllSuperuserPermissions(t *testing.T) {
-	eachDB(t, func(t *testing.T, db *orm.DB) {
+// runGetAllSuperuserPermissions is
+// BaseModelBackendTest.test_get_all_superuser_permissions: a superuser has
+// all permissions. Refs #14795.
+func runGetAllSuperuserPermissions(t *testing.T, c backendCase) {
+	t.Helper()
+	c.eachDB(t, func(t *testing.T, db *orm.DB) {
 		ctx := context.Background()
 		_, err := auth.SyncPermissions(ctx, db)
 		must(t, err)
-		superuser, err := auth.CreateSuperuser(ctx, db, "test2", "test2@example.com", "test")
-		must(t, err)
+		_, superuser := c.createUsers(t, db)
 
-		perms, err := auth.GetAllPermissions(ctx, db, reload(t, db, superuser.ID))
+		perms, err := auth.GetAllPermissions(ctx, db, reloadUser(t, db, superuser))
 		must(t, err)
 		count, err := orm.Query[auth.Permission](db).Count(ctx)
 		must(t, err)
@@ -298,6 +429,78 @@ func TestModelBackendGetAllSuperuserPermissions(t *testing.T) {
 		}
 		djangotest.AssertEqual(t, int64(len(perms)), count)
 	})
+}
+
+// Ported from Django: tests/auth_tests/test_auth_backends.py::ModelBackendTest.test_has_perm
+func TestModelBackendHasPerm(t *testing.T) { runHasPerm(t, modelBackendCase) }
+
+// Ported from Django: tests/auth_tests/test_auth_backends.py::ModelBackendTest.test_custom_perms
+func TestModelBackendCustomPerms(t *testing.T) { runCustomPerms(t, modelBackendCase) }
+
+// Ported from Django: tests/auth_tests/test_auth_backends.py::ModelBackendTest.test_anonymous_has_no_permissions
+func TestModelBackendAnonymousHasNoPermissions(t *testing.T) {
+	runAnonymousHasNoPermissions(t, modelBackendCase)
+}
+
+// Ported from Django: tests/auth_tests/test_auth_backends.py::ModelBackendTest.test_inactive_has_no_permissions
+func TestModelBackendInactiveHasNoPermissions(t *testing.T) {
+	runInactiveHasNoPermissions(t, modelBackendCase)
+}
+
+// Ported from Django: tests/auth_tests/test_auth_backends.py::ModelBackendTest.test_get_all_superuser_permissions
+func TestModelBackendGetAllSuperuserPermissions(t *testing.T) {
+	runGetAllSuperuserPermissions(t, modelBackendCase)
+}
+
+// Ported from Django: tests/auth_tests/test_auth_backends.py::ExtensionUserModelBackendTest.test_has_perm
+func TestExtensionUserModelBackendHasPerm(t *testing.T) { runHasPerm(t, extensionUserCase) }
+
+// Ported from Django: tests/auth_tests/test_auth_backends.py::ExtensionUserModelBackendTest.test_custom_perms
+func TestExtensionUserModelBackendCustomPerms(t *testing.T) { runCustomPerms(t, extensionUserCase) }
+
+// Ported from Django: tests/auth_tests/test_auth_backends.py::ExtensionUserModelBackendTest.test_anonymous_has_no_permissions
+func TestExtensionUserModelBackendAnonymousHasNoPermissions(t *testing.T) {
+	runAnonymousHasNoPermissions(t, extensionUserCase)
+}
+
+// Ported from Django: tests/auth_tests/test_auth_backends.py::ExtensionUserModelBackendTest.test_inactive_has_no_permissions
+func TestExtensionUserModelBackendInactiveHasNoPermissions(t *testing.T) {
+	runInactiveHasNoPermissions(t, extensionUserCase)
+}
+
+// Ported from Django: tests/auth_tests/test_auth_backends.py::ExtensionUserModelBackendTest.test_get_all_superuser_permissions
+func TestExtensionUserModelBackendGetAllSuperuserPermissions(t *testing.T) {
+	runGetAllSuperuserPermissions(t, extensionUserCase)
+}
+
+// Ported from Django: tests/auth_tests/test_auth_backends.py::CustomPermissionsUserModelBackendTest.test_has_perm
+//
+// CustomPermissionsUser has no is_staff and no is_active field, so setting
+// them stores nothing. See deactivate.
+func TestCustomPermissionsUserModelBackendHasPerm(t *testing.T) {
+	runHasPerm(t, customPermissionsUserCase)
+}
+
+// Ported from Django: tests/auth_tests/test_auth_backends.py::CustomPermissionsUserModelBackendTest.test_custom_perms
+func TestCustomPermissionsUserModelBackendCustomPerms(t *testing.T) {
+	runCustomPerms(t, customPermissionsUserCase)
+}
+
+// Ported from Django: tests/auth_tests/test_auth_backends.py::CustomPermissionsUserModelBackendTest.test_anonymous_has_no_permissions
+func TestCustomPermissionsUserModelBackendAnonymousHasNoPermissions(t *testing.T) {
+	runAnonymousHasNoPermissions(t, customPermissionsUserCase)
+}
+
+// Ported from Django: tests/auth_tests/test_auth_backends.py::CustomPermissionsUserModelBackendTest.test_inactive_has_no_permissions
+//
+// CustomPermissionsUser has no is_active field. See deactivate.
+func TestCustomPermissionsUserModelBackendInactiveHasNoPermissions(t *testing.T) {
+	runInactiveHasNoPermissions(t, customPermissionsUserCase)
+}
+
+// Ported from Django: tests/auth_tests/test_auth_backends.py::CustomPermissionsUserModelBackendTest.test_get_all_superuser_permissions
+func TestCustomPermissionsUserModelBackendGetAllSuperuserPermissions(t *testing.T) {
+	runGetAllSuperuserPermissions(t, customPermissionsUserCase)
 }
 
 // Ported from Django: tests/auth_tests/test_auth_backends.py::ModelBackendTest.test_authenticate_inactive
@@ -504,3 +707,29 @@ func TestImproperlyConfiguredUserModelDoesNotShadowError(t *testing.T) {
 // No Go counterpart: the async variants test_aauthenticate_user_without_is_active_field,
 // CustomUserModelBackendAuthenticateTest.test_aauthenticate and
 // UUIDUserTests.test_alogin; the ORM has no async API.
+
+// No Django test exists: a user model that implements
+// auth.UserPermissionChecker answers HasPerm, HasPerms and HasModulePerms
+// itself, like Django's CustomUser, whose has_perm and has_module_perms
+// return True. The backends still list its permissions, and list none.
+func TestUserPermissionChecker(t *testing.T) {
+	djangotest.EachDB(t, customUserModels(&CustomUser{}), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		user := &CustomUser{Email: "test@example.com", IsActive: true, DateOfBirth: orm.NewDate(2006, 4, 25)}
+		must(t, user.SetPassword("test"))
+		must(t, orm.Query[CustomUser](db).Create(ctx, user))
+
+		ok, err := auth.HasPerm(ctx, db, user, "auth.test")
+		must(t, err)
+		djangotest.AssertEqual(t, ok, true)
+		ok, err = auth.HasPerms(ctx, db, user, "auth.test2", "blog.add_post")
+		must(t, err)
+		djangotest.AssertEqual(t, ok, true)
+		ok, err = auth.HasModulePerms(ctx, db, user, "blog")
+		must(t, err)
+		djangotest.AssertEqual(t, ok, true)
+		perms, err := auth.GetAllPermissions(ctx, db, user)
+		must(t, err)
+		djangotest.AssertSequenceEqual(t, perms, []string{})
+	})
+}

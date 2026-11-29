@@ -329,8 +329,8 @@ func (s *AdminSite) HasPermission(r *http.Request) bool {
 	if s.HasPermissionFunc != nil {
 		return s.HasPermissionFunc(r)
 	}
-	u, err := auth.GetUser(r)
-	return err == nil && u.IsAuthenticated() && u.IsActive && u.IsStaff
+	u, err := auth.RequestUser(r)
+	return err == nil && u.IsAuthenticated() && auth.IsActive(u) && auth.IsStaff(u)
 }
 
 // AdminView wraps h with the admin site's permission gate and never-cache
@@ -493,7 +493,7 @@ func (s *AdminSite) reverse(name string, args ...any) string {
 // EachContext returns the template context dictionary added to every page of
 // the admin site (Django's AdminSite.each_context).
 func (s *AdminSite) EachContext(r *http.Request) map[string]any {
-	u, _ := auth.GetUser(r)
+	u, _ := auth.RequestUser(r)
 	return map[string]any{
 		"site_title":               s.siteTitle(),
 		"site_header":              s.siteHeader(),

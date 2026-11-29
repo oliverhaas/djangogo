@@ -99,7 +99,7 @@ func forbidden(w http.ResponseWriter, _ *http.Request) {
 // deny answers a request that did not pass (Django's handle_no_permission): a
 // logged-in user gets 403, because a second login would not change the
 // outcome; an anonymous user is sent to the login page.
-func (g *guard) deny(w http.ResponseWriter, r *http.Request, u *User) {
+func (g *guard) deny(w http.ResponseWriter, r *http.Request, u BaseUser) {
 	if g.raise || u.IsAuthenticated() {
 		if g.message != "" {
 			r = r.WithContext(context.WithValue(r.Context(), permissionDeniedKey{}, g.message))
@@ -132,7 +132,7 @@ func nextFor(r *http.Request, loginURL string) string {
 
 // wrap returns middleware that lets a request through when test passes for
 // its user.
-func (g *guard) wrap(test func(r *http.Request, u *User) (bool, error)) func(http.Handler) http.Handler {
+func (g *guard) wrap(test func(r *http.Request, u BaseUser) (bool, error)) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return &guardHandler{guard: g, test: test, next: next}
 	}
@@ -141,7 +141,7 @@ func (g *guard) wrap(test func(r *http.Request, u *User) (bool, error)) func(htt
 // guardHandler is the handler a guard wraps a view in.
 type guardHandler struct {
 	guard *guard
-	test  func(r *http.Request, u *User) (bool, error)
+	test  func(r *http.Request, u BaseUser) (bool, error)
 	next  http.Handler
 }
 
@@ -149,7 +149,7 @@ type guardHandler struct {
 // An error of the test is a 500: the guard cannot tell whether the user may
 // pass.
 func (h *guardHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	u, err := GetUser(r)
+	u, err := RequestUser(r)
 	if err == nil {
 		var ok bool
 		if ok, err = h.test(r, u); err == nil && ok {
@@ -184,22 +184,22 @@ func (h *guardHandler) LoginRedirect() []GuardOption {
 // empty loginURL means Config.LoginURL. Middleware must run first.
 func LoginRequired(loginURL string, opts ...GuardOption) func(http.Handler) http.Handler {
 	g := newGuard(append([]GuardOption{WithLoginURL(loginURL)}, opts...))
-	return g.wrap(func(_ *http.Request, u *User) (bool, error) {
+	return g.wrap(func(_ *http.Request, u BaseUser) (bool, error) {
 		return u.IsAuthenticated(), nil
 	})
 }
 
 // UserPassesTest returns middleware that lets a request through when test
 // returns true for its user (Django's user_passes_test and
-// UserPassesTestMixin). For an anonymous request test gets the zero User. A
+// UserPassesTestMixin). For an anonymous request test gets AnonymousUser. A
 // logged-in user that fails gets 403; an anonymous one is sent to the login
 // page, or gets 403 too under WithRaiseException.
 //
 // Django's decorator sends a logged-in user that fails to the login page as
 // well. The guards follow the mixins, which answer 403: logging in again does
 // not help that user.
-func UserPassesTest(test func(u *User) bool, opts ...GuardOption) func(http.Handler) http.Handler {
-	return newGuard(opts).wrap(func(_ *http.Request, u *User) (bool, error) {
+func UserPassesTest(test func(u BaseUser) bool, opts ...GuardOption) func(http.Handler) http.Handler {
+	return newGuard(opts).wrap(func(_ *http.Request, u BaseUser) (bool, error) {
 		return test(u), nil
 	})
 }
@@ -207,7 +207,7 @@ func UserPassesTest(test func(u *User) bool, opts ...GuardOption) func(http.Hand
 // StaffRequired returns middleware that lets active staff users through
 // (Django's staff_member_required).
 func StaffRequired(opts ...GuardOption) func(http.Handler) http.Handler {
-	return UserPassesTest(func(u *User) bool { return u.IsActive && u.IsStaff }, opts...)
+	return UserPassesTest(func(u BaseUser) bool { return IsActive(u) && IsStaff(u) }, opts...)
 }
 
 // PermissionRequired returns middleware that lets a user through that holds
@@ -223,7 +223,7 @@ func PermissionRequired(perm string, opts ...GuardOption) func(http.Handler) htt
 // permission of perms.
 func PermissionsRequired(perms []string, opts ...GuardOption) func(http.Handler) http.Handler {
 	g := newGuard(opts)
-	return g.wrap(func(r *http.Request, u *User) (bool, error) {
+	return g.wrap(func(r *http.Request, u BaseUser) (bool, error) {
 		db := g.db
 		if db == nil {
 			db = requestDB(r.Context())

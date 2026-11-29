@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/oliverhaas/djangogo/auth"
+	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/sessions"
 )
 
@@ -116,5 +117,36 @@ func TestPermissionRequired(t *testing.T) {
 	guard(okHandler(&ran)).ServeHTTP(rec, anonReq)
 	if rec.Code != http.StatusFound {
 		t.Fatalf("anonymous: status %d, want %d", rec.Code, http.StatusFound)
+	}
+}
+
+// TestGuardsCustomUser checks the guards with a user of a custom user model:
+// CustomUser is staff through IsAdmin and holds every permission through
+// its own HasPerm.
+func TestGuardsCustomUser(t *testing.T) {
+	db := djangotest.NewDB(t, customUserModels(&CustomUser{})...)
+	staff := &CustomUser{ID: 1, Email: "staff@example.com", IsActive: true, IsAdmin: true}
+	other := &CustomUser{ID: 2, Email: "other@example.com", IsActive: true}
+	for _, tc := range []struct {
+		name  string
+		guard func(http.Handler) http.Handler
+		user  *CustomUser
+		want  int
+	}{
+		{"staff", auth.StaffRequired(auth.WithLoginURL("/login/")), staff, http.StatusOK},
+		{"not staff", auth.StaffRequired(auth.WithLoginURL("/login/")), other, http.StatusForbidden},
+		{"permission", auth.PermissionRequired("blog.add_post", auth.WithGuardDB(db)), other, http.StatusOK},
+		{"test", auth.UserPassesTest(func(u auth.BaseUser) bool {
+			return auth.GetUsername(u) == "other@example.com"
+		}), other, http.StatusOK},
+	} {
+		var ran bool
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/", nil).
+			WithContext(auth.WithUser(context.Background(), tc.user))
+		tc.guard(okHandler(&ran)).ServeHTTP(rec, req)
+		if rec.Code != tc.want || ran != (tc.want == http.StatusOK) {
+			t.Errorf("%s: status %d ran %v, want %d", tc.name, rec.Code, ran, tc.want)
+		}
 	}
 }

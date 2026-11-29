@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+
+	"github.com/oliverhaas/djangogo/orm"
 )
 
 // ContextProcessor adds the user of the request and the permissions of that
@@ -20,32 +22,33 @@ import (
 //
 // Both values are loaded when a template first uses them, so a template that
 // does not use them costs no query and leaves the session unread. The user
-// comes from GetUser and the permissions from GetAllPermissions, read from the
-// database given to Middleware; without Middleware the request has no
-// permissions. A failure to load either fails the rendering.
+// comes from RequestUser and the permissions from GetAllPermissions, read
+// from the database given to Middleware; without Middleware the request has
+// no permissions. A failure to load either fails the rendering.
 //
 // Django asks has_perm for every lookup, so an active superuser holds even a
 // permission that does not exist. Here perms holds the permissions the
 // backends list, which for an active superuser are all permissions in the
-// database. A backend that decides permissions itself (PermissionChecker)
-// without listing them is not reflected; call HasPerm in the view for those.
+// database. A backend (PermissionChecker) or a user model
+// (UserPermissionChecker) that decides permissions itself without listing
+// them is not reflected; call HasPerm in the view for those.
 func ContextProcessor(r *http.Request) map[string]any {
 	ctx := r.Context()
-	user := sync.OnceValues(func() (*User, error) { return GetUser(r) })
+	db := requestDB(ctx)
+	user := sync.OnceValues(func() (BaseUser, error) { return RequestUser(r) })
 	return map[string]any{
 		"user": sync.OnceValues(func() (TemplateUser, error) {
 			u, err := user()
 			if err != nil {
 				return nil, err
 			}
-			return templateUser(u), nil
+			return templateUser(db, u), nil
 		}),
 		"perms": sync.OnceValues(func() (TemplatePerms, error) {
 			u, err := user()
 			if err != nil {
 				return nil, err
 			}
-			db := requestDB(ctx)
 			if db == nil {
 				return TemplatePerms{}, nil
 			}
@@ -67,12 +70,59 @@ func ContextProcessor(r *http.Request) map[string]any {
 // password hash is left out. For the anonymous user "pk", "id", "last_login"
 // and "date_joined" are nil.
 //
+// A user of a custom user model has the attribute names of its fields other
+// than the password and the many-to-many fields, and "pk", "is_staff",
+// "is_active", "is_superuser", "is_authenticated", "is_anonymous",
+// "last_login" and "get_username", and "get_full_name" and
+// "get_short_name" when the model has the methods GetFullName and
+// GetShortName.
+//
 // {{ user }} prints the username, or "AnonymousUser" (Django's str(user)),
 // escaped for HTML.
 type TemplateUser map[string]any
 
-// templateUser returns the template view of u.
-func templateUser(u *User) TemplateUser {
+// templateUser returns the template view of u. db gives the fields of a
+// custom user model.
+func templateUser(db *orm.DB, u BaseUser) TemplateUser {
+	if au, ok := u.(*User); ok {
+		return authUserTemplate(au)
+	}
+	if isNilUser(u) || u.IsAnonymous() {
+		return authUserTemplate(&User{})
+	}
+	t := TemplateUser{}
+	if db != nil {
+		if m, ok := db.Registry().ModelOf(u); ok {
+			for _, f := range m.Fields() {
+				if f.Attr == "password" {
+					continue
+				}
+				if v, ok := userAttr(u, f.Attr); ok {
+					t[f.Attr] = v.Interface()
+				}
+			}
+			t["pk"], _ = m.PKOf(u)
+		}
+	}
+	t["is_authenticated"], t["is_anonymous"] = true, false
+	t["is_active"], t["is_staff"], t["is_superuser"] = IsActive(u), IsStaff(u), IsSuperuser(u)
+	t["get_username"] = GetUsername(u)
+	t["last_login"] = nil
+	if last := *u.base().lastLogin; last != nil {
+		t["last_login"] = *last
+	}
+	if n, ok := u.(interface{ GetFullName() string }); ok {
+		t["get_full_name"] = n.GetFullName()
+	}
+	if n, ok := u.(interface{ GetShortName() string }); ok {
+		t["get_short_name"] = n.GetShortName()
+	}
+	return t
+}
+
+// authUserTemplate returns the template view of a user of auth.User, or of
+// the anonymous user for a zero User.
+func authUserTemplate(u *User) TemplateUser {
 	t := TemplateUser{
 		"username":         u.Username,
 		"first_name":       u.FirstName,
@@ -106,7 +156,7 @@ func (t TemplateUser) label() string {
 	if anon, _ := t["is_anonymous"].(bool); anon {
 		return "AnonymousUser"
 	}
-	s, _ := t["username"].(string)
+	s, _ := t["get_username"].(string)
 	return s
 }
 

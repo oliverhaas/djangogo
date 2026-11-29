@@ -109,11 +109,11 @@ func (s *AdminSite) confirmLoginAllowed(r *http.Request, u auth.BaseUser) (strin
 // site context.
 func (s *AdminSite) renderLogin(w http.ResponseWriter, r *http.Request, form *forms.Form, next string) {
 	ctx := s.EachContext(r)
-	u, _ := auth.GetUser(r)
+	u, _ := auth.RequestUser(r)
 	ctx["title"] = "Log in"
 	ctx["subtitle"] = ""
 	ctx["app_path"] = r.URL.RequestURI()
-	ctx["username"] = u.GetUsername()
+	ctx["username"] = auth.GetUsername(u)
 	ctx["next"] = next
 	ctx["redirect_field_name"] = auth.DefaultRedirectFieldName
 	ctx["form"] = form

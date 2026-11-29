@@ -1,6 +1,7 @@
 package auth_test
 
 import (
+	"context"
 	"testing"
 
 	"github.com/oliverhaas/djangogo/auth"
@@ -40,6 +41,12 @@ func (u *CustomUser) String() string { return u.Email }
 // IsStaff lets an admin into the admin site.
 func (u *CustomUser) IsStaff() bool { return u.IsAdmin }
 
+// HasPerm grants every permission.
+func (*CustomUser) HasPerm(context.Context, *orm.DB, string) (bool, error) { return true, nil }
+
+// HasModulePerms grants the permissions of every app.
+func (*CustomUser) HasModulePerms(context.Context, *orm.DB, string) (bool, error) { return true, nil }
+
 // CustomEmailField names another field than email as its email field
 // (Django's auth_tests.models.CustomEmailField).
 type CustomEmailField struct {
@@ -67,6 +74,27 @@ type ExtensionUser struct {
 func (u *ExtensionUser) RequiredFields() []string {
 	return append(u.AbstractUser.RequiredFields(), "date_of_birth")
 }
+
+// CustomPermissionsUser adds the permissions of PermissionsMixin to a user
+// model that names the email address as the username (Django's
+// auth_tests.models.CustomPermissionsUser). Like ExtensionUser it is only
+// installed as the user model.
+type CustomPermissionsUser struct {
+	ID int64
+	auth.AbstractBaseUser
+	auth.PermissionsMixin
+	Email       string `orm:"max_length=255;unique;verbose_name=email address"`
+	DateOfBirth orm.Date
+}
+
+// UsernameField names the email address as the username.
+func (*CustomPermissionsUser) UsernameField() string { return "email" }
+
+// RequiredFields names the date of birth.
+func (*CustomPermissionsUser) RequiredFields() []string { return []string{"date_of_birth"} }
+
+// String returns the email address.
+func (u *CustomPermissionsUser) String() string { return u.Email }
 
 // CustomUserWithoutIsActiveField is a user model without an is_active field
 // (Django's auth_tests.models.CustomUserWithoutIsActiveField).

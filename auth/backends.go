@@ -38,13 +38,13 @@ type Backend interface {
 // UserPermissionsBackend is implemented by a backend that knows the
 // permissions granted to a user directly (Django's get_user_permissions).
 type UserPermissionsBackend interface {
-	GetUserPermissions(ctx context.Context, db *orm.DB, u *User) ([]string, error)
+	GetUserPermissions(ctx context.Context, db *orm.DB, u BaseUser) ([]string, error)
 }
 
 // GroupPermissionsBackend is implemented by a backend that knows the
 // permissions a user has through groups (Django's get_group_permissions).
 type GroupPermissionsBackend interface {
-	GetGroupPermissions(ctx context.Context, db *orm.DB, u *User) ([]string, error)
+	GetGroupPermissions(ctx context.Context, db *orm.DB, u BaseUser) ([]string, error)
 }
 
 // PermissionChecker is implemented by a backend that decides a single
@@ -52,13 +52,13 @@ type GroupPermissionsBackend interface {
 // permission when it is among its user and group permissions. Returning
 // ErrPermissionDenied denies the permission without asking later backends.
 type PermissionChecker interface {
-	HasPerm(ctx context.Context, db *orm.DB, u *User, perm string) (bool, error)
+	HasPerm(ctx context.Context, db *orm.DB, u BaseUser, perm string) (bool, error)
 }
 
 // ModulePermissionChecker is implemented by a backend that tells whether a
 // user holds any permission of an app (Django's has_module_perms).
 type ModulePermissionChecker interface {
-	HasModulePerms(ctx context.Context, db *orm.DB, u *User, appLabel string) (bool, error)
+	HasModulePerms(ctx context.Context, db *orm.DB, u BaseUser, appLabel string) (bool, error)
 }
 
 // BaseBackend is a backend that authenticates nobody (Django's BaseBackend).
@@ -124,21 +124,21 @@ func (ModelBackend) GetUser(ctx context.Context, db *orm.DB, pk any) (BaseUser, 
 // GetUserPermissions returns the permissions granted to u directly, as
 // "<app_label>.<codename>". An inactive or anonymous user has none, an active
 // superuser has all.
-func (ModelBackend) GetUserPermissions(ctx context.Context, db *orm.DB, u *User) ([]string, error) {
+func (ModelBackend) GetUserPermissions(ctx context.Context, db *orm.DB, u BaseUser) ([]string, error) {
 	set, err := modelPermissions(ctx, db, u, fromUser)
 	return sortedPerms(set), err
 }
 
 // GetGroupPermissions returns the permissions u has through its groups, with
 // the same rules as GetUserPermissions.
-func (ModelBackend) GetGroupPermissions(ctx context.Context, db *orm.DB, u *User) ([]string, error) {
+func (ModelBackend) GetGroupPermissions(ctx context.Context, db *orm.DB, u BaseUser) ([]string, error) {
 	set, err := modelPermissions(ctx, db, u, fromGroup)
 	return sortedPerms(set), err
 }
 
 // HasPerm reports whether the active user u holds perm.
-func (ModelBackend) HasPerm(ctx context.Context, db *orm.DB, u *User, perm string) (bool, error) {
-	if u == nil || !u.IsActive {
+func (ModelBackend) HasPerm(ctx context.Context, db *orm.DB, u BaseUser, perm string) (bool, error) {
+	if isNilUser(u) || !IsActive(u) {
 		return false, nil
 	}
 	for _, from := range []permSource{fromUser, fromGroup} {
@@ -155,8 +155,8 @@ func (ModelBackend) HasPerm(ctx context.Context, db *orm.DB, u *User, perm strin
 
 // HasModulePerms reports whether the active user u holds any permission of
 // the app labeled appLabel.
-func (ModelBackend) HasModulePerms(ctx context.Context, db *orm.DB, u *User, appLabel string) (bool, error) {
-	if u == nil || !u.IsActive {
+func (ModelBackend) HasModulePerms(ctx context.Context, db *orm.DB, u BaseUser, appLabel string) (bool, error) {
+	if isNilUser(u) || !IsActive(u) {
 		return false, nil
 	}
 	for _, from := range []permSource{fromUser, fromGroup} {

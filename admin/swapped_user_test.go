@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -86,5 +87,74 @@ func TestLogEntryUserOfSwappedUserModel(t *testing.T) {
 			t.Fatal(err)
 		}
 		djangotest.AssertEqual(t, n, int64(0))
+	})
+}
+
+// suStaffMember is a custom user model built from AbstractBaseUser and
+// PermissionsMixin, with the email address as the username.
+type suStaffMember struct {
+	ID int64
+	auth.AbstractBaseUser
+	auth.PermissionsMixin
+	Email    string `orm:"max_length=100;unique"`
+	IsActive bool
+	IsStaff  bool
+}
+
+// UsernameField names the email address as the username.
+func (*suStaffMember) UsernameField() string { return "email" }
+
+// No Django test exists: a staff member of a custom user model logs in to
+// the admin, sees the models it holds permissions for, and adds an object,
+// which the LogEntry records under its primary key.
+func TestAdminWithCustomUserModel(t *testing.T) {
+	models := []any{
+		djangotest.Swap("AUTH_USER_MODEL", "custom_staff.suStaffMember"),
+		auth.App{},
+		contenttypes.App{},
+		admin.App{},
+		djangotest.App("custom_staff", &suStaffMember{}),
+		djangotest.App("admin_utils", &LogSite{}),
+	}
+	djangotest.EachDB(t, models, func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		env := newAdminTestEnv(t, db, func(site *admin.AdminSite) {
+			admin.Register[LogSite](site, admin.ModelAdmin{})
+		})
+		u := &suStaffMember{Email: "staff@example.com", IsActive: true, IsStaff: true}
+		if err := u.SetPassword("secret"); err != nil {
+			t.Fatal(err)
+		}
+		if err := orm.Query[suStaffMember](db).Create(ctx, u); err != nil {
+			t.Fatal(err)
+		}
+		for _, codename := range []string{"view_logsite", "add_logsite"} {
+			p, err := orm.Query[auth.Permission](db).Get(ctx, "codename", codename)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := orm.Many[auth.Permission](db, u, "user_permissions").Add(ctx, &p); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if !env.client.Login("staff@example.com", "secret") {
+			t.Fatal("Login(staff@example.com) failed")
+		}
+
+		resp := env.client.Get("/admin/")
+		djangotest.AssertStatus(t, resp, http.StatusOK)
+		if !strings.Contains(resp.Content(), "/admin/admin_utils/logsite/") {
+			t.Fatalf("the index does not link the log sites:\n%s", resp.Content())
+		}
+		resp = env.client.Post(mustReverse(t, env.router, "admin:admin_utils_logsite_add"),
+			url.Values{"domain": {"example.org"}})
+		djangotest.AssertStatus(t, resp, http.StatusFound)
+
+		entry, err := orm.Query[admin.LogEntry](db).Get(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, entry.User.PK(), u.ID)
+		djangotest.AssertEqual(t, entry.ActionFlag, admin.Addition)
 	})
 }

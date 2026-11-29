@@ -18,9 +18,9 @@ var emptyResponseView = http.HandlerFunc(func(http.ResponseWriter, *http.Request
 // Tests of Django's UserPassesTestMixin with a fixed outcome.
 var (
 	// alwaysTrue lets every user through.
-	alwaysTrue = func(*auth.User) bool { return true }
+	alwaysTrue = func(auth.BaseUser) bool { return true }
 	// alwaysFalse lets no user through.
-	alwaysFalse = func(*auth.User) bool { return false }
+	alwaysFalse = func(auth.BaseUser) bool { return false }
 )
 
 // serveGuarded sends GET /rand on the host testserver through guard, as user;

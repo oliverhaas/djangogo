@@ -68,7 +68,7 @@ func LoginRequiredMiddleware(resolve func(r *http.Request) http.Handler, opts ..
 				next.ServeHTTP(w, r)
 				return
 			}
-			u, err := GetUser(r)
+			u, err := RequestUser(r)
 			if err != nil {
 				http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 				return

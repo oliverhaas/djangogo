@@ -1336,8 +1336,8 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `EMAIL_FIELD` and `REQUIRED_FIELDS`. `auth.BaseUser` is the interface of a
   user of any model, and `auth.GetUsername` reads its username. The check
   `CheckUserModel` of `auth.App` reports `auth.E002`, `auth.E003` and
-  `auth.W004`. The permission checks, the forms and the password views still
-  work with `auth.User` only.
+  `auth.W004`. The forms and the password views still work with `auth.User`
+  only.
 - Users of a custom user model log in: `auth.Authenticate`, the model
   backends, `auth.Login`, the session and the auth middleware work with the
   model that `AUTH_USER_MODEL` names, with any primary key type such as a
@@ -1346,6 +1346,14 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   in. `auth.IsActive`, `auth.IsStaff` and `auth.IsSuperuser` read the flag
   from a method or a field of the model, with Django's defaults for a model
   without it: a user model without `is_active` has active users only.
+- Users of a custom user model have permissions. With
+  `auth.PermissionsMixin` the model backend reads their groups and
+  permissions, and an active superuser holds every permission. A user model
+  that implements `auth.UserPermissionChecker` answers `auth.HasPerm` and
+  `auth.HasModulePerms` itself, like a Django model that overrides
+  `has_perm`. The guards, the template variables `user` and `perms` and the
+  admin site work with any user model; `user` holds the fields of the model
+  except the password.
 - `orm.ModelQuerySet` gains `Get`, `Update`, `Create` and `Save`, and
   `orm.Model` gains `PKOf`, for code that knows a model only at run time.
 
@@ -1363,6 +1371,16 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `admin.Site.LoginConfirmAllowed`. `auth.GetUser` returns an error for a
   user of another model than `auth.User`. Sessions written by an earlier
   version keep working.
+- **BREAKING**: the permission functions take a user of any user model.
+  `auth.HasPerm`, `auth.HasPerms`, `auth.HasModulePerms`,
+  `auth.GetUserPermissions`, `auth.GetGroupPermissions`,
+  `auth.GetAllPermissions`, the methods of `auth.UserPermissionsBackend`,
+  `auth.GroupPermissionsBackend`, `auth.PermissionChecker` and
+  `auth.ModulePermissionChecker`, and the function of `auth.UserPassesTest`
+  take an `auth.BaseUser`. Change the methods of a custom backend from
+  `*auth.User` to `auth.BaseUser`: a backend that keeps the old signature no
+  longer implements the interface and is not asked. `admin.LogActions` takes
+  the primary key of the user as `any`.
 - **BREAKING**: `admin.LogEntry.User` is an `orm.AnyFK`, so its `Object` and
   `Fetch` return `any`; assert the result to `*auth.User`. The column and the
   migrations stay the same.
