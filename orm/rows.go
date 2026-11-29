@@ -69,17 +69,21 @@ func LabeledRowsWhere(ctx context.Context, db *DB, m *Model, where Cond, orderin
 
 // LabeledKeyRows is LabeledRowsWhere with the value of the field key of m in
 // place of the primary key, as the options of a foreign key with to_field
-// submit it, and without an ordering of its own. When keys is not nil, only
-// the rows whose key is in keys are returned. A nil key is the primary key.
-func LabeledKeyRows(ctx context.Context, db *DB, m *Model, key *Field, where Cond, keys []any) ([][2]string, error) {
-	return labeledRows(ctx, managerQuery(db, m, m.DefaultManager()), key, where, keys)
+// submit it. When keys is not nil, only the rows whose key is in keys are
+// returned. A nil key is the primary key.
+func LabeledKeyRows(ctx context.Context, db *DB, m *Model, key *Field, where Cond, ordering []any, keys []any) ([][2]string, error) {
+	q := managerQuery(db, m, m.DefaultManager())
+	if len(ordering) > 0 {
+		q = q.orderByArgs(ordering)
+	}
+	return labeledRows(ctx, q, key, where, keys)
 }
 
-// LabeledQuerySetRows is LabeledRowsWhere for the rows of qs, a queryset of
+// LabeledQuerySetRows is LabeledKeyRows for the rows of qs, a queryset of
 // the rows of m, such as the queryset of a ModelChoiceField. The rows come in
 // the ordering of qs, else in m.Ordering(), else by primary key. It fails
 // when qs is a queryset of another model or of Values.
-func LabeledQuerySetRows(ctx context.Context, m *Model, qs AnyQuerySet, where Cond, pks []any) ([][2]string, error) {
+func LabeledQuerySetRows(ctx context.Context, m *Model, qs AnyQuerySet, key *Field, where Cond, keys []any) ([][2]string, error) {
 	var q *query
 	if qs != nil {
 		q = qs.subquery()
@@ -87,7 +91,7 @@ func LabeledQuerySetRows(ctx context.Context, m *Model, qs AnyQuerySet, where Co
 	if q == nil || q.model != m || q.values != nil {
 		return nil, fmt.Errorf("orm: labeled rows %s: the queryset does not select rows of %s", m.Name(), m.Name())
 	}
-	return labeledRows(ctx, q, nil, where, pks)
+	return labeledRows(ctx, q, key, where, keys)
 }
 
 // labeledRows returns the (key, label) pairs of the rows of q that match

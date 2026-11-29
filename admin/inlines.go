@@ -163,6 +163,8 @@ type Inline struct {
 	template string
 	// parent is the type of the parent model, nil for a generic inline.
 	parent reflect.Type
+	// model is the type of the model of the inline.
+	model reflect.Type
 	// resolve builds the admin of the inline on site. When the model of
 	// the inline is registered but its foreign key to the parent is not
 	// usable, it returns the admin without a foreign key together with the
@@ -189,6 +191,7 @@ func newInline[P, T any](cfg InlineModelAdmin, template string) Inline {
 		cfg:      cfg,
 		template: template,
 		parent:   reflect.TypeFor[P](),
+		model:    reflect.TypeFor[T](),
 		resolve: func(site *AdminSite) (*inlineAdmin, error) {
 			db := site.db
 			var zero T
@@ -255,6 +258,7 @@ func newGenericInline[T any](cfg InlineModelAdmin, template string) Inline {
 	return Inline{
 		cfg:      cfg,
 		template: template,
+		model:    reflect.TypeFor[T](),
 		resolve: func(site *AdminSite) (*inlineAdmin, error) {
 			db := site.db
 			var zero T

@@ -1292,10 +1292,17 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   constraint on the target column. A renamed target field gives one
   `RenameField`, which repoints the `to_field`. A new type of the target
   field gives one `AlterField` of that field, which also changes the columns
-  of the foreign keys that refer to it. The new API is
+  of the foreign keys that refer to it. In the admin, the select, raw-id and
+  autocomplete widgets of such a foreign key list and submit the values of
+  the `to_field`, the raw-id lookup and the related links pass it as
+  `_to_field`, and the read-only field shows the row it refers to. The add,
+  change and delete pages of the target load the object by the `_to_field`
+  value and give a popup's opener that value. A raw-id field of a relation to
+  a UUID field has the class `vUUIDField`. The new API is
   `orm.Relation.ToField`, `orm.Relation.TargetKey`, `orm.Relation.ParseKey`,
-  `orm.LabeledKeyRows`, `orm.Model.IsUniqueTarget` and
-  `migrations.FieldState.RelToField`.
+  `orm.Field.ParseKey`, `orm.LabeledKeyRows`, `orm.Model.IsUniqueTarget` and
+  `migrations.FieldState.RelToField`. `orm.LabeledQuerySetRows` takes the
+  key field of the rows.
 - `RelatedManager.Set` of a reverse foreign key takes the options
   `orm.SetClear()` and `orm.Bulk(false)`, as Django's `set(clear=True)` and
   `set(bulk=False)`.
@@ -1631,8 +1638,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 
 - The admin answers 400 Bad Request when the `_to_field` parameter of a
   changelist, add, change or delete page names a field other than the primary
-  key, as Django's `DisallowedModelAdminToField` does. Such a field is never
-  shown.
+  key that no relation of a registered model or of an inline refers to, as
+  Django's `DisallowedModelAdminToField` does. The autocomplete view answers
+  403 Forbidden for such a field. A field that only a generic relation refers
+  to is never allowed.
 - A value printed in a template through its `String` method was not
   HTML-escaped. Model instances, the post titles of the example and any other
   type with a `String` method are now escaped. Mark trusted HTML with

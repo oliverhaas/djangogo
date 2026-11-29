@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -141,7 +142,7 @@ func (s *AdminSite) loadSelectedChoices(r *http.Request, e *entry, form *forms.F
 		if f.Rel == nil || f.Rel.Target == nil || !present[f.Attr] {
 			continue
 		}
-		keys := relatedKeys(f.Rel.Target, keyTexts(form.Field(f.Attr).Value()))
+		keys := relatedKeys(f.Rel, keyTexts(form.Field(f.Attr).Value()))
 		rows, err := s.relatedRows(r, e, f, keys)
 		if err != nil {
 			return err
@@ -151,36 +152,56 @@ func (s *AdminSite) loadSelectedChoices(r *http.Request, e *entry, form *forms.F
 	return nil
 }
 
-// relatedKeys returns the texts that are primary keys of target, converted
-// to the type of the key. A text that is no such key is left out, so the
-// result is never nil.
-func relatedKeys(target *orm.Model, texts []string) []any {
+// relatedKeys returns the texts that are keys of the target of rel, the
+// values of the field it refers to, converted to the type of the key. A text
+// that is no such key is left out, so the result is never nil.
+func relatedKeys(rel *orm.Relation, texts []string) []any {
 	out := make([]any, 0, len(texts))
 	for _, text := range texts {
-		if key, err := target.ParsePK(text); err == nil {
+		if key, err := rel.ParseKey(text); err == nil {
 			out = append(out, key)
 		}
 	}
 	return out
 }
 
-// rawIDLabel returns the label of the row of target whose key is value,
-// shortened to rawIDLabelWords words, and the URL of its change page,
-// Django's ForeignKeyRawIdWidget.label_and_url_for_value. Both are "" when
-// no row has the key; the URL is "" when target has no admin on s.
-func (s *AdminSite) rawIDLabel(ctx context.Context, target *orm.Model, value string) (label, link string) {
-	keys := relatedKeys(target, []string{value})
-	if len(keys) == 0 {
+// rawIDLabel returns the label of the row of the target of rel whose key,
+// the value of the field rel refers to, is value, shortened to
+// rawIDLabelWords words, and the URL of its change page, Django's
+// ForeignKeyRawIdWidget.label_and_url_for_value. Both are "" when no row has
+// the key; the URL is "" when the target has no admin on s.
+func (s *AdminSite) rawIDLabel(ctx context.Context, rel *orm.Relation, value string) (label, link string) {
+	key, err := rel.ParseKey(value)
+	if err != nil {
 		return "", ""
 	}
-	rows, err := orm.LabeledRowsOrdered(ctx, s.db, target, nil, keys)
-	if err != nil || len(rows) == 0 {
+	obj, err := relatedObject(ctx, orm.DefaultQueryModel(s.db, rel.Target), rel, key)
+	if err != nil || obj == nil {
 		return "", ""
 	}
-	if rel := s.entryByModel(target); rel != nil {
-		link = s.changeURL(rel, keys[0])
+	label, err = orm.LabelContext(ctx, s.db, rel.Target, obj)
+	if err != nil {
+		return "", ""
 	}
-	return truncateWords(rows[0][1], rawIDLabelWords), link
+	if e := s.entryByModel(rel.Target); e != nil {
+		link = s.changeURL(e, keyOf(reflect.ValueOf(obj).Elem(), rel.Target.PrimaryKey()))
+	}
+	return truncateWords(label, rawIDLabelWords), link
+}
+
+// relatedObject returns the row of qs, a queryset of the target of rel,
+// whose value of the field that rel refers to is key, or nil when no row
+// has it.
+func relatedObject(ctx context.Context, qs *orm.ModelQuerySet, rel *orm.Relation, key any) (any, error) {
+	lookup := "pk"
+	if k := rel.TargetKey(); k != rel.Target.PrimaryKey() {
+		lookup = k.Attr
+	}
+	objs, err := qs.Filter(lookup, key).All(ctx)
+	if err != nil || len(objs) == 0 {
+		return nil, err
+	}
+	return objs[0], nil
 }
 
 // truncateWords returns the first n words of s joined by single spaces, with

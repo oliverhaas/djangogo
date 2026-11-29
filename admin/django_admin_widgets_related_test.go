@@ -38,10 +38,15 @@ func (WidgetMember) Meta() orm.Meta {
 // String returns the member name.
 func (m WidgetMember) String() string { return m.Name }
 
-// WidgetBand stands in for tests/admin_widgets/models.py::Band, without the
-// uuid field: a Go foreign key targets the primary key.
+// WidgetArtist stands in for tests/admin_widgets/models.py::Artist.
+type WidgetArtist struct {
+	ID int64
+}
+
+// WidgetBand stands in for tests/admin_widgets/models.py::Band.
 type WidgetBand struct {
-	ID      int64
+	WidgetArtist
+	UUID    orm.UUID              `orm:"unique;default=uuid4"`
 	Name    string                `orm:"max_length=100"`
 	Style   string                `orm:"max_length=20"`
 	Members orm.M2M[WidgetMember] `orm:"related_name=bands"`
@@ -53,7 +58,7 @@ func (b WidgetBand) String() string { return b.Name }
 // WidgetAlbum stands in for tests/admin_widgets/models.py::Album.
 type WidgetAlbum struct {
 	ID        int64
-	Band      orm.FK[WidgetBand]  `orm:"on_delete=cascade"`
+	Band      orm.FK[WidgetBand]  `orm:"on_delete=cascade;to_field=uuid"`
 	Featuring orm.M2M[WidgetBand] `orm:"related_name=featured"`
 	Name      string              `orm:"max_length=100"`
 }
@@ -109,12 +114,11 @@ type Individual struct {
 	Soulmate orm.FK[Individual] `orm:"null;on_delete=cascade;related_name=soulmates"`
 }
 
-// WidgetInventory stands in for tests/admin_widgets/models.py::Inventory. Its
-// parent references the primary key, as the Go ORM has no to_field.
+// WidgetInventory stands in for tests/admin_widgets/models.py::Inventory.
 type WidgetInventory struct {
 	ID      int64
 	Barcode uint32                  `orm:"unique"`
-	Parent  orm.FK[WidgetInventory] `orm:"null;blank;on_delete=set_null"`
+	Parent  orm.FK[WidgetInventory] `orm:"null;blank;on_delete=set_null;to_field=barcode"`
 	Name    string                  `orm:"max_length=20"`
 	Hidden  bool
 }
@@ -158,7 +162,7 @@ func (WidgetUnsafeLimitChoicesTo) Meta() orm.Meta {
 // autocomplete widget tests.
 func widgetRelatedModels() []any {
 	return []any{auth.App{}, contenttypes.App{}, admin.App{}, djangotest.App("admin_widgets",
-		&Company{}, &Advisor{}, &WidgetMember{}, &WidgetBand{}, &WidgetAlbum{}, &WidgetReleaseEvent{},
+		&Company{}, &Advisor{}, &WidgetMember{}, &WidgetArtist{}, &WidgetBand{}, &WidgetAlbum{}, &WidgetReleaseEvent{},
 		&WidgetEvent{}, &Honeycomb{}, &Bee{}, &Individual{}, &WidgetVideoStream{}, &WidgetInventory{},
 		&WidgetUnsafeLimitChoicesTo{},
 	)}
@@ -212,28 +216,47 @@ func create[T any](t *testing.T, db *orm.DB, obj *T) *T {
 // Ported from Django: tests/admin_widgets/tests.py::ForeignKeyRawIdWidgetTest.test_fk_related_model_not_in_admin
 // Ported from Django: tests/admin_widgets/tests.py::ForeignKeyRawIdWidgetTest.test_fk_to_self_model_not_in_admin
 // Ported from Django: tests/admin_widgets/tests.py::ForeignKeyRawIdWidgetTest.test_render_unsafe_limit_choices_to
+// Ported from Django: tests/admin_widgets/tests.py::ForeignKeyRawIdWidgetTest.test_relations_to_non_primary_key
 func TestForeignKeyRawIDWidget(t *testing.T) {
 	djangotest.EachDB(t, widgetRelatedModels(), func(t *testing.T, db *orm.DB) {
-		// FIXME-PORT: test_relations_to_non_primary_key needs a foreign key
-		// with to_field and test_render_fk_as_pk_model a foreign key as the
-		// primary key; the Go ORM has neither.
+		// FIXME-PORT: test_render_fk_as_pk_model needs a foreign key as the
+		// primary key, which the Go ORM does not have.
 		ctx := context.Background()
 		env := widgetEnv(t, db, admin.ModelAdmin{})
 
+		t.Run("test_relations_to_non_primary_key", func(t *testing.T) {
+			// ForeignKeyRawIdWidget works with fields which aren't related to
+			// the model's primary key.
+			apple := create(t, db, &WidgetInventory{Barcode: 86, Name: "Apple"})
+			create(t, db, &WidgetInventory{Barcode: 22, Name: "Pear"})
+			core := &WidgetInventory{Barcode: 87, Name: "Core"}
+			core.Parent.SetKey(apple.Barcode)
+			create(t, db, core)
+			_, f := modelField(t, db, "admin_widgets.WidgetInventory", "Parent")
+			w := admin.NewForeignKeyRawIDWidget(ctx, env.site, f)
+			djangotest.AssertHTMLEqual(t, w.Render("test", core.Parent.Key(), forms.Attrs{}), fmt.Sprintf(
+				`<div><input type="text" name="test" value="86" class="vForeignKeyRawIdAdminField">`+
+					`<a href="%s?_to_field=barcode" class="related-lookup" id="lookup_id_test" title="Lookup"></a>`+
+					`&nbsp;<strong><a href="%s">Apple</a></strong></div>`,
+				mustReverse(t, env.router, "admin:admin_widgets_widgetinventory_changelist"),
+				mustReverse(t, env.router, "admin:admin_widgets_widgetinventory_change", apple.ID)))
+			if _, err := orm.Query[WidgetInventory](db).Delete(ctx); err != nil {
+				t.Fatalf("delete: %v", err)
+			}
+		})
+
 		t.Run("test_render", func(t *testing.T) {
-			// Django renders the band by its uuid, the to_field of
-			// Album.band; the Go foreign key targets the primary key.
 			band := create(t, db, &WidgetBand{Name: "Linkin Park"})
 			album := &WidgetAlbum{Name: "Hybrid Theory"}
-			album.Band.SetPK(band.ID)
+			album.Band.SetKey(band.UUID)
 			create(t, db, album)
 			_, f := modelField(t, db, "admin_widgets.WidgetAlbum", "Band")
 			w := admin.NewForeignKeyRawIDWidget(ctx, env.site, f)
-			djangotest.AssertHTMLEqual(t, w.Render("test", band.ID, forms.Attrs{}), fmt.Sprintf(
-				`<div><input type="text" name="test" value="%d" class="vForeignKeyRawIdAdminField">`+
-					`<a href="%s?_to_field=id" class="related-lookup" id="lookup_id_test" title="Lookup"></a>&nbsp;<strong>`+
+			djangotest.AssertHTMLEqual(t, w.Render("test", band.UUID, forms.Attrs{}), fmt.Sprintf(
+				`<div><input type="text" name="test" value="%s" class="vForeignKeyRawIdAdminField vUUIDField">`+
+					`<a href="%s?_to_field=uuid" class="related-lookup" id="lookup_id_test" title="Lookup"></a>&nbsp;<strong>`+
 					`<a href="%s">Linkin Park</a></strong></div>`,
-				band.ID, mustReverse(t, env.router, "admin:admin_widgets_widgetband_changelist"),
+				band.UUID, mustReverse(t, env.router, "admin:admin_widgets_widgetband_changelist"),
 				mustReverse(t, env.router, "admin:admin_widgets_widgetband_change", band.ID)))
 
 			_, f = modelField(t, db, "admin_widgets.WidgetReleaseEvent", "Album")
@@ -246,31 +269,29 @@ func TestForeignKeyRawIDWidget(t *testing.T) {
 
 		// Ported from Django: tests/admin_widgets/tests.py::ForeignKeyRawIdWidgetTest.test_proper_manager_for_label_lookup
 		t.Run("test_proper_manager_for_label_lookup", func(t *testing.T) {
-			// Django's parent references the barcode, its to_field; the Go
-			// foreign key targets the primary key.
 			hidden := create(t, db, &WidgetInventory{Barcode: 93, Name: "Hidden", Hidden: true})
 			child := &WidgetInventory{Barcode: 94, Name: "Child of hidden"}
-			child.Parent.SetPK(hidden.ID)
+			child.Parent.SetKey(hidden.Barcode)
 			create(t, db, child)
 			_, f := modelField(t, db, "admin_widgets.WidgetInventory", "Parent")
 			w := admin.NewForeignKeyRawIDWidget(ctx, env.site, f)
-			djangotest.AssertHTMLEqual(t, w.Render("test", child.Parent.PK(), forms.Attrs{}), fmt.Sprintf(
-				`<div><input type="text" name="test" value="%d" class="vForeignKeyRawIdAdminField">`+
-					`<a href="%s?_to_field=id" class="related-lookup" id="lookup_id_test" title="Lookup"></a>`+
+			djangotest.AssertHTMLEqual(t, w.Render("test", child.Parent.Key(), forms.Attrs{}), fmt.Sprintf(
+				`<div><input type="text" name="test" value="93" class="vForeignKeyRawIdAdminField">`+
+					`<a href="%s?_to_field=barcode" class="related-lookup" id="lookup_id_test" title="Lookup"></a>`+
 					`&nbsp;<strong><a href="%s">Hidden</a></strong></div>`,
-				hidden.ID, mustReverse(t, env.router, "admin:admin_widgets_widgetinventory_changelist"),
+				mustReverse(t, env.router, "admin:admin_widgets_widgetinventory_changelist"),
 				mustReverse(t, env.router, "admin:admin_widgets_widgetinventory_change", hidden.ID)))
 		})
 
 		t.Run("test_render_unsafe_limit_choices_to", func(t *testing.T) {
-			// Django's band is the artist_ptr of a Band that inherits from
-			// Artist; the Go foreign key targets the primary key id.
+			// Django's Artist is WidgetArtist here, so the parent link is
+			// widgetartist_ptr.
 			_, f := modelField(t, db, "admin_widgets.WidgetUnsafeLimitChoicesTo", "Band")
 			w := admin.NewForeignKeyRawIDWidget(ctx, env.site, f)
 			djangotest.AssertHTMLEqual(t, w.Render("test", nil, forms.Attrs{}),
 				`<div><input type="text" name="test" class="vForeignKeyRawIdAdminField">`+
 					`<a href="`+mustReverse(t, env.router, "admin:admin_widgets_widgetband_changelist")+
-					`?name=%22%26%3E%3Cescapeme&amp;_to_field=id" class="related-lookup" id="lookup_id_test" `+
+					`?name=%22%26%3E%3Cescapeme&amp;_to_field=widgetartist_ptr" class="related-lookup" id="lookup_id_test" `+
 					`title="Lookup"></a></div>`)
 		})
 
@@ -611,7 +632,7 @@ func TestAutocompleteAdminForm(t *testing.T) {
 		beatles := create(t, db, &WidgetBand{Name: "The Beatles", Style: "rock"})
 		who := create(t, db, &WidgetBand{Name: "The Who", Style: "rock"})
 		album := &WidgetAlbum{Name: "Rubber Soul"}
-		album.Band.SetPK(beatles.ID)
+		album.Band.SetKey(beatles.UUID)
 		create(t, db, album)
 		if err := orm.Many[WidgetBand](db, album, "featuring").Add(ctx, beatles, who); err != nil {
 			t.Fatalf("add featuring: %v", err)
@@ -623,9 +644,11 @@ func TestAutocompleteAdminForm(t *testing.T) {
 		djangotest.AssertContains(t, resp,
 			autocompleteSelectHTML("band", "admin-autocomplete", "false", "band", "")[:len(`<select name="band"`)])
 		djangotest.AssertContains(t, resp,
-			fmt.Sprintf(`<option value="%d" selected>The Beatles</option>`, beatles.ID), djangotest.HTML(), djangotest.Count(2))
-		djangotest.AssertNotContains(t, resp, fmt.Sprintf(`<option value="%d">The Who</option>`, who.ID), djangotest.HTML())
+			fmt.Sprintf(`<option value="%s" selected>The Beatles</option>`, beatles.UUID), djangotest.HTML())
+		djangotest.AssertNotContains(t, resp, fmt.Sprintf(`<option value="%s">The Who</option>`, who.UUID), djangotest.HTML())
 		// With 'featuring', a ManyToManyField: both selected bands.
+		djangotest.AssertContains(t, resp,
+			fmt.Sprintf(`<option value="%d" selected>The Beatles</option>`, beatles.ID), djangotest.HTML())
 		djangotest.AssertContains(t, resp,
 			fmt.Sprintf(`<option value="%d" selected>The Who</option>`, who.ID), djangotest.HTML())
 		djangotest.AssertNotContains(t, resp, `<option value=""></option>`, djangotest.HTML())
@@ -633,26 +656,26 @@ func TestAutocompleteAdminForm(t *testing.T) {
 	})
 }
 
-// Question stands in for tests/admin_views/models.py::Question, with an
-// integer primary key in place of big_id and without the uuid field.
+// Question stands in for tests/admin_views/models.py::Question, with the
+// primary key ID in place of big_id.
 type Question struct {
 	ID               int64
 	Question         string            `orm:"max_length=20"`
 	Posted           orm.Date          `orm:"null"`
 	Expires          *time.Time        `orm:"null;blank"`
 	RelatedQuestions orm.M2M[Question] `orm:"related_name=+"`
+	UUID             orm.UUID          `orm:"default=uuid4;unique"`
 }
 
 // String returns the question text.
 func (q Question) String() string { return q.Question }
 
 // Answer stands in for tests/admin_views/models.py::Answer, without
-// related_answers. QuestionWithToField refers to the primary key of Question:
-// the Go ORM has no to_field.
+// related_answers.
 type Answer struct {
 	ID                  int64
 	Question            orm.FK[Question] `orm:"on_delete=protect"`
-	QuestionWithToField orm.FK[Question] `orm:"null;blank;on_delete=set_null;related_name=uuid_answers"`
+	QuestionWithToField orm.FK[Question] `orm:"null;blank;on_delete=set_null;to_field=uuid;related_name=uuid_answers"`
 	Answer              string           `orm:"max_length=20"`
 }
 
@@ -667,10 +690,60 @@ func (Answer) Meta() orm.Meta {
 	}}
 }
 
+// Employee stands in for tests/admin_views/models.py::Employee.
+type Employee struct {
+	Person
+	Code string `orm:"max_length=20"`
+}
+
+// Meta orders employees by name.
+func (Employee) Meta() orm.Meta { return orm.Meta{Ordering: []string{"name"}} }
+
+// WorkHour stands in for tests/admin_views/models.py::WorkHour.
+type WorkHour struct {
+	ID       int64
+	Datum    orm.Date
+	Employee orm.FK[Employee] `orm:"on_delete=cascade"`
+}
+
+// Manager stands in for tests/admin_views/models.py::Manager, a multi-layer
+// MTI child.
+type Manager struct {
+	Employee
+}
+
+// Bonus stands in for tests/admin_views/models.py::Bonus.
+type Bonus struct {
+	ID        int64
+	Recipient orm.FK[Manager] `orm:"on_delete=cascade"`
+}
+
+// PKChild stands in for tests/admin_views/models.py::PKChild. The Go ORM has
+// no foreign key as the primary key, so a one-to-one field, a foreign key
+// with unique, is the primary key.
+type PKChild struct {
+	Parent orm.O2O[Parent] `orm:"pk;on_delete=cascade"`
+	Name   string          `orm:"max_length=128"`
+}
+
+// Meta orders the children by parent.
+func (PKChild) Meta() orm.Meta { return orm.Meta{Ordering: []string{"parent"}} }
+
+// String returns the name.
+func (c PKChild) String() string { return c.Name }
+
+// Toy stands in for tests/admin_views/models.py::Toy.
+type Toy struct {
+	ID    int64
+	Child orm.FK[PKChild] `orm:"on_delete=cascade"`
+}
+
 // autocompleteViewModels returns the model set of the ported
 // AutocompleteJsonViewTests.
 func autocompleteViewModels() []any {
-	return []any{auth.App{}, contenttypes.App{}, admin.App{}, djangotest.App("admin_views", &Question{}, &Answer{})}
+	return []any{auth.App{}, contenttypes.App{}, admin.App{}, djangotest.App("admin_views",
+		&Question{}, &Answer{}, &Person{}, &Employee{}, &WorkHour{}, &Manager{}, &Bonus{},
+		&Parent{}, &PKChild{}, &Toy{})}
 }
 
 // questionAdmin is the QuestionAdmin of tests/admin_views/admin.py.
@@ -682,13 +755,21 @@ func questionAdmin() admin.ModelAdmin {
 	}
 }
 
-// autocompleteEnv registers Question under question and Answer with the
-// AnswerAdmin of tests/admin_views/admin.py on a fresh site.
+// autocompleteEnv registers Question under question, Answer with the
+// AnswerAdmin of tests/admin_views/admin.py and the models of the to_field
+// tests on a fresh site, as tests/admin_views/test_autocomplete_view.py
+// does.
 func autocompleteEnv(t *testing.T, db *orm.DB, question admin.ModelAdmin) *adminTestEnv {
 	t.Helper()
 	return newAdminTestEnv(t, db, func(site *admin.AdminSite) {
 		admin.Register[Question](site, question)
 		admin.Register[Answer](site, admin.ModelAdmin{AutocompleteFields: []string{"question"}})
+		admin.Register[Employee](site, admin.ModelAdmin{SearchFields: []string{"name"}})
+		admin.Register[WorkHour](site, admin.ModelAdmin{AutocompleteFields: []string{"employee"}})
+		admin.Register[Manager](site, admin.ModelAdmin{SearchFields: []string{"name"}})
+		admin.Register[Bonus](site, admin.ModelAdmin{AutocompleteFields: []string{"recipient"}})
+		admin.Register[PKChild](site, admin.ModelAdmin{SearchFields: []string{"name"}})
+		admin.Register[Toy](site, admin.ModelAdmin{AutocompleteFields: []string{"child"}})
 	})
 }
 
@@ -717,7 +798,15 @@ func decodeResults(t *testing.T, resp *djangotest.Response) autocompleteResults 
 // field_name of Answer with the extra parameters given.
 func autocompleteGet(t *testing.T, env *adminTestEnv, field string, extra url.Values) *djangotest.Response {
 	t.Helper()
-	q := url.Values{"app_label": {"admin_views"}, "model_name": {"answer"}, "field_name": {field}}
+	return autocompleteGetFor(t, env, "answer", field, extra)
+}
+
+// autocompleteGetFor requests the autocomplete view of env for the field
+// field_name of the model model of admin_views with the extra parameters
+// given.
+func autocompleteGetFor(t *testing.T, env *adminTestEnv, model, field string, extra url.Values) *djangotest.Response {
+	t.Helper()
+	q := url.Values{"app_label": {"admin_views"}, "model_name": {model}, "field_name": {field}}
 	for k, v := range extra {
 		q[k] = v
 	}
@@ -734,15 +823,105 @@ func autocompleteGet(t *testing.T, env *adminTestEnv, field string, extra url.Va
 // Ported from Django: tests/admin_views/test_autocomplete_view.py::AutocompleteJsonViewTests.test_missing_search_fields
 // Ported from Django: tests/admin_views/test_autocomplete_view.py::AutocompleteJsonViewTests.test_get_paginator
 // Ported from Django: tests/admin_views/test_autocomplete_view.py::AutocompleteJsonViewTests.test_limit_choices_to
+// Ported from Django: tests/admin_views/test_autocomplete_view.py::AutocompleteJsonViewTests.test_custom_to_field
+// Ported from Django: tests/admin_views/test_autocomplete_view.py::AutocompleteJsonViewTests.test_custom_to_field_permission_denied
+// Ported from Django: tests/admin_views/test_autocomplete_view.py::AutocompleteJsonViewTests.test_custom_to_field_custom_pk
+// Ported from Django: tests/admin_views/test_autocomplete_view.py::AutocompleteJsonViewTests.test_to_field_resolution_with_mti
+// Ported from Django: tests/admin_views/test_autocomplete_view.py::AutocompleteJsonViewTests.test_to_field_resolution_with_fk_pk
 func TestAutocompleteJSONView(t *testing.T) {
 	djangotest.EachDB(t, autocompleteViewModels(), func(t *testing.T, db *orm.DB) {
-		// FIXME-PORT: test_custom_to_field, test_custom_to_field_permission_denied,
-		// test_custom_to_field_custom_pk, test_to_field_resolution_with_mti and
-		// test_to_field_resolution_with_fk_pk need foreign keys with
-		// to_field, and test_serialize_result a subclass of the view; the Go
-		// ORM and admin have none of them.
+		// FIXME-PORT: test_serialize_result needs a subclass of the view,
+		// which the Go admin does not have.
 		ctx := context.Background()
 		superuser := createTestUser(t, db, "super", "secret", true, true)
+
+		t.Run("test_custom_to_field", func(t *testing.T) {
+			env := autocompleteEnv(t, db, questionAdmin())
+			env.client.ForceLogin(superuser)
+			q := create(t, db, &Question{Question: "Is this a question?"})
+			resp := autocompleteGet(t, env, "question_with_to_field", url.Values{"term": {"is"}})
+			djangotest.AssertStatus(t, resp, 200)
+			djangotest.AssertJSONEqual(t, string(resp.Body), map[string]any{
+				"results":    []any{map[string]any{"id": q.UUID.String(), "text": q.Question}},
+				"pagination": map[string]any{"more": false},
+			})
+			if _, err := orm.Query[Question](db).Delete(ctx); err != nil {
+				t.Fatalf("delete: %v", err)
+			}
+		})
+
+		t.Run("test_custom_to_field_permission_denied", func(t *testing.T) {
+			env := autocompleteEnv(t, db, questionAdmin())
+			env.client.ForceLogin(createTestUser(t, db, "user_to_field", "secret", true, false))
+			create(t, db, &Question{Question: "Is this a question?"})
+			resp := autocompleteGet(t, env, "question_with_to_field", url.Values{"term": {"is"}})
+			djangotest.AssertStatus(t, resp, 403)
+			if _, err := orm.Query[Question](db).Delete(ctx); err != nil {
+				t.Fatalf("delete: %v", err)
+			}
+		})
+
+		t.Run("test_custom_to_field_custom_pk", func(t *testing.T) {
+			env := autocompleteEnv(t, db, questionAdmin())
+			env.client.ForceLogin(superuser)
+			q := create(t, db, &Question{Question: "Is this a question?"})
+			resp := autocompleteGetFor(t, env, "question", "related_questions", url.Values{"term": {"is"}})
+			djangotest.AssertStatus(t, resp, 200)
+			djangotest.AssertJSONEqual(t, string(resp.Body), map[string]any{
+				"results":    []any{map[string]any{"id": strconv.FormatInt(q.ID, 10), "text": q.Question}},
+				"pagination": map[string]any{"more": false},
+			})
+			if _, err := orm.Query[Question](db).Delete(ctx); err != nil {
+				t.Fatalf("delete: %v", err)
+			}
+		})
+
+		t.Run("test_to_field_resolution_with_mti", func(t *testing.T) {
+			// to_field resolution should correctly resolve for target models
+			// using MTI. Tests for single and multi-level cases.
+			env := autocompleteEnv(t, db, questionAdmin())
+			env.client.ForceLogin(superuser)
+			person := Person{Name: "Frida Kahlo", Gender: 2, Alive: false}
+			for _, tc := range []struct {
+				model, field string
+				create       func() int64
+			}{
+				{"workhour", "employee", func() int64 {
+					return create(t, db, &Employee{Person: person, Code: "painter"}).ID
+				}},
+				{"bonus", "recipient", func() int64 {
+					return create(t, db, &Manager{Employee: Employee{Person: person, Code: "painter"}}).ID
+				}},
+			} {
+				t.Run(tc.model, func(t *testing.T) {
+					pk := tc.create()
+					resp := autocompleteGetFor(t, env, tc.model, tc.field, url.Values{"term": {"frida"}})
+					djangotest.AssertStatus(t, resp, 200)
+					djangotest.AssertJSONEqual(t, string(resp.Body), map[string]any{
+						"results":    []any{map[string]any{"id": strconv.FormatInt(pk, 10), "text": "Frida Kahlo"}},
+						"pagination": map[string]any{"more": false},
+					})
+					if _, err := orm.Query[Person](db).Delete(ctx); err != nil {
+						t.Fatalf("delete: %v", err)
+					}
+				})
+			}
+		})
+
+		t.Run("test_to_field_resolution_with_fk_pk", func(t *testing.T) {
+			env := autocompleteEnv(t, db, questionAdmin())
+			env.client.ForceLogin(superuser)
+			p := create(t, db, &Parent{Name: "Bertie"})
+			c := &PKChild{Name: "Anna"}
+			c.Parent.SetPK(p.ID)
+			create(t, db, c)
+			resp := autocompleteGetFor(t, env, "toy", "child", url.Values{"term": {"anna"}})
+			djangotest.AssertStatus(t, resp, 200)
+			djangotest.AssertJSONEqual(t, string(resp.Body), map[string]any{
+				"results":    []any{map[string]any{"id": strconv.FormatInt(p.ID, 10), "text": c.Name}},
+				"pagination": map[string]any{"more": false},
+			})
+		})
 
 		t.Run("test_success", func(t *testing.T) {
 			env := autocompleteEnv(t, db, questionAdmin())
@@ -767,7 +946,7 @@ func TestAutocompleteJSONView(t *testing.T) {
 			q := create(t, db, &Question{Question: "Is this a question?"})
 			create(t, db, &Question{Question: "Not a question."})
 			want := map[string]any{
-				"results":    []any{map[string]any{"id": strconv.FormatInt(q.ID, 10), "text": q.Question}},
+				"results":    []any{map[string]any{"id": q.UUID.String(), "text": q.Question}},
 				"pagination": map[string]any{"more": false},
 			}
 			resp := autocompleteGet(t, env, "question_with_to_field", url.Values{"term": {"is"}})

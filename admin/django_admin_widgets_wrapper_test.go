@@ -162,7 +162,7 @@ func TestRelatedFieldWidgetWrapperPermissions(t *testing.T) {
 		djangotest.AssertNotContains(t, resp, `id="delete_id_band"`)
 		djangotest.AssertContains(t, resp, `id="view_id_band"`)
 		viewTemplate := mustReverse(t, env.router, "admin:admin_widgets_widgetband_change", "__fk__")
-		if !strings.Contains(body, `data-href-template="`+viewTemplate+`?_to_field=id"`) {
+		if !strings.Contains(body, `data-href-template="`+viewTemplate+`?_to_field=uuid"`) {
 			t.Errorf("no view link to %s in\n%s", viewTemplate, body)
 		}
 	})

@@ -210,7 +210,7 @@ func TestLabeledQuerySetRows(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := orm.LabeledQuerySetRows(ctx, labeled, tt.qs, tt.where, tt.pks)
+			got, err := orm.LabeledQuerySetRows(ctx, labeled, tt.qs, nil, tt.where, tt.pks)
 			if err != nil {
 				t.Fatalf("LabeledQuerySetRows: %v", err)
 			}
@@ -224,7 +224,7 @@ func TestLabeledQuerySetRows(t *testing.T) {
 		"values":      qs.Values("name"),
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := orm.LabeledQuerySetRows(ctx, labeled, other, orm.Cond{}, nil); err == nil {
+			if _, err := orm.LabeledQuerySetRows(ctx, labeled, other, nil, orm.Cond{}, nil); err == nil {
 				t.Error("LabeledQuerySetRows succeeded, want an error")
 			}
 		})

@@ -411,18 +411,24 @@ func (s *AdminSite) readonlyContents(ctx context.Context, e *entry, obj any, f *
 // change page of the related object, its label when its model has no admin
 // on the site, or the empty value when it is not set.
 func (s *AdminSite) readonlyRelated(ctx context.Context, fv reflect.Value, f *orm.Field, empty string) string {
-	pk, ok := fkKey(fv)
-	if !ok || pk == nil || f.Rel.Target == nil {
+	key, ok := fkKey(fv)
+	if !ok || key == nil || f.Rel.Target == nil {
 		return forms.Escape(empty)
 	}
 	// Django reads the related object through the descriptor, from the base
 	// manager.
-	rows, err := orm.LabeledQuerySetRows(ctx, f.Rel.Target, orm.BaseQueryModel(s.db, f.Rel.Target), orm.Cond{}, []any{pk})
-	if err != nil || len(rows) == 0 {
+	target := f.Rel.Target
+	obj, err := relatedObject(ctx, orm.BaseQueryModel(s.db, target), f.Rel, key)
+	if err != nil || obj == nil {
 		return forms.Escape(empty)
 	}
-	label := forms.Escape(rows[0][1])
-	if rel := s.entryByModel(f.Rel.Target); rel != nil {
+	text, err := orm.LabelContext(ctx, s.db, target, obj)
+	if err != nil {
+		return forms.Escape(empty)
+	}
+	label := forms.Escape(text)
+	if rel := s.entryByModel(target); rel != nil {
+		pk := keyOf(reflect.ValueOf(obj).Elem(), target.PrimaryKey())
 		return `<a href="` + forms.Escape(s.changeURL(rel, pk)) + `">` + label + `</a>`
 	}
 	return linebreaksbr(label)

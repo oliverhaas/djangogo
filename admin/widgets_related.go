@@ -43,7 +43,8 @@ type RelatedFieldWidgetWrapper struct {
 
 	// modelName and verboseName name the related model.
 	modelName, verboseName string
-	// toField is the attribute name of the related primary key.
+	// toField is the attribute name of the field that the relation refers
+	// to.
 	toField string
 	// urlParams is the query string of the popup links.
 	urlParams string
@@ -69,8 +70,8 @@ func NewRelatedFieldWidgetWrapper(w forms.Widget, site *AdminSite, m *orm.Model,
 	target := f.Rel.Target
 	wrapper.modelName = strings.ToLower(target.Name())
 	wrapper.verboseName = target.VerboseName()
-	if pk := target.PrimaryKey(); pk != nil {
-		wrapper.toField = pk.Attr
+	if key := relatedField(f); key != nil {
+		wrapper.toField = key.Attr
 	}
 	wrapper.urlParams = toFieldVar + "=" + wrapper.toField + "&" + isPopupVar + "=1&" +
 		sourceModelVar + "=" + m.LabelLower()

@@ -242,7 +242,7 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
   renderers. The widget options of `ModelChoiceField` and `ModelMultipleChoiceField` do
   not carry the model instance, and a `limit_choices_to` function runs on each
   query of the options, where Django runs it once per form.
-- **Admin:** a registered model needs an integer primary key. An
+- **Admin:** an
   inline cannot edit the auto-created through model of a many-to-many field.
   The `FormClass` of `FormfieldOverrides` does not apply to a relation, which
   keeps its choice field. The scripts and

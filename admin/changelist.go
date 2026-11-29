@@ -70,10 +70,13 @@ type changeList struct {
 	params       map[string]string
 	filterParams url.Values
 
-	query            string
-	pageNum          int
-	showAll          bool
-	isPopup          bool
+	query   string
+	pageNum int
+	showAll bool
+	isPopup bool
+	// toField is the _to_field parameter, the field whose value a popup
+	// gives its opener; "" is the primary key.
+	toField          string
 	preservedFilters string
 	filterSpecs      []filterSpec
 	// appliedFilters are the filters that filter the changelist, and
@@ -338,6 +341,7 @@ func (s *AdminSite) buildChangeList(r *http.Request, e *entry, actions []Action)
 		pageNum:             pageNum,
 		showAll:             showAll,
 		isPopup:             isPopup,
+		toField:             rawQuery.Get(toFieldVar),
 		preservedFilters:    s.preservedFilters(r, e),
 		baseSpec:            baseSpec,
 		rootOrdering:        rootOrdering,
@@ -908,7 +912,7 @@ func (cl *changeList) buildRows(rowForms []*forms.Form) ([]map[string]any, []any
 				// A popup's link carries the value the opener's field takes.
 				opener := ""
 				if cl.isPopup {
-					opener = fmt.Sprintf(` data-popup-opener="%d"`, pk)
+					opener = ` data-popup-opener="` + forms.Escape(serializableValue(cl.entry, obj, cl.toField)) + `"`
 				}
 				linkHTML := fmt.Sprintf(`<a href="%s"%s>%s</a>`, forms.Escape(changeURL), opener, valHTML)
 				cellsHTML = append(cellsHTML, fmt.Sprintf(`<%s class="%s">%s</%s>`, tag, classAttr, linkHTML, tag))
@@ -992,21 +996,108 @@ func (cl *changeList) resetSearchURL() string {
 	return "?" + strings.Join(parts, "&")
 }
 
+// toFieldNamed returns the field of m that a page names through the
+// _to_field parameter: the field with the attribute name name, or the
+// relation whose column name is name, as Django's Options.get_field also
+// finds a foreign key by its attname "parent_id".
+func toFieldNamed(m *orm.Model, name string) (*orm.Field, bool) {
+	if f, ok := m.FieldByAttr(name); ok {
+		return f, true
+	}
+	if base, ok := strings.CutSuffix(name, "_id"); ok {
+		if f, ok := m.FieldByAttr(base); ok && f.Rel != nil {
+			return f, true
+		}
+	}
+	return nil, false
+}
+
 // toFieldAllowed reports whether a page may reference the field called name
-// through the _to_field parameter, Django's ModelAdmin.to_field_allowed. A
-// relation always targets a primary key here, so the primary key is the only
-// field a page may reference.
-func (e *entry) toFieldAllowed(name string) bool {
-	f, ok := e.model.FieldByAttr(name)
-	return ok && f.PrimaryKey
+// of e through the _to_field parameter, Django's
+// ModelAdmin.to_field_allowed.
+func (s *AdminSite) toFieldAllowed(e *entry, name string) bool {
+	f, ok := toFieldNamed(e.model, name)
+	return ok && s.fieldReferenced(e, f)
+}
+
+// fieldReferenced reports whether a page may reference the field f of e:
+// the primary key, which the URL of the change view shows anyway, the field
+// of e that the through model of a many-to-many field of e refers to, and a
+// field that a relation of a model registered on s, or of the model of one
+// of their inlines, refers to. A generic relation refers to no field.
+func (s *AdminSite) fieldReferenced(e *entry, f *orm.Field) bool {
+	if f.PrimaryKey {
+		return true
+	}
+	for _, mf := range e.model.ManyToMany() {
+		if src := mf.Rel.SourceField; src != nil && src.Rel != nil && src.Rel.TargetKey().Attr == f.Attr {
+			return true
+		}
+	}
+	for _, m := range s.referringModels() {
+		for _, rf := range slices.Concat(m.Relations(), m.ManyToMany()) {
+			if refersTo(rf, e.model, f) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// referringModels returns the models registered on s and the models of
+// their inlines.
+func (s *AdminSite) referringModels() []*orm.Model {
+	reg := s.db.Registry()
+	var out []*orm.Model
+	for _, e := range s.entries {
+		out = append(out, e.model)
+		for _, inline := range e.admin.Inlines {
+			if inline.model == nil {
+				continue
+			}
+			if m, ok := reg.ModelOf(reflect.Zero(inline.model).Interface()); ok {
+				out = append(out, m)
+			}
+		}
+	}
+	return out
+}
+
+// refersTo reports whether the relation field rf refers to the field f of
+// m, Django's remote_field.get_related_field() == field over the reverse
+// relations of m and of its parents: rf targets m, the model m proxies or
+// an ancestor of m, and its related field is f.
+func refersTo(rf *orm.Field, m *orm.Model, f *orm.Field) bool {
+	if rf.Rel == nil || rf.Rel.Target == nil {
+		return false
+	}
+	target, concrete := rf.Rel.Target.ConcreteModel(), m.ConcreteModel()
+	if target != concrete && !slices.Contains(concrete.Parents(), target) {
+		return false
+	}
+	key := relatedField(rf)
+	return key != nil && key.Attr == f.Attr
+}
+
+// relatedField returns the field of the target of the relation field f that
+// the relation refers to, Django's remote_field.get_related_field(): the
+// field of to_field, else the primary key, and for a many-to-many field the
+// field that the foreign key of its through model to the target refers to.
+func relatedField(f *orm.Field) *orm.Field {
+	if f.Rel.Kind == orm.RelM2M {
+		if tf := f.Rel.TargetField; tf != nil && tf.Rel != nil {
+			return tf.Rel.TargetKey()
+		}
+	}
+	return f.Rel.TargetKey()
 }
 
 // rejectToField answers 400 Bad Request and reports true when name is a
-// _to_field value that toFieldAllowed refuses, Django's
+// _to_field value of e that toFieldAllowed refuses, Django's
 // DisallowedModelAdminToField. Without this check a popup would show the
 // values of any field.
-func (e *entry) rejectToField(w http.ResponseWriter, name string) bool {
-	if name == "" || e.toFieldAllowed(name) {
+func (s *AdminSite) rejectToField(w http.ResponseWriter, e *entry, name string) bool {
+	if name == "" || s.toFieldAllowed(e, name) {
 		return false
 	}
 	http.Error(w, "Bad Request", http.StatusBadRequest)
@@ -1019,7 +1110,7 @@ func (s *AdminSite) changelist(w http.ResponseWriter, r *http.Request, e *entry)
 		forbidden(w)
 		return
 	}
-	if e.rejectToField(w, r.URL.Query().Get(toFieldVar)) {
+	if s.rejectToField(w, e, r.URL.Query().Get(toFieldVar)) {
 		return
 	}
 

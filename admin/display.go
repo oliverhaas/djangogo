@@ -591,16 +591,45 @@ func pkOf(elem reflect.Value, e *entry) any {
 		return nil
 	}
 	fv := elem.FieldByIndex(pk.Index)
+	if _, ok := fkKey(fv); !ok && fv.IsZero() {
+		return nil
+	}
+	return keyOf(elem, pk)
+}
+
+// keyOf returns the value of the field f of the struct addressed by elem as
+// a key: an int64 for an integer field, the key of the related row for a
+// relation, nil for a relation or a pointer that is not set, and else the
+// value of the field, such as a string or an orm.UUID.
+func keyOf(elem reflect.Value, f *orm.Field) any {
+	fv := elem.FieldByIndex(f.Index)
 	if key, ok := fkKey(fv); ok {
 		return key
 	}
-	if fv.IsZero() {
-		return nil
+	if fv.Kind() == reflect.Pointer {
+		if fv.IsNil() {
+			return nil
+		}
+		fv = fv.Elem()
 	}
 	if fv.CanInt() {
 		return fv.Int()
 	}
 	return fv.Interface()
+}
+
+// serializableValue returns the value of the field of obj, an instance of
+// e, called name as text, the primary key when name is "", Django's
+// Model.serializable_value: the value that a popup gives the field of its
+// opener.
+func serializableValue(e *entry, obj any, name string) string {
+	elem := reflect.ValueOf(obj).Elem()
+	if name != "" {
+		if f, ok := toFieldNamed(e.model, name); ok {
+			return pkText(keyOf(elem, f))
+		}
+	}
+	return pkText(pkOf(elem, e))
 }
 
 // fkKey reports whether v is an orm.FK[..] or orm.O2O[..] value and, if so,

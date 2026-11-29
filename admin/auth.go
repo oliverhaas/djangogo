@@ -152,7 +152,7 @@ func prepareNewUser(form *forms.Form, obj any) error {
 // without JavaScript.
 func (s *AdminSite) userChangePassword(w http.ResponseWriter, r *http.Request, e *entry) {
 	id := r.PathValue("id")
-	obj, _, err := s.loadObject(r, e, id)
+	obj, _, err := s.loadObject(r, e, id, "")
 	if err != nil {
 		http.Error(w, "failed to load row", http.StatusInternalServerError)
 		return

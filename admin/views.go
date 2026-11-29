@@ -237,20 +237,20 @@ func (s *AdminSite) relationChoices(r *http.Request, e *entry, form *forms.Form,
 	return out
 }
 
-// relatedRows returns the (primary key, label) rows that the relation field
-// mf of the form of e offers for r, among those that match the
-// LimitChoicesTo of the relation: the rows of the queryset of
-// FormfieldQuerySet, else the rows of the related model in the ordering of
-// its admin. When keys is not nil, only the rows with those primary keys
-// are returned.
+// relatedRows returns the (key, label) rows that the relation field mf of
+// the form of e offers for r, among those that match the LimitChoicesTo of
+// the relation: the rows of the queryset of FormfieldQuerySet, else the rows
+// of the related model in the ordering of its admin. The key of a row is the
+// value of the field that mf refers to, as the form field submits it. When
+// keys is not nil, only the rows with those keys are returned.
 func (s *AdminSite) relatedRows(r *http.Request, e *entry, mf *orm.Field, keys []any) ([][2]string, error) {
-	target := mf.Rel.Target
+	target, key := mf.Rel.Target, mf.Rel.TargetKey()
 	if hook := e.admin.FormfieldQuerySet; hook != nil {
 		if qs := hook(r, mf); qs != nil {
-			return orm.LabeledQuerySetRows(r.Context(), target, qs, mf.Rel.LimitChoicesTo(), keys)
+			return orm.LabeledQuerySetRows(r.Context(), target, qs, key, mf.Rel.LimitChoicesTo(), keys)
 		}
 	}
-	return orm.LabeledRowsWhere(r.Context(), s.db, target, mf.Rel.LimitChoicesTo(), s.relatedOrdering(r, target), keys)
+	return orm.LabeledKeyRows(r.Context(), s.db, target, key, mf.Rel.LimitChoicesTo(), s.relatedOrdering(r, target), keys)
 }
 
 // relatedOrdering returns the ordering of the admin of the related model
@@ -333,7 +333,7 @@ func (s *AdminSite) saveObject(r *http.Request, e *entry, obj any, form *forms.F
 // creates a row, sets a success message, and redirects per Django's
 // response_add rules.
 func (s *AdminSite) add(w http.ResponseWriter, r *http.Request, e *entry) {
-	if e.rejectToField(w, r.FormValue(toFieldVar)) {
+	if s.rejectToField(w, e, r.FormValue(toFieldVar)) {
 		return
 	}
 	if !e.hasAddPermission(s, r) {
@@ -420,9 +420,8 @@ func (s *AdminSite) addForm(w http.ResponseWriter, r *http.Request, e *entry) {
 				return
 			}
 			if r.PostForm.Has(isPopupVar) {
-				pk := pkOf(reflect.ValueOf(obj).Elem(), e)
 				label := orm.Label(e.model, obj)
-				data := []string{"value", pkText(pk), "obj", label}
+				data := []string{"value", serializableValue(e, obj, r.PostForm.Get(toFieldVar)), "obj", label}
 				if group, ok := s.sourceOptgroup(r, e, label); ok {
 					data = append(data, "optgroup", group)
 				}
@@ -504,7 +503,7 @@ func validChangeForm(form *forms.Form, inlines []*inlineFormSet) (bool, error) {
 // read-only form for view-only users, and updates through orm.Save for users
 // with change permission.
 func (s *AdminSite) change(w http.ResponseWriter, r *http.Request, e *entry) {
-	if e.rejectToField(w, r.FormValue(toFieldVar)) {
+	if s.rejectToField(w, e, r.FormValue(toFieldVar)) {
 		return
 	}
 	if r.Method == http.MethodPost {
@@ -524,7 +523,7 @@ func (s *AdminSite) change(w http.ResponseWriter, r *http.Request, e *entry) {
 		}
 	}
 	objectID := r.PathValue("object_id")
-	obj, pk, err := s.loadObject(r, e, objectID)
+	obj, pk, err := s.loadObject(r, e, objectID, r.FormValue(toFieldVar))
 	if err != nil {
 		http.Error(w, "failed to load row", http.StatusInternalServerError)
 		return
@@ -592,9 +591,8 @@ func (s *AdminSite) change(w http.ResponseWriter, r *http.Request, e *entry) {
 				return
 			}
 			if r.PostForm.Has(isPopupVar) {
-				newPK := pkOf(reflect.ValueOf(obj).Elem(), e)
 				s.popupResponse(w, r, e, "action", "change", "value", objectID,
-					"obj", orm.Label(e.model, obj), "new_value", pkText(newPK))
+					"obj", orm.Label(e.model, obj), "new_value", serializableValue(e, obj, r.PostForm.Get(toFieldVar)))
 				return
 			}
 			msg := fmt.Sprintf("The %s “%s” was changed successfully.",
@@ -638,11 +636,11 @@ func (s *AdminSite) change(w http.ResponseWriter, r *http.Request, e *entry) {
 // a confirmed POST deletes the object unless protected objects block it or
 // the user may not delete one of the cascaded models.
 func (s *AdminSite) delete(w http.ResponseWriter, r *http.Request, e *entry) {
-	if e.rejectToField(w, r.FormValue(toFieldVar)) {
+	if s.rejectToField(w, e, r.FormValue(toFieldVar)) {
 		return
 	}
 	objectID := r.PathValue("object_id")
-	obj, pk, err := s.loadObject(r, e, objectID)
+	obj, pk, err := s.loadObject(r, e, objectID, r.FormValue(toFieldVar))
 	if err != nil {
 		http.Error(w, "failed to load row", http.StatusInternalServerError)
 		return
@@ -671,6 +669,7 @@ func (s *AdminSite) delete(w http.ResponseWriter, r *http.Request, e *entry) {
 			forbidden(w)
 			return
 		}
+		objID := serializableValue(e, obj, r.FormValue(toFieldVar))
 		// Log first, as Django's log_deletions must run before the deletion.
 		err := s.db.Atomic(r.Context(), func(ctx context.Context) error {
 			if err := s.logActions(ctx, r, []any{obj}, Deletion, ""); err != nil {
@@ -690,7 +689,7 @@ func (s *AdminSite) delete(w http.ResponseWriter, r *http.Request, e *entry) {
 			return
 		}
 		if r.PostForm.Has(isPopupVar) {
-			s.popupResponse(w, r, e, "action", "delete", "value", pkText(pk))
+			s.popupResponse(w, r, e, "action", "delete", "value", objID)
 			return
 		}
 		_ = messages.Success(r, fmt.Sprintf("The %s “%s” was deleted successfully.", singular, objDisplay))
@@ -746,7 +745,7 @@ func (s *AdminSite) delete(w http.ResponseWriter, r *http.Request, e *entry) {
 // permission on the object and redirects to admin:index when nonexistent.
 func (s *AdminSite) history(w http.ResponseWriter, r *http.Request, e *entry) {
 	objectID := r.PathValue("object_id")
-	obj, pk, err := s.loadObject(r, e, objectID)
+	obj, pk, err := s.loadObject(r, e, objectID, "")
 	if err != nil {
 		http.Error(w, "failed to load row", http.StatusInternalServerError)
 		return
@@ -1111,27 +1110,45 @@ func (s *AdminSite) redirectPostSave(w http.ResponseWriter, r *http.Request, e *
 	http.Redirect(w, r, s.indexURL(), http.StatusFound)
 }
 
-// loadObject unquotes objectID, the primary key in an admin URL, and loads
-// the matching row of e among those that the admin shows r, Django's
-// ModelAdmin.get_object. It returns a nil object when objectID is not a
-// valid key or no such row exists.
-func (s *AdminSite) loadObject(r *http.Request, e *entry, objectID string) (any, any, error) {
-	pk, err := e.model.ParsePK(Unquote(objectID))
+// loadObject unquotes objectID, the key in an admin URL, and loads the
+// matching row of e among those that the admin shows r, with its primary
+// key, Django's ModelAdmin.get_object. The key is the value of the field
+// fromField, a _to_field parameter, or of the primary key when fromField is
+// "". It returns a nil object when objectID is not a valid key or no such
+// row exists.
+func (s *AdminSite) loadObject(r *http.Request, e *entry, objectID, fromField string) (any, any, error) {
+	field := e.model.PrimaryKey()
+	if fromField != "" {
+		f, ok := toFieldNamed(e.model, fromField)
+		if !ok {
+			return nil, nil, nil
+		}
+		field = f
+	}
+	key, err := field.ParseKey(Unquote(objectID))
 	if err != nil {
 		return nil, nil, nil //nolint:nilerr // Django's get_object answers None for a key that is not valid.
 	}
 	spec, _, err := e.rootSpec(r)
 	if err != nil {
-		return nil, pk, err
+		return nil, nil, err
 	}
-	obj, err := e.ops.get(r.Context(), spec, pk)
+	if field != e.model.PrimaryKey() {
+		spec.filters = append(spec.filters, orm.Q(field.Attr, key))
+		objs, err := e.ops.query(r.Context(), spec)
+		if err != nil || len(objs) == 0 {
+			return nil, nil, err
+		}
+		return objs[0], pkOf(reflect.ValueOf(objs[0]).Elem(), e), nil
+	}
+	obj, err := e.ops.get(r.Context(), spec, key)
 	if errors.Is(err, orm.ErrDoesNotExist) {
-		return nil, pk, nil
+		return nil, key, nil
 	}
 	if err != nil {
-		return nil, pk, err
+		return nil, key, err
 	}
-	return obj, pk, nil
+	return obj, key, nil
 }
 
 // objDoesNotExistRedirect adds Django's missing-object warning message and

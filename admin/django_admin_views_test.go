@@ -9,38 +9,159 @@ import (
 	"testing"
 
 	"github.com/oliverhaas/djangogo/admin"
+	"github.com/oliverhaas/djangogo/contenttypes"
 	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/forms"
 	"github.com/oliverhaas/djangogo/orm"
 )
 
-// A relation always targets a primary key in the Go ORM, so the primary key
-// is the one field that _to_field may name.
-//
-// FIXME-PORT: the cases of fields that a many-to-many field, a parent model,
-// an inline or a generic relation references need relations to fields other
-// than the primary key, and generic relations.
-//
+// ReferencedByParent stands in for
+// tests/admin_views/models.py::ReferencedByParent.
+type ReferencedByParent struct {
+	ID   int64
+	Name string `orm:"max_length=20;unique"`
+}
+
+// ParentWithFK stands in for tests/admin_views/models.py::ParentWithFK.
+type ParentWithFK struct {
+	ID int64
+	Fk orm.FK[ReferencedByParent] `orm:"on_delete=cascade;to_field=name;related_name=hidden+"`
+}
+
+// ChildOfReferer stands in for tests/admin_views/models.py::ChildOfReferer.
+type ChildOfReferer struct {
+	ParentWithFK
+}
+
+// InlineReferer stands in for tests/admin_views/models.py::InlineReferer.
+type InlineReferer struct {
+	ID int64
+}
+
+// ReferencedByInline stands in for
+// tests/admin_views/models.py::ReferencedByInline.
+type ReferencedByInline struct {
+	ID   int64
+	Name string `orm:"max_length=20;unique"`
+}
+
+// InlineReference stands in for tests/admin_views/models.py::InlineReference.
+type InlineReference struct {
+	ID      int64
+	Referer orm.FK[InlineReferer]      `orm:"on_delete=cascade"`
+	Fk      orm.FK[ReferencedByInline] `orm:"on_delete=cascade;to_field=name;related_name=hidden+"`
+}
+
+// Recipe stands in for tests/admin_views/models.py::Recipe.
+type Recipe struct {
+	ID    int64
+	Rname string `orm:"max_length=20;unique"`
+}
+
+// Ingredient stands in for tests/admin_views/models.py::Ingredient.
+type Ingredient struct {
+	ID      int64
+	Iname   string          `orm:"max_length=20;unique"`
+	Recipes orm.M2M[Recipe] `orm:"through=RecipeIngredient"`
+}
+
+// RecipeIngredient stands in for
+// tests/admin_views/models.py::RecipeIngredient.
+type RecipeIngredient struct {
+	ID         int64
+	Ingredient orm.FK[Ingredient] `orm:"on_delete=cascade;to_field=iname"`
+	Recipe     orm.FK[Recipe]     `orm:"on_delete=cascade;to_field=rname"`
+}
+
+// NotReferenced stands in for tests/admin_views/models.py::NotReferenced.
+type NotReferenced struct {
+	ID int64
+}
+
+// ReferencedByGenRel stands in for
+// tests/admin_views/models.py::ReferencedByGenRel.
+type ReferencedByGenRel struct {
+	ID            int64
+	ContentType   orm.FK[contenttypes.ContentType] `orm:"on_delete=cascade"`
+	ObjectID      int64                            `orm:"type=positive_int"`
+	ContentObject contenttypes.GenericForeignKey
+}
+
+// GenRelReference stands in for tests/admin_views/models.py::GenRelReference.
+type GenRelReference struct {
+	ID         int64
+	References contenttypes.GenericRelation[ReferencedByGenRel]
+}
+
 // Ported from Django: tests/admin_views/tests.py::AdminViewBasicTest.test_disallowed_to_field
 func TestDisallowedToField(t *testing.T) {
-	djangotest.EachDB(t, adminViewsModels(), func(t *testing.T, db *orm.DB) {
+	models := append(adminViewsModels(), djangotest.App("admin_views",
+		&ReferencedByParent{}, &ParentWithFK{}, &ChildOfReferer{},
+		&InlineReferer{}, &ReferencedByInline{}, &InlineReference{},
+		&Recipe{}, &Ingredient{}, &RecipeIngredient{}, &NotReferenced{},
+		&ReferencedByGenRel{}, &GenRelReference{},
+	))
+	djangotest.EachDB(t, models, func(t *testing.T, db *orm.DB) {
 		super := createTestUser(t, db, "super", "secret", true, true)
-		env := newAdminTestEnv(t, db, registerBasicAdminModels(db))
+		env := newAdminTestEnv(t, db, func(site *admin.AdminSite) {
+			registerBasicAdminModels(db)(site)
+			admin.Register[ReferencedByParent](site, admin.ModelAdmin{})
+			admin.Register[ChildOfReferer](site, admin.ModelAdmin{})
+			admin.Register[ReferencedByInline](site, admin.ModelAdmin{})
+			admin.Register[InlineReferer](site, admin.ModelAdmin{Inlines: []admin.Inline{
+				admin.TabularInline[InlineReferer, InlineReference](admin.InlineModelAdmin{}),
+			}})
+			admin.Register[ReferencedByGenRel](site, admin.ModelAdmin{})
+			admin.Register[GenRelReference](site, admin.ModelAdmin{})
+			admin.Register[Recipe](site, admin.ModelAdmin{})
+			admin.Register[Ingredient](site, admin.ModelAdmin{})
+			admin.Register[NotReferenced](site, admin.ModelAdmin{})
+		})
 		env.client.ForceLogin(super)
+		get := func(name, toField string) *djangotest.Response {
+			t.Helper()
+			return env.client.Get(mustReverse(t, env.router, name),
+				djangotest.Query(url.Values{"_to_field": {toField}}))
+		}
 
-		u := mustReverse(t, env.router, "admin:admin_views_section_changelist")
-		resp := env.client.Get(u, djangotest.Query(url.Values{"_to_field": {"missing_field"}}))
+		resp := get("admin:admin_views_section_changelist", "missing_field")
 		djangotest.AssertStatus(t, resp, http.StatusBadRequest)
 
 		// Specifying a field that is not referred by any other model registered
 		// to this admin site should raise an exception.
-		resp = env.client.Get(u, djangotest.Query(url.Values{"_to_field": {"name"}}))
+		resp = get("admin:admin_views_section_changelist", "name")
 		djangotest.AssertStatus(t, resp, http.StatusBadRequest)
 
 		// Primary key should always be allowed, even if the referenced model
 		// isn't registered.
-		resp = env.client.Get(u, djangotest.Query(url.Values{"_to_field": {"id"}}))
+		resp = get("admin:admin_views_notreferenced_changelist", "id")
 		djangotest.AssertStatus(t, resp, http.StatusOK)
+
+		// Specifying a field referenced by another model though a m2m should be
+		// allowed.
+		resp = get("admin:admin_views_recipe_changelist", "rname")
+		djangotest.AssertStatus(t, resp, http.StatusOK)
+
+		// Specifying a field referenced through a reverse m2m relationship
+		// should be allowed.
+		resp = get("admin:admin_views_ingredient_changelist", "iname")
+		djangotest.AssertStatus(t, resp, http.StatusOK)
+
+		// Specifying a field that is not referred by any other model directly
+		// registered to this admin site but registered through inheritance
+		// should be allowed.
+		resp = get("admin:admin_views_referencedbyparent_changelist", "name")
+		djangotest.AssertStatus(t, resp, http.StatusOK)
+
+		// Specifying a field that is only referred to by a inline of a
+		// registered model should be allowed.
+		resp = get("admin:admin_views_referencedbyinline_changelist", "name")
+		djangotest.AssertStatus(t, resp, http.StatusOK)
+
+		// #25622 - Specifying a field of a model only referred by a generic
+		// relation should raise DisallowedModelAdminToField.
+		resp = get("admin:admin_views_referencedbygenrel_changelist", "object_id")
+		djangotest.AssertStatus(t, resp, http.StatusBadRequest)
 
 		// We also want to prevent the add, change, and delete views from
 		// leaking a disallowed field value.

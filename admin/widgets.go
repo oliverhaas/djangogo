@@ -57,8 +57,8 @@ func (FilteredSelectMultiple) UseFieldset() bool { return true }
 
 // ForeignKeyRawIDWidget is the widget of a foreign key named in
 // ModelAdmin.RawIDFields, Django's admin.widgets.ForeignKeyRawIdWidget: a
-// text input for the primary key, a lookup link to the changelist of the
-// related model, and the label of the selected object.
+// text input for the key that the relation refers to, a lookup link to the
+// changelist of the related model, and the label of the selected object.
 type ForeignKeyRawIDWidget struct {
 	forms.TextInput
 	// RelatedURL is the URL of the changelist of the related model with its
@@ -70,6 +70,9 @@ type ForeignKeyRawIDWidget struct {
 	// object, the URL when the related model has no admin. Nil shows no
 	// label.
 	Lookup func(value string) (label, url string)
+	// uuidKey reports that the relation refers to a UUID field, which adds
+	// the class vUUIDField.
+	uuidKey bool
 }
 
 // NewForeignKeyRawIDWidget returns the widget of the foreign key f on site,
@@ -84,25 +87,30 @@ func NewForeignKeyRawIDWidget(ctx context.Context, site *AdminSite, f *orm.Field
 	if rel := site.entryByModel(target); rel != nil {
 		w.RelatedURL = site.changelistURL(rel)
 		params := urlParamsFromLookups(f.Rel.LimitChoicesTo())
-		if pk := target.PrimaryKey(); pk != nil {
-			params.set(toFieldVar, pk.Attr)
+		if key := relatedField(f); key != nil {
+			params.set(toFieldVar, key.Attr)
+			w.uuidKey = key.Kind == orm.KindUUID
 		}
 		if q := params.encode(); q != "" {
 			w.RelatedURL += "?" + q
 		}
 	}
 	w.Lookup = func(value string) (string, string) {
-		return site.rawIDLabel(ctx, target, value)
+		return site.rawIDLabel(ctx, f.Rel, value)
 	}
 	return w
 }
 
-// Render renders the input, with the class vForeignKeyRawIdAdminField unless
-// the attributes set a class, the lookup link and the label.
+// Render renders the input, with the class vForeignKeyRawIdAdminField, and
+// vUUIDField for a relation to a UUID field, unless the attributes set a
+// class, the lookup link and the label.
 func (w ForeignKeyRawIDWidget) Render(name string, value any, attrs forms.Attrs) string {
 	merged := mergeWidgetAttrs(w.Attrs, attrs)
 	if _, ok := merged["class"]; !ok && w.RelatedURL != "" {
 		merged["class"] = "vForeignKeyRawIdAdminField"
+		if w.uuidKey {
+			merged["class"] = "vForeignKeyRawIdAdminField vUUIDField"
+		}
 	}
 	var label, link string
 	if s := keyText(value); s != "" && w.Lookup != nil {

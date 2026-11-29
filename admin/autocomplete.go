@@ -77,7 +77,13 @@ func (s *AdminSite) autocompleteView(w http.ResponseWriter, r *http.Request) {
 			target.model.Label()), http.StatusNotFound)
 		return
 	}
-	if !target.hasViewOrChangePermission(s, r, nil) {
+	// The result IDs are the values of the field that the relation refers
+	// to, Django's to_field_name; for a many-to-many field the primary key.
+	key := f.Rel.TargetKey()
+	if f.Rel.Kind == orm.RelM2M {
+		key = target.model.PrimaryKey()
+	}
+	if !s.fieldReferenced(target, key) || !target.hasViewOrChangePermission(s, r, nil) {
 		forbidden(w)
 		return
 	}
@@ -110,7 +116,7 @@ func (s *AdminSite) autocompleteView(w http.ResponseWriter, r *http.Request) {
 	body := autocompleteResponse{Results: make([]autocompleteResult, 0, len(page.ObjectList))}
 	for _, obj := range page.ObjectList {
 		body.Results = append(body.Results, autocompleteResult{
-			ID:   fmt.Sprint(reflect.ValueOf(obj).Elem().FieldByIndex(target.model.PrimaryKey().Index).Interface()),
+			ID:   pkText(keyOf(reflect.ValueOf(obj).Elem(), key)),
 			Text: orm.Label(target.model, obj),
 		})
 	}

@@ -489,7 +489,7 @@ func relatedRows(db *orm.DB, rel *orm.Relation) (
 		if values != nil && attr == "pk" && key != rel.Target.PrimaryKey() {
 			where, keys = where.And(orm.Q("pk__in", values)), nil
 		}
-		pairs, err := orm.LabeledKeyRows(ctx, db, rel.Target, key, where, keys)
+		pairs, err := orm.LabeledKeyRows(ctx, db, rel.Target, key, where, nil, keys)
 		if err != nil {
 			return nil, err
 		}

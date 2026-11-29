@@ -1193,6 +1193,14 @@ func (r *Relation) ParseKey(s string) (any, error) {
 	return parseKey(key, s, key.Name)
 }
 
+// ParseKey converts s, a value of f as a URL or a form submits it, such as
+// the object ID of an admin URL with _to_field, to a value of f, as ParsePK
+// does for the primary key. A field that is a relation converts as the key
+// of its target.
+func (f *Field) ParseKey(s string) (any, error) {
+	return parseKey(targetRootKey(f), s, f.Name)
+}
+
 // parseKey converts s to a value of the scalar key field key: an int64 for
 // an integer key, a UUID for a UUID key and s itself for a text key. what
 // names the key in the error for text that is not a valid key.
