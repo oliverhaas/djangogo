@@ -204,7 +204,9 @@ func TestNestedObjectsOnDeleteDoNothing(t *testing.T) {
 }
 
 // FIXME-PORT: tests/admin_utils/tests.py::NestedObjectsTests.test_relation_on_abstract
-// needs multi-table inheritance, which the ORM does not support.
+// declares the parent link of VehicleMixin with parent_link=True and a
+// related_name with %(app_label)s and %(class)s; the ORM has no explicit
+// parent link.
 
 // FIXME-PORT: tests/admin_utils/tests.py::DBNestedObjectsTests needs
 // on_delete=DB_CASCADE, which the ORM does not support.

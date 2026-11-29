@@ -59,6 +59,28 @@ func (m *Model) lookupReverseAccessor(name string) (rev *ReverseRelation, found,
 	return rev, ok, false
 }
 
+// lookupInheritedReverseAccessor looks up the reverse relation name of m as
+// lookupReverseAccessor does, then the ones of the ancestors of m under
+// multi-table inheritance, the parent first, as a Python subclass inherits
+// the descriptors of its parents.
+func (m *Model) lookupInheritedReverseAccessor(name string) (rev *ReverseRelation, found, ambiguous bool) {
+	for cur := m; ; {
+		rev, found, ambiguous = cur.lookupReverseAccessor(name)
+		if found || ambiguous || cur.parentLink == nil {
+			return rev, found, ambiguous
+		}
+		cur = cur.parentLink.Rel.Target
+	}
+}
+
+// reverseOwnerKey reads the key of owner sv, a value of m, that the rows of
+// the reverse relation rev point to: the primary key of m, or for a relation
+// of an ancestor the primary key m inherits from it. It reports whether the
+// key is unset.
+func reverseOwnerKey(m *Model, sv reflect.Value, rev *ReverseRelation) (any, bool) {
+	return fieldKey(m.keyOf(rev.Field.Rel.Target), sv)
+}
+
 // lookupReverseQuery looks up a reverse relation by its query name (Django's
 // related_query_name) for use in filter/order/values/select_related paths.
 func (m *Model) lookupReverseQuery(name string) (*ReverseRelation, bool) {
@@ -212,7 +234,7 @@ func inspectOwner(reg *Registry, owner any) (*Model, reflect.Value, reflect.Valu
 // verifies that its kind matches wantKind (when non-zero) and its source model
 // matches Child.
 func lookupReverseForChild[Child any](ownerModel *Model, name string, wantKind RelKind) (*ReverseRelation, error) {
-	rev, found, ambiguous := ownerModel.lookupReverseAccessor(name)
+	rev, found, ambiguous := ownerModel.lookupInheritedReverseAccessor(name)
 	if ambiguous {
 		return nil, fmt.Errorf("orm: reverse relation %s.%s is ambiguous; set related_name to disambiguate", ownerModel.Name(), name)
 	}
@@ -247,7 +269,7 @@ func Related[Child any](db *DB, owner any, name string) *QuerySet[Child] {
 			if _, isM2M := ownerModel.ManyToManyField(name); isM2M {
 				return Many[Child](db, owner, name).QuerySet()
 			}
-			if rev, found, _ := ownerModel.lookupReverseAccessor(name); found && rev.Kind == RelM2M {
+			if rev, found, _ := ownerModel.lookupInheritedReverseAccessor(name); found && rev.Kind == RelM2M {
 				return Many[Child](db, owner, name).QuerySet()
 			}
 			if _, isGeneric := ownerModel.GenericRelation(name); isGeneric {
@@ -294,11 +316,7 @@ func RelatedSet[Child any](db *DB, owner any, name string) *RelatedManager[Child
 		mgr.err = err
 		return mgr
 	}
-	pk, zero, err := extractModelPK(ownerModel, ownerVal)
-	if err != nil {
-		mgr.err = err
-		return mgr
-	}
+	pk, zero := reverseOwnerKey(ownerModel, ownerVal, rev)
 	if zero {
 		mgr.err = fmt.Errorf(
 			"orm: '%s' instance needs to have a primary key value before this relationship can be used",
@@ -308,7 +326,9 @@ func RelatedSet[Child any](db *DB, owner any, name string) *RelatedManager[Child
 	}
 	mgr.ownerModel = ownerModel
 	mgr.ownerVal = ownerVal
-	mgr.ownerPtr = ownerPtr
+	if ownerPtr.IsValid() {
+		mgr.ownerPtr = ownerAs(ownerModel, ownerPtr, rev.Field.Rel.Target)
+	}
 	mgr.ownerPK = pk
 	mgr.rev = rev
 	mgr.manager = rev.Source.DefaultManager()

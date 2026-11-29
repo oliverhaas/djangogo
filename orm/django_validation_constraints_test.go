@@ -49,6 +49,13 @@ func (valUniqueConstraintProduct) Meta() orm.Meta {
 	}
 }
 
+// valChildProduct mirrors Django's validation.ChildProduct.
+type valChildProduct struct{ valProduct }
+
+// valChildUniqueConstraintProduct mirrors Django's
+// validation.ChildUniqueConstraintProduct.
+type valChildUniqueConstraintProduct struct{ valUniqueConstraintProduct }
+
 // valConditionProduct mirrors Django's
 // validation.UniqueConstraintConditionProduct.
 type valConditionProduct struct {
@@ -74,7 +81,8 @@ func (valConditionProduct) Meta() orm.Meta {
 // valConstraintModels returns the models of the constraint checks of Django's
 // validation app.
 func valConstraintModels() []any {
-	return []any{djangotest.App("validation", &valProduct{}, &valUniqueConstraintProduct{}, &valConditionProduct{})}
+	return []any{djangotest.App("validation", &valProduct{}, &valChildProduct{}, &valUniqueConstraintProduct{},
+		&valChildUniqueConstraintProduct{}, &valConditionProduct{})}
 }
 
 // assertMessageDict checks that err is a validation error with the messages
@@ -88,14 +96,21 @@ func assertMessageDict(t *testing.T, err error, want map[string][]string) {
 	djangotest.AssertEqual(t, ve.MessageDict(), want)
 }
 
-// No Go counterpart: PerformConstraintChecksTest.test_full_clean_with_check_constraints_on_child_model
-// and the child model of test_full_clean_with_unique_constraints need
-// multi-table inheritance.
-
 // Ported from Django: tests/validation/test_constraints.py::PerformConstraintChecksTest.test_full_clean_with_check_constraints
 func TestPerformConstraintChecksCheckConstraints(t *testing.T) {
 	djangotest.EachDB(t, valConstraintModels(), func(t *testing.T, db *orm.DB) {
 		err := orm.FullClean(context.Background(), db, &valProduct{Price: consPtr(10), DiscountedPrice: consPtr(15)})
+		assertMessageDict(t, err, map[string][]string{
+			orm.NonFieldErrors: {"Constraint “price_gt_discounted_price_validation” is violated."},
+		})
+	})
+}
+
+// Ported from Django: tests/validation/test_constraints.py::PerformConstraintChecksTest.test_full_clean_with_check_constraints_on_child_model
+func TestPerformConstraintChecksCheckConstraintsOnChildModel(t *testing.T) {
+	djangotest.EachDB(t, valConstraintModels(), func(t *testing.T, db *orm.DB) {
+		product := &valChildProduct{valProduct{Price: consPtr(10), DiscountedPrice: consPtr(15)}}
+		err := orm.FullClean(context.Background(), db, product)
 		assertMessageDict(t, err, map[string][]string{
 			orm.NonFieldErrors: {"Constraint “price_gt_discounted_price_validation” is violated."},
 		})
@@ -115,11 +130,25 @@ func TestPerformConstraintChecksCheckConstraintsDisabled(t *testing.T) {
 func TestPerformConstraintChecksUniqueConstraints(t *testing.T) {
 	djangotest.EachDB(t, valConstraintModels(), func(t *testing.T, db *orm.DB) {
 		create(t, db, &valUniqueConstraintProduct{Name: "product", Color: "yellow", Rank: 1})
-		err := orm.FullClean(context.Background(), db, &valUniqueConstraintProduct{Name: "product", Color: "yellow", Rank: 1})
-		assertMessageDict(t, err, map[string][]string{
-			orm.NonFieldErrors: {"Unique constraint product with this Name and Color already exists."},
-			"rank":             {"Unique constraint product with this Rank already exists."},
-		})
+		tests := []struct {
+			model   string
+			product any
+		}{
+			{"UniqueConstraintProduct", &valUniqueConstraintProduct{Name: "product", Color: "yellow", Rank: 1}},
+			// Child model.
+			{"ChildUniqueConstraintProduct", &valChildUniqueConstraintProduct{
+				valUniqueConstraintProduct{Name: "product", Color: "yellow", Rank: 1},
+			}},
+		}
+		for _, tt := range tests {
+			t.Run(tt.model, func(t *testing.T) {
+				err := orm.FullClean(context.Background(), db, tt.product)
+				assertMessageDict(t, err, map[string][]string{
+					orm.NonFieldErrors: {"Unique constraint product with this Name and Color already exists."},
+					"rank":             {"Unique constraint product with this Rank already exists."},
+				})
+			})
+		}
 	})
 }
 

@@ -110,10 +110,14 @@ func SyncPermissions(ctx context.Context, db *orm.DB) ([]Permission, error) {
 
 // modelPermissionsOf returns the default permissions of m followed by the
 // ones it declares. The names use the verbose name of m, Django's
-// verbose_name_raw.
+// verbose_name_raw. A proxy model and a multi-table child read only the
+// methods that their struct declares, since Go promotes those of the
+// embedded model, whose Meta Django does not inherit.
 func modelPermissionsOf(m *orm.Model) []ModelPermission {
 	instance := reflect.New(m.GoType()).Interface()
-	own := func(method string) bool { return !m.Proxy() || reflectutil.Declares(m.GoType(), method) }
+	own := func(method string) bool {
+		return !m.Proxy() && m.ParentLink() == nil || reflectutil.Declares(m.GoType(), method)
+	}
 	actions := defaultActions
 	if dp, ok := instance.(DefaultPermissionsProvider); ok && own("DefaultPermissions") {
 		actions = dp.DefaultPermissions()

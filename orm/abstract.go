@@ -150,6 +150,11 @@ func (r *Registry) structFields(name string, st reflect.Type) (structLayout, err
 	if err := walk(st, nil, 0); err != nil {
 		return structLayout{}, err
 	}
+	// A child without a RelCache of its own uses the one of its parent,
+	// whose methods Go promotes to the child.
+	if lay.cacheIndex == nil && lay.parent != nil && lay.parent.cacheIndex != nil {
+		lay.cacheIndex = slices.Concat(lay.parentIndex, lay.parent.cacheIndex)
+	}
 	winner := make(map[string]int, len(all))
 	for i, f := range all {
 		if j, ok := winner[f.sf.Name]; !ok || f.depth < all[j].depth {
@@ -167,14 +172,9 @@ func (r *Registry) structFields(name string, st reflect.Type) (structLayout, err
 
 // checkParent returns the error for parent, a registered model that the
 // struct of the model named name embeds, itself or through an abstract base,
-// when it cannot be the parent of the model: when it is a proxy model, or
 // when the model has a parent already.
 func checkParent(name string, parent, earlier *Model) error {
-	switch {
-	case parent.Proxy():
-		return fmt.Errorf("orm: model %s embeds the proxy model %s: for multi-table inheritance embed its concrete model %s",
-			name, parent.Label(), parent.ConcreteModel().Label())
-	case earlier != nil:
+	if earlier != nil {
 		return fmt.Errorf("orm: model %s embeds the models %s and %s: multi-table inheritance from more than one parent is not supported",
 			name, earlier.Label(), parent.Label())
 	}
@@ -186,8 +186,10 @@ func checkParent(name string, parent, earlier *Model) error {
 // The inherited fields are copies of the fields of parent with the index
 // sequences that lead through the embedded struct. The parent link is
 // Django's automatic OneToOneField "<parent>_ptr" with parent_link=True;
-// it reads and writes the primary key of the embedded parent.
+// it reads and writes the primary key of the embedded parent. Of a proxy
+// parent, the fields and the parent link are those of its concrete model.
 func inheritParent(parent *Model, index []int) (fields, m2m []*Field, link *Field) {
+	concrete := parent.ConcreteModel()
 	prefix := func(fi []int) []int {
 		if fi == nil {
 			return nil
@@ -198,7 +200,7 @@ func inheritParent(parent *Model, index []int) (fields, m2m []*Field, link *Fiel
 		cp := *f
 		cp.Index = prefix(f.Index)
 		if cp.inheritedFrom == nil {
-			cp.inheritedFrom = parent
+			cp.inheritedFrom = concrete
 		}
 		return &cp
 	}
@@ -208,9 +210,9 @@ func inheritParent(parent *Model, index []int) (fields, m2m []*Field, link *Fiel
 	for _, f := range parent.m2mFields {
 		m2m = append(m2m, inherit(f))
 	}
-	attr := strings.ToLower(parent.Name()) + "_ptr"
+	attr := strings.ToLower(concrete.Name()) + "_ptr"
 	link = &Field{
-		Name:     parent.Name(),
+		Name:     concrete.Name(),
 		Attr:     attr,
 		Column:   attr + "_id",
 		Kind:     KindInt,
@@ -221,8 +223,8 @@ func inheritParent(parent *Model, index []int) (fields, m2m []*Field, link *Fiel
 			Kind:       RelO2O,
 			Column:     attr + "_id",
 			OnDelete:   OnDeleteCascade,
-			targetType: parent.goType,
-			Target:     parent,
+			targetType: concrete.goType,
+			Target:     concrete,
 			ParentLink: true,
 		},
 	}
@@ -240,6 +242,7 @@ func inheritParent(parent *Model, index []int) (fields, m2m []*Field, link *Fiel
 // declares itself and its parent declares too, where parent is embedded
 // directly, or its check models.E006, which registration reports as well.
 func clashesWithParent(name string, parent *Model, parentIndex []int, local, inherited []*Field, link *Field) (map[*Field]bool, error) {
+	parent = parent.ConcreteModel()
 	attrs := make(map[string]*Field, len(inherited))
 	for _, f := range inherited {
 		attrs[f.Attr] = f

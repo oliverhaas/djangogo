@@ -43,6 +43,10 @@ func (ordArticle) Meta() orm.Meta {
 	}
 }
 
+// ordChildArticle is Django's ordering.ChildArticle, a multi-table child of
+// Article.
+type ordChildArticle struct{ ordArticle }
+
 // ordByAuthorArticle mirrors Django's OrderedByAuthorArticle, ordering by
 // two FKs to ordAuthor (which itself orders by -pk).
 type ordByAuthorArticle struct {
@@ -72,7 +76,8 @@ func (ordReference) Meta() orm.Meta { return orm.Meta{Ordering: []string{"articl
 
 // ordModels returns the models of Django's ordering test app.
 func ordModels() []any {
-	return []any{djangotest.App("ordering", &ordAuthor{}, &ordArticle{}, &ordByAuthorArticle{}, &ordReference{})}
+	return []any{djangotest.App("ordering", &ordAuthor{}, &ordArticle{}, &ordChildArticle{}, &ordByAuthorArticle{},
+		&ordReference{})}
 }
 
 // ordFixture is the data of Django's OrderingTests.
@@ -742,7 +747,28 @@ func TestOrderingDefaultOrderingByFExpression(t *testing.T) {
 
 // Ported from Django: tests/ordering/tests.py::OrderingTests.test_order_by_ptr_field_with_default_ordering_by_expression
 func TestOrderingOrderByPtrFieldWithDefaultOrderingByExpression(t *testing.T) {
-	t.Skip("needs multi-table inheritance, which the ORM does not have")
+	djangotest.EachDB(t, ordModels(), func(t *testing.T, db *orm.DB) {
+		fx := ordSetUp(t, db)
+		child := func(headline string, pubDate time.Time, author *ordAuthor) *ordChildArticle {
+			a := ordChildArticle{ordArticle{Headline: headline, PubDate: pubDate}}
+			if author != nil {
+				a.Author.SetPK(author.ID)
+			}
+			return create(t, db, &a)
+		}
+		ca1 := child("h2", day(2005, 7, 27), fx.author2)
+		ca2 := child("h2", day(2005, 7, 27), fx.author1)
+		ca3 := child("h3", day(2005, 7, 27), fx.author1)
+		ca4 := child("h1", day(2005, 7, 28), nil)
+		// The parent link is named after the Go type, ordarticle_ptr for
+		// Django's article_ptr.
+		articles := mustAll(t, orm.Query[ordChildArticle](db).OrderBy("ordarticle_ptr"))
+		got := make([]int64, 0, len(articles))
+		for _, a := range articles {
+			got = append(got, a.ID)
+		}
+		djangotest.AssertEqual(t, got, []int64{ca4.ID, ca2.ID, ca1.ID, ca3.ID})
+	})
 }
 
 // ordByExpression is Django's ordering.OrderedByExpression.

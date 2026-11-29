@@ -41,6 +41,8 @@ func (r *Registry) registerProxy(app, label string, st reflect.Type, meta Meta) 
 		cacheIndex: prefix(base.cacheIndex),
 		proxyFor:   base,
 		concrete:   base.ConcreteModel(),
+		embedded:   base,
+		embedIndex: []int{at},
 		byName:     make(map[string]*Field, len(base.fields)),
 		byAttr:     make(map[string]*Field, len(base.fields)),
 		byColumn:   make(map[string]*Field, len(base.fields)),
@@ -117,6 +119,12 @@ func (r *Registry) proxyBase(st reflect.Type) (*Model, int, error) {
 				base, at = bm, i
 				continue
 			}
+			if _, ok := abstractMeta(sf.Type); ok {
+				if abstractDeclaresFields(name, sf.Type) {
+					return nil, 0, fmt.Errorf("orm: abstract base class containing model fields not permitted for proxy model %s", name)
+				}
+				continue
+			}
 		}
 		if fieldErr == nil {
 			fieldErr = proxyFieldError(name, sf, i)
@@ -131,6 +139,28 @@ func (r *Registry) proxyBase(st reflect.Type) (*Model, int, error) {
 		return nil, 0, fieldErr
 	}
 	return base, at, nil
+}
+
+// abstractDeclaresFields reports whether t, the struct of an abstract base
+// that the proxy struct named name embeds, declares a field of a model,
+// itself or through an abstract base of its own.
+func abstractDeclaresFields(name string, t reflect.Type) bool {
+	for i := range t.NumField() {
+		sf := t.Field(i)
+		if sf.Type == relCacheType {
+			continue
+		}
+		if _, ok := abstractMeta(sf.Type); ok && sf.Anonymous {
+			if abstractDeclaresFields(name, sf.Type) {
+				return true
+			}
+			continue
+		}
+		if proxyFieldError(name, sf, i) != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // proxyFieldError returns the error for sf, the field at index i of the

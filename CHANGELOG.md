@@ -1161,9 +1161,8 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   relations of its concrete model. `Model.Proxy`, `Model.ProxyFor` and
   `Model.ConcreteModel` are Django's `proxy`, `proxy_for_model` and
   `concrete_model`. `CreateTables`, the migrations and the model checks skip
-  proxy models. Registration refuses a struct that embeds a registered model
-  without `Meta.Proxy`, Django's multi-table inheritance. As in Django, a
-  proxy model gets the content type of its concrete model from
+  proxy models. A proxy model that embeds an abstract base with fields is
+  an error, as in Django. As in Django, a proxy model gets the content type of its concrete model from
   `contenttypes.GetForModel`, `GetForInstance` and `GetForModels`, and a
   content type of its own with the option
   `contenttypes.ForConcreteModel(false)`. The tag `for_concrete_model=false`
@@ -1203,13 +1202,23 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   automatic `OneToOneField` with `parent_link=True`. `Model.ParentLink`,
   `Model.Parents`, `Model.LocalFields` and `Field.InheritedFrom` describe
   it. Filters, ordering, `Values` and `SelectRelated` read the fields of
-  the parents through joins, a child gets the ordering of its parent when it
-  declares none, and a parent gets the reverse relation of its child for
-  filters, such as `Filter("supplier__isnull", false)` on `Place`. `Create`
+  the parents through joins, and a child gets the ordering of its parent
+  when it declares none. A parent gets the reverse one-to-one relation of
+  its child, named after the Go type of the child: filters use it, such as
+  `Filter("supplier__isnull", false)` on `Place`, `RelatedOne` reads the
+  child, and `SelectRelated`, `Only` and `Defer` reach the child in the same
+  query. A child reads the reverse relations of its parents with
+  `RelatedOne`, `Related`, `RelatedSet` and `Many`, uses the `orm.RelCache`
+  of its parent when it declares none, and takes the related objects that
+  its parent has loaded, as Django's descriptors read them from an ancestor.
+  The parent of a child can be a proxy model, as Django's child of a proxy.
+  `Create`
   and `Save` write the table of each ancestor first, as Django's
   `_save_parents` does, `ValidateUnique` checks the fields of a parent
   against the table of the parent with its verbose name in the message, and
-  an inherited many-to-many relation uses the key of the parent. A field
+  an inherited many-to-many relation uses the key of the parent.
+  `ValidateConstraints` and `FullClean` check the constraints of the parents
+  too, as Django's `Model.get_constraints` lists them. A field
   that clashes with a field of the parent, or with the parent link, is an
   error with Django's message. `BulkCreate` of a child is an error, as in
   Django. `Delete` of a child deletes the rows of its parents too, and the
@@ -1218,9 +1227,8 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   through the parent links. `QuerySet.Update` on the fields of a parent
   writes one `UPDATE` per table, as Django's related updates do. A model has
   one concrete parent at most, there is no explicit `parent_link=True`
-  field, and the reverse one-to-one relation from a parent to its child, the
-  serializers, model forms and the admin do not handle multi-table
-  inheritance yet.
+  field, and the serializers, model forms and the admin do not handle
+  multi-table inheritance yet.
 
 ### Changed
 

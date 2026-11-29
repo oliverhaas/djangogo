@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -16,9 +17,8 @@ import (
 
 // A proxy model embeds the struct of the model it proxies and sets
 // Meta.Proxy, as a Django proxy model subclasses its model and sets
-// Meta.proxy. Django's StatusPerson, LowerStatusPerson, BaseUser, Bug,
-// Improvement and their proxies use multi-table inheritance, which the ORM
-// does not have; the Go TrackerUser is a concrete model of its own.
+// Meta.proxy. A multi-table child embeds the struct of its parent without
+// Meta.Proxy.
 
 // pmExcludeName returns the get function of a manager that hides the rows
 // named name.
@@ -92,12 +92,36 @@ func (pmOtherPerson) Meta() orm.Meta {
 // pmOtherPersonExcluder is the excluder manager of Django's ManagerMixin.
 var pmOtherPersonExcluder = orm.NewManager("excluder", pmExcludeName[pmOtherPerson]("wilma"))
 
+// pmStatusPerson is Django's proxy_models.StatusPerson, a multi-table
+// child of the proxy MyPerson, with a table of its own.
+type pmStatusPerson struct {
+	pmMyPerson
+	Status string `orm:"max_length=80"`
+}
+
+// Meta declares objects, a manager of every row.
+func (pmStatusPerson) Meta() orm.Meta {
+	return orm.Meta{Managers: []orm.AnyManager{orm.NewManager[pmStatusPerson]("objects", nil)}}
+}
+
 // pmMyPersonProxy is Django's proxy_models.MyPersonProxy, a proxy of a
 // proxy.
 type pmMyPersonProxy struct{ pmMyPerson }
 
 // Meta makes pmMyPersonProxy a proxy.
 func (pmMyPersonProxy) Meta() orm.Meta { return orm.Meta{Proxy: true} }
+
+// pmLowerStatusPerson is Django's proxy_models.LowerStatusPerson, a
+// multi-table child of a proxy of a proxy.
+type pmLowerStatusPerson struct {
+	pmMyPersonProxy
+	Status string `orm:"max_length=80"`
+}
+
+// Meta declares objects, a manager of every row.
+func (pmLowerStatusPerson) Meta() orm.Meta {
+	return orm.Meta{Managers: []orm.AnyManager{orm.NewManager[pmLowerStatusPerson]("objects", nil)}}
+}
 
 // pmUser is Django's proxy_models.User.
 type pmUser struct {
@@ -149,12 +173,17 @@ type pmStateProxy struct{ pmState }
 // Meta makes pmStateProxy a proxy.
 func (pmStateProxy) Meta() orm.Meta { return orm.Meta{Proxy: true} }
 
-// pmTrackerUser stands in for Django's proxy_models.TrackerUser, which
-// inherits the name of BaseUser through multi-table inheritance.
-type pmTrackerUser struct {
+// pmBaseUser is Django's proxy_models.BaseUser.
+type pmBaseUser struct {
 	orm.RelCache
-	ID     int64
-	Name   string `orm:"max_length=255"`
+	ID   int64
+	Name string `orm:"max_length=255"`
+}
+
+// pmTrackerUser is Django's proxy_models.TrackerUser, a multi-table child
+// of BaseUser.
+type pmTrackerUser struct {
+	pmBaseUser
 	Status string `orm:"max_length=50"`
 }
 
@@ -172,13 +201,51 @@ type pmIssue struct {
 	Assignee orm.FK[pmProxyTrackerUser] `orm:"on_delete=cascade;related_name=issues"`
 }
 
+// pmBug is Django's proxy_models.Bug, a multi-table child of Issue.
+type pmBug struct {
+	pmIssue
+	Version  string             `orm:"max_length=50"`
+	Reporter orm.FK[pmBaseUser] `orm:"on_delete=cascade"`
+}
+
+// pmProxyBug is Django's proxy_models.ProxyBug, a proxy of a multi-table
+// child.
+type pmProxyBug struct{ pmBug }
+
+// Meta makes pmProxyBug a proxy.
+func (pmProxyBug) Meta() orm.Meta { return orm.Meta{Proxy: true} }
+
+// pmProxyProxyBug is Django's proxy_models.ProxyProxyBug.
+type pmProxyProxyBug struct{ pmProxyBug }
+
+// Meta makes pmProxyProxyBug a proxy.
+func (pmProxyProxyBug) Meta() orm.Meta { return orm.Meta{Proxy: true} }
+
+// pmImprovement is Django's proxy_models.Improvement, a multi-table child of
+// Issue with relations to a proxy and to a proxy of a proxy.
+type pmImprovement struct {
+	pmIssue
+	Version       string                     `orm:"max_length=50"`
+	Reporter      orm.FK[pmProxyTrackerUser] `orm:"on_delete=cascade"`
+	AssociatedBug orm.FK[pmProxyProxyBug]    `orm:"on_delete=cascade"`
+}
+
+// pmProxyImprovement is Django's proxy_models.ProxyImprovement.
+type pmProxyImprovement struct{ pmImprovement }
+
+// Meta makes pmProxyImprovement a proxy.
+func (pmProxyImprovement) Meta() orm.Meta { return orm.Meta{Proxy: true} }
+
 // pmModels returns the models of Django's proxy_models test app.
 func pmModels() []any {
 	return []any{djangotest.App("proxy_models",
-		&pmPerson{}, &pmMyPerson{}, &pmOtherPerson{}, &pmMyPersonProxy{},
+		&pmPerson{}, &pmMyPerson{}, &pmOtherPerson{}, &pmStatusPerson{},
+		&pmMyPersonProxy{}, &pmLowerStatusPerson{},
 		&pmUser{}, &pmUserProxy{}, &pmAnotherUserProxy{}, &pmUserProxyProxy{},
 		&pmCountry{}, &pmState{}, &pmStateProxy{},
-		&pmTrackerUser{}, &pmProxyTrackerUser{}, &pmIssue{},
+		&pmBaseUser{}, &pmTrackerUser{}, &pmProxyTrackerUser{}, &pmIssue{},
+		&pmBug{}, &pmProxyBug{}, &pmProxyProxyBug{}, &pmImprovement{},
+		&pmProxyImprovement{},
 	)}
 }
 
@@ -201,6 +268,21 @@ func pmPeople(t *testing.T, db *orm.DB) {
 	for _, name := range []string{"fred", "wilma", "barney"} {
 		pmCreate(t, db, &pmPerson{Name: name})
 	}
+}
+
+// pmMaxPersonID returns the largest id of the people, Django's
+// Person.objects.aggregate(max_id=Max("id"))["max_id"].
+func pmMaxPersonID(t *testing.T, db *orm.DB) int64 {
+	t.Helper()
+	row, err := orm.Query[pmPerson](db).Aggregate(context.Background(), "max_id", orm.Max("id"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	maxID, ok := row["max_id"].(int64)
+	if !ok {
+		t.Fatalf("max_id = %#v, want an int64", row["max_id"])
+	}
+	return maxID
 }
 
 // pmSQL returns the SQL of the statements fn runs.
@@ -228,12 +310,22 @@ func TestProxySameManagerQueries(t *testing.T) {
 
 // Ported from Django: tests/proxy_models/tests.py::ProxyModelTests.test_inheritance_new_table
 func TestProxyInheritanceNewTable(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: multi-table inheritance, Django: StatusPerson, a multi-table child of the proxy MyPerson, has a table of its own")
+	djangotest.EachDB(t, pmModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		spSQL := pmSQL(t, db, func() { _, _ = orm.DefaultQuery[pmStatusPerson](db).All(ctx) })
+		pSQL := pmSQL(t, db, func() { _, _ = orm.DefaultQuery[pmPerson](db).All(ctx) })
+		if slices.Equal(spSQL, pSQL) {
+			t.Fatalf("StatusPerson and Person read the same SQL: %q", spSQL)
+		}
+	})
 }
 
 // Ported from Django: tests/proxy_models/tests.py::ProxyModelTests.test_no_proxy
 func TestProxyNoProxy(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: multi-table inheritance, Django: StatusPerson does not see the rows of Person")
+	djangotest.EachDB(t, pmModels(), func(t *testing.T, db *orm.DB) {
+		pmCreate(t, db, &pmPerson{Name: "Foo McBar"})
+		djangotest.AssertEqual(t, len(mustAll(t, orm.DefaultQuery[pmStatusPerson](db))), 0)
+	})
 }
 
 // Ported from Django: tests/proxy_models/tests.py::ProxyModelTests.test_basic_proxy
@@ -259,23 +351,23 @@ func TestProxyBasicProxy(t *testing.T) {
 // Ported from Django: tests/proxy_models/tests.py::ProxyModelTests.test_basic_proxy_reverse
 func TestProxyBasicProxyReverse(t *testing.T) {
 	djangotest.EachDB(t, pmModels(), func(t *testing.T, db *orm.DB) {
-		// FIXME-PORT: Django also creates a LowerStatusPerson, a
-		// multi-table child of a proxy of a proxy.
 		pmCreate(t, db, &pmMyPerson{pmPerson{Name: "Bazza del Frob"}})
 		djangotest.AssertQuerySetEqual(t, orm.DefaultQuery[pmMyPerson](db), []string{"Bazza del Frob"}, pmName[pmMyPerson])
 		djangotest.AssertQuerySetEqual(t, orm.DefaultQuery[pmPerson](db), []string{"Bazza del Frob"}, pmName[pmPerson])
+
+		pmCreate(t, db, &pmLowerStatusPerson{pmMyPersonProxy: pmMyPersonProxy{pmMyPerson{pmPerson{Name: "homer"}}}, Status: "low"})
+		djangotest.AssertQuerySetEqual(t, orm.DefaultQuery[pmLowerStatusPerson](db), []string{"homer"}, pmName[pmLowerStatusPerson])
 	})
 }
 
 // Ported from Django: tests/proxy_models/tests.py::ProxyModelTests.test_correct_type_proxy_of_proxy
 func TestProxyCorrectTypeProxyOfProxy(t *testing.T) {
 	djangotest.EachDB(t, pmModels(), func(t *testing.T, db *orm.DB) {
-		// FIXME-PORT: Django also creates the LowerStatusPerson homer, a
-		// multi-table child of MyPersonProxy.
 		pmCreate(t, db, &pmPerson{Name: "Foo McBar"})
 		pmCreate(t, db, &pmMyPerson{pmPerson{Name: "Bazza del Frob"}})
+		pmCreate(t, db, &pmLowerStatusPerson{pmMyPersonProxy: pmMyPersonProxy{pmMyPerson{pmPerson{Name: "homer"}}}, Status: "low"})
 		djangotest.AssertQuerySetEqual(t, orm.DefaultQuery[pmMyPersonProxy](db),
-			[]string{"Bazza del Frob", "Foo McBar"}, pmName[pmMyPersonProxy])
+			[]string{"Bazza del Frob", "Foo McBar", "homer"}, pmName[pmMyPersonProxy])
 	})
 }
 
@@ -283,20 +375,49 @@ func TestProxyCorrectTypeProxyOfProxy(t *testing.T) {
 func TestProxyIncludedInAncestors(t *testing.T) {
 	djangotest.EachDB(t, pmModels(), func(t *testing.T, db *orm.DB) {
 		// Go has one ErrDoesNotExist and one ErrMultipleObjectsReturned for
-		// every model. FIXME-PORT: Django's StatusPerson part needs
-		// multi-table inheritance.
+		// every model.
 		ctx := context.Background()
 		pmCreate(t, db, &pmPerson{Name: "Foo McBar"})
-		last := pmCreate(t, db, &pmMyPerson{pmPerson{Name: "Bazza del Frob"}})
+		pmCreate(t, db, &pmMyPerson{pmPerson{Name: "Bazza del Frob"}})
+		pmCreate(t, db, &pmLowerStatusPerson{pmMyPersonProxy: pmMyPersonProxy{pmMyPerson{pmPerson{Name: "homer"}}}, Status: "low"})
+		maxID := pmMaxPersonID(t, db)
 		_, err := orm.DefaultQuery[pmMyPersonProxy](db).Get(ctx, "name", "Zathras")
 		djangotest.AssertEqual(t, errors.Is(err, orm.ErrDoesNotExist), true)
-		_, err = orm.DefaultQuery[pmMyPersonProxy](db).Get(ctx, "id__lt", last.ID+1)
+		_, err = orm.DefaultQuery[pmMyPersonProxy](db).Get(ctx, "id__lt", maxID+1)
+		djangotest.AssertEqual(t, errors.Is(err, orm.ErrMultipleObjectsReturned), true)
+		_, err = orm.DefaultQuery[pmStatusPerson](db).Get(ctx, "name", "Zathras")
+		djangotest.AssertEqual(t, errors.Is(err, orm.ErrDoesNotExist), true)
+
+		pmCreate(t, db, &pmStatusPerson{pmMyPerson: pmMyPerson{pmPerson{Name: "Bazza Jr."}}})
+		pmCreate(t, db, &pmStatusPerson{pmMyPerson: pmMyPerson{pmPerson{Name: "Foo Jr."}}})
+		maxID = pmMaxPersonID(t, db)
+		_, err = orm.DefaultQuery[pmStatusPerson](db).Get(ctx, "id__lt", maxID+1)
 		djangotest.AssertEqual(t, errors.Is(err, orm.ErrMultipleObjectsReturned), true)
 	})
 }
 
-// No Go counterpart: tests/proxy_models/tests.py::ProxyModelTests.test_abstract_base_with_model_fields
-// proxies an abstract model; the ORM has no abstract models.
+// pmAbstract is Django's proxy_models.Abstract, an abstract base with a
+// field.
+type pmAbstract struct {
+	Data string `orm:"max_length=10"`
+}
+
+// Meta makes pmAbstract abstract.
+func (pmAbstract) Meta() orm.Meta { return orm.Meta{Abstract: true} }
+
+// pmNoAbstract is Django's NoAbstract of test_abstract_base_with_model_fields.
+type pmNoAbstract struct{ pmAbstract }
+
+// Meta makes pmNoAbstract a proxy.
+func (pmNoAbstract) Meta() orm.Meta { return orm.Meta{Proxy: true} }
+
+// Ported from Django: tests/proxy_models/tests.py::ProxyModelTests.test_abstract_base_with_model_fields
+func TestProxyAbstractBaseWithModelFields(t *testing.T) {
+	_, err := orm.NewRegistry().RegisterApp("proxy_models", &pmNoAbstract{})
+	if err == nil || !strings.Contains(err.Error(), "abstract base class containing model fields not permitted for proxy model pmNoAbstract") {
+		t.Fatalf("got %v", err)
+	}
+}
 
 // pmTooManyBases is Django's TooManyBases of test_too_many_concrete_classes.
 type pmTooManyBases struct {
@@ -551,7 +672,7 @@ func TestProxySelectRelated(t *testing.T) {
 func TestProxyFilterProxyRelationReverse(t *testing.T) {
 	djangotest.EachDB(t, pmModels(), func(t *testing.T, db *orm.DB) {
 		ctx := context.Background()
-		tu := pmCreate(t, db, &pmTrackerUser{Name: "Contributor", Status: "contrib"})
+		tu := pmCreate(t, db, &pmTrackerUser{pmBaseUser: pmBaseUser{Name: "Contributor"}, Status: "contrib"})
 		ptu, err := orm.Query[pmProxyTrackerUser](db).Get(ctx)
 		if err != nil {
 			t.Fatal(err)
@@ -587,8 +708,48 @@ func TestProxyFilterProxyRelationReverse(t *testing.T) {
 }
 
 // Ported from Django: tests/proxy_models/tests.py::ProxyModelTests.test_proxy_bug
+//
+// Django compares the repr of each object, which names its class; the Go
+// queryset returns the type it reads, so the test compares the summaries.
 func TestProxyBug(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: multi-table inheritance, Django: queries proxies of Bug and Improvement, multi-table children of Issue")
+	djangotest.EachDB(t, pmModels(), func(t *testing.T, db *orm.DB) {
+		contributor := pmCreate(t, db, &pmProxyTrackerUser{pmTrackerUser{
+			pmBaseUser: pmBaseUser{Name: "Contributor"}, Status: "contrib",
+		}})
+		someone := pmCreate(t, db, &pmBaseUser{Name: "Someone"})
+		bug := &pmBug{pmIssue: pmIssue{Summary: "fix this"}, Version: "1.1beta"}
+		bug.Assignee.SetPK(contributor.ID)
+		bug.Reporter.SetPK(someone.ID)
+		pmCreate(t, db, bug)
+		pcontributor := pmCreate(t, db, &pmProxyTrackerUser{pmTrackerUser{
+			pmBaseUser: pmBaseUser{Name: "OtherContributor"}, Status: "proxy",
+		}})
+		improvement := &pmImprovement{pmIssue: pmIssue{Summary: "improve that"}, Version: "1.1beta"}
+		improvement.Assignee.SetPK(contributor.ID)
+		improvement.Reporter.SetPK(pcontributor.ID)
+		improvement.AssociatedBug.SetPK(mustAll(t, orm.Query[pmProxyProxyBug](db))[0].ID)
+		pmCreate(t, db, improvement)
+
+		// Related field filter on proxy
+		resp := mustGet(t, orm.Query[pmProxyBug](db), "version__icontains", "beta")
+		djangotest.AssertEqual(t, resp.Summary, "fix this")
+
+		// Select related + filter on proxy
+		resp = mustGet(t, orm.Query[pmProxyBug](db).SelectRelated(), "version__icontains", "beta")
+		djangotest.AssertEqual(t, resp.Summary, "fix this")
+
+		// Proxy of proxy, select_related + filter
+		pp := mustGet(t, orm.Query[pmProxyProxyBug](db).SelectRelated(), "version__icontains", "beta")
+		djangotest.AssertEqual(t, pp.Summary, "fix this")
+
+		// Select related + filter on a related proxy field
+		imp := mustGet(t, orm.Query[pmProxyImprovement](db).SelectRelated(), "reporter__name__icontains", "butor")
+		djangotest.AssertEqual(t, imp.Summary, "improve that")
+
+		// Select related + filter on a related proxy of proxy field
+		imp = mustGet(t, orm.Query[pmProxyImprovement](db).SelectRelated(), "associated_bug__summary__icontains", "fix")
+		djangotest.AssertEqual(t, imp.Summary, "improve that")
+	})
 }
 
 // pmMyPeopleFixture is Django's tests/proxy_models/fixtures/mypeople.json.
@@ -632,7 +793,7 @@ func TestProxyLoadFromFixture(t *testing.T) {
 func TestProxySelectRelatedOnly(t *testing.T) {
 	djangotest.EachDB(t, pmModels(), func(t *testing.T, db *orm.DB) {
 		ctx := context.Background()
-		user := pmCreate(t, db, &pmProxyTrackerUser{pmTrackerUser{Name: "Joe Doe", Status: "test"}})
+		user := pmCreate(t, db, &pmProxyTrackerUser{pmTrackerUser{pmBaseUser: pmBaseUser{Name: "Joe Doe"}, Status: "test"}})
 		issue := &pmIssue{Summary: "New issue"}
 		issue.Assignee.SetPK(user.ID)
 		pmCreate(t, db, issue)

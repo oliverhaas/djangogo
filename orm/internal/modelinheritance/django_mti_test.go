@@ -42,10 +42,8 @@ func TestReverseRelationForDifferentHierarchyTree(t *testing.T) {
 			t.Fatal(err)
 		}
 		djangotest.AssertEqual(t, len(places), 0)
-		// Django lists lot as well, the reverse relation of ParkingLot,
-		// which has an explicit parent link and is not ported.
 		const msg = "cannot resolve keyword 'supplier' into field. Choices are: " +
-			"address, chef, chef_id, id, italianrestaurant, name, " +
+			"address, chef, chef_id, id, italianrestaurant, lot, name, " +
 			"place_ptr, place_ptr_id, provider, rating, serves_hot_dogs, serves_pizza"
 		_, err = orm.Query[Restaurant](db).Filter("supplier__name", "foo").All(ctx)
 		if err == nil || !strings.Contains(err.Error(), msg) {
@@ -327,12 +325,63 @@ func TestFilterOnParentReturnsObjectOfParentType(t *testing.T) {
 
 // Ported from Django: tests/model_inheritance/tests.py::ModelInheritanceDataTests.test_parent_child_one_to_one_link
 func TestParentChildOneToOneLink(t *testing.T) {
-	t.Skip("FIXME-PORT: MTI-3, the reverse one-to-one relation from a parent to its child")
+	djangotest.EachDB(t, inheritanceModels(), func(t *testing.T, db *orm.DB) {
+		setUpInheritanceData(t, db)
+		// Since the parent and child are linked by an automatically created
+		// OneToOneField, you can get from the parent to the child by using
+		// the child's name.
+		place := mustGet[Place](t, db, "name", "Demon Dogs")
+		restaurant := mustRelatedOne[Restaurant](t, db, &place, "restaurant")
+		djangotest.AssertEqual(t, restaurant.ID, mustGet[Restaurant](t, db, "name", "Demon Dogs").ID)
+
+		place = mustGet[Place](t, db, "name", "Ristorante Miron")
+		restaurant = mustRelatedOne[Restaurant](t, db, &place, "restaurant")
+		italian := mustRelatedOne[ItalianRestaurant](t, db, restaurant, "italianrestaurant")
+		want := mustGet[ItalianRestaurant](t, db, "name", "Ristorante Miron")
+		djangotest.AssertEqual(t, italian.ID, want.ID)
+
+		r := mustGet[Restaurant](t, db, "name", "Ristorante Miron")
+		italian = mustRelatedOne[ItalianRestaurant](t, db, &r, "italianrestaurant")
+		djangotest.AssertEqual(t, italian.ID, want.ID)
+		djangotest.AssertEqual(t, italian.Name, "Ristorante Miron")
+		djangotest.AssertEqual(t, italian.ServesGnocchi, true)
+	})
+}
+
+// mustGet returns the single T that matches args.
+func mustGet[T any](t *testing.T, db *orm.DB, args ...any) T {
+	t.Helper()
+	obj, err := orm.Query[T](db).Get(context.Background(), args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return obj
+}
+
+// mustRelatedOne returns the object of the reverse one-to-one relation name
+// of owner.
+func mustRelatedOne[T any](t *testing.T, db *orm.DB, owner any, name string) *T {
+	t.Helper()
+	obj, err := orm.RelatedOne[T](context.Background(), db, owner, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return obj
 }
 
 // Ported from Django: tests/model_inheritance/tests.py::ModelInheritanceDataTests.test_parent_child_one_to_one_link_on_nonrelated_objects
 func TestParentChildOneToOneLinkOnNonrelatedObjects(t *testing.T) {
-	t.Skip("FIXME-PORT: MTI-3, the reverse one-to-one relation from a parent to its child")
+	djangotest.EachDB(t, inheritanceModels(), func(t *testing.T, db *orm.DB) {
+		setUpInheritanceData(t, db)
+		// This won't work because the Demon Dogs restaurant is not an Italian
+		// restaurant.
+		place := mustGet[Place](t, db, "name", "Demon Dogs")
+		restaurant := mustRelatedOne[Restaurant](t, db, &place, "restaurant")
+		_, err := orm.RelatedOne[ItalianRestaurant](context.Background(), db, restaurant, "italianrestaurant")
+		if !errors.Is(err, orm.ErrDoesNotExist) {
+			t.Fatalf("RelatedOne: %v, want ErrDoesNotExist", err)
+		}
+	})
 }
 
 // Ported from Django: tests/model_inheritance/tests.py::ModelInheritanceDataTests.test_inherited_does_not_exist_exception
@@ -359,7 +408,48 @@ func TestInheritedMultipleObjectsReturnedException(t *testing.T) {
 
 // Ported from Django: tests/model_inheritance/tests.py::ModelInheritanceDataTests.test_related_objects_for_inherited_models
 func TestRelatedObjectsForInheritedModels(t *testing.T) {
-	t.Skip("FIXME-PORT: MTI-3, the reverse one-to-one relation from a parent to its child")
+	djangotest.EachDB(t, inheritanceModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		data := setUpInheritanceData(t, db)
+		// Related objects work just as they normally do.
+		s1 := mustCreate(t, db, &Supplier{Place: Place{Name: "Joe's Chickens", Address: "123 Sesame St"}})
+		if err := orm.Many[Restaurant](db, s1, "customers").Set(ctx,
+			[]*Restaurant{data.restaurant, &data.italianRestaurant.Restaurant}); err != nil {
+			t.Fatal(err)
+		}
+		s2 := mustCreate(t, db, &Supplier{Place: Place{Name: "Luigi's Pasta", Address: "456 Sesame St"}})
+		if err := orm.Many[Restaurant](db, s2, "customers").Set(ctx,
+			[]*Restaurant{&data.italianRestaurant.Restaurant}); err != nil {
+			t.Fatal(err)
+		}
+
+		// This won't work because the Place we select is not a Restaurant
+		// (it's a Supplier).
+		p := mustGet[Place](t, db, "name", "Joe's Chickens")
+		if _, err := orm.RelatedOne[Restaurant](ctx, db, &p, "restaurant"); !errors.Is(err, orm.ErrDoesNotExist) {
+			t.Fatalf("RelatedOne: %v, want ErrDoesNotExist", err)
+		}
+
+		djangotest.AssertEqual(t, mustRelatedOne[Supplier](t, db, &p, "supplier").ID, s1.ID)
+		djangotest.AssertQuerySetEqual(t,
+			orm.Related[Supplier](db, data.italianRestaurant, "provider").OrderBy("-name"),
+			[]string{"Luigi's Pasta", "Joe's Chickens"}, placeName[Supplier])
+		djangotest.AssertQuerySetEqual(t,
+			orm.Query[Restaurant](db).Filter("provider__name__contains", "Chickens"),
+			[]string{"Ristorante Miron", "Demon Dogs"}, placeName[Restaurant])
+		djangotest.AssertQuerySetEqual(t,
+			orm.Query[ItalianRestaurant](db).Filter("provider__name__contains", "Chickens"),
+			[]string{"Ristorante Miron"}, placeName[ItalianRestaurant])
+
+		lot := &ParkingLot{Place: Place{Name: "Main St", Address: "111 Main St"}}
+		lot.MainSite.SetPK(s1.ID)
+		mustCreate(t, db, lot)
+		lot = &ParkingLot{Place: Place{Name: "Well Lit", Address: "124 Sesame St"}}
+		lot.MainSite.SetPK(data.italianRestaurant.ID)
+		mustCreate(t, db, lot)
+
+		djangotest.AssertEqual(t, mustGet[Restaurant](t, db, "lot__name", "Well Lit").Name, "Ristorante Miron")
+	})
 }
 
 // Ported from Django: tests/model_inheritance/tests.py::ModelInheritanceDataTests.test_update_works_on_parent_and_child_models_at_once
@@ -427,12 +517,70 @@ func TestSelectRelatedWorksOnParentModelFields(t *testing.T) {
 
 // Ported from Django: tests/model_inheritance/tests.py::ModelInheritanceDataTests.test_select_related_defer
 func TestSelectRelatedDefer(t *testing.T) {
-	t.Skip("FIXME-PORT: MTI-3, the reverse one-to-one relation from a parent to its child")
+	djangotest.EachDB(t, inheritanceModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		setUpInheritanceData(t, db)
+		// #23370 - Should be able to defer child fields when using
+		// select_related() from parent to child.
+		qs := orm.Query[Restaurant](db).SelectRelated("italianrestaurant").
+			Defer("italianrestaurant__serves_gnocchi").OrderBy("rating")
+
+		// The field was actually deferred.
+		djangotest.AssertNumQueries(t, db, 2, func() {
+			objs, err := qs.All(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			italian := mustRelatedOne[ItalianRestaurant](t, db, &objs[1], "italianrestaurant")
+			djangotest.AssertEqual(t, orm.DeferredFields(italian), []string{"serves_gnocchi"})
+			if err := orm.Query[ItalianRestaurant](db).RefreshFromDB(ctx, italian, "serves_gnocchi"); err != nil {
+				t.Fatal(err)
+			}
+			djangotest.AssertEqual(t, italian.ServesGnocchi, true)
+		})
+
+		// Model fields where assigned correct values.
+		objs, err := qs.All(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, objs[0].Name, "Demon Dogs")
+		djangotest.AssertEqual(t, *objs[0].Rating, 2)
+		italian := mustRelatedOne[ItalianRestaurant](t, db, &objs[1], "italianrestaurant")
+		djangotest.AssertEqual(t, italian.Name, "Ristorante Miron")
+		djangotest.AssertEqual(t, *italian.Rating, 4)
+	})
 }
 
 // Ported from Django: tests/model_inheritance/tests.py::ModelInheritanceDataTests.test_parent_cache_reuse
 func TestParentCacheReuse(t *testing.T) {
-	t.Skip("FIXME-PORT: MTI-3, the reverse one-to-one relation from a parent to its child")
+	djangotest.EachDB(t, inheritanceModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		place := mustCreate(t, db, &Place{})
+		gc := &GrandChild{}
+		gc.Place.SetPK(place.ID)
+		mustCreate(t, db, gc)
+		// Django's latest("pk").
+		grandParent, err := orm.Query[GrandParent](db).OrderBy("-pk").First(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fetchPlace := func(fk *orm.FK[Place]) {
+			t.Helper()
+			got, err := fk.Fetch(ctx, db)
+			if err != nil {
+				t.Fatal(err)
+			}
+			djangotest.AssertEqual(t, got.ID, place.ID)
+		}
+		djangotest.AssertNumQueries(t, db, 1, func() { fetchPlace(&grandParent.Place) })
+		parent := mustRelatedOne[Parent](t, db, &grandParent, "parent")
+		djangotest.AssertNumQueries(t, db, 0, func() { fetchPlace(&parent.Place) })
+		child := mustRelatedOne[Child](t, db, parent, "child")
+		djangotest.AssertNumQueries(t, db, 0, func() { fetchPlace(&child.Place) })
+		grandchild := mustRelatedOne[GrandChild](t, db, child, "grandchild")
+		djangotest.AssertNumQueries(t, db, 0, func() { fetchPlace(&grandchild.Place) })
+	})
 }
 
 // Ported from Django: tests/model_inheritance/tests.py::ModelInheritanceDataTests.test_update_query_counts

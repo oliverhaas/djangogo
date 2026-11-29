@@ -166,7 +166,7 @@ func newManyCore(db *DB, owner any, name string, wantTarget reflect.Type) manyCo
 		cacheName = f.Attr
 		reverse = false
 	} else {
-		rev, found, ambiguous := ownerModel.lookupReverseAccessor(name)
+		rev, found, ambiguous := ownerModel.lookupInheritedReverseAccessor(name)
 		if ambiguous {
 			core.err = fmt.Errorf("orm: reverse relation %s.%s is ambiguous; set related_name to disambiguate", ownerModel.Name(), name)
 			return core

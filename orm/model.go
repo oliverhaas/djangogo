@@ -46,6 +46,12 @@ type Model struct {
 	// parentLink is the field that links the model to its parent model
 	// under multi-table inheritance, or nil.
 	parentLink *Field
+	// embedded is the model whose struct the struct of the model embeds:
+	// the model a proxy model proxies, or the parent model under
+	// multi-table inheritance. embedIndex is the index sequence of that
+	// struct.
+	embedded   *Model
+	embedIndex []int
 	// parts are the tables that hold the fields of a model with parents,
 	// the tables of the ancestors first; it is nil for a model of one table.
 	parts []tablePart
@@ -177,6 +183,20 @@ func ancestorHops(m, anc *Model) (hops []hop, keyed bool) {
 		cur = parent
 	}
 	return hops, keyed
+}
+
+// structIndex returns the index sequence of the struct of anc within the
+// struct of m, where anc is m, a model that m proxies or an ancestor of m,
+// and reports whether the struct of m embeds the one of anc.
+func (m *Model) structIndex(anc *Model) ([]int, bool) {
+	var idx []int
+	for cur := m; cur != anc; cur = cur.embedded {
+		if cur.embedded == nil {
+			return nil, false
+		}
+		idx = append(idx, cur.embedIndex...)
+	}
+	return idx, true
 }
 
 // keyOf returns the field of m that holds the primary key of anc: the

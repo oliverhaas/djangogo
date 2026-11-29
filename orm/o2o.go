@@ -5,6 +5,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"reflect"
+	"unsafe"
 )
 
 // O2O is a forward one-to-one relation to T (a unique foreign key, Django's
@@ -61,6 +62,9 @@ func (o *O2O[T]) setLoadedObject(obj any, key any) {
 
 // Object returns the loaded object and whether it has been loaded.
 func (o O2O[T]) Object() (*T, bool) { return o.obj, o.loaded }
+
+// loadedObject returns the loaded object, a *T, and whether it is loaded.
+func (o O2O[T]) loadedObject() (any, bool) { return o.obj, o.loaded }
 
 // Scan implements sql.Scanner.
 func (o *O2O[T]) Scan(src any) error {
@@ -137,10 +141,7 @@ func RelatedOne[Child any](ctx context.Context, db *DB, owner any, name string) 
 	if err != nil {
 		return nil, err
 	}
-	ownerPK, zero, err := extractModelPK(ownerModel, ownerVal)
-	if err != nil {
-		return nil, err
-	}
+	ownerPK, zero := reverseOwnerKey(ownerModel, ownerVal, rev)
 	if zero {
 		return nil, relatedDoesNotExist(ownerModel, rev.Name)
 	}
@@ -169,8 +170,69 @@ func RelatedOne[Child any](ctx context.Context, db *DB, owner any, name string) 
 		cp.Elem().Set(ownerVal)
 		ownerPtr = cp
 	}
-	setForwardObject(reflect.ValueOf(childPtr).Elem(), rev.Field, ownerPtr, ownerPK)
+	childVal := reflect.ValueOf(childPtr).Elem()
+	if back := ownerAs(ownerModel, ownerPtr, rev.Field.Rel.Target); back.IsValid() {
+		setForwardObject(childVal, rev.Field, back, ownerPK)
+	}
+	if rev.Field.Rel.ParentLink {
+		shareParentRelations(ownerModel, ownerVal, rev.Source, childVal)
+	}
 	return childPtr, nil
+}
+
+// relationObject is implemented by FK[T] and O2O[T] to read the related key
+// and the loaded object.
+type relationObject interface {
+	Key() any
+	loadedObject() (obj any, loaded bool)
+}
+
+// ownerAs returns a pointer to the struct of model target within the object
+// that ptr points to, a value of m, or an invalid value when the struct of m
+// does not embed the one of target.
+func ownerAs(m *Model, ptr reflect.Value, target *Model) reflect.Value {
+	idx, ok := m.structIndex(target)
+	if !ok {
+		return reflect.Value{}
+	}
+	f := ptr.Elem().FieldByIndex(idx)
+	// Reflection makes an embedded struct of an unexported type read-only,
+	// while its address is that of an object of target all the same.
+	return reflect.NewAt(f.Type(), unsafe.Pointer(f.UnsafeAddr()))
+}
+
+// shareParentRelations gives child, a value of the model child that a parent
+// link of owner reached, the objects that owner, a value of m, has loaded
+// on the relations they both inherit, as Django's
+// ForwardManyToOneDescriptor reads the object cached on an ancestor.
+func shareParentRelations(m *Model, owner reflect.Value, child *Model, childVal reflect.Value) {
+	declaring := func(model *Model, f *Field) *Model {
+		if f.inheritedFrom != nil {
+			return f.inheritedFrom
+		}
+		return model.ConcreteModel()
+	}
+	for _, f := range child.fields {
+		if f.Rel == nil || f.Rel.ParentLink || !isForwardToOne(f.Rel.Kind) || f.inheritedFrom == nil {
+			continue
+		}
+		g, ok := m.byAttr[f.Attr]
+		if !ok || declaring(m, g) != f.inheritedFrom {
+			continue
+		}
+		src, ok := owner.FieldByIndex(g.Index).Interface().(relationObject)
+		if !ok {
+			continue
+		}
+		obj, loaded := src.loadedObject()
+		dst, ok := childVal.FieldByIndex(f.Index).Addr().Interface().(relationLoader)
+		if !ok || !loaded {
+			continue
+		}
+		if cur, ok := childVal.FieldByIndex(f.Index).Interface().(relationObject); ok && cur.Key() == src.Key() {
+			dst.setLoadedObject(obj, src.Key())
+		}
+	}
 }
 
 // relationLoader is implemented by *FK[T] and *O2O[T] to set a key or a loaded
@@ -183,6 +245,11 @@ type relationLoader interface {
 // setForwardObject records targetPtr and targetKey as the loaded object on the
 // relation field f of struct value elem.
 func setForwardObject(elem reflect.Value, f *Field, targetPtr reflect.Value, targetKey any) {
+	if f.Rel != nil && f.Rel.ParentLink {
+		// The parent link is the primary key of the embedded parent
+		// struct, which holds the parent itself.
+		return
+	}
 	var obj any
 	if targetPtr.IsValid() {
 		obj = targetPtr.Interface()

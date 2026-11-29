@@ -332,6 +332,14 @@ func (p *rowPlan) scanWithParent(rows *sql.Rows) (reflect.Value, any, []any, err
 // skipped.
 func (p *rowPlan) attach(elem reflect.Value, holders [][]any) error {
 	objs := make([]reflect.Value, len(p.rels))
+	// shares holds the children reached from their parents through a parent
+	// link, which take the loaded relations of the parent once every
+	// relation of the row is attached.
+	type share struct {
+		ownerModel, child *Model
+		owner, childVal   reflect.Value
+	}
+	var shares []share
 	for i := range p.rels {
 		r := &p.rels[i]
 		owner := elem
@@ -374,8 +382,13 @@ func (p *rowPlan) attach(elem reflect.Value, holders [][]any) error {
 			setReverseOneCacheModel(ownerModel, owner, r.rev.Name, obj.Interface(), target, false)
 			// Cache the back-reference on obj's forward O2O field so
 			// obj.<field>.Fetch requires no query.
-			if ownerPK, zero, pkErr := extractModelPK(ownerModel, owner); pkErr == nil && !zero {
-				setForwardObject(obj.Elem(), r.rev.Field, owner.Addr(), ownerPK)
+			if ownerPK, zero := reverseOwnerKey(ownerModel, owner, r.rev); !zero {
+				if back := ownerAs(ownerModel, owner.Addr(), r.rev.Field.Rel.Target); back.IsValid() {
+					setForwardObject(obj.Elem(), r.rev.Field, back, ownerPK)
+				}
+			}
+			if r.rev.Field.Rel.ParentLink {
+				shares = append(shares, share{ownerModel, target, owner, obj.Elem()})
 			}
 			objs[i] = obj
 			continue
@@ -389,6 +402,9 @@ func (p *rowPlan) attach(elem reflect.Value, holders [][]any) error {
 			}
 		}
 		objs[i] = obj
+	}
+	for _, sh := range shares {
+		shareParentRelations(sh.ownerModel, sh.owner, sh.child, sh.childVal)
 	}
 	return nil
 }

@@ -9,7 +9,7 @@ import (
 )
 
 // Models ported from Django's tests/select_related_onetoone/models.py.
-// Model-inheritance models (AdvancedUserStat, Child1..Child4) are out of scope.
+// Child1 and Child4 have no Go counterpart: Child1 has two concrete parents.
 
 type sroUser struct {
 	orm.RelCache
@@ -43,6 +43,13 @@ type sroStatDetails struct {
 	Comments  int64
 }
 
+// sroAdvancedUserStat mirrors Django's AdvancedUserStat, a multi-table
+// child of UserStat.
+type sroAdvancedUserStat struct {
+	sroUserStat
+	Karma int64
+}
+
 type sroImage struct {
 	orm.RelCache
 	ID   int64
@@ -53,6 +60,33 @@ type sroProduct struct {
 	ID    int64
 	Name  string            `orm:"max_length=100"`
 	Image orm.O2O[sroImage] `orm:"null;on_delete=set_null;related_name=product"`
+}
+
+// sroParent1 mirrors Django's Parent1.
+type sroParent1 struct {
+	orm.RelCache
+	ID    int64
+	Name1 string `orm:"max_length=50"`
+}
+
+// sroParent2 mirrors Django's Parent2.
+type sroParent2 struct {
+	orm.RelCache
+	ID2   int64  `orm:"pk"`
+	Name2 string `orm:"max_length=50"`
+}
+
+// sroChild2 mirrors Django's Child2, a multi-table child of Parent1.
+type sroChild2 struct {
+	sroParent1
+	Parent2 orm.O2O[sroParent2] `orm:"on_delete=cascade;related_name=child2"`
+	Value   int64
+}
+
+// sroChild3 mirrors Django's Child3, a multi-table child of Child2.
+type sroChild3 struct {
+	sroChild2
+	Value3 int64
 }
 
 type sroLinkedList struct {
@@ -66,7 +100,8 @@ type sroLinkedList struct {
 func sroModels() []any {
 	return []any{djangotest.App("select_related_onetoone",
 		&sroUser{}, &sroUserProfile{}, &sroUserStatResult{}, &sroUserStat{},
-		&sroStatDetails{}, &sroImage{}, &sroProduct{}, &sroLinkedList{},
+		&sroStatDetails{}, &sroAdvancedUserStat{}, &sroImage{}, &sroProduct{},
+		&sroParent1{}, &sroParent2{}, &sroChild2{}, &sroChild3{}, &sroLinkedList{},
 	)}
 }
 
@@ -83,7 +118,33 @@ func sroSetUp(t *testing.T, db *orm.DB) {
 	})
 	create(t, db, &sroStatDetails{BaseStats: o2oTo[sroUserStat](userstat.User.PK()), Comments: 259})
 
-	create(t, db, &sroUser{Username: "bob", Email: "bob@example.com"})
+	user2 := create(t, db, &sroUser{Username: "bob", Email: "bob@example.com"})
+	results2 := create(t, db, &sroUserStatResult{Results: "moar results"})
+	advstat := create(t, db, &sroAdvancedUserStat{sroUserStat: sroUserStat{
+		User:    o2oTo[sroUser](user2.ID),
+		Posts:   200,
+		Results: fkTo[sroUserStatResult](results2.ID),
+	}, Karma: 5})
+	create(t, db, &sroStatDetails{BaseStats: o2oTo[sroUserStat](advstat.User.PK()), Comments: 250})
+	create(t, db, &sroParent1{Name1: "Only Parent1"})
+	// Django's Child1, which has no Go counterpart, comes here.
+	p2 := create(t, db, &sroParent2{Name2: "Child2 Parent2"})
+	create(t, db, &sroChild2{
+		sroParent1: sroParent1{Name1: "Child2 Parent1"},
+		Parent2:    o2oTo[sroParent2](p2.ID2),
+		Value:      2,
+	})
+}
+
+// sroRelatedOne returns the object of the reverse one-to-one relation name of
+// owner and fails the test on an error.
+func sroRelatedOne[T any](t *testing.T, db *orm.DB, owner any, name string) *T {
+	t.Helper()
+	obj, err := orm.RelatedOne[T](context.Background(), db, owner, name)
+	if err != nil {
+		t.Fatalf("RelatedOne %s: %v", name, err)
+	}
+	return obj
 }
 
 // Ported from Django: tests/select_related_onetoone/tests.py::ReverseSelectRelatedTestCase.test_basic
@@ -251,6 +312,51 @@ func TestSelectRelatedO2ONotFollowedByDefault(t *testing.T) {
 	})
 }
 
+// Ported from Django: tests/select_related_onetoone/tests.py::ReverseSelectRelatedTestCase.test_follow_from_child_class
+func TestSelectRelatedO2OFollowFromChildClass(t *testing.T) {
+	djangotest.EachDB(t, sroModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		sroSetUp(t, db)
+		djangotest.AssertNumQueries(t, db, 1, func() {
+			stat := mustGet(t, orm.Query[sroAdvancedUserStat](db).SelectRelated("user", "statdetails"), "posts", 200)
+			djangotest.AssertEqual(t, sroRelatedOne[sroStatDetails](t, db, &stat, "statdetails").Comments, int64(250))
+			user, err := stat.User.Fetch(ctx, db)
+			if err != nil {
+				t.Fatalf("User.Fetch: %v", err)
+			}
+			djangotest.AssertEqual(t, user.Username, "bob")
+		})
+	})
+}
+
+// Ported from Django: tests/select_related_onetoone/tests.py::ReverseSelectRelatedTestCase.test_follow_inheritance
+func TestSelectRelatedO2OFollowInheritance(t *testing.T) {
+	djangotest.EachDB(t, sroModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		sroSetUp(t, db)
+		var stat sroUserStat
+		// The reverse name of the parent link is the one of the Go type.
+		djangotest.AssertNumQueries(t, db, 1, func() {
+			stat = mustGet(t, orm.Query[sroUserStat](db).SelectRelated("user", "sroadvanceduserstat"), "posts", 200)
+			adv := sroRelatedOne[sroAdvancedUserStat](t, db, &stat, "sroadvanceduserstat")
+			djangotest.AssertEqual(t, adv.Posts, int64(200))
+			user, err := stat.User.Fetch(ctx, db)
+			if err != nil {
+				t.Fatalf("User.Fetch: %v", err)
+			}
+			djangotest.AssertEqual(t, user.Username, "bob")
+		})
+		djangotest.AssertNumQueries(t, db, 0, func() {
+			adv := sroRelatedOne[sroAdvancedUserStat](t, db, &stat, "sroadvanceduserstat")
+			user, err := adv.User.Fetch(ctx, db)
+			if err != nil {
+				t.Fatalf("User.Fetch: %v", err)
+			}
+			djangotest.AssertEqual(t, user.Username, "bob")
+		})
+	})
+}
+
 // Ported from Django: tests/select_related_onetoone/tests.py::ReverseSelectRelatedTestCase.test_nullable_relation
 func TestSelectRelatedO2ONullableRelation(t *testing.T) {
 	djangotest.EachDB(t, sroModels(), func(t *testing.T, db *orm.DB) {
@@ -311,6 +417,74 @@ func TestSelectRelatedO2ONullableMissingReverse(t *testing.T) {
 	})
 }
 
+// Ported from Django: tests/select_related_onetoone/tests.py::ReverseSelectRelatedTestCase.test_parent_only
+func TestSelectRelatedO2OParentOnly(t *testing.T) {
+	t.Skip("FIXME-PORT: Go: a model has one concrete parent at most, Django: Child1 has the parents Parent1 and Parent2")
+}
+
+// Ported from Django: tests/select_related_onetoone/tests.py::ReverseSelectRelatedTestCase.test_multiple_subclass
+func TestSelectRelatedO2OMultipleSubclass(t *testing.T) {
+	t.Skip("FIXME-PORT: Go: a model has one concrete parent at most, Django: Child1 has the parents Parent1 and Parent2")
+}
+
+// Ported from Django: tests/select_related_onetoone/tests.py::ReverseSelectRelatedTestCase.test_onetoone_with_subclass
+func TestSelectRelatedO2OOneToOneWithSubclass(t *testing.T) {
+	djangotest.EachDB(t, sroModels(), func(t *testing.T, db *orm.DB) {
+		sroSetUp(t, db)
+		djangotest.AssertNumQueries(t, db, 1, func() {
+			p := mustGet(t, orm.Query[sroParent2](db).SelectRelated("child2"), "name2", "Child2 Parent2")
+			djangotest.AssertEqual(t, sroRelatedOne[sroChild2](t, db, &p, "child2").Name1, "Child2 Parent1")
+		})
+	})
+}
+
+// Ported from Django: tests/select_related_onetoone/tests.py::ReverseSelectRelatedTestCase.test_onetoone_with_two_subclasses
+func TestSelectRelatedO2OOneToOneWithTwoSubclasses(t *testing.T) {
+	djangotest.EachDB(t, sroModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		sroSetUp(t, db)
+		// The reverse name of the parent link is the one of the Go type.
+		qs := orm.Query[sroParent2](db).SelectRelated("child2", "child2__srochild3")
+		djangotest.AssertNumQueries(t, db, 1, func() {
+			p := mustGet(t, qs, "name2", "Child2 Parent2")
+			child2 := sroRelatedOne[sroChild2](t, db, &p, "child2")
+			djangotest.AssertEqual(t, child2.Name1, "Child2 Parent1")
+			_, err := orm.RelatedOne[sroChild3](ctx, db, child2, "srochild3")
+			djangotest.AssertErrorIs(t, err, orm.ErrDoesNotExist)
+		})
+		p3 := create(t, db, &sroParent2{Name2: "Child3 Parent2"})
+		create(t, db, &sroChild3{sroChild2: sroChild2{
+			sroParent1: sroParent1{Name1: "Child3 Parent1"},
+			Parent2:    o2oTo[sroParent2](p3.ID2),
+			Value:      2,
+		}, Value3: 3})
+		djangotest.AssertNumQueries(t, db, 1, func() {
+			p := mustGet(t, qs, "name2", "Child3 Parent2")
+			child2 := sroRelatedOne[sroChild2](t, db, &p, "child2")
+			djangotest.AssertEqual(t, child2.Name1, "Child3 Parent1")
+			child3 := sroRelatedOne[sroChild3](t, db, child2, "srochild3")
+			djangotest.AssertEqual(t, child3.Value3, int64(3))
+			djangotest.AssertEqual(t, child3.Value, child2.Value)
+			djangotest.AssertEqual(t, child2.Name1, child3.Name1)
+		})
+	})
+}
+
+// Ported from Django: tests/select_related_onetoone/tests.py::ReverseSelectRelatedTestCase.test_multiinheritance_two_subclasses
+func TestSelectRelatedO2OMultiinheritanceTwoSubclasses(t *testing.T) {
+	t.Skip("FIXME-PORT: Go: a model has one concrete parent at most, Django: Child1 has the parents Parent1 and Parent2")
+}
+
+// Ported from Django: tests/select_related_onetoone/tests.py::ReverseSelectRelatedTestCase.test_inheritance_deferred
+func TestSelectRelatedO2OInheritanceDeferred(t *testing.T) {
+	t.Skip("FIXME-PORT: Go: a model has one concrete parent at most, Django: Child4 is a child of Child1, which has the parents Parent1 and Parent2")
+}
+
+// Ported from Django: tests/select_related_onetoone/tests.py::ReverseSelectRelatedTestCase.test_inheritance_deferred2
+func TestSelectRelatedO2OInheritanceDeferred2(t *testing.T) {
+	t.Skip("FIXME-PORT: Go: a model has one concrete parent at most, Django: Child4 is a child of Child1, which has the parents Parent1 and Parent2")
+}
+
 // Ported from Django: tests/select_related_onetoone/tests.py::ReverseSelectRelatedTestCase.test_self_relation
 func TestSelectRelatedO2OSelfRelation(t *testing.T) {
 	djangotest.EachDB(t, sroModels(), func(t *testing.T, db *orm.DB) {
@@ -339,3 +513,6 @@ func TestSelectRelatedO2OValidation(t *testing.T) {
 		selAssertSelectRelatedError[sroUser](t, db, "username", selNonRel("username", "userprofile, userstat"))
 	})
 }
+
+// No Go counterpart: tests/select_related_onetoone/tests.py::ReverseSelectRelatedValidationTests.test_reverse_related_validation_with_filtered_relation
+// needs FilteredRelation, which the ORM does not have.

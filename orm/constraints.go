@@ -241,9 +241,13 @@ func (m *Model) ValidateConstraints(ctx context.Context, db *DB, instance any, o
 	return validateConstraintsInternal(ctx, db, m, instance, m.normalizeExclude(cfg.exclude), cfg)
 }
 
-// validateConstraintsInternal checks instance against every constraint of m.
+// validateConstraintsInternal checks instance against every constraint of m
+// and of its parents under multi-table inheritance, as Django's
+// Model.get_constraints lists them. The constraints of a parent are checked
+// against the part of instance that holds the fields of the parent.
 func validateConstraintsInternal(ctx context.Context, db *DB, m *Model, instance any, exclude map[string]bool, cfg cleanConfig) error {
-	if len(m.constraints) == 0 {
+	owners := append([]*Model{m}, m.Parents()...)
+	if !slices.ContainsFunc(owners, func(o *Model) bool { return len(o.constraints) > 0 }) {
 		return nil
 	}
 	rv, err := m.inspectInstance(instance)
@@ -252,21 +256,28 @@ func validateConstraintsInternal(ctx context.Context, db *DB, m *Model, instance
 	}
 	adding := instanceAdding(m, rv, cfg)
 	errs := map[string][]*ValidationError{}
-	for _, c := range m.constraints {
-		err := c.validate(ctx, db, m, rv, exclude, adding)
-		if err == nil {
-			continue
+	for _, owner := range owners {
+		idx, ok := m.structIndex(owner)
+		if !ok {
+			return fmt.Errorf("orm: %s does not embed the struct of its parent %s", m.name, owner.name)
 		}
-		var ve *ValidationError
-		if !errors.As(err, &ve) {
-			return err
+		ov := rv.FieldByIndex(idx)
+		for _, c := range owner.constraints {
+			err := c.validate(ctx, db, owner, ov, exclude, adding)
+			if err == nil {
+				continue
+			}
+			var ve *ValidationError
+			if !errors.As(err, &ve) {
+				return err
+			}
+			if u, ok := c.(UniqueConstraint); ok && ve.Code == "unique" && len(u.Fields) == 1 {
+				attr := owner.byName[u.Fields[0]].Attr
+				errs[attr] = append(errs[attr], ve)
+				continue
+			}
+			errs = ve.UpdateErrorDict(errs)
 		}
-		if u, ok := c.(UniqueConstraint); ok && ve.Code == "unique" && len(u.Fields) == 1 {
-			attr := m.byName[u.Fields[0]].Attr
-			errs[attr] = append(errs[attr], ve)
-			continue
-		}
-		errs = ve.UpdateErrorDict(errs)
 	}
 	if len(errs) > 0 {
 		return &ValidationError{Fields: errs}

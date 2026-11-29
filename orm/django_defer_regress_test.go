@@ -8,8 +8,7 @@ import (
 	"github.com/oliverhaas/djangogo/orm"
 )
 
-// Models ported from Django's tests/defer_regress/models.py. Base and
-// Derived need multi-table inheritance, which the ORM does not have.
+// Models ported from Django's tests/defer_regress/models.py.
 
 // drItem is Django's defer_regress.Item.
 type drItem struct {
@@ -133,12 +132,25 @@ type drRequest struct {
 	Request4 string `orm:"max_length=255;default=request4"`
 }
 
+// drBase is Django's defer_regress.Base.
+type drBase struct {
+	orm.RelCache
+	ID   int64
+	Text string `orm:"type=text"`
+}
+
+// drDerived is Django's defer_regress.Derived, a multi-table child of Base.
+type drDerived struct {
+	drBase
+	OtherText string `orm:"type=text"`
+}
+
 // drModels returns the models of the defer_regress tests.
 func drModels() []any {
 	return []any{djangotest.App("defer_regress",
 		&drItem{}, &drRelatedItem{}, &drProxyRelated{}, &drProxy{}, &drChild{}, &drLeaf{}, &drResolveThis{}, &drSimpleItem{},
 		&drFeature{}, &drSpecialFeature{}, &drOneToOneItem{}, &drItemAndSimpleItem{},
-		&drProfile{}, &drLocation{}, &drRequest{},
+		&drProfile{}, &drLocation{}, &drRequest{}, &drBase{}, &drDerived{},
 	)}
 }
 
@@ -251,9 +263,27 @@ func TestDeferRegressTicket16409(t *testing.T) {
 	})
 }
 
-// Skipped: tests/defer_regress/tests.py::DeferRegressionTest.test_ticket_23270
+// Ported from Django: tests/defer_regress/tests.py::DeferRegressionTest.test_ticket_23270
 func TestDeferRegressTicket23270(t *testing.T) {
-	t.Skip("needs multi-table inheritance, which the ORM does not have")
+	djangotest.EachDB(t, drModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		d := create(t, db, &drDerived{drBase: drBase{Text: "foo"}, OtherText: "bar"})
+		// The reverse relation of the parent link is named after the Go
+		// type, drderived for Django's derived.
+		djangotest.AssertNumQueries(t, db, 1, func() {
+			obj, err := orm.Query[drBase](db).SelectRelated("drderived").Defer("text").First(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			derived, err := orm.RelatedOne[drDerived](ctx, db, &obj, "drderived")
+			if err != nil {
+				t.Fatal(err)
+			}
+			djangotest.AssertEqual(t, derived.OtherText, "bar")
+			djangotest.AssertEqual(t, orm.DeferredFields(obj), []string{"text"})
+			djangotest.AssertEqual(t, derived.ID, d.ID)
+		})
+	})
 }
 
 // Ported from Django: tests/defer_regress/tests.py::DeferRegressionTest.test_only_and_defer_usage_on_proxy_models

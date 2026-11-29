@@ -8,10 +8,9 @@ import (
 	"github.com/oliverhaas/djangogo/orm"
 )
 
-// Models ported from Django's tests/defer/models.py. Child, BigChild and
-// ShadowChild need multi-table inheritance, which the ORM does not have, so
-// ChildProxy proxies Primary. RefreshPrimaryProxy overrides refresh_from_db,
-// which has no Go counterpart.
+// Models ported from Django's tests/defer/models.py. ShadowChild overrides a
+// class attribute of its parent and RefreshPrimaryProxy overrides
+// refresh_from_db, which have no Go counterpart.
 
 // dfSecondary is Django's defer.Secondary.
 type dfSecondary struct {
@@ -42,10 +41,18 @@ type dfPrimaryOneToOne struct {
 	Related orm.O2O[dfSecondary] `orm:"on_delete=cascade;related_name=primary_o2o"`
 }
 
-// dfChildProxy is Django's defer.ChildProxy. Django's ChildProxy proxies
-// Child, a multi-table child of Primary that adds no fields; this one
-// proxies dfPrimary.
-type dfChildProxy struct{ dfPrimary }
+// dfChild is Django's defer.Child, a multi-table child of Primary that adds
+// no fields.
+type dfChild struct{ dfPrimary }
+
+// dfBigChild is Django's defer.BigChild.
+type dfBigChild struct {
+	dfPrimary
+	Other string `orm:"max_length=50"`
+}
+
+// dfChildProxy is Django's defer.ChildProxy.
+type dfChildProxy struct{ dfChild }
 
 // Meta makes dfChildProxy a proxy model.
 func (dfChildProxy) Meta() orm.Meta { return orm.Meta{Proxy: true} }
@@ -58,7 +65,8 @@ type dfPlain struct {
 
 // dfModels returns the models of the defer tests.
 func dfModels() []any {
-	return []any{djangotest.App("defer", &dfSecondary{}, &dfPrimary{}, &dfPrimaryOneToOne{}, &dfChildProxy{}, &dfPlain{})}
+	return []any{djangotest.App("defer", &dfSecondary{}, &dfPrimary{}, &dfPrimaryOneToOne{},
+		&dfChild{}, &dfBigChild{}, &dfChildProxy{}, &dfPlain{})}
 }
 
 // dfSetUp creates the rows of Django's DeferTests.setUpTestData.
@@ -325,14 +333,46 @@ func TestDeferNeedsRelCache(t *testing.T) {
 	})
 }
 
-// Skipped: tests/defer/tests.py::DeferTests.test_defer_baseclass_when_subclass_has_no_added_fields
-func TestDeferBaseclassWhenSubclassHasNoAddedFields(t *testing.T) {
-	t.Skip("needs multi-table inheritance, which the ORM does not have")
+// dfRefresh loads the deferred fields keys of obj, which Django loads on
+// access.
+func dfRefresh[T any](t *testing.T, db *orm.DB, obj *T, keys ...string) {
+	t.Helper()
+	if err := orm.Query[T](db).RefreshFromDB(context.Background(), obj, keys...); err != nil {
+		t.Fatalf("RefreshFromDB: %v", err)
+	}
 }
 
-// Skipped: tests/defer/tests.py::DeferTests.test_only_baseclass_when_subclass_has_no_added_fields
+// Ported from Django: tests/defer/tests.py::DeferTests.test_defer_baseclass_when_subclass_has_no_added_fields
+func TestDeferBaseclassWhenSubclassHasNoAddedFields(t *testing.T) {
+	djangotest.EachDB(t, dfModels(), func(t *testing.T, db *orm.DB) {
+		s1, _ := dfSetUp(t, db)
+		// Regression for #10572 - A subclass with no extra fields can defer
+		// fields from the base class.
+		create(t, db, &dfChild{dfPrimary{Name: "c1", Value: "foo", Related: fkTo[dfSecondary](s1.ID)}})
+		// You can defer a field on a baseclass when the subclass has no
+		// fields.
+		obj := mustGet(t, orm.Query[dfChild](db).Defer("value"), "name", "c1")
+		dfAssertDelayed(t, obj, 1)
+		djangotest.AssertEqual(t, obj.Name, "c1")
+		dfRefresh(t, db, &obj, "value")
+		djangotest.AssertEqual(t, obj.Value, "foo")
+	})
+}
+
+// Ported from Django: tests/defer/tests.py::DeferTests.test_only_baseclass_when_subclass_has_no_added_fields
 func TestDeferOnlyBaseclassWhenSubclassHasNoAddedFields(t *testing.T) {
-	t.Skip("needs multi-table inheritance, which the ORM does not have")
+	djangotest.EachDB(t, dfModels(), func(t *testing.T, db *orm.DB) {
+		s1, _ := dfSetUp(t, db)
+		// You can retrieve a single column on a base class with no fields.
+		create(t, db, &dfChild{dfPrimary{Name: "c1", Value: "foo", Related: fkTo[dfSecondary](s1.ID)}})
+		obj := mustGet(t, orm.Query[dfChild](db).Only("name"), "name", "c1")
+		// on an inherited model, its PK is also fetched, hence '3' deferred
+		// fields.
+		dfAssertDelayed(t, obj, 3)
+		djangotest.AssertEqual(t, obj.Name, "c1")
+		dfRefresh(t, db, &obj, "value")
+		djangotest.AssertEqual(t, obj.Value, "foo")
+	})
 }
 
 // No Go counterpart: tests/defer/tests.py::DeferTests.test_defer_of_overridden_scalar
@@ -361,29 +401,83 @@ func TestDeferFKAttname(t *testing.T) {
 	})
 }
 
-// Skipped: tests/defer/tests.py::BigChildDeferTests.test_defer_baseclass_when_subclass_has_added_field
+// dfBigChildSetUp creates the rows of Django's
+// BigChildDeferTests.setUpTestData.
+func dfBigChildSetUp(t *testing.T, db *orm.DB) {
+	t.Helper()
+	s1 := create(t, db, &dfSecondary{First: "x1", Second: "y1"})
+	create(t, db, &dfBigChild{
+		dfPrimary: dfPrimary{Name: "b1", Value: "foo", Related: fkTo[dfSecondary](s1.ID)},
+		Other:     "bar",
+	})
+}
+
+// dfAssertBigChild checks the values of the BigChild obj, loading its
+// deferred fields first.
+func dfAssertBigChild(t *testing.T, db *orm.DB, obj *dfBigChild) {
+	t.Helper()
+	if deferred := orm.DeferredFields(obj); len(deferred) > 0 {
+		dfRefresh(t, db, obj, deferred...)
+	}
+	djangotest.AssertEqual(t, obj.Name, "b1")
+	djangotest.AssertEqual(t, obj.Value, "foo")
+	djangotest.AssertEqual(t, obj.Other, "bar")
+}
+
+// Ported from Django: tests/defer/tests.py::BigChildDeferTests.test_defer_baseclass_when_subclass_has_added_field
 func TestDeferBaseclassWhenSubclassHasAddedField(t *testing.T) {
-	t.Skip("needs multi-table inheritance, which the ORM does not have")
+	djangotest.EachDB(t, dfModels(), func(t *testing.T, db *orm.DB) {
+		dfBigChildSetUp(t, db)
+		// You can defer a field on a baseclass.
+		obj := mustGet(t, orm.Query[dfBigChild](db).Defer("value"), "name", "b1")
+		dfAssertDelayed(t, obj, 1)
+		dfAssertBigChild(t, db, &obj)
+	})
 }
 
-// Skipped: tests/defer/tests.py::BigChildDeferTests.test_defer_subclass
+// Ported from Django: tests/defer/tests.py::BigChildDeferTests.test_defer_subclass
 func TestDeferSubclass(t *testing.T) {
-	t.Skip("needs multi-table inheritance, which the ORM does not have")
+	djangotest.EachDB(t, dfModels(), func(t *testing.T, db *orm.DB) {
+		dfBigChildSetUp(t, db)
+		// You can defer a field on a subclass.
+		obj := mustGet(t, orm.Query[dfBigChild](db).Defer("other"), "name", "b1")
+		dfAssertDelayed(t, obj, 1)
+		dfAssertBigChild(t, db, &obj)
+	})
 }
 
-// Skipped: tests/defer/tests.py::BigChildDeferTests.test_defer_subclass_both
+// Ported from Django: tests/defer/tests.py::BigChildDeferTests.test_defer_subclass_both
 func TestDeferSubclassBoth(t *testing.T) {
-	t.Skip("needs multi-table inheritance, which the ORM does not have")
+	djangotest.EachDB(t, dfModels(), func(t *testing.T, db *orm.DB) {
+		dfBigChildSetUp(t, db)
+		// Deferring fields from both superclass and subclass works.
+		obj := mustGet(t, orm.Query[dfBigChild](db).Defer("other", "value"), "name", "b1")
+		dfAssertDelayed(t, obj, 2)
+	})
 }
 
-// Skipped: tests/defer/tests.py::BigChildDeferTests.test_only_baseclass_when_subclass_has_added_field
+// Ported from Django: tests/defer/tests.py::BigChildDeferTests.test_only_baseclass_when_subclass_has_added_field
 func TestDeferOnlyBaseclassWhenSubclassHasAddedField(t *testing.T) {
-	t.Skip("needs multi-table inheritance, which the ORM does not have")
+	djangotest.EachDB(t, dfModels(), func(t *testing.T, db *orm.DB) {
+		dfBigChildSetUp(t, db)
+		// You can retrieve a single field on a baseclass.
+		obj := mustGet(t, orm.Query[dfBigChild](db).Only("name"), "name", "b1")
+		// when inherited model, its PK is also fetched, hence '4' deferred
+		// fields.
+		dfAssertDelayed(t, obj, 4)
+		dfAssertBigChild(t, db, &obj)
+	})
 }
 
-// Skipped: tests/defer/tests.py::BigChildDeferTests.test_only_subclass
+// Ported from Django: tests/defer/tests.py::BigChildDeferTests.test_only_subclass
 func TestDeferOnlySubclass(t *testing.T) {
-	t.Skip("needs multi-table inheritance, which the ORM does not have")
+	djangotest.EachDB(t, dfModels(), func(t *testing.T, db *orm.DB) {
+		dfBigChildSetUp(t, db)
+		// You can retrieve a single field on a subclass.
+		obj := mustGet(t, orm.Query[dfBigChild](db).Only("other"), "name", "b1")
+		dfAssertDelayed(t, obj, 4)
+		dfAssertBigChild(t, db, &obj)
+	})
 }
 
 // Ported from Django: tests/defer/tests.py::TestDefer2.test_defer_proxy
@@ -391,7 +485,7 @@ func TestDeferProxy(t *testing.T) {
 	djangotest.EachDB(t, dfModels(), func(t *testing.T, db *orm.DB) {
 		ctx := context.Background()
 		related := create(t, db, &dfSecondary{First: "x1", Second: "x2"})
-		create(t, db, &dfChildProxy{dfPrimary{Name: "p1", Value: "xx", Related: fkTo[dfSecondary](related.ID)}})
+		create(t, db, &dfChildProxy{dfChild{dfPrimary{Name: "p1", Value: "xx", Related: fkTo[dfSecondary](related.ID)}}})
 		// Django's select_related() without names skips the deferred foreign
 		// key related, so it follows no relation here. The Go SelectRelated
 		// names its relations and refuses a deferred one, so the query leaves
@@ -410,9 +504,26 @@ func TestDeferProxy(t *testing.T) {
 	})
 }
 
-// Skipped: tests/defer/tests.py::TestDefer2.test_defer_inheritance_pk_chaining
+// Ported from Django: tests/defer/tests.py::TestDefer2.test_defer_inheritance_pk_chaining
 func TestDeferInheritancePKChaining(t *testing.T) {
-	t.Skip("needs multi-table inheritance, which the ORM does not have")
+	djangotest.EachDB(t, dfModels(), func(t *testing.T, db *orm.DB) {
+		// When an inherited model is fetched from the DB, its PK is also
+		// fetched. When getting the PK of the parent model it is useful to
+		// use the already fetched parent model PK if it happens to be
+		// available.
+		s1 := create(t, db, &dfSecondary{First: "x1", Second: "y1"})
+		bc := create(t, db, &dfBigChild{
+			dfPrimary: dfPrimary{Name: "b1", Value: "foo", Related: fkTo[dfSecondary](s1.ID)},
+			Other:     "bar",
+		})
+		var bcDeferred dfBigChild
+		djangotest.AssertNumQueries(t, db, 1, func() {
+			bcDeferred = mustGet(t, orm.Query[dfBigChild](db).Only("name"), "pk", bc.ID)
+		})
+		// The parent link and the primary key of the parent are the same Go
+		// field, so reading the key needs no query.
+		djangotest.AssertEqual(t, bcDeferred.ID, bc.ID)
+	})
 }
 
 // No Go counterpart: tests/defer/tests.py::TestDefer2.test_eq compares model

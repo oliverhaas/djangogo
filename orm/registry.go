@@ -256,6 +256,8 @@ func (r *Registry) RegisterApp(app string, model any) (*Model, error) {
 		goType:     st,
 		cacheIndex: lay.cacheIndex,
 		parentLink: parentLink,
+		embedded:   lay.parent,
+		embedIndex: lay.parentIndex,
 
 		privateFields: privateFields,
 		genericRels:   genericRels,

@@ -193,10 +193,10 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
   model struct wins, as Go's selector rules decide, where Django resolves
   the bases depth-first. A model has one concrete parent at most and always
   the automatic parent link `<parent>_ptr`: there is no `parent_link=True`
-  field. Deleting a child deletes the rows of its parents unless
-  `orm.KeepParents()` is given. The reverse one-to-one relation from a
-  parent to its child, the serializers, model forms and the admin do not
-  handle multi-table inheritance yet.
+  field. The reverse one-to-one relation from a parent to its child is
+  named after the Go type of the child. Deleting a child deletes the rows of
+  its parents unless `orm.KeepParents()` is given. The serializers, model
+  forms and the admin do not handle multi-table inheritance yet.
   `unique_for_date`, `unique_for_year` and `unique_for_month` read a datetime
   in UTC. A constraint has no `deferrable`, `include` or `opclasses`,
   cannot refer to a field across a relation, and its expressions cannot be

@@ -24,6 +24,13 @@ type rawAuthor struct {
 // Meta names the table as Django does.
 func (rawAuthor) Meta() orm.Meta { return orm.Meta{Table: "raw_query_author"} }
 
+// rawFriendlyAuthor is Django's raw_query.FriendlyAuthor, a multi-table
+// child of Author.
+type rawFriendlyAuthor struct{ rawAuthor }
+
+// Meta names the table as Django does.
+func (rawFriendlyAuthor) Meta() orm.Meta { return orm.Meta{Table: "raw_query_friendlyauthor"} }
+
 // rawBook is Django's raw_query.Book.
 type rawBook struct {
 	ID          int64
@@ -69,7 +76,7 @@ func (rawReviewer) Meta() orm.Meta { return orm.Meta{Table: "raw_query_reviewer"
 // FriendlyAuthor are left out: see the skipped tests.
 func rawModels() []any {
 	return []any{djangotest.App("raw_query",
-		&rawAuthor{}, &rawBook{}, &rawCoffee{}, &rawMixedCaseIDColumn{}, &rawReviewer{})}
+		&rawAuthor{}, &rawFriendlyAuthor{}, &rawBook{}, &rawCoffee{}, &rawMixedCaseIDColumn{}, &rawReviewer{})}
 }
 
 // rawFixture is the data of Django's RawQueryTests.
@@ -420,7 +427,15 @@ func TestRawQueryGetItem(t *testing.T) {
 
 // Ported from Django: tests/raw_query/tests.py::RawQueryTests.test_inheritance
 func TestRawQueryInheritance(t *testing.T) {
-	t.Skip("needs model inheritance, which the ORM does not have")
+	djangotest.EachDB(t, rawModels(), func(t *testing.T, db *orm.DB) {
+		f := create(t, db, &rawFriendlyAuthor{rawAuthor{FirstName: "Wesley", LastName: "Chun", Dob: day(1962, 10, 28)}})
+		rows := rawAll(t, orm.Raw[rawFriendlyAuthor](db, "SELECT * FROM raw_query_friendlyauthor"))
+		pks := make([]int64, 0, len(rows))
+		for _, o := range rows {
+			pks = append(pks, o.ID)
+		}
+		djangotest.AssertEqual(t, pks, []int64{f.ID})
+	})
 }
 
 // Ported from Django: tests/raw_query/tests.py::RawQueryTests.test_query_count

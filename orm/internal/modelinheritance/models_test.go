@@ -81,6 +81,7 @@ type Chef struct {
 // Place is tests/model_inheritance/models.py::Place, the parent of the
 // models below under multi-table inheritance.
 type Place struct {
+	orm.RelCache
 	ID      int64
 	Name    string `orm:"max_length=50"`
 	Address string `orm:"max_length=80"`
@@ -132,6 +133,14 @@ type CustomSupplier struct {
 	Supplier
 }
 
+// ParkingLot is tests/model_inheritance/models.py::ParkingLot. Django's
+// explicit parent link "parent" is the automatic link place_ptr here, as Go
+// has no parent_link=True field.
+type ParkingLot struct {
+	Place
+	MainSite orm.FK[Place] `orm:"related_name=lot;on_delete=cascade"`
+}
+
 // Title is tests/model_inheritance/models.py::Title.
 type Title struct {
 	ID    int64
@@ -178,7 +187,7 @@ type GrandChild struct{ Child }
 func inheritanceModels() []any {
 	return []any{djangotest.App("model_inheritance",
 		&Worker{}, &Student{}, &Post{}, &Comment{}, &Link{},
-		&Chef{}, &Place{}, &Restaurant{}, &ItalianRestaurant{}, &Supplier{}, &CustomSupplier{},
+		&Chef{}, &Place{}, &Restaurant{}, &ItalianRestaurant{}, &Supplier{}, &CustomSupplier{}, &ParkingLot{},
 		&Title{}, &Base{}, &SubBase{},
 		&GrandParent{}, &Parent{}, &Child{}, &GrandChild{})}
 }

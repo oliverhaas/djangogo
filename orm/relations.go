@@ -215,6 +215,9 @@ func (f *FK[T]) setLoadedObject(obj any, key any) {
 // Object returns the loaded object and whether it has been loaded.
 func (f FK[T]) Object() (*T, bool) { return f.obj, f.loaded }
 
+// loadedObject returns the loaded object, a *T, and whether it is loaded.
+func (f FK[T]) loadedObject() (any, bool) { return f.obj, f.loaded }
+
 // Scan implements sql.Scanner.
 func (f *FK[T]) Scan(src any) error {
 	key, err := scanRelationKey(f.relTarget(), "FK", src)
