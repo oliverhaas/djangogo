@@ -50,11 +50,13 @@ type User struct {
 	perms *permCache
 }
 
-// Meta names the table as Django does and gives the username Django's
-// validator and the message for a taken name.
+// Meta names the table as Django does, makes the model swappable by the
+// setting AUTH_USER_MODEL and gives the username Django's validator and the
+// message for a taken name.
 func (User) Meta() orm.Meta {
 	return orm.Meta{
 		Table:      "auth_user",
+		Swappable:  "AUTH_USER_MODEL",
 		Validators: map[string][]orm.Validator{"username": {validateUsernameField}},
 		ErrorMessages: map[string]map[string]string{
 			"username": {"unique": "A user with that username already exists."},

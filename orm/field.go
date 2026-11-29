@@ -293,6 +293,9 @@ func parseStructField(sf reflect.StructField, index []int) (*Field, bool, error)
 				}
 			}
 		}
+		if f.Rel.targetType == nil && f.Rel.To == "" {
+			return nil, false, fmt.Errorf("orm: field %s: an orm.AnyFK needs the tag to=", sf.Name)
+		}
 		// ON DELETE SET NULL requires a nullable column, as Django enforces.
 		if f.Rel.OnDelete == OnDeleteSetNull && !f.Null {
 			return nil, false, fmt.Errorf("orm: field %s: on_delete=set_null requires null", sf.Name)
@@ -459,8 +462,9 @@ func parseDefault(kind Kind, raw string) (any, error) {
 // applyRelationTagOption applies a single parsed tag token to a relation field.
 // A relation field accepts the common options (null, unique, blank, index,
 // editable=, verbose_name=, help_text=, unique_for_date=, unique_for_year=,
-// unique_for_month=, column=), on_delete=, db_constraint=, to_field= and
-// default= (a key of the target, empty for NULL), but rejects scalar-only
+// unique_for_month=, column=), on_delete=, db_constraint=, to= (on an
+// AnyFK), to_field= and default= (a key of the target, empty for NULL), but
+// rejects scalar-only
 // options such as max_length, type=text, and pk.
 func applyRelationTagOption(f *Field, fieldName, token string) error {
 	if handled, err := applyCommonTagOption(f, fieldName, token); handled || err != nil {
@@ -485,6 +489,11 @@ func applyRelationTagOption(f *Field, fieldName, token string) error {
 		f.defaultRaw = token[len("default="):]
 	case strings.HasPrefix(token, "db_constraint="):
 		return applyDBConstraintTag(f, fieldName, token)
+	case strings.HasPrefix(token, "to="):
+		if f.Rel.targetType != nil {
+			return fmt.Errorf("orm: field %s: to= is only valid on an orm.AnyFK", fieldName)
+		}
+		f.Rel.To = token[len("to="):]
 	case strings.HasPrefix(token, "to_field="):
 		name := token[len("to_field="):]
 		if name == "" {

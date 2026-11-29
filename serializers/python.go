@@ -375,9 +375,14 @@ func extractRelationState(rel *orm.Relation, fv reflect.Value) (any, any) {
 	if objMeth := fv.MethodByName("Object"); objMeth.IsValid() {
 		res := objMeth.Call(nil)
 		if len(res) == 2 && res[1].Bool() && !res[0].IsNil() {
-			loadedObj = res[0].Interface()
+			obj := res[0]
+			if obj.Kind() == reflect.Interface {
+				// The object of an orm.AnyFK.
+				obj = obj.Elem()
+			}
+			loadedObj = obj.Interface()
 			if key := rel.TargetKey(); pk == nil && key != nil {
-				pk, _ = valueFromField(rel.Target, res[0].Elem(), key)
+				pk, _ = valueFromField(rel.Target, obj.Elem(), key)
 			}
 		}
 	}

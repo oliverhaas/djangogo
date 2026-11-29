@@ -555,9 +555,9 @@ func syncLoadedRelations(reg *Registry, m *Model, v reflect.Value, operation str
 			continue
 		}
 		fv := v.FieldByIndex(f.Index)
-		if loader, ok := fv.Addr().Interface().(relationLoader); ok && f.Rel.targetKey != nil {
+		if loader, ok := fv.Addr().Interface().(relationLoader); ok {
 			// Let Fetch of the saved row look the key up by its field.
-			loader.setKeyField(f.Rel.targetKey.Attr)
+			stampRelation(loader, f)
 		}
 		keyed, ok := fv.Interface().(interface{ Key() any })
 		if !ok || (keyed.Key() != nil && f.Rel.targetKey == nil) {
@@ -571,6 +571,7 @@ func syncLoadedRelations(reg *Registry, m *Model, v reflect.Value, operation str
 		if len(res) != 2 || !res[1].Bool() || res[0].IsNil() {
 			continue
 		}
+		res[0] = unwrapInterface(res[0])
 		targetPK, zero, err := extractModelPK(f.Rel.Target, res[0].Elem())
 		if err != nil {
 			return err

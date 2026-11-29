@@ -47,7 +47,12 @@ type Relation struct {
 	RelatedName string
 	// RelatedQueryName is the explicit related_query_name= tag option, or "" for default.
 	RelatedQueryName string
-	// targetType is the related struct type (e.g. Author).
+	// To is the tag to= of an AnyFK: the label of the target model, or the
+	// name of a setting of Registry.Swap. It is "" for FK, O2O and M2M,
+	// whose type names the target.
+	To string
+	// targetType is the related struct type (e.g. Author), nil for an
+	// AnyFK.
 	targetType reflect.Type
 	// Target is the resolved related model, set by Registry.Resolve.
 	Target *Model

@@ -251,7 +251,7 @@ func PopulateStruct(m *orm.Model, cleaned map[string]any, dest any) error {
 			if obj := reflect.ValueOf(val); obj.Kind() == reflect.Pointer && !obj.IsNil() &&
 				obj.Elem().Type() == mf.Rel.Target.GoType() {
 				if setObject := fv.Addr().MethodByName("SetObject"); setObject.IsValid() &&
-					setObject.Type().In(0) == obj.Type() {
+					obj.Type().AssignableTo(setObject.Type().In(0)) {
 					setObject.Call([]reflect.Value{obj, reflect.ValueOf(&key).Elem()})
 					continue
 				}

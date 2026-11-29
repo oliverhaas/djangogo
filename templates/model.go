@@ -663,6 +663,10 @@ func (c converter) relation(out map[string]any, f *orm.Field, fv reflect.Value, 
 		return
 	}
 	obj := res[0]
+	if obj.Kind() == reflect.Interface {
+		// The object of an orm.AnyFK.
+		obj = obj.Elem()
+	}
 	if obj.Kind() != reflect.Pointer || obj.IsNil() || f.Rel.Target == nil || depth >= maxModelDepth {
 		return
 	}

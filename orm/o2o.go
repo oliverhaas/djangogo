@@ -267,7 +267,7 @@ func setForwardObject(elem reflect.Value, f *Field, targetPtr reflect.Value, tar
 	}
 	if loader, ok := elem.FieldByIndex(f.Index).Addr().Interface().(relationLoader); ok {
 		loader.setLoadedObject(obj, targetKey)
-		loader.setKeyField(keyFieldAttr(f))
+		stampRelation(loader, f)
 	}
 }
 
@@ -286,6 +286,6 @@ func keyFieldAttr(f *Field) string {
 func setForwardKey(elem reflect.Value, f *Field, key any) {
 	if loader, ok := elem.FieldByIndex(f.Index).Addr().Interface().(relationLoader); ok {
 		loader.SetKey(key)
-		loader.setKeyField(keyFieldAttr(f))
+		stampRelation(loader, f)
 	}
 }

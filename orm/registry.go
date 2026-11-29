@@ -321,14 +321,22 @@ func (r *Registry) Resolve() error {
 			if f.Rel == nil {
 				continue
 			}
-			tm, ok := r.byType[f.Rel.targetType]
-			if !ok {
-				return fmt.Errorf(
-					"orm: model %s field %s references unregistered model %s",
-					m.name, f.Name, f.Rel.targetType,
-				)
+			if f.Rel.targetType == nil {
+				tm, err := r.modelForTo(m, f)
+				if err != nil {
+					return err
+				}
+				f.Rel.Target = tm
+			} else {
+				tm, ok := r.byType[f.Rel.targetType]
+				if !ok {
+					return fmt.Errorf(
+						"orm: model %s field %s references unregistered model %s",
+						m.name, f.Name, f.Rel.targetType,
+					)
+				}
+				f.Rel.Target = tm
 			}
-			f.Rel.Target = tm
 			if err := resolveToField(m, f); err != nil {
 				return err
 			}

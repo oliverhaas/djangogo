@@ -100,7 +100,7 @@ func collectStepObjects(parentModel *Model, objs []reflect.Value, step prefetchS
 			if objFn.IsValid() {
 				res := objFn.Call(nil)
 				if res[1].Bool() {
-					appendPtr(res[0])
+					appendPtr(unwrapInterface(res[0]))
 				}
 			}
 		case stepReverseO2O:

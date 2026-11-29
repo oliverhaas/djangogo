@@ -34,8 +34,9 @@ type LogEntry struct {
 	ID int64
 	// ActionTime is the time of the action. LogActions sets it.
 	ActionTime time.Time `orm:"editable=false;verbose_name=action time"`
-	// User is the user who acted.
-	User orm.FK[auth.User] `orm:"on_delete=cascade;verbose_name=user"`
+	// User is the user who acted, a row of the user model: auth.User, or the
+	// model that the setting AUTH_USER_MODEL names.
+	User orm.AnyFK `orm:"to=AUTH_USER_MODEL;on_delete=cascade;verbose_name=user"`
 	// ContentType is the model of the object, nil when the content type was
 	// deleted.
 	ContentType orm.FK[contenttypes.ContentType] `orm:"null;blank;on_delete=set_null;verbose_name=content type"`
@@ -532,7 +533,14 @@ func (s *AdminSite) historyContext(r *http.Request, e *entry, objectID string, c
 		l := &page.ObjectList[i]
 		username, fullName := "", ""
 		if u, ok := l.User.Object(); ok && u != nil {
-			username, fullName = u.GetUsername(), u.GetFullName()
+			// A custom user model without these methods shows nothing, as
+			// Django's template does.
+			if v, ok := u.(interface{ GetUsername() string }); ok {
+				username = v.GetUsername()
+			}
+			if v, ok := u.(interface{ GetFullName() string }); ok {
+				fullName = v.GetFullName()
+			}
 		}
 		actions[i] = map[string]any{
 			"action_time":    l.ActionTime,
