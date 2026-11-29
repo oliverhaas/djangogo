@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -641,8 +643,78 @@ func TestObjectsReplaceTheQuerySet(t *testing.T) {
 
 // Ported from Django: tests/model_formsets/tests.py::ModelFormsetTest.test_model_inheritance
 func TestModelInheritance(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: the ORM has no multi-table inheritance, " +
-		"Django: a formset of BetterAuthor(Author) with the hidden author_ptr")
+	eachDB(t, func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		betterAuthorFormSet := func() *forms.ModelFormSet[BetterAuthor] {
+			return forms.NewModelFormSet[BetterAuthor](db)
+		}
+		formset := betterAuthorFormSet()
+		djangotest.AssertEqual(t, len(formset.Forms()), 1)
+		djangotest.AssertHTMLEqual(t, formset.Forms()[0].AsP(),
+			`<p><label for="id_form-0-name">Name:</label>`+
+				`<input id="id_form-0-name" type="text" name="form-0-name" maxlength="100">`+
+				`</p><p><label for="id_form-0-write_speed">Write speed:</label>`+
+				`<input type="number" name="form-0-write_speed" id="id_form-0-write_speed">`+
+				`<input type="hidden" name="form-0-author_ptr" id="id_form-0-author_ptr">`+
+				`</p>`)
+
+		data := postData(
+			"form-TOTAL_FORMS", "1", // the number of forms rendered
+			"form-INITIAL_FORMS", "0", // the number of forms with initial data
+			"form-MAX_NUM_FORMS", "", // the max number of forms
+			"form-0-author_ptr", "",
+			"form-0-name", "Ernest Hemingway",
+			"form-0-write_speed", "10",
+		)
+		bound := betterAuthorFormSet().Bind(data)
+		djangotest.AssertEqual(t, bound.IsValid(), true)
+		saved, err := bound.Save(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, len(saved), 1)
+		hemingway := get[BetterAuthor](t, db, "name", "Ernest Hemingway")
+		djangotest.AssertEqual(t, saved[0].ID, hemingway.ID)
+		hemingwayID := hemingway.ID
+
+		formset = betterAuthorFormSet()
+		djangotest.AssertEqual(t, len(formset.Forms()), 2)
+		djangotest.AssertHTMLEqual(t, formset.Forms()[0].AsP(), fmt.Sprintf(
+			`<p><label for="id_form-0-name">Name:</label>`+
+				`<input id="id_form-0-name" type="text" name="form-0-name" `+
+				`value="Ernest Hemingway" maxlength="100"></p>`+
+				`<p><label for="id_form-0-write_speed">Write speed:</label>`+
+				`<input type="number" name="form-0-write_speed" value="10" `+
+				`id="id_form-0-write_speed">`+
+				`<input type="hidden" name="form-0-author_ptr" value="%d" `+
+				`id="id_form-0-author_ptr"></p>`, hemingwayID))
+		djangotest.AssertHTMLEqual(t, formset.Forms()[1].AsP(),
+			`<p><label for="id_form-1-name">Name:</label>`+
+				`<input id="id_form-1-name" type="text" name="form-1-name" maxlength="100">`+
+				`</p><p><label for="id_form-1-write_speed">Write speed:</label>`+
+				`<input type="number" name="form-1-write_speed" id="id_form-1-write_speed">`+
+				`<input type="hidden" name="form-1-author_ptr" id="id_form-1-author_ptr">`+
+				`</p>`)
+
+		data = postData(
+			"form-TOTAL_FORMS", "2", // the number of forms rendered
+			"form-INITIAL_FORMS", "1", // the number of forms with initial data
+			"form-MAX_NUM_FORMS", "", // the max number of forms
+			"form-0-author_ptr", strconv.FormatInt(hemingwayID, 10),
+			"form-0-name", "Ernest Hemingway",
+			"form-0-write_speed", "10",
+			"form-1-author_ptr", "",
+			"form-1-name", "",
+			"form-1-write_speed", "",
+		)
+		bound = betterAuthorFormSet().Bind(data)
+		djangotest.AssertEqual(t, bound.IsValid(), true)
+		saved, err = bound.Save(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, len(saved), 0)
+	})
 }
 
 // Ported from Django: tests/model_formsets/tests.py::ModelFormsetTest.test_inline_formsets
@@ -857,8 +929,52 @@ func TestInlineFormsetsWithCustomPK(t *testing.T) {
 
 // Ported from Django: tests/model_formsets/tests.py::ModelFormsetTest.test_inline_formsets_with_multi_table_inheritance
 func TestInlineFormsetsWithMultiTableInheritance(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: the ORM has no multi-table inheritance, " +
-		"Django: an inline formset of AlternateBook(Book) with the hidden book_ptr")
+	eachDB(t, func(t *testing.T, db *orm.DB) {
+		// Test inline formsets where the inline-edited object uses multi-table
+		// inheritance, thus has a non AutoField yet auto-created primary key.
+		authorBooksFormSet3 := func() *forms.InlineFormSet[Author, AlternateBook] {
+			fs := forms.NewInlineFormSet[Author, AlternateBook](db, "")
+			fs.CanDelete, fs.Extra = false, 1
+			return fs
+		}
+		author := create(t, db, &Author{ID: 1, Name: "Charles Baudelaire"})
+
+		formset := authorBooksFormSet3().WithInstance(author)
+		djangotest.AssertEqual(t, len(formset.Forms()), 1)
+		djangotest.AssertHTMLEqual(t, formset.Forms()[0].AsP(),
+			`<p><label for="id_alternatebook_set-0-title">Title:</label>`+
+				`<input id="id_alternatebook_set-0-title" type="text" `+
+				`name="alternatebook_set-0-title" maxlength="100"></p>`+
+				`<p><label for="id_alternatebook_set-0-notes">Notes:</label>`+
+				`<input id="id_alternatebook_set-0-notes" type="text" `+
+				`name="alternatebook_set-0-notes" maxlength="100">`+
+				`<input type="hidden" name="alternatebook_set-0-author" value="1" `+
+				`id="id_alternatebook_set-0-author">`+
+				`<input type="hidden" name="alternatebook_set-0-book_ptr" `+
+				`id="id_alternatebook_set-0-book_ptr"></p>`)
+
+		data := postData(
+			// The number of forms rendered.
+			"alternatebook_set-TOTAL_FORMS", "1",
+			// The number of forms with initial data.
+			"alternatebook_set-INITIAL_FORMS", "0",
+			// The max number of forms.
+			"alternatebook_set-MAX_NUM_FORMS", "",
+			"alternatebook_set-0-title", "Flowers of Evil",
+			"alternatebook_set-0-notes", "English translation of Les Fleurs du Mal",
+		)
+		formset = authorBooksFormSet3().WithInstance(author).Bind(data)
+		djangotest.AssertEqual(t, formset.IsValid(), true)
+
+		saved, err := formset.Save(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, len(saved), 1)
+		book1 := saved[0]
+		djangotest.AssertEqual(t, book1.Title, "Flowers of Evil")
+		djangotest.AssertEqual(t, book1.Notes, "English translation of Les Fleurs du Mal")
+	})
 }
 
 // Ported from Django: tests/model_formsets/tests.py::ModelFormsetTest.test_inline_formsets_with_nullable_unique_together
@@ -1278,8 +1394,18 @@ func TestUniqueTrueEnforcesMaxNumOne(t *testing.T) {
 
 // Ported from Django: tests/model_formsets/tests.py::ModelFormsetTest.test_foreign_keys_in_parents
 func TestForeignKeysInParents(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: the ORM has no multi-table inheritance, " +
-		"Django: _get_foreign_key finds the foreign key of Restaurant(Place) to Owner")
+	eachDB(t, func(t *testing.T, db *orm.DB) {
+		restaurant := forms.NewInlineFormSet[Restaurant, Owner](db, "")
+		if err := restaurant.Err(); err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, restaurant.FK().Rel.Kind, orm.RelFK)
+		mexican := forms.NewInlineFormSet[MexicanRestaurant, Owner](db, "")
+		if err := mexican.Err(); err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, mexican.FK().Rel.Kind, orm.RelFK)
+	})
 }
 
 // Ported from Django: tests/model_formsets/tests.py::ModelFormsetTest.test_unique_validation
@@ -1548,9 +1674,17 @@ func TestInlineformsetWithJsonfield(t *testing.T) {
 }
 
 // Ported from Django: tests/model_formsets/tests.py::ModelFormsetTest.test_model_formset_with_custom_pk
+//
+// A formset for a model whose primary key is a parent link, Django's
+// the_restaurant, still gets the hidden field of the key. The Go parent link
+// is the automatic mexicanrestaurant_ptr.
 func TestModelFormsetWithCustomPK(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: the ORM has no multi-table inheritance, " +
-		"Django: ClassyMexicanRestaurant keeps the hidden the_restaurant parent link")
+	eachDB(t, func(t *testing.T, db *orm.DB) {
+		formset := forms.NewModelFormSet[ClassyMexicanRestaurant](db, forms.WithFields("tacos_are_yummy"))
+		names := formset.Forms()[0].FieldNames()
+		slices.Sort(names)
+		djangotest.AssertEqual(t, names, []string{"mexicanrestaurant_ptr", "tacos_are_yummy"})
+	})
 }
 
 // Ported from Django: tests/model_formsets/tests.py::ModelFormsetTest.test_model_formset_with_initial_model_instance
@@ -1864,8 +1998,18 @@ func TestValidationWithoutID(t *testing.T) {
 
 // Ported from Django: tests/model_formsets/tests.py::ModelFormsetTest.test_validation_with_child_model_without_id
 func TestValidationWithChildModelWithoutID(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: the ORM has no multi-table inheritance, " +
-		"Django: a BetterAuthor formset requires the author_ptr parent link")
+	eachDB(t, func(t *testing.T, db *orm.DB) {
+		data := postData(
+			"form-TOTAL_FORMS", "1",
+			"form-INITIAL_FORMS", "1",
+			"form-MAX_NUM_FORMS", "",
+			"form-0-name", "Charles",
+			"form-0-write_speed", "10",
+		)
+		formset := forms.NewModelFormSet[BetterAuthor](db).Bind(data)
+		djangotest.AssertEqual(t, errorMessages(formset.Errors()),
+			[]map[string][]string{{"author_ptr": {"This field is required."}}})
+	})
 }
 
 // Ported from Django: tests/model_formsets/tests.py::ModelFormsetTest.test_validation_with_invalid_id

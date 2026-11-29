@@ -3,6 +3,7 @@ package modelformsets_test
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,7 +22,72 @@ func TestFormsetOverToField(t *testing.T) {
 
 // Ported from Django: tests/model_formsets_regress/tests.py::InlineFormsetTests.test_formset_over_inherited_model
 func TestFormsetOverInheritedModel(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: the ORM has no multi-table inheritance; Django: Restaurant inherits from Place")
+	// A formset over a ForeignKey with a to_field can be saved.
+	eachDB(t, func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		form := forms.NewModelForm[RegressRestaurant](db, forms.WithFields(forms.AllFields))
+		formSet := forms.NewInlineFormSet[RegressRestaurant, Manager](db, "", forms.WithFields(forms.AllFields))
+
+		// Instantiate the Form and FormSet to prove
+		// you can create a form with no data
+		djangotest.AssertEqual(t, form.Err(), nil)
+		djangotest.AssertEqual(t, formSet.WithInstance(&RegressRestaurant{}).Err(), nil)
+
+		// Now create a new Restaurant and Manager instance
+		data := postData(
+			"name", "Guido's House of Pasta",
+			"manager_set-TOTAL_FORMS", "1",
+			"manager_set-INITIAL_FORMS", "0",
+			"manager_set-MAX_NUM_FORMS", "0",
+			"manager_set-0-name", "Guido Van Rossum",
+		)
+		bound := form.Bind(data)
+		if !bound.IsValid() {
+			t.Fatalf("Errors found on form:%v", bound.Errors().Messages())
+		}
+		restaurant, err := bound.Save(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		save := func(data url.Values) {
+			t.Helper()
+			formset := formSet.WithInstance(restaurant).Bind(data)
+			if !formset.IsValid() {
+				t.Fatalf("Errors found on formset:%v", errorMessages(formset.Errors()))
+			}
+			if _, err := formset.Save(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+		save(data)
+		manager := all(t, orm.Query[Manager](db))
+		djangotest.AssertEqual(t, manager[0].Name, "Guido Van Rossum")
+
+		// Now update the Manager instance
+		save(postData(
+			"manager_set-TOTAL_FORMS", "1",
+			"manager_set-INITIAL_FORMS", "1",
+			"manager_set-MAX_NUM_FORMS", "0",
+			"manager_set-0-id", strconv.FormatInt(manager[0].ID, 10),
+			"manager_set-0-name", "Terry Gilliam",
+		))
+		manager = all(t, orm.Query[Manager](db))
+		djangotest.AssertEqual(t, manager[0].Name, "Terry Gilliam")
+
+		// Now add a new Manager instance
+		save(postData(
+			"manager_set-TOTAL_FORMS", "2",
+			"manager_set-INITIAL_FORMS", "1",
+			"manager_set-MAX_NUM_FORMS", "0",
+			"manager_set-0-id", strconv.FormatInt(manager[0].ID, 10),
+			"manager_set-0-name", "Terry Gilliam",
+			"manager_set-1-name", "John Cleese",
+		))
+		manager = all(t, orm.Query[Manager](db).OrderBy("name"))
+		djangotest.AssertEqual(t, manager[0].Name, "John Cleese")
+		djangotest.AssertEqual(t, manager[1].Name, "Terry Gilliam")
+	})
 }
 
 // Ported from Django: tests/model_formsets_regress/tests.py::InlineFormsetTests.test_inline_model_with_to_field

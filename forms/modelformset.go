@@ -936,8 +936,9 @@ func NewInlineFormSet[P, T any](db *orm.DB, fkName string, opts ...ModelFormOpti
 
 // inlineForeignKey returns the foreign key of model to parent, Django's
 // _get_foreign_key. A key to a proxy model counts for the model the proxy
-// stands for and its other proxies, and a key to the concrete model counts
-// for its proxies.
+// stands for and its other proxies, a key to the concrete model counts
+// for its proxies, and a key to an ancestor of parent under multi-table
+// inheritance counts for parent.
 //
 // An fk_name that points at parent itself is valid for a proxy of a proxy
 // too, where Django raises: Django compares the proxy_for_model of such a
@@ -948,6 +949,7 @@ func inlineForeignKey(parent, model *orm.Model, fkName string) (*orm.Field, erro
 	if parent.Proxy() {
 		parents = append(parents, parent.ConcreteModel())
 	}
+	parents = append(parents, parent.Parents()...)
 	toParent := func(f *orm.Field) bool {
 		if f.Rel == nil || (f.Rel.Kind != orm.RelFK && f.Rel.Kind != orm.RelO2O) {
 			return false

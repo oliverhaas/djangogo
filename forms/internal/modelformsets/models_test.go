@@ -26,6 +26,14 @@ func (Author) Meta() orm.Meta { return orm.Meta{Ordering: []string{"name"}} }
 // String returns the name.
 func (a Author) String() string { return a.Name }
 
+// BetterAuthor is the BetterAuthor model of Django's
+// tests/model_formsets/models.py, a child of Author under multi-table
+// inheritance.
+type BetterAuthor struct {
+	Author
+	WriteSpeed int
+}
+
 // Book is the Book model of Django's tests/model_formsets/models.py. Its
 // clean() assertion has no Go counterpart.
 type Book struct {
@@ -41,6 +49,17 @@ func (Book) Meta() orm.Meta {
 
 // String returns the title.
 func (b Book) String() string { return b.Title }
+
+// AlternateBook is the AlternateBook model of Django's
+// tests/model_formsets/models.py, a child of Book under multi-table
+// inheritance.
+type AlternateBook struct {
+	Book
+	Notes string `orm:"max_length=100"`
+}
+
+// String returns the title and the notes.
+func (b AlternateBook) String() string { return b.Title + " - " + b.Notes }
 
 // BookWithCustomPK is the BookWithCustomPK model of Django's
 // tests/model_formsets/models.py.
@@ -109,6 +128,31 @@ func (Owner) Meta() orm.Meta { return orm.Meta{Ordering: []string{"auto_id"}} }
 // String returns the name. Django's __str__ adds the place, which a Go
 // String method cannot load.
 func (o Owner) String() string { return o.Name }
+
+// Restaurant is the Restaurant model of Django's
+// tests/model_formsets/models.py, a child of Place under multi-table
+// inheritance.
+type Restaurant struct {
+	Place
+	ServesPizza bool
+}
+
+// MexicanRestaurant is the MexicanRestaurant model of Django's
+// tests/model_formsets/models.py, a child of Restaurant under multi-table
+// inheritance.
+type MexicanRestaurant struct {
+	Restaurant
+	ServesTacos bool
+}
+
+// ClassyMexicanRestaurant is the ClassyMexicanRestaurant model of Django's
+// tests/model_formsets/models.py. Django declares its parent link as the
+// field the_restaurant with parent_link=True; the Go parent link is the
+// automatic mexicanrestaurant_ptr.
+type ClassyMexicanRestaurant struct {
+	MexicanRestaurant
+	TacosAreYummy bool
+}
 
 // Location is the Location model of Django's tests/model_formsets/models.py.
 type Location struct {
@@ -284,6 +328,28 @@ type Network struct {
 	Name string `orm:"max_length=15"`
 }
 
+// RegressPlace is the Place model of Django's
+// tests/model_formsets_regress/models.py.
+type RegressPlace struct {
+	ID   int64
+	Name string `orm:"max_length=50"`
+}
+
+// RegressRestaurant is the Restaurant model of Django's
+// tests/model_formsets_regress/models.py, a child of RegressPlace under
+// multi-table inheritance.
+type RegressRestaurant struct {
+	RegressPlace
+}
+
+// Manager is the Manager model of Django's
+// tests/model_formsets_regress/models.py.
+type Manager struct {
+	ID         int64
+	Restaurant orm.FK[RegressRestaurant]
+	Name       string `orm:"max_length=50"`
+}
+
 // Host is the Host model of Django's tests/model_formsets_regress/models.py.
 type Host struct {
 	ID       int64
@@ -313,13 +379,15 @@ func (ConstraintPrice) Meta() orm.Meta {
 func models() []any {
 	return []any{
 		djangotest.App("model_formsets",
-			&Author{}, &Book{}, &BookWithCustomPK{}, &Editor{}, &BookWithOptionalAltEditor{},
-			&AuthorMeeting{}, &CustomPrimaryKey{}, &Place{}, &Owner{}, &Location{}, &OwnerProfile{},
+			&Author{}, &BetterAuthor{}, &Book{}, &AlternateBook{}, &BookWithCustomPK{}, &Editor{},
+			&BookWithOptionalAltEditor{}, &AuthorMeeting{}, &CustomPrimaryKey{}, &Place{}, &Owner{},
+			&Location{}, &OwnerProfile{}, &Restaurant{}, &MexicanRestaurant{}, &ClassyMexicanRestaurant{},
 			&Product{}, &Price{}, &Repository{}, &Revision{}, &Person{}, &Team{}, &Player{},
 			&Poet{}, &Poem{}, &Post{}, &AutoPKParent{}, &UUIDPKChildOfAutoPKParent{}, &ConstraintPrice{},
 			&UUIDPKParent{}, &UUIDPKChild{}, &ChildWithEditablePK{}, &AutoPKChildOfUUIDPKParent{},
 		),
-		djangotest.App("model_formsets_regress", &User{}, &UserSite{}, &Network{}, &Host{}),
+		djangotest.App("model_formsets_regress", &User{}, &UserSite{}, &RegressPlace{}, &RegressRestaurant{},
+			&Manager{}, &Network{}, &Host{}),
 	}
 }
 

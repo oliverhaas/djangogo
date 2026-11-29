@@ -1228,9 +1228,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   serializers and `dumpdata` write the fields and many-to-many relations
   that a child declares itself, and with `NaturalPrimaryKeys` its parent
   link, as Django's serializers do, and loading a child writes its own
-  table only. A model has one concrete parent at most, there is no explicit
-  `parent_link=True` field, and model forms and the admin do not handle
-  multi-table inheritance yet.
+  table only. A model formset of a child renders its parent link as a hidden
+  field, and an inline formset finds a foreign key to an ancestor of the
+  parent model, as Django's `_get_foreign_key` does. A model has one
+  concrete parent at most, there is no explicit `parent_link=True` field,
+  and the admin does not handle multi-table inheritance yet.
 
 ### Changed
 
