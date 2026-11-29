@@ -10,9 +10,8 @@ import (
 	"github.com/oliverhaas/djangogo/orm"
 )
 
-// Models ported from Django's tests/delete_regress/models.py. Eaten and the
-// location_value field of Item are left out: they need to_field and
-// db_constraint, which the ORM does not have.
+// Models ported from Django's tests/delete_regress/models.py. Eaten is left
+// out: it needs to_field, which the ORM does not have.
 
 // dlAward is tests/delete_regress/models.py::Award.
 type dlAward struct {
@@ -110,11 +109,12 @@ type dlLocation struct {
 	Version orm.FK[dlVersion] `orm:"blank;null;on_delete=set_null"`
 }
 
-// dlItem is tests/delete_regress/models.py::Item without location_value.
+// dlItem is tests/delete_regress/models.py::Item.
 type dlItem struct {
-	ID       int64
-	Version  orm.FK[dlVersion]  `orm:"on_delete=cascade"`
-	Location orm.FK[dlLocation] `orm:"blank;null;on_delete=set_null"`
+	ID            int64
+	Version       orm.FK[dlVersion]  `orm:"on_delete=cascade"`
+	Location      orm.FK[dlLocation] `orm:"blank;null;on_delete=set_null"`
+	LocationValue orm.FK[dlLocation] `orm:"default=1;on_delete=set(42);db_constraint=false;related_name=+"`
 }
 
 // dlFile is tests/delete_regress/models.py::File.
@@ -677,9 +677,25 @@ func TestDeleteRegressDisallowedDeleteDistinctOn(t *testing.T) {
 	t.Skip("FIXME-PORT: needs QuerySet.distinct(*fields), which the ORM does not have")
 }
 
+// Django deletes a loaded object, Go deletes through a queryset, which
+// selects the primary keys of its rows first: one query more.
+//
 // Ported from Django: tests/delete_regress/tests.py::SetQueryCountTests.test_set_querycount
 func TestDeleteRegressSetQuerycount(t *testing.T) {
-	t.Skip("FIXME-PORT: needs db_constraint, which the ORM does not have")
+	djangotest.EachDB(t, deleteRegressModels(), func(t *testing.T, db *orm.DB) {
+		policy := create(t, db, &dlPolicy{})
+		version := create(t, db, &dlVersion{Policy: fkTo[dlPolicy](policy.ID)})
+		location := create(t, db, &dlLocation{Version: fkTo[dlVersion](version.ID)})
+		create(t, db, &dlItem{
+			Version:       fkTo[dlVersion](version.ID),
+			Location:      fkTo[dlLocation](location.ID),
+			LocationValue: fkTo[dlLocation](location.ID),
+		})
+		// 2 UPDATEs for SET of item values and one for DELETE locations.
+		djangotest.AssertNumQueries(t, db, 4, func() {
+			dlDelete[dlLocation](t, db, location.ID)
+		})
+	})
 }
 
 // Ported from Django: tests/delete_regress/tests.py::SetCallableCollectorDefaultTests.test_set

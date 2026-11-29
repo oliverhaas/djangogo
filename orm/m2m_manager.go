@@ -314,12 +314,14 @@ func (m *ManyManager[T]) First(ctx context.Context) (T, error) {
 // Count returns the number of related T rows, reading from the prefetch cache
 // when populated and otherwise querying the through table directly without
 // joining the target table (matching Django's optimization). A manager that
-// is not plain counts the rows of its queryset instead.
+// is not plain, or a target foreign key with db_constraint=false, whose
+// through rows can name missing rows, counts the rows of its queryset
+// instead.
 func (m *ManyManager[T]) Count(ctx context.Context) (int64, error) {
 	if m.core.err != nil {
 		return 0, m.core.err
 	}
-	if !m.core.manager.plain() || m.core.named {
+	if !m.core.manager.plain() || m.core.named || m.core.targetFK.Rel.NoDBConstraint {
 		return m.QuerySet().Count(ctx)
 	}
 	if items, _, ok := getPrefetchListCache(m.core.ownerModel, m.core.ownerVal, m.core.cacheName); ok {
@@ -353,13 +355,14 @@ func (m *ManyManager[T]) Count(ctx context.Context) (int64, error) {
 
 // Exists reports whether any T row is related to the owner, reading from the
 // prefetch cache when populated and otherwise querying the through table
-// directly without joining the target table. A manager that is not plain
-// checks the rows of its queryset instead.
+// directly without joining the target table. A manager that is not plain, or
+// a target foreign key with db_constraint=false, checks the rows of its
+// queryset instead.
 func (m *ManyManager[T]) Exists(ctx context.Context) (bool, error) {
 	if m.core.err != nil {
 		return false, m.core.err
 	}
-	if !m.core.manager.plain() || m.core.named {
+	if !m.core.manager.plain() || m.core.named || m.core.targetFK.Rel.NoDBConstraint {
 		return m.QuerySet().Exists(ctx)
 	}
 	if items, _, ok := getPrefetchListCache(m.core.ownerModel, m.core.ownerVal, m.core.cacheName); ok {

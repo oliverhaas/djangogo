@@ -398,6 +398,7 @@ func (w *writer) fieldParts(f FieldState) string {
 	if f.RelOnDelete != orm.OnDeleteDoNothing {
 		parts = append(parts, "RelOnDelete: "+onDeleteSource(f.RelOnDelete))
 	}
+	flag(f.RelNoDBConstraint, "RelNoDBConstraint")
 	if f.RelThrough != "" {
 		parts = append(parts, fmt.Sprintf("RelThrough: %q", f.RelThrough))
 	}

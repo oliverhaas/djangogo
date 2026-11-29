@@ -127,8 +127,8 @@ func (d Dialect) ColumnType(f *orm.Field) string {
 }
 
 // CreateTableSQL returns a CREATE TABLE statement for m in field-declaration
-// order. Each resolved foreign-key field also emits a table-level FOREIGN KEY
-// constraint after the column definitions.
+// order. Each resolved foreign-key field without db_constraint=false also
+// emits a table-level FOREIGN KEY constraint after the column definitions.
 func (d Dialect) CreateTableSQL(m *orm.Model) string {
 	fields := m.LocalFields()
 	defs := make([]string, 0, len(fields))
@@ -137,7 +137,7 @@ func (d Dialect) CreateTableSQL(m *orm.Model) string {
 		defs = append(defs, d.Quote(f.Column)+" "+d.ColumnType(f))
 	}
 	for _, f := range fields {
-		if f.Rel != nil && f.Rel.Target != nil {
+		if f.Rel != nil && f.Rel.Target != nil && !f.Rel.NoDBConstraint {
 			target := f.Rel.Target
 			defs = append(defs, "FOREIGN KEY ("+d.Quote(f.Column)+") REFERENCES "+
 				d.Quote(target.Table())+" ("+d.Quote(target.PrimaryKey().Column)+")"+

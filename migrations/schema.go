@@ -134,9 +134,9 @@ func (e *SchemaEditor) referencesClause(state *ProjectState, f FieldState) (stri
 }
 
 // createTableSQL renders CREATE TABLE named table for the fields of ms, with
-// a FOREIGN KEY constraint per relation and the table constraints of
-// ms.Constraints. It is the statement orm.DB.CreateTable issues, so a
-// migrated schema equals a directly created one.
+// a FOREIGN KEY constraint per relation without db_constraint=false and the
+// table constraints of ms.Constraints. It is the statement orm.DB.CreateTable
+// issues, so a migrated schema equals a directly created one.
 func (e *SchemaEditor) createTableSQL(state *ProjectState, ms *ModelState, table string) (string, error) {
 	fields := ms.Fields
 	defs := make([]string, 0, len(fields))
@@ -147,7 +147,7 @@ func (e *SchemaEditor) createTableSQL(state *ProjectState, ms *ModelState, table
 		defs = append(defs, e.columnDef(f))
 	}
 	for _, f := range fields {
-		if !f.IsRelation() || f.IsManyToMany() {
+		if !f.hasFKConstraint() {
 			continue
 		}
 		ref, err := e.referencesClause(state, f)
@@ -326,7 +326,7 @@ func (e *SchemaEditor) addField(ctx context.Context, state *ProjectState, oldMS,
 		return err
 	}
 	ref := ""
-	if f.IsRelation() {
+	if f.hasFKConstraint() {
 		clause, err := e.referencesClause(state, f)
 		if err != nil {
 			return err
@@ -394,7 +394,7 @@ func schemaEqual(a, b FieldState) bool {
 	return a.Kind == b.Kind && a.PrimaryKey == b.PrimaryKey && a.Null == b.Null && a.Unique == b.Unique &&
 		a.MaxLength == b.MaxLength && a.MaxDigits == b.MaxDigits && a.DecimalPlaces == b.DecimalPlaces &&
 		shouldIndex(a) == shouldIndex(b) && a.IsRelation() == b.IsRelation() &&
-		a.RelTo == b.RelTo && a.RelOnDelete == b.RelOnDelete
+		a.RelTo == b.RelTo && a.RelOnDelete == b.RelOnDelete && a.RelNoDBConstraint == b.RelNoDBConstraint
 }
 
 // alterField changes the column of oldF into the column of newF, or updates

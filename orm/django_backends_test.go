@@ -2,6 +2,7 @@ package orm_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -236,5 +237,97 @@ func TestBackendsExecuteSQLFlushStatements(t *testing.T) {
 		if err != nil {
 			t.Fatalf("verify Atomic: %v", err)
 		}
+	})
+}
+
+// bkObject is Django's backends.Object.
+type bkObject struct {
+	ID             int64
+	RelatedObjects orm.M2M[bkObject]         `orm:"db_constraint=false;symmetrical=false"`
+	ObjRef         orm.FK[bkObjectReference] `orm:"null;on_delete=cascade"`
+}
+
+// bkObjectReference is Django's backends.ObjectReference.
+type bkObjectReference struct {
+	ID  int64
+	Obj orm.FK[bkObject] `orm:"on_delete=cascade;db_constraint=false"`
+}
+
+// bkDBConstraintModels returns the models of Django's DBConstraintTestCase.
+func bkDBConstraintModels() []any {
+	return []any{djangotest.App("backends", &bkObject{}, &bkObjectReference{})}
+}
+
+// Ported from Django: tests/backends/tests.py::DBConstraintTestCase.test_can_reference_existent
+func TestBackendsDBConstraintCanReferenceExistent(t *testing.T) {
+	djangotest.EachDB(t, bkDBConstraintModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		obj := create(t, db, &bkObject{})
+		ref := create(t, db, &bkObjectReference{Obj: fkTo[bkObject](obj.ID)})
+		got, err := ref.Obj.Fetch(ctx, db)
+		if err != nil {
+			t.Fatalf("ref.obj: %v", err)
+		}
+		djangotest.AssertEqual(t, got.ID, obj.ID)
+
+		fetched := mustGet(t, orm.Query[bkObjectReference](db), "obj", obj.ID)
+		got, err = fetched.Obj.Fetch(ctx, db)
+		if err != nil {
+			t.Fatalf("ref.obj: %v", err)
+		}
+		djangotest.AssertEqual(t, got.ID, obj.ID)
+	})
+}
+
+// Ported from Django: tests/backends/tests.py::DBConstraintTestCase.test_can_reference_non_existent
+func TestBackendsDBConstraintCanReferenceNonExistent(t *testing.T) {
+	djangotest.EachDB(t, bkDBConstraintModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		exists, err := orm.Query[bkObject](db).Filter("id", 12345).Exists(ctx)
+		if err != nil {
+			t.Fatalf("Exists: %v", err)
+		}
+		djangotest.AssertEqual(t, exists, false)
+		ref := create(t, db, &bkObjectReference{Obj: fkTo[bkObject](12345)})
+		refNew := mustGet(t, orm.Query[bkObjectReference](db), "obj_id", 12345)
+		djangotest.AssertEqual(t, refNew.ID, ref.ID)
+
+		_, err = ref.Obj.Fetch(ctx, db)
+		djangotest.AssertErrorIs(t, err, orm.ErrDoesNotExist)
+	})
+}
+
+// Ported from Django: tests/backends/tests.py::DBConstraintTestCase.test_many_to_many
+func TestBackendsDBConstraintManyToMany(t *testing.T) {
+	djangotest.EachDB(t, bkDBConstraintModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		obj := create(t, db, &bkObject{})
+		related := orm.Many[bkObject](db, obj, "related_objects")
+		if err := related.Create(ctx, &bkObject{}); err != nil {
+			t.Fatalf("obj.related_objects.create: %v", err)
+		}
+		djangotest.AssertEqual(t, mustCount(t, orm.Query[bkObject](db)), int64(2))
+		count := func() int64 {
+			t.Helper()
+			n, err := related.Count(ctx)
+			if err != nil {
+				t.Fatalf("obj.related_objects.count: %v", err)
+			}
+			return n
+		}
+		djangotest.AssertEqual(t, count(), int64(1))
+
+		// The intermediary model has no Go type, so the row goes in with SQL.
+		through := "backends_bkobject_related_objects"
+		insert := fmt.Sprintf("INSERT INTO %s (from_bkobject_id, to_bkobject_id) VALUES (%d, 12345)", through, obj.ID)
+		if _, err := db.SQL().ExecContext(ctx, insert); err != nil {
+			t.Fatalf("create the intermediary row: %v", err)
+		}
+		djangotest.AssertEqual(t, count(), int64(1))
+		var rows int64
+		if err := db.SQL().QueryRowContext(ctx, "SELECT COUNT(*) FROM "+through).Scan(&rows); err != nil {
+			t.Fatalf("count the intermediary rows: %v", err)
+		}
+		djangotest.AssertEqual(t, rows, int64(2))
 	})
 }

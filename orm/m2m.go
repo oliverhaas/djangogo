@@ -82,6 +82,8 @@ func applyM2MTagOption(f *Field, fieldName, token string) error {
 		f.Rel.symmetricalSet = true
 	case strings.HasPrefix(token, "symmetrical="):
 		return fmt.Errorf("orm: field %s: invalid %q: symmetrical must be true or false", fieldName, token)
+	case strings.HasPrefix(token, "db_constraint="):
+		return applyDBConstraintTag(f, fieldName, token)
 	case strings.HasPrefix(token, "db_table="):
 		tbl := strings.TrimSpace(token[len("db_table="):])
 		if tbl == "" {
@@ -127,6 +129,9 @@ func (r *Registry) resolveM2MRelations() error {
 			f.Rel.Target = tm
 			if f.Rel.ThroughName != "" && f.Rel.DBTable != "" {
 				return fmt.Errorf("orm: model %s field %s: cannot specify both through and db_table", m.name, f.Name)
+			}
+			if f.Rel.ThroughName != "" && f.Rel.NoDBConstraint {
+				return fmt.Errorf("orm: model %s field %s: cannot specify both through and db_constraint=false", m.name, f.Name)
 			}
 			if m == tm {
 				if !f.Rel.symmetricalSet {
@@ -305,11 +310,12 @@ func (r *Registry) synthesizeThroughModel(src *Model, f *Field, target *Model, a
 		Attr:   srcAttr,
 		Column: srcCol,
 		Rel: &Relation{
-			Kind:       RelFK,
-			Column:     srcCol,
-			OnDelete:   OnDeleteCascade,
-			targetType: src.goType,
-			Target:     src,
+			Kind:           RelFK,
+			Column:         srcCol,
+			OnDelete:       OnDeleteCascade,
+			NoDBConstraint: f.Rel.NoDBConstraint,
+			targetType:     src.goType,
+			Target:         src,
 		},
 	}
 	applyFKTargetKind(srcField, srcPK)
@@ -319,11 +325,12 @@ func (r *Registry) synthesizeThroughModel(src *Model, f *Field, target *Model, a
 		Attr:   dstAttr,
 		Column: dstCol,
 		Rel: &Relation{
-			Kind:       RelFK,
-			Column:     dstCol,
-			OnDelete:   OnDeleteCascade,
-			targetType: target.goType,
-			Target:     target,
+			Kind:           RelFK,
+			Column:         dstCol,
+			OnDelete:       OnDeleteCascade,
+			NoDBConstraint: f.Rel.NoDBConstraint,
+			targetType:     target.goType,
+			Target:         target,
 		},
 	}
 	applyFKTargetKind(dstField, dstPK)

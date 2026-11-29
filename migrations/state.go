@@ -44,6 +44,10 @@ type FieldState struct {
 	RelTo string
 	// RelOnDelete is the ON DELETE action of a foreign key.
 	RelOnDelete orm.OnDelete
+	// RelNoDBConstraint reports db_constraint=false: the column of a foreign
+	// key gets no FOREIGN KEY constraint, and on an M2M field neither column
+	// of the auto-created join table does.
+	RelNoDBConstraint bool
 	// RelThrough is the label of an explicit M2M through model ("app.Model"),
 	// or "" when the join table is auto-created.
 	RelThrough string
@@ -80,6 +84,13 @@ func (f FieldState) IsRelation() bool { return f.RelKind != orm.RelNone && f.Rel
 // IsManyToMany reports whether the field is a many-to-many relation.
 func (f FieldState) IsManyToMany() bool { return f.RelKind == orm.RelM2M }
 
+// hasFKConstraint reports whether the column of f carries a FOREIGN KEY
+// constraint: f is a foreign key or one-to-one field without
+// db_constraint=false.
+func (f FieldState) hasFKConstraint() bool {
+	return f.IsRelation() && !f.IsManyToMany() && !f.RelNoDBConstraint
+}
+
 // IsConcrete reports whether the field corresponds to a column on its model's table.
 func (f FieldState) IsConcrete() bool { return f.RelKind != orm.RelM2M }
 
@@ -95,11 +106,12 @@ func (f FieldState) Attr() string { return naming.SnakeCase(f.Name) }
 func fieldStateFromField(f *orm.Field) FieldState {
 	if f.Rel != nil && f.Rel.Kind == orm.RelM2M {
 		fs := FieldState{
-			Name:           f.Name,
-			Blank:          f.Blank,
-			RelKind:        orm.RelM2M,
-			RelDBTable:     f.Rel.DBTable,
-			RelSymmetrical: f.Rel.Symmetrical,
+			Name:              f.Name,
+			Blank:             f.Blank,
+			RelKind:           orm.RelM2M,
+			RelDBTable:        f.Rel.DBTable,
+			RelSymmetrical:    f.Rel.Symmetrical,
+			RelNoDBConstraint: f.Rel.NoDBConstraint,
 		}
 		if f.Rel.Target != nil {
 			target := f.Rel.Target.ConcreteModel()
@@ -131,6 +143,7 @@ func fieldStateFromField(f *orm.Field) FieldState {
 	if f.Rel != nil {
 		fs.RelKind = f.Rel.Kind
 		fs.RelOnDelete = f.Rel.OnDelete
+		fs.RelNoDBConstraint = f.Rel.NoDBConstraint
 		if f.Rel.Target != nil {
 			target := f.Rel.Target.ConcreteModel()
 			fs.RelTo = ModelLabel(target.App(), target.Name())

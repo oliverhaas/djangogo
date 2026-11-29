@@ -31,6 +31,10 @@ type Relation struct {
 	// OnDelete is the referential action when the referenced row is deleted. It
 	// defaults to OnDeleteDoNothing (SQL NO ACTION) when on_delete is unset.
 	OnDelete OnDelete
+	// NoDBConstraint reports the tag db_constraint=false (Django's
+	// db_constraint=False): the column gets no FOREIGN KEY constraint, and on
+	// an M2M field neither column of the auto-created join table does.
+	NoDBConstraint bool
 	// RelatedName is the explicit related_name= tag option, or "" for default.
 	RelatedName string
 	// RelatedQueryName is the explicit related_query_name= tag option, or "" for default.

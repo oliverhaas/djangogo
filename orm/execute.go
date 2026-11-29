@@ -60,7 +60,7 @@ func (db *DB) createTable(ctx context.Context, m *Model, created map[*Model]bool
 	if fk, ok := db.dialect.(ForeignKeyDialect); ok && created != nil && refersAhead(m, created) {
 		ddl = fk.CreateTableNoForeignKeysSQL(m)
 		for _, f := range m.LocalFields() {
-			if f.Rel != nil && f.Rel.Target != nil {
+			if f.Rel != nil && f.Rel.Target != nil && !f.Rel.NoDBConstraint {
 				*later = append(*later, deferredFK{model: m, field: f})
 			}
 		}
@@ -95,11 +95,11 @@ func (db *DB) createTable(ctx context.Context, m *Model, created map[*Model]bool
 	return nil
 }
 
-// refersAhead reports whether a foreign key of m refers to another model
-// whose table is not in created.
+// refersAhead reports whether a foreign key constraint of m refers to
+// another model whose table is not in created.
 func refersAhead(m *Model, created map[*Model]bool) bool {
 	for _, f := range m.LocalFields() {
-		if f.Rel == nil || f.Rel.Target == nil {
+		if f.Rel == nil || f.Rel.Target == nil || f.Rel.NoDBConstraint {
 			continue
 		}
 		if t := f.Rel.Target.ConcreteModel(); t != m && !created[t] {

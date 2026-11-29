@@ -1251,6 +1251,19 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `on_delete=set_default` without a default and `on_delete=set` without a
   value, and `checks` reports `fields.E321`. `orm.Model.ApplyDefaults` and
   the new `orm.Field.DefaultValue` take a context and return an error.
+- A foreign key, one-to-one or many-to-many field can now go without a
+  FOREIGN KEY constraint in the database, so its column can hold a key that
+  has no row: the tag `db_constraint=false` works as Django's
+  `db_constraint=False`. On a many-to-many field both columns of the
+  auto-created join table go without it. `CreateTables` and the migrations
+  create, add and alter the field with or without the constraint; run
+  `makemigrations` and `migrate` to change an existing field. The delete
+  still applies `on_delete` to the rows that refer to a deleted row. The
+  registration refuses `db_constraint=false` together with `through=`, as
+  Django does. `ManyManager.Count` and `Exists` join the target table for
+  such a many-to-many field, so a join row whose target is missing does not
+  count. The new fields are `orm.Relation.NoDBConstraint` and
+  `migrations.FieldState.RelNoDBConstraint`.
 
 ### Changed
 

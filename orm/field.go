@@ -454,9 +454,9 @@ func parseDefault(kind Kind, raw string) (any, error) {
 // applyRelationTagOption applies a single parsed tag token to a relation field.
 // A relation field accepts the common options (null, unique, blank, index,
 // editable=, verbose_name=, help_text=, unique_for_date=, unique_for_year=,
-// unique_for_month=, column=), on_delete= and default= (a primary key of the
-// target, empty for NULL), but rejects scalar-only options such as
-// max_length, type=text, and pk.
+// unique_for_month=, column=), on_delete=, db_constraint= and default= (a
+// primary key of the target, empty for NULL), but rejects scalar-only options
+// such as max_length, type=text, and pk.
 func applyRelationTagOption(f *Field, fieldName, token string) error {
 	if handled, err := applyCommonTagOption(f, fieldName, token); handled || err != nil {
 		return err
@@ -478,6 +478,8 @@ func applyRelationTagOption(f *Field, fieldName, token string) error {
 	case strings.HasPrefix(token, "default="):
 		f.HasDefault = true
 		f.defaultRaw = token[len("default="):]
+	case strings.HasPrefix(token, "db_constraint="):
+		return applyDBConstraintTag(f, fieldName, token)
 	case strings.HasPrefix(token, "related_name="):
 		rn := token[len("related_name="):]
 		if rn == "" {
@@ -500,6 +502,20 @@ func applyRelationTagOption(f *Field, fieldName, token string) error {
 		return fmt.Errorf("orm: field %s: %q is not valid on a relation field", fieldName, token)
 	default:
 		return fmt.Errorf("orm: field %s: unknown tag option %q", fieldName, token)
+	}
+	return nil
+}
+
+// applyDBConstraintTag applies the token db_constraint=true or
+// db_constraint=false to the relation of f.
+func applyDBConstraintTag(f *Field, fieldName, token string) error {
+	switch token[len("db_constraint="):] {
+	case "true":
+		f.Rel.NoDBConstraint = false
+	case "false":
+		f.Rel.NoDBConstraint = true
+	default:
+		return fmt.Errorf("orm: field %s: invalid %q: db_constraint must be true or false", fieldName, token)
 	}
 	return nil
 }

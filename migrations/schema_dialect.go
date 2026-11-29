@@ -124,10 +124,10 @@ func (e *SchemaEditor) alterFieldPostgres(ctx context.Context, state *ProjectSta
 	alter := "ALTER TABLE " + e.q(table) + " "
 	typeChanged := e.bareType(oldF) != e.bareType(newF)
 	relChanged := typeChanged || oldF.IsRelation() != newF.IsRelation() || oldF.RelTo != newF.RelTo ||
-		oldF.RelOnDelete != newF.RelOnDelete
+		oldF.RelOnDelete != newF.RelOnDelete || oldF.RelNoDBConstraint != newF.RelNoDBConstraint
 	renamed := oldF.Column != newF.Column
 
-	if oldF.IsRelation() && relChanged {
+	if oldF.hasFKConstraint() && relChanged {
 		if err := e.dropConstraints(ctx, table, oldF.Column, "f"); err != nil {
 			return err
 		}
@@ -202,7 +202,7 @@ func (e *SchemaEditor) alterFieldPostgres(ctx context.Context, state *ProjectSta
 			return err
 		}
 	}
-	if newF.IsRelation() && relChanged {
+	if newF.hasFKConstraint() && relChanged {
 		if err := e.addForeignKey(ctx, state, table, newF); err != nil {
 			return err
 		}
