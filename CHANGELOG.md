@@ -1439,7 +1439,8 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - The new `files` package stores files, Django's `django.core.files.storage`.
   `files.FileSystemStorage` keeps them in a directory, with Django's free
   names for taken ones, the `max_length` truncation, a lock while it writes,
-  the upload modes and the checks against path traversal. `files.Get` and
+  the upload modes and the checks against path traversal.
+  `files.InMemoryStorage` keeps them in memory, for tests. `files.Get` and
   `files.Default` return the storages of `files.Config.Storages` by alias.
   A storage that changes one step of saving, such as `AvailableName`, calls
   the package functions `files.Save` and `files.AvailableName` with itself.

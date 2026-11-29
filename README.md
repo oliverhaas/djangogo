@@ -144,7 +144,7 @@ go run . startproject --template https://example.com/blog_template.tgz blog
 | `contenttypes`    | Content types of the installed models.                                     |
 | `messages`        | One-time messages for the next page, in a signed cookie or the session.    |
 | `mail`            | Email messages and the SMTP, console, file, locmem and dummy backends.     |
-| `files`           | File storages: `FileSystemStorage`, safe file names and `STORAGES` aliases. |
+| `files`           | File storages on disk or in memory, safe file names and `STORAGES` aliases. |
 | `middleware`      | Host validation, security headers, X-Frame-Options, gzip, error pages.     |
 | `staticfiles`     | Static file finders, `collectstatic`, `findstatic` and debug serving.      |
 | `checks`          | The system check framework behind the `check` command.                     |

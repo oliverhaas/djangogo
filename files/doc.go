@@ -1,7 +1,8 @@
 // Package files stores the files of a project, as Django's
 // django.core.files does: the Storage interface, FileSystemStorage, which
-// keeps the files in a directory, the named storages of the configuration
-// and the helpers that check file names.
+// keeps the files in a directory, InMemoryStorage, which keeps them in
+// memory for tests, the named storages of the configuration and the helpers
+// that check file names.
 //
 // A name of a stored file is a relative path with forward slashes, such as
 // "photos/cat.jpg". The storages reject a name that climbs out of their

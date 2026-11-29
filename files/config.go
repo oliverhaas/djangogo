@@ -87,6 +87,16 @@ func (c Config) location() *time.Location {
 	return time.Local
 }
 
+// inZone returns t in UTC when UseTZ is set and in Location otherwise, as
+// the time getters of the storages return it.
+func inZone(t time.Time) time.Time {
+	cfg := CurrentConfig()
+	if cfg.UseTZ {
+		return t.UTC()
+	}
+	return t.In(cfg.location())
+}
+
 // Get returns the storage of alias in Storages (Django's storages[alias]).
 // An alias without a storage gives an error that matches ErrInvalidStorage.
 func Get(alias string) (Storage, error) {

@@ -162,6 +162,23 @@ func AvailableName(s NameChecker, name string, maxLength int) (string, error) {
 	}
 }
 
+// nameAvailable reports whether name is not longer than maxLength
+// characters, when maxLength is above zero, and s has no file of that name
+// (Django's Storage.is_name_available).
+func nameAvailable(s interface{ Exists(string) (bool, error) }, name string, maxLength int) (bool, error) {
+	if maxLength > 0 && utf8.RuneCountInString(name) > maxLength {
+		return false, nil
+	}
+	exists, err := s.Exists(name)
+	return !exists, err
+}
+
+// randomAlternative returns fileRoot, an underscore, seven random letters and
+// digits, and fileExt (Django's Storage.get_alternative_name).
+func randomAlternative(fileRoot, fileExt string) string {
+	return fileRoot + "_" + randomString(7) + fileExt
+}
+
 // GenerateFilename returns filename with its last element passed through
 // s.ValidName, cleaned and with slashes for backslashes (Django's
 // Storage.generate_filename). The directories in filename come from the

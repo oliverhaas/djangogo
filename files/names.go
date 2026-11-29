@@ -182,6 +182,24 @@ func filepathToURI(name string) string {
 	return b.String()
 }
 
+// baseURLOr returns base with a trailing slash, or MediaURL when base is
+// empty (Django's base_url of a storage).
+func baseURLOr(base string) string {
+	if base == "" {
+		return CurrentConfig().MediaURL
+	}
+	if !strings.HasSuffix(base, "/") {
+		return base + "/"
+	}
+	return base
+}
+
+// fileURL returns base followed by the percent-encoded name without leading
+// slashes (Django's url of FileSystemStorage and InMemoryStorage).
+func fileURL(base, name string) string {
+	return urlJoin(base, strings.TrimLeft(filepathToURI(name), "/"))
+}
+
 // urlJoin resolves ref, a relative path without a query or fragment, against
 // base, as Python's urllib.parse.urljoin does.
 func urlJoin(base, ref string) string {

@@ -529,7 +529,7 @@ func TestSettingChanged(t *testing.T) {
 		if !strings.Contains(explicit.location(), "explicit_location") {
 			t.Errorf("location = %q", explicit.location())
 		}
-		if got := explicit.baseURL(); got != "explicit_base_url/" {
+		if got, _ := explicit.URL(""); got != "explicit_base_url/" {
 			t.Errorf("base URL = %q", got)
 		}
 		if got := explicit.fileMode(); got != 0o666 {
@@ -541,7 +541,7 @@ func TestSettingChanged(t *testing.T) {
 		if !strings.Contains(defaults.location(), "overridden_media_root") {
 			t.Errorf("default location = %q", defaults.location())
 		}
-		if got := defaults.baseURL(); got != "/overridden_media_url/" {
+		if got, _ := defaults.URL(""); got != "/overridden_media_url/" {
 			t.Errorf("default base URL = %q", got)
 		}
 		if got := defaults.fileMode(); got != 0o333 {
@@ -759,10 +759,9 @@ func TestStorageHandlerNonexistentAlias(t *testing.T) {
 	}
 }
 
-// Ported from Django: tests/file_storage/tests.py::StorageHandlerTests.test_nonexistent_backend
-func TestStorageHandlerNonexistentBackend(t *testing.T) {
-	t.Skip("FIXME-PORT: the backends of the STORAGES setting")
-}
+// No Go counterpart: tests/file_storage/tests.py::StorageHandlerTests.test_nonexistent_backend
+// imports the BACKEND path of a STORAGES entry; Config.Storages holds the
+// storage values themselves.
 
 // No Go counterpart: tests/file_storage/tests.py::StorageLazyObjectTests.test_lazy_object_is_not_evaluated_before_manual_access
 // checks the LazyObject of a model's storage callable.

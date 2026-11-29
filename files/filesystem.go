@@ -52,17 +52,6 @@ func (s *FileSystemStorage) location() string {
 	return abs
 }
 
-// baseURL returns the URL prefix of the files (Django's base_url).
-func (s *FileSystemStorage) baseURL() string {
-	if s.BaseURL == "" {
-		return CurrentConfig().MediaURL
-	}
-	if s.BaseURL[len(s.BaseURL)-1] != '/' {
-		return s.BaseURL + "/"
-	}
-	return s.BaseURL
-}
-
 // fileMode returns the mode of a saved file; zero leaves the mode that
 // os.OpenFile gives.
 func (s *FileSystemStorage) fileMode() fs.FileMode {
@@ -256,11 +245,7 @@ func (s *FileSystemStorage) Size(name string) (int64, error) {
 // URL returns the URL of the file of name: the base URL followed by the
 // percent-encoded name without leading slashes.
 func (s *FileSystemStorage) URL(name string) (string, error) {
-	ref := filepathToURI(name)
-	for len(ref) > 0 && ref[0] == '/' {
-		ref = ref[1:]
-	}
-	return urlJoin(s.baseURL(), ref), nil
+	return fileURL(baseURLOr(s.BaseURL), name), nil
 }
 
 // AccessedTime returns the time of the last access to the file of name, in
@@ -289,11 +274,7 @@ func (s *FileSystemStorage) fileTime(name string, get func(fs.FileInfo) time.Tim
 	if err != nil {
 		return time.Time{}, err
 	}
-	cfg := CurrentConfig()
-	if cfg.UseTZ {
-		return get(info).UTC(), nil
-	}
-	return get(info).In(cfg.location()), nil
+	return inZone(get(info)), nil
 }
 
 // stat returns the status of the file of name, following symbolic links.
@@ -320,14 +301,10 @@ func (s *FileSystemStorage) AvailableName(name string, maxLength int) (string, e
 // IsNameAvailable reports whether name fits maxLength, when that is above
 // zero, and is free or AllowOverwrite is set.
 func (s *FileSystemStorage) IsNameAvailable(name string, maxLength int) (bool, error) {
-	if maxLength > 0 && utf8.RuneCountInString(name) > maxLength {
-		return false, nil
-	}
 	if s.AllowOverwrite {
-		return true, nil
+		return maxLength <= 0 || utf8.RuneCountInString(name) <= maxLength, nil
 	}
-	exists, err := s.Exists(name)
-	return !exists, err
+	return nameAvailable(s, name, maxLength)
 }
 
 // AlternativeName returns fileRoot, an underscore, seven random letters and
@@ -337,7 +314,7 @@ func (s *FileSystemStorage) AlternativeName(fileRoot, fileExt string) string {
 	if s.AllowOverwrite {
 		return fileRoot + fileExt
 	}
-	return fileRoot + "_" + randomString(7) + fileExt
+	return randomAlternative(fileRoot, fileExt)
 }
 
 // GenerateFilename returns filename with a valid last element; see the
