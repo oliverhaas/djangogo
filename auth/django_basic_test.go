@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/oliverhaas/djangogo/auth"
+	"github.com/oliverhaas/djangogo/contenttypes"
 	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/orm"
 )
@@ -94,6 +95,53 @@ func TestSuperuserNoEmailOrPassword(t *testing.T) {
 	djangotest.AssertEqual(t, superuser.Email, "")
 	djangotest.AssertEqual(t, superuser.HasUsablePassword(), false)
 }
+
+// Ported from Django: tests/auth_tests/test_basic.py::BasicTestCase.test_get_user_model
+//
+// The current user model can be retrieved.
+func TestGetUserModel(t *testing.T) {
+	reg := djangotest.NewRegistry(t, customUserModels(nil)...)
+	m, err := auth.GetUserModel(reg)
+	must(t, err)
+	djangotest.AssertEqual(t, m, userModel(t, reg, &auth.User{}))
+}
+
+// Ported from Django: tests/auth_tests/test_basic.py::BasicTestCase.test_swappable_user
+//
+// The current user model can be swapped out for another. A query of the
+// swapped model fails, as Django's User.objects does.
+func TestSwappableUser(t *testing.T) {
+	db := djangotest.NewDB(t, customUserModels(&CustomUser{})...)
+	m, err := auth.GetUserModel(db.Registry())
+	must(t, err)
+	djangotest.AssertEqual(t, m, userModel(t, db.Registry(), &CustomUser{}))
+	if _, err := orm.Query[auth.User](db).All(context.Background()); err == nil {
+		t.Fatal("a query of the swapped auth.User succeeded")
+	}
+}
+
+// Ported from Django: tests/auth_tests/test_basic.py::BasicTestCase.test_swappable_user_bad_setting
+//
+// The alternate user setting must point to something in the format app.model.
+func TestSwappableUserBadSetting(t *testing.T) {
+	reg := djangotest.NewRegistry(t, djangotest.Swap("AUTH_USER_MODEL", "badsetting"), contenttypes.App{}, auth.App{})
+	_, err := auth.GetUserModel(reg)
+	djangotest.AssertEqual(t, fmt.Sprint(err), "AUTH_USER_MODEL must be of the form 'app_label.model_name'")
+}
+
+// Ported from Django: tests/auth_tests/test_basic.py::BasicTestCase.test_swappable_user_nonexistent_model
+//
+// The current user model must point to an installed model.
+func TestSwappableUserNonexistentModel(t *testing.T) {
+	reg := djangotest.NewRegistry(t, djangotest.Swap("AUTH_USER_MODEL", "thismodel.doesntexist"),
+		contenttypes.App{}, auth.App{})
+	_, err := auth.GetUserModel(reg)
+	djangotest.AssertEqual(t, fmt.Sprint(err),
+		"AUTH_USER_MODEL refers to model 'thismodel.doesntexist' that has not been installed")
+}
+
+// No Go counterpart: tests/auth_tests/test_basic.py::BasicTestCase.test_user_verbose_names_translatable.
+// Translation is not ported.
 
 // Ported from Django: tests/auth_tests/test_basic.py::TestGetUser.test_get_user_anonymous
 func TestGetUserAnonymous(t *testing.T) {

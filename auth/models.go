@@ -41,13 +41,12 @@ type User struct {
 	IsActive   bool `orm:"verbose_name=active;help_text=Designates whether this user should be treated as active. Unselect this instead of deleting accounts."`
 	DateJoined time.Time
 
-	// backend names the backend that authenticated the user, which Login
-	// records in the session (Django's user.backend).
-	backend string
-	// perms caches the permissions of the user for as long as the value lives,
-	// like Django's _perm_cache: load the user again to see a changed
-	// permission.
-	perms *permCache
+	state userState
+}
+
+// base addresses the fields of u.
+func (u *User) base() baseFields {
+	return baseFields{password: &u.Password, lastLogin: &u.LastLogin, state: &u.state}
 }
 
 // Meta names the table as Django does, makes the model swappable by the
@@ -123,12 +122,12 @@ func (u *User) String() string {
 
 // Backend returns the name of the backend that authenticated u, or "" for a
 // user that was loaded in another way.
-func (u *User) Backend() string { return u.backend }
+func (u *User) Backend() string { return u.state.backend }
 
 // SetBackend records the backend that Login stores in the session for u. Call
 // it before Login for a user that did not come from Authenticate when more
 // than one backend is configured.
-func (u *User) SetBackend(name string) { u.backend = name }
+func (u *User) SetBackend(name string) { u.state.backend = name }
 
 // Group is a named set of users that share permissions (auth_group).
 type Group struct {

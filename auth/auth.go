@@ -59,8 +59,12 @@ func saltedHMAC(salt, value string, secret []byte) string {
 // Config.SecretKey (Django's get_session_auth_hash). Login stores it in the
 // session; it changes with the password, which invalidates the sessions that
 // hold the old value.
-func (u *User) SessionAuthHash() string {
-	return saltedHMAC(sessionAuthSalt, u.Password, secretKey())
+func (u *User) SessionAuthHash() string { return sessionAuthHash(u.Password) }
+
+// sessionAuthHash returns the session auth hash of a user with the password
+// field password.
+func sessionAuthHash(password string) string {
+	return saltedHMAC(sessionAuthSalt, password, secretKey())
 }
 
 // sameString compares two strings in constant time.
@@ -93,7 +97,7 @@ func Login(sess *sessions.Session, u *User) {
 	} else {
 		sess.CycleKey()
 	}
-	backend := u.backend
+	backend := u.state.backend
 	if backend == "" {
 		if all := backends(); len(all) > 0 {
 			backend = all[0].Name()
@@ -116,12 +120,12 @@ func LoginRequest(r *http.Request, db *orm.DB, u *User) error {
 	if !ok {
 		return ErrNoSession
 	}
-	if u.backend == "" {
+	if u.state.backend == "" {
 		all := backends()
 		if len(all) != 1 {
 			return ErrMultipleBackends
 		}
-		u.backend = all[0].Name()
+		u.state.backend = all[0].Name()
 	}
 	Login(sess, u)
 	if st := stateFrom(r.Context()); st != nil {
@@ -180,7 +184,7 @@ func UpdateSessionAuthHash(r *http.Request, u *User) error {
 	}
 	sess.Set(HashSessionKey, u.SessionAuthHash())
 	if st := stateFrom(r.Context()); st != nil {
-		u.backend = sessionString(sess, BackendSessionKey)
+		u.state.backend = sessionString(sess, BackendSessionKey)
 		st.set(u)
 	}
 	return nil
@@ -208,7 +212,7 @@ func loadUser(ctx context.Context, db *orm.DB, sess *sessions.Session) (*User, e
 	if err != nil || u == nil {
 		return nil, err
 	}
-	u.backend = backend.Name()
+	u.state.backend = backend.Name()
 
 	stored, want := sessionString(sess, HashSessionKey), u.SessionAuthHash()
 	if stored != "" && sameString(stored, want) {

@@ -116,6 +116,9 @@ func New(settings conf.Settings, appConfigs ...apps.Config) (*Application, error
 	// the app label and in start order, so the models of a dependency come
 	// before the models that relate to them.
 	modelReg := orm.NewRegistry()
+	if err := modelReg.Swap("AUTH_USER_MODEL", s.AuthUserModel); err != nil {
+		return nil, err
+	}
 	for _, am := range appReg.Models() {
 		for _, m := range am.Models {
 			if _, err := modelReg.RegisterApp(am.App, m); err != nil {

@@ -93,3 +93,43 @@ func (qs *ModelQuerySet) Count(ctx context.Context) (int64, error) {
 	}
 	return qs.q.count(ctx)
 }
+
+// Update sets the assignments on every matching row and returns the number
+// of rows changed; see QuerySet.Update.
+func (qs *ModelQuerySet) Update(ctx context.Context, assignments ...any) (int64, error) {
+	return qs.q.update(ctx, assignments)
+}
+
+// Create inserts obj, a pointer to an instance of the model, as a new row;
+// see QuerySet.Create.
+func (qs *ModelQuerySet) Create(ctx context.Context, obj any) error {
+	v, err := qs.instance(obj, "Create")
+	if err != nil {
+		return err
+	}
+	return createObject(ctx, qs.q.db, qs.q.model, v)
+}
+
+// Save writes obj, a pointer to an instance of the model, to the database;
+// see QuerySet.Save.
+func (qs *ModelQuerySet) Save(ctx context.Context, obj any, opts ...SaveOption) error {
+	v, err := qs.instance(obj, "Save")
+	if err != nil {
+		return err
+	}
+	return saveObject(ctx, qs.q.db, qs.q.model, v, opts)
+}
+
+// instance returns the struct that obj points to, or an error when obj is not
+// a pointer to an instance of the model of qs or the queryset has an error.
+func (qs *ModelQuerySet) instance(obj any, op string) (reflect.Value, error) {
+	if qs.q.err != nil {
+		return reflect.Value{}, qs.q.err
+	}
+	rv := reflect.ValueOf(obj)
+	if rv.Kind() != reflect.Pointer || rv.IsNil() || rv.Elem().Type() != qs.q.model.goType {
+		return reflect.Value{}, fmt.Errorf("orm: %s of %s needs a pointer to an instance of the model, got %T",
+			op, qs.q.model.Name(), obj)
+	}
+	return rv.Elem(), nil
+}

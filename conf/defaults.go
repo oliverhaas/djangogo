@@ -48,6 +48,7 @@ func Defaults() Settings {
 
 		StaticURL: "/static/",
 
+		AuthUserModel:        "auth.User",
 		LoginURL:             "/accounts/login/",
 		LoginRedirectURL:     "/accounts/profile/",
 		PasswordResetTimeout: 3 * 24 * time.Hour,

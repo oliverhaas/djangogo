@@ -91,7 +91,7 @@ func Authenticate(ctx context.Context, db *orm.DB, username, password string) (*
 		if u == nil {
 			continue
 		}
-		u.backend = b.Name()
+		u.state.backend = b.Name()
 		return u, nil
 	}
 	return nil, ErrInvalidCredentials

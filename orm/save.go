@@ -29,24 +29,22 @@ func (qs *QuerySet[T]) Create(ctx context.Context, obj *T) error {
 	if qs.q.err != nil {
 		return qs.q.err
 	}
+	return createObject(ctx, qs.q.db, qs.q.model, reflect.ValueOf(obj).Elem())
+}
+
+// createObject is Create of the struct v, an instance of m.
+func createObject(ctx context.Context, db *DB, m *Model, v reflect.Value) error {
 	// PreSave runs first, so that a handler can still change the object.
-	if err := firePreSave(ctx, qs.q.db, obj); err != nil {
+	if err := fireSaveSignal(ctx, preSave, v); err != nil {
 		return err
 	}
-	return qs.insertOne(ctx, obj)
+	return insertFrom(ctx, db, m, v, 0, true)
 }
 
-// insertOne inserts obj and fires PostSave with Created set.
-func (qs *QuerySet[T]) insertOne(ctx context.Context, obj *T) error {
-	return qs.insertFrom(ctx, obj, 0, true)
-}
-
-// insertFrom inserts obj into the tables of its model from the one at index
-// from of Model.tableParts on, with insertParts, and fires PostSave with
-// Created set.
-func (qs *QuerySet[T]) insertFrom(ctx context.Context, obj *T, from int, update bool) error {
-	db, m := qs.q.db, qs.q.model
-	v := reflect.ValueOf(obj).Elem()
+// insertFrom inserts the struct v, an instance of m, into the tables of m
+// from the one at index from of Model.tableParts on, with insertParts, and
+// fires PostSave with Created set.
+func insertFrom(ctx context.Context, db *DB, m *Model, v reflect.Value, from int, update bool) error {
 	if err := syncLoadedRelations(db.Registry(), m, v, "save"); err != nil {
 		return err
 	}
@@ -63,9 +61,9 @@ func (qs *QuerySet[T]) insertFrom(ctx context.Context, obj *T, from int, update 
 		markForRollbackOnError(ctx, err)
 		return err
 	}
-	// The row holds every field of obj now.
+	// The row holds every field of v now.
 	setDeferred(m, v, nil)
-	return firePostSave(context.WithValue(ctx, createdKey{}, true), db, obj)
+	return fireSaveSignal(context.WithValue(ctx, createdKey{}, true), postSave, v)
 }
 
 // saveConfig collects the options of Save.
@@ -102,13 +100,16 @@ func (qs *QuerySet[T]) Save(ctx context.Context, obj *T, opts ...SaveOption) err
 	if qs.q.err != nil {
 		return qs.q.err
 	}
+	return saveObject(ctx, qs.q.db, qs.q.model, reflect.ValueOf(obj).Elem(), opts)
+}
+
+// saveObject is Save of the struct v, an instance of m.
+func saveObject(ctx context.Context, db *DB, m *Model, v reflect.Value, opts []SaveOption) error {
 	cfg := &saveConfig{}
 	for _, opt := range opts {
 		opt(cfg)
 	}
-	db, m := qs.q.db, qs.q.model
 	pk := m.PrimaryKey()
-	v := reflect.ValueOf(obj).Elem()
 	if err := syncLoadedRelations(db.Registry(), m, v, "save"); err != nil {
 		return err
 	}
@@ -116,7 +117,7 @@ func (qs *QuerySet[T]) Save(ctx context.Context, obj *T, opts ...SaveOption) err
 		if len(cfg.updateFields) > 0 {
 			return fmt.Errorf("orm: save %s: cannot force an update in save() with no primary key", m.Name())
 		}
-		return qs.Create(ctx, obj)
+		return createObject(ctx, db, m, v)
 	}
 	fields, err := saveFields(m, cfg.updateFields)
 	if err != nil {
@@ -129,7 +130,7 @@ func (qs *QuerySet[T]) Save(ctx context.Context, obj *T, opts ...SaveOption) err
 		})
 		forced = true
 	}
-	if err := firePreSave(ctx, db, obj); err != nil {
+	if err := fireSaveSignal(ctx, preSave, v); err != nil {
 		return err
 	}
 	now := db.now()
@@ -163,10 +164,10 @@ func (qs *QuerySet[T]) Save(ctx context.Context, obj *T, opts ...SaveOption) err
 			markForRollbackOnError(ctx, err)
 			return err
 		}
-		return qs.insertFrom(ctx, obj, i, false)
+		return insertFrom(ctx, db, m, v, i, false)
 	}
 	markLoaded(m, v, fields)
-	return firePostSave(context.WithValue(ctx, createdKey{}, false), db, obj)
+	return fireSaveSignal(context.WithValue(ctx, createdKey{}, false), postSave, v)
 }
 
 // saveFields returns the fields Save writes: every field but the primary

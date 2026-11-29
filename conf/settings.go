@@ -89,6 +89,11 @@ type Settings struct {
 	// apps' own (FIXTURE_DIRS).
 	FixtureDirs []string `env:"FIXTURE_DIRS"`
 
+	// AuthUserModel names the model of the users as "app_label.ModelName"
+	// (AUTH_USER_MODEL, default "auth.User"). Another value swaps auth.User
+	// out: it gets no table, and the relations to the setting point at the
+	// named model.
+	AuthUserModel string `env:"AUTH_USER_MODEL"`
 	// LoginURL is where a login-required view sends an anonymous user
 	// (LOGIN_URL, default "/accounts/login/").
 	LoginURL string `env:"LOGIN_URL"`

@@ -107,6 +107,21 @@ func TestHasUsablePassword(t *testing.T) {
 	djangotest.AssertEqual(t, user.HasUsablePassword(), true)
 }
 
+// Ported from Django: tests/auth_tests/test_models.py::AbstractBaseUserTests.test_default_email
+//
+// Django asks AbstractBaseUser itself; a port asks a model that embeds it and
+// names no email field.
+func TestDefaultEmail(t *testing.T) {
+	reg := djangotest.NewRegistry(t, customUserModels(nil)...)
+	djangotest.AssertEqual(t, auth.EmailFieldName(userModel(t, reg, &CustomUser{})), "email")
+}
+
+// Ported from Django: tests/auth_tests/test_models.py::AbstractBaseUserTests.test_custom_email
+func TestCustomEmail(t *testing.T) {
+	reg := djangotest.NewRegistry(t, customUserModels(nil)...)
+	djangotest.AssertEqual(t, auth.EmailFieldName(userModel(t, reg, &CustomEmailField{})), "email_address")
+}
+
 // Ported from Django: tests/auth_tests/test_models.py::AbstractUserTestCase.test_last_login_default
 //
 // The users are also loaded again, to check that NULL is read back as nil.

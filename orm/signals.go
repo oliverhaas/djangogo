@@ -130,24 +130,8 @@ func OnPostDelete[T any](fn func(ctx context.Context, obj *T) error) (cancel fun
 	return onSignal(postDelete, fn)
 }
 
-// fire runs every handler registered for T and kind in registration order,
-// returning the first handler error.
-func fire[T any](ctx context.Context, kind signalKind, obj *T) error {
-	for _, e := range signals.snapshot(reflect.TypeFor[T](), kind) {
-		if err := e.fn(ctx, obj); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// firePreSave fires PreSave handlers for obj. db is accepted for symmetry with
-// future handlers that may need the DB handle and to keep call sites uniform.
-func firePreSave[T any](ctx context.Context, _ *DB, obj *T) error {
-	return fire(ctx, preSave, obj)
-}
-
-// firePostSave fires PostSave handlers for obj.
-func firePostSave[T any](ctx context.Context, _ *DB, obj *T) error {
-	return fire(ctx, postSave, obj)
+// fireSaveSignal runs every handler of kind registered for the type of the
+// struct v, in registration order, and returns the first handler error.
+func fireSaveSignal(ctx context.Context, kind signalKind, v reflect.Value) error {
+	return fireModelSignal(ctx, v.Type(), kind, []reflect.Value{v})
 }

@@ -268,6 +268,23 @@ func (m *Model) Fields() []*Field {
 // PrimaryKey returns the primary-key field, or nil if none was resolved.
 func (m *Model) PrimaryKey() *Field { return m.pk }
 
+// PKOf returns the primary key of instance, a struct of m or a pointer to
+// one (Django's obj.pk): an int64 for an integer key, the key of the related
+// row for a key that is a relation, else the value of the field. The second
+// result is false when the key is unset, as for a row that is not saved, or
+// when instance is not an instance of m.
+func (m *Model) PKOf(instance any) (any, bool) {
+	v := reflect.ValueOf(instance)
+	if v.Kind() == reflect.Pointer && !v.IsNil() {
+		v = v.Elem()
+	}
+	if m.pk == nil || v.Kind() != reflect.Struct || v.Type() != m.goType {
+		return nil, false
+	}
+	key, zero := fieldKey(m.pk, v)
+	return key, !zero
+}
+
 // Relations returns the model's relation fields (those with a non-nil Rel) in
 // field-declaration order.
 func (m *Model) Relations() []*Field {

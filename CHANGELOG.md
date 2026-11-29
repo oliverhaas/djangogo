@@ -1327,6 +1327,19 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   to a model whose Go type it cannot import. `Object` and `Fetch` return a
   pointer to the target struct as `any`. `auth.User` is swappable by the
   setting `AUTH_USER_MODEL`, and the user of `admin.LogEntry` follows it.
+- The setting `AUTH_USER_MODEL` (`conf.Settings.AuthUserModel`, default
+  `"auth.User"`) names the user model, and `auth.GetUserModel` returns it. A
+  custom user model embeds `auth.AbstractBaseUser`, with
+  `auth.PermissionsMixin` for groups and permissions, or `auth.AbstractUser`
+  for all the fields of `auth.User`. Methods `UsernameField`, `EmailField` and
+  `RequiredFields` of the model stand for Django's `USERNAME_FIELD`,
+  `EMAIL_FIELD` and `REQUIRED_FIELDS`. `auth.BaseUser` is the interface of a
+  user of any model, and `auth.GetUsername` reads its username. The check
+  `CheckUserModel` of `auth.App` reports `auth.E002`, `auth.E003` and
+  `auth.W004`. Login, the backends, the forms and the views still work with
+  `auth.User` only.
+- `orm.ModelQuerySet` gains `Update`, `Create` and `Save`, and `orm.Model`
+  gains `PKOf`, for code that knows a model only at run time.
 
 ### Changed
 

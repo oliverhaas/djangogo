@@ -37,6 +37,7 @@ var djangoDefaults = map[string]any{
 	"STATICFILES_DIRS": []string(nil),
 	"FIXTURE_DIRS":     []string(nil),
 
+	"AUTH_USER_MODEL":     "auth.User",
 	"LOGIN_URL":           "/accounts/login/",
 	"LOGIN_REDIRECT_URL":  "/accounts/profile/",
 	"LOGOUT_REDIRECT_URL": "",

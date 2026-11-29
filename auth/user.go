@@ -9,14 +9,7 @@ import (
 
 // SetPassword hashes raw with the preferred hasher and stores the result in
 // u.Password (Django's set_password). It does not save the user.
-func (u *User) SetPassword(raw string) error {
-	encoded, err := MakePassword(raw)
-	if err != nil {
-		return err
-	}
-	u.Password = encoded
-	return nil
-}
+func (u *User) SetPassword(raw string) error { return setPassword(u.base(), raw) }
 
 // ChangePassword hashes raw, makes it the password of u and stores it
 // (Django's set_password followed by save). Sessions of u that were logged in
@@ -39,14 +32,7 @@ func (u *User) CheckPassword(raw string) bool {
 
 // SetUnusablePassword marks u as having no password: CheckPassword fails for
 // every input (Django's set_unusable_password). It does not save the user.
-func (u *User) SetUnusablePassword() error {
-	encoded, err := MakeUnusablePassword()
-	if err != nil {
-		return err
-	}
-	u.Password = encoded
-	return nil
-}
+func (u *User) SetUnusablePassword() error { return setUnusablePassword(u.base()) }
 
 // HasUsablePassword reports whether a password was set for u, as opposed to
 // SetUnusablePassword (Django's has_usable_password).

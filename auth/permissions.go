@@ -222,10 +222,10 @@ var permCacheInit sync.Mutex
 func (u *User) cache() *permCache {
 	permCacheInit.Lock()
 	defer permCacheInit.Unlock()
-	if u.perms == nil {
-		u.perms = &permCache{}
+	if u.state.perms == nil {
+		u.state.perms = &permCache{}
 	}
-	return u.perms
+	return u.state.perms
 }
 
 // modelPermissions returns the permissions of u from one source as a set of
