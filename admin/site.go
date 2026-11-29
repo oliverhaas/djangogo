@@ -152,6 +152,10 @@ type AdminSite struct {
 	// LoginForm returns the unbound login form for a request (Django's
 	// login_form). Nil is NewAdminAuthenticationForm.
 	LoginForm func(r *http.Request, db *orm.DB) *auth.AuthenticationForm
+	// PasswordChangeForm returns the unbound password change form for the
+	// user of a request (Django's password_change_form). Nil is
+	// NewAdminPasswordChangeForm.
+	PasswordChangeForm func(user auth.BaseUser) *auth.PasswordChangeForm
 	// GetLogEntries narrows the log entries that the "Recent actions" of the
 	// index show, Django's AdminSite.get_log_entries. It receives the default
 	// entries and returns the ones to show. Nil shows all of them.

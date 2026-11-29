@@ -391,6 +391,7 @@ func customAdminSiteEnv(t *testing.T, db *orm.DB) (*adminTestEnv, *auth.User) {
 		site.LogoutTemplate = "custom_admin/logout.html"
 		site.IndexTemplate = "custom_admin/index.html"
 		site.PasswordChangeTemplate = "custom_admin/password_change_form.html"
+		site.PasswordChangeForm = customAdminPasswordChangeForm
 		site.PasswordChangeDoneTemplate = "custom_admin/password_change_done.html"
 		site.ExtraContext = func(_ *http.Request, view string) map[string]any {
 			switch view {
@@ -425,6 +426,29 @@ func customAdminAuthenticationForm(r *http.Request, db *orm.DB) *auth.Authentica
 		return value, nil
 	})
 	return f
+}
+
+// customAdminPasswordChangeForm is
+// tests/admin_views/forms.py::CustomAdminPasswordChangeForm, the password
+// change form of the admin2 site.
+func customAdminPasswordChangeForm(user auth.BaseUser) *auth.PasswordChangeForm {
+	f := admin.NewAdminPasswordChangeForm(user)
+	if field, ok := f.FieldDef("old_password"); ok {
+		field.Base().SetLabel("Custom old password label")
+	}
+	return f
+}
+
+// Ported from Django: tests/admin_views/tests.py::AdminCustomTemplateTests.test_custom_password_change_form
+//
+// Django asks the admin4 site, a second instance of the Admin2 class of
+// admin2.
+func TestCustomPasswordChangeForm(t *testing.T) {
+	djangotest.EachDB(t, adminViewsModels(), func(t *testing.T, db *orm.DB) {
+		env, _ := customAdminSiteEnv(t, db)
+		resp := env.client.Get(mustReverse(t, env.router, "admin2:password_change"))
+		djangotest.AssertContains(t, resp, "Custom old password label")
+	})
 }
 
 // Ported from Django: tests/admin_views/tests.py::CustomModelAdminTest.test_custom_admin_site_login_form

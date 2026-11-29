@@ -2,7 +2,6 @@ package auth
 
 import (
 	"embed"
-	"errors"
 	"io"
 	"io/fs"
 	"net/http"
@@ -202,8 +201,19 @@ func (e *formErrors) add(field, msg string) {
 	e.fields[field] = append(e.fields[field], msg)
 }
 
-// empty reports whether no error was recorded.
-func (e *formErrors) empty() bool { return len(e.fields) == 0 && len(e.nonField) == 0 }
+// errorsOf returns the errors of a bound form.
+func errorsOf(form *forms.Form) formErrors {
+	var errs formErrors
+	for name, msgs := range form.Errors().Messages() {
+		if name == forms.NonFieldErrors {
+			name = ""
+		}
+		for _, msg := range msgs {
+			errs.add(name, msg)
+		}
+	}
+	return errs
+}
 
 // context adds the errors to a template context: "errors" in the shape of
 // Django's form.errors, with the errors of the whole form under "__all__",
@@ -340,15 +350,7 @@ func (v *LoginView) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	var errs formErrors
-	for name, msgs := range form.Errors().Messages() {
-		if name == forms.NonFieldErrors {
-			name = ""
-		}
-		for _, msg := range msgs {
-			errs.add(name, msg)
-		}
-	}
+	errs := errorsOf(form.Form)
 	field := redirectField(v.RedirectFieldName)
 	next := redirectTarget(r, field, v.SuccessURLAllowedHosts)
 	data := map[string]any{
@@ -453,15 +455,15 @@ func LogoutThenLogin(loginURL string) http.Handler {
 }
 
 // PasswordChangeView lets a logged-in user change the password (Django's
-// PasswordChangeView). It asks for the old password and the new one twice,
-// checks the new one with the password validators, stores it, keeps the
-// session of the request logged in with UpdateSessionAuthHash and redirects
-// to SuccessURL. Other sessions of the user end. An anonymous user is sent to
-// the login page.
+// PasswordChangeView). It shows a PasswordChangeForm for the user of the
+// request; a valid POST stores the new password, keeps the session of the
+// request logged in with UpdateSessionAuthHash and redirects to SuccessURL.
+// Other sessions of the user end. An anonymous user is sent to the login
+// page.
 //
-// The form fields are "old_password", "new_password1" and "new_password2".
-// The context has "title", "errors", "field_errors", "non_field_errors",
-// "password_help_texts" and "csrf_token", plus ExtraContext.
+// The context has "form" (the PasswordChangeForm), "title", "errors",
+// "field_errors", "non_field_errors", "password_help_texts" and
+// "csrf_token", plus ExtraContext.
 type PasswordChangeView struct {
 	// DB holds the users. Nil means the database of Middleware.
 	DB *orm.DB
@@ -473,10 +475,11 @@ type PasswordChangeView struct {
 	// "done/" below the path of this page, the place of Django's
 	// password_change_done URL.
 	SuccessURL string
-	// Validators check the new password. Nil means Config.PasswordValidators.
-	Validators []PasswordValidator
 	// ExtraContext is added to the template context.
 	ExtraContext map[string]any
+	// PasswordChangeForm returns the unbound form for the user of the
+	// request (Django's form_class). Nil means NewPasswordChangeForm.
+	PasswordChangeForm func(user BaseUser) *PasswordChangeForm
 }
 
 // ServeHTTP implements http.Handler.
@@ -488,24 +491,30 @@ func (v *PasswordChangeView) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if allowMethods(w, r, http.MethodGet, http.MethodPost, http.MethodPut, http.MethodHead) {
 		return
 	}
-	var errs formErrors
+	newForm := v.PasswordChangeForm
+	if newForm == nil {
+		newForm = NewPasswordChangeForm
+	}
+	form := newForm(u)
 	if r.Method == http.MethodPost || r.Method == http.MethodPut {
 		if err := r.ParseForm(); err != nil {
 			http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
 			return
 		}
-		password := v.validate(r, u, &errs)
-		if errs.empty() {
+		form = form.Bind(r.PostForm)
+		if form.IsValid() {
 			db := viewDB(r, v.DB)
 			if db == nil {
 				serverError(w)
 				return
 			}
-			if err := ChangePassword(r.Context(), db, u, password); err != nil {
+			if _, err := form.Save(r.Context(), db); err != nil {
+				logServerError(r, err)
 				serverError(w)
 				return
 			}
-			if err := UpdateSessionAuthHash(r, db, u); err != nil {
+			if err := UpdateSessionAuthHash(r, db, form.User); err != nil {
+				logServerError(r, err)
 				serverError(w)
 				return
 			}
@@ -514,48 +523,13 @@ func (v *PasswordChangeView) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	data := map[string]any{
+		"form":                form,
 		"title":               "Password change",
-		"password_help_texts": PasswordValidatorsHelpTexts(v.Validators),
+		"password_help_texts": PasswordValidatorsHelpTexts(nil),
 	}
+	errs := errorsOf(form.Form)
 	errs.context(data)
-	name := v.TemplateName
-	if name == "" {
-		name = PasswordChangeTemplate
-	}
-	render(w, r, v.Templates, name, merge(data, v.ExtraContext))
-}
-
-// validate checks the submitted fields like Django's PasswordChangeForm and
-// returns the new password. The reasons for a refusal go to errs.
-func (v *PasswordChangeView) validate(r *http.Request, u BaseUser, errs *formErrors) string {
-	old := r.PostForm.Get("old_password")
-	password1, password2 := r.PostForm.Get("new_password1"), r.PostForm.Get("new_password2")
-	switch {
-	case old == "":
-		errs.add("old_password", msgRequired)
-	case !u.CheckPassword(old):
-		errs.add("old_password", msgPasswordIncorrect)
-	}
-	if password1 == "" {
-		errs.add("new_password1", msgRequired)
-	}
-	if password2 == "" {
-		errs.add("new_password2", msgRequired)
-	}
-	switch {
-	case password1 != "" && password2 != "" && password1 != password2:
-		// Django drops the field from cleaned_data with the first error, so
-		// the validators do not see a password that was not confirmed.
-		errs.add("new_password2", msgPasswordMismatch)
-	case password2 != "":
-		var refused PasswordErrors
-		if err := ValidatePassword(password2, u, v.Validators); errors.As(err, &refused) {
-			for _, msg := range refused.Messages() {
-				errs.add("new_password2", msg)
-			}
-		}
-	}
-	return password1
+	render(w, r, v.Templates, templateOr(v.TemplateName, PasswordChangeTemplate), merge(data, v.ExtraContext))
 }
 
 // successURL returns SuccessURL, or "done/" below the path of the request.

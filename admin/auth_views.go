@@ -27,6 +27,17 @@ func NewAdminAuthenticationForm(r *http.Request, db *orm.DB) *auth.Authenticatio
 	return f
 }
 
+// NewAdminPasswordChangeForm returns the password change form of the admin
+// (Django's django.contrib.admin.forms.AdminPasswordChangeForm): an
+// auth.PasswordChangeForm that marks the labels of required fields with the
+// CSS class "required". It is not auth.NewAdminPasswordChangeForm, the form
+// that sets the password of another user.
+func NewAdminPasswordChangeForm(user auth.BaseUser) *auth.PasswordChangeForm {
+	f := auth.NewPasswordChangeForm(user)
+	f.RequiredCSSClass = "required"
+	return f
+}
+
 // confirmStaffLogin lets active staff users log in (Django's
 // AdminAuthenticationForm.confirm_login_allowed).
 func confirmStaffLogin(f *auth.AuthenticationForm, u auth.BaseUser) error {
@@ -117,11 +128,15 @@ func (s *AdminSite) passwordChange(w http.ResponseWriter, r *http.Request) {
 	ctx := s.EachContext(r)
 	maps.Copy(ctx, s.extraContext(r, "password_change"))
 	v := &auth.PasswordChangeView{
-		DB:           s.db,
-		Templates:    s.engine,
-		TemplateName: cmp.Or(s.PasswordChangeTemplate, auth.PasswordChangeTemplate),
-		SuccessURL:   s.passwordChangeDoneURL(),
-		ExtraContext: ctx,
+		DB:                 s.db,
+		Templates:          s.engine,
+		TemplateName:       cmp.Or(s.PasswordChangeTemplate, auth.PasswordChangeTemplate),
+		SuccessURL:         s.passwordChangeDoneURL(),
+		ExtraContext:       ctx,
+		PasswordChangeForm: s.PasswordChangeForm,
+	}
+	if v.PasswordChangeForm == nil {
+		v.PasswordChangeForm = NewAdminPasswordChangeForm
 	}
 	v.ServeHTTP(w, r.WithContext(templates.WithCurrentApp(r.Context(), s.siteName())))
 }

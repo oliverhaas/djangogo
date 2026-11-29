@@ -1431,9 +1431,21 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `%(min_length)d`.
 - `auth.WithPermissionDeniedMessageFunc` gives a guard a 403 message that
   depends on the request, Django's `get_permission_denied_message`.
+- `auth.PasswordChangeView.PasswordChangeForm` replaces the form of the
+  password change page, Django's `form_class`. In the admin it is
+  `AdminSite.PasswordChangeForm` (Django's `password_change_form`), and the
+  default is `admin.NewAdminPasswordChangeForm`, which marks the labels of
+  required fields with the class "required".
 
 ### Changed
 
+- **BREAKING**: `auth.PasswordChangeView` has no `Validators` field. The
+  configured password validators check the new password, as in Django; set
+  `PasswordChangeView.PasswordChangeForm` to a form with more checks
+  instead. The view puts its `auth.PasswordChangeForm` in the context as
+  "form", and the default templates and the admin's render the fields of the
+  form, as Django's template does. Templates that read "errors",
+  "field_errors" or "password_help_texts" still work.
 - **BREAKING**: `AdminSite.LoginConfirmAllowed` is removed. Set
   `AdminSite.LoginForm` to a form whose `ConfirmLoginAllowed` checks the
   user instead.
