@@ -28,9 +28,6 @@ func changelistTestEnv(t *testing.T, db *orm.DB) (*adminTestEnv, *auth.User) {
 	ctx := context.Background()
 	testclient := createTestUser(t, db, "testclient", "password", true, true)
 	testclient.Email = "testclient@example.com"
-	// Django's setUp logs in, which sets last_login.
-	now := time.Now().UTC().Truncate(time.Second)
-	testclient.LastLogin = &now
 	if err := orm.Query[auth.User](db).Save(ctx, testclient); err != nil {
 		t.Fatalf("Update(testclient): %v", err)
 	}
@@ -45,7 +42,9 @@ func changelistTestEnv(t *testing.T, db *orm.DB) (*adminTestEnv, *auth.User) {
 	if !env.client.Login("testclient", "password") {
 		t.Fatalf("Login(testclient) failed")
 	}
-	return env, testclient
+	// Get the latest last_login value.
+	latest := getUser(t, db, testclient.ID)
+	return env, &latest
 }
 
 // withoutPasswordValidators turns the password validators off for the test,

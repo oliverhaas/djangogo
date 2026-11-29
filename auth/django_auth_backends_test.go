@@ -528,14 +528,18 @@ func TestAuthenticateInactive(t *testing.T) {
 // Ported from Django: tests/auth_tests/test_auth_backends.py::PermissionDeniedBackendTest.test_permission_denied
 //
 // The user is not authenticated after a backend raises permission denied
-// (#2550). Django also checks the user_login_failed signal, which does not
-// exist here.
+// (#2550).
 func TestPermissionDeniedBackendStopsAuthentication(t *testing.T) {
 	useBackends(t, permissionDeniedBackend{}, auth.ModelBackend{})
 	db := newTestDB(t)
 	createUser(t, db, "test", "test")
+	rec := recordSignals(t)
 	_, err := auth.Authenticate(context.Background(), db, "test", "test")
 	djangotest.AssertErrorIs(t, err, auth.ErrInvalidCredentials)
+	// user_login_failed signal is sent.
+	djangotest.AssertEqual(t, len(rec.loginFailed), 1)
+	djangotest.AssertEqual(t, rec.loginFailed[0].Credentials,
+		map[string]string{"password": "********************", "username": "test"})
 }
 
 // Ported from Django: tests/auth_tests/test_auth_backends.py::PermissionDeniedBackendTest.test_authenticates

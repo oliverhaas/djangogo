@@ -1383,9 +1383,23 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   its own fields on the new superuser. `orm.Field.ToPython` converts a value
   to the Go value of a field, Django's `Field.to_python`, and
   `orm.Field.ValidateRelated` checks that the row of a foreign key exists.
+- Auth signals `auth.UserLoggedIn`, `auth.UserLoggedOut` and
+  `auth.UserLoginFailed`, Django's `user_logged_in`, `user_logged_out` and
+  `user_login_failed`, sent on login, logout and a failed authentication.
+  A failed login reports the credentials with the password hidden, and the
+  request when the caller used `auth.AuthenticateRequest`. To keep
+  last_login unchanged on login, disconnect the receiver under
+  `auth.UpdateLastLoginUID`. The signals are of type `dispatch.Signal`,
+  Django's `Signal`.
 
 ### Changed
 
+- **BREAKING**: `auth.LogoutRequest` returns the error of a receiver of
+  `auth.UserLoggedOut`, and the user stays logged in. `LogoutView` answers
+  500 then.
+- `djangotest.Client.Login` and `ForceLogin` with `WithDB` now store the
+  time of the login in last_login, and `Client.Logout` sends
+  `auth.UserLoggedOut`, as Django's test client does.
 - **BREAKING**: the login functions take a user of any user model and a
   database. `auth.Backend.Authenticate` and `GetUser` return `auth.BaseUser`,
   and `GetUser` takes the primary key as `any`; assert the user to

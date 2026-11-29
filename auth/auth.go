@@ -116,7 +116,9 @@ func Login(sess *sessions.Session, db *orm.DB, u BaseUser) error {
 
 // LoginRequest logs u in for the request and the ones that follow (Django's
 // login): it writes u into the session as Login does, makes u the user of the
-// request, replaces the CSRF secret and stores the time in last_login.
+// request, replaces the CSRF secret and sends UserLoggedIn, whose receiver
+// UpdateLastLogin stores the time in last_login. An error of a receiver is
+// the result.
 //
 // u normally comes from Authenticate. For any other user the single
 // configured backend is used, and with several backends the caller chooses
@@ -143,7 +145,7 @@ func LoginRequest(r *http.Request, db *orm.DB, u BaseUser) error {
 		st.set(u)
 	}
 	csrf.RotateToken(r)
-	return UpdateLastLogin(r.Context(), db, u)
+	return UserLoggedIn.Send(r.Context(), LoggedInEvent{Request: r, DB: db, User: u})
 }
 
 // UpdateLastLogin stores the current time as the last login of u (Django's
@@ -167,16 +169,31 @@ func Logout(sess *sessions.Session) {
 	sess.Flush()
 }
 
-// LogoutRequest logs the user of the request out (Django's logout): it empties
-// the session and makes the request anonymous. A request without a session is
-// left alone.
-func LogoutRequest(r *http.Request) {
-	if sess, ok := sessions.FromContext(r.Context()); ok {
+// LogoutRequest logs the user of the request out (Django's logout): it sends
+// UserLoggedOut, empties the session and makes the request anonymous. A
+// request without a session keeps its user. An error of a receiver is the
+// result, and the user stays logged in.
+func LogoutRequest(r *http.Request) error {
+	ctx := r.Context()
+	st := stateFrom(ctx)
+	ev := LoggedOutEvent{Request: r}
+	if st != nil {
+		ev.DB = st.db
+	}
+	if UserLoggedOut.HasReceivers() {
+		// A user that fails to load counts as anonymous, as for CurrentUser.
+		ev.User, _ = contextUser(ctx)
+	}
+	if err := UserLoggedOut.Send(ctx, ev); err != nil {
+		return err
+	}
+	if sess, ok := sessions.FromContext(ctx); ok {
 		Logout(sess)
 	}
-	if st := stateFrom(r.Context()); st != nil {
+	if st != nil {
 		st.set(nil)
 	}
+	return nil
 }
 
 // UpdateSessionAuthHash keeps the session of the request valid after the

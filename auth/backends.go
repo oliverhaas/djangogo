@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 
 	"github.com/oliverhaas/djangogo/orm"
 )
@@ -78,10 +79,22 @@ func (BaseBackend) GetUser(context.Context, *orm.DB, any) (BaseUser, error) {
 
 // Authenticate asks the configured backends in order for the user the
 // credentials belong to (Django's authenticate). The returned user remembers
-// the backend that accepted it. Authenticate returns ErrInvalidCredentials when
-// no backend does. username is the value of the username field of the user
-// model.
+// the backend that accepted it. When no backend does, Authenticate sends
+// UserLoginFailed and returns ErrInvalidCredentials, or the error of a
+// receiver. username is the value of the username field of the user model.
 func Authenticate(ctx context.Context, db *orm.DB, username, password string) (BaseUser, error) {
+	return authenticate(ctx, nil, db, username, password)
+}
+
+// AuthenticateRequest is Authenticate for the request r, which
+// UserLoginFailed passes on to its receivers (Django's authenticate with a
+// request). The login views use it.
+func AuthenticateRequest(r *http.Request, db *orm.DB, username, password string) (BaseUser, error) {
+	return authenticate(r.Context(), r, db, username, password)
+}
+
+// authenticate is Authenticate with the request r, nil for none.
+func authenticate(ctx context.Context, r *http.Request, db *orm.DB, username, password string) (BaseUser, error) {
 	for _, b := range backends() {
 		u, err := b.Authenticate(ctx, db, username, password)
 		if errors.Is(err, ErrPermissionDenied) {
@@ -97,6 +110,12 @@ func Authenticate(ctx context.Context, db *orm.DB, username, password string) (B
 		}
 		u.SetBackend(b.Name())
 		return u, nil
+	}
+	ev := LoginFailedEvent{Request: r, DB: db, Credentials: cleanCredentials(map[string]string{
+		"username": username, "password": password,
+	})}
+	if err := UserLoginFailed.Send(ctx, ev); err != nil {
+		return nil, err
 	}
 	return nil, ErrInvalidCredentials
 }

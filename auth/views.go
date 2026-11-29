@@ -372,7 +372,7 @@ func (v *LoginView) authenticate(r *http.Request, username, password string, err
 	if db == nil {
 		return nil, errNoDatabase
 	}
-	u, err := Authenticate(r.Context(), db, username, password)
+	u, err := AuthenticateRequest(r, db, username, password)
 	if errors.Is(err, ErrInvalidCredentials) {
 		errs.add("", msgInvalidLogin)
 		return nil, nil
@@ -424,7 +424,10 @@ func (v *LogoutView) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
 		return
 	}
-	LogoutRequest(r)
+	if err := LogoutRequest(r); err != nil {
+		serverError(w)
+		return
+	}
 	target := redirectTarget(r, redirectField(v.RedirectFieldName), v.SuccessURLAllowedHosts)
 	if target == "" {
 		target = v.NextPage

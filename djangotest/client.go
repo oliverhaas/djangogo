@@ -567,27 +567,53 @@ func (c *Client) Login(username, password string) bool {
 }
 
 // ForceLogin logs user in without checking credentials (Django's force_login).
-// It needs WithSessions, and WithDB for a user of a custom user model.
+// With WithDB it then sends auth.UserLoggedIn with a request that carries
+// the session, which stores the time of the login in last_login. It needs
+// WithSessions, and WithDB for a user of a custom user model.
 func (c *Client) ForceLogin(user auth.BaseUser) {
 	c.t.Helper()
 	sess := c.Session()
 	if err := auth.Login(sess, c.db, user); err != nil {
 		c.t.Fatalf("djangotest: log in: %v", err)
 	}
+	if c.db != nil {
+		r := sessionRequest(sess)
+		ev := auth.LoggedInEvent{Request: r, DB: c.db, User: user}
+		if err := auth.UserLoggedIn.Send(r.Context(), ev); err != nil {
+			c.t.Fatalf("djangotest: log in: %v", err)
+		}
+	}
 	c.SaveSession(sess)
 }
 
 // Logout logs the user out by deleting the session from the store and dropping
-// every cookie the client holds, as Django's client does.
+// every cookie the client holds, as Django's client does. Before that it
+// sends auth.UserLoggedOut with a request that carries the session, and
+// with WithDB the user of the session.
 func (c *Client) Logout() {
 	c.t.Helper()
 	store := c.requireStore("Logout")
+	ctx := context.Background()
 	if ck, ok := c.cookies[c.sessionCookie]; ok {
-		if sess, err := store.Decode(context.Background(), ck.Value); err == nil {
-			_ = store.Delete(context.Background(), sess)
+		if sess, err := store.Decode(ctx, ck.Value); err == nil {
+			ev := auth.LoggedOutEvent{Request: sessionRequest(sess), DB: c.db}
+			if c.db != nil {
+				ev.User, _ = auth.UserFromSession(ctx, c.db, sess)
+			}
+			if err := auth.UserLoggedOut.Send(ctx, ev); err != nil {
+				c.t.Fatalf("djangotest: log out: %v", err)
+			}
+			_ = store.Delete(ctx, sess)
 		}
 	}
 	c.cookies = make(map[string]*http.Cookie)
+}
+
+// sessionRequest returns a GET request for "/" that carries sess, the
+// request that Django's client builds to log in and out.
+func sessionRequest(sess *sessions.Session) *http.Request {
+	r := httptest.NewRequest(http.MethodGet, "/", http.NoBody)
+	return r.WithContext(sessions.NewContext(r.Context(), sess))
 }
 
 // Session returns the client's current session: the one named by its session

@@ -130,7 +130,8 @@ go run . startproject --template https://example.com/blog_template.tgz blog
 | `orm`             | Model metadata, the registry, and the generic `Query[T]` builder.          |
 | `orm/backends`    | Dialect implementations: `sqlite` and `postgres`.                          |
 | `migrations`      | Autodetection, generated migration files, the runner, and the recorder.    |
-| `auth`            | Users, groups, permissions, password hashing, and auth middleware.         |
+| `auth`            | Users, groups, permissions, password hashing, auth middleware and signals. |
+| `dispatch`        | `Signal`, the receivers that code calls when an event happens.             |
 | `sessions`        | Per-request sessions with signed-cookie, database and file stores.         |
 | `csrf`            | CSRF token middleware.                                                      |
 | `urls`            | Route declaration, a `ServeMux` router, and named-route reverse.           |

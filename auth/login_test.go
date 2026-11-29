@@ -179,7 +179,10 @@ func loginSite(t *testing.T, db *orm.DB) *site {
 		whoami(w, r)
 	})
 	mux.HandleFunc("/logout/", func(w http.ResponseWriter, r *http.Request) {
-		auth.LogoutRequest(r)
+		if err := auth.LogoutRequest(r); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 		whoami(w, r)
 	})
 	mux.HandleFunc("/password/", func(w http.ResponseWriter, r *http.Request) {
@@ -250,7 +253,7 @@ func TestLoginRequestWithoutSession(t *testing.T) {
 	djangotest.AssertErrorIs(t, auth.LoginRequest(r, db, u), auth.ErrNoSession)
 	djangotest.AssertErrorIs(t, auth.UpdateSessionAuthHash(r, db, u), auth.ErrNoSession)
 	// Logging out a request without a session is not an error.
-	auth.LogoutRequest(r)
+	must(t, auth.LogoutRequest(r))
 }
 
 func TestLogoutRequest(t *testing.T) {

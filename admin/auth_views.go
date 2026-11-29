@@ -65,7 +65,7 @@ func (s *AdminSite) loginPOST(w http.ResponseWriter, r *http.Request) {
 
 	username := auth.NormalizeUsername(strings.TrimSpace(r.PostForm.Get("username")))
 	password := r.PostForm.Get("password")
-	user, err := auth.Authenticate(r.Context(), s.db, username, password)
+	user, err := auth.AuthenticateRequest(r, s.db, username, password)
 	if errors.Is(err, auth.ErrInvalidCredentials) {
 		form.AddError("", msgInvalidAdminLogin)
 		s.renderLogin(w, r, form, next)
