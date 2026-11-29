@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -420,7 +419,7 @@ func (s *AdminSite) addForm(w http.ResponseWriter, r *http.Request, e *entry) {
 			if r.PostForm.Has(isPopupVar) {
 				pk := pkOf(reflect.ValueOf(obj).Elem(), e)
 				label := orm.Label(e.model, obj)
-				data := []string{"value", strconv.FormatInt(pk, 10), "obj", label}
+				data := []string{"value", pkText(pk), "obj", label}
 				if group, ok := s.sourceOptgroup(r, e, label); ok {
 					data = append(data, "optgroup", group)
 				}
@@ -592,7 +591,7 @@ func (s *AdminSite) change(w http.ResponseWriter, r *http.Request, e *entry) {
 			if r.PostForm.Has(isPopupVar) {
 				newPK := pkOf(reflect.ValueOf(obj).Elem(), e)
 				s.popupResponse(w, r, e, "action", "change", "value", objectID,
-					"obj", orm.Label(e.model, obj), "new_value", strconv.FormatInt(newPK, 10))
+					"obj", orm.Label(e.model, obj), "new_value", pkText(newPK))
 				return
 			}
 			msg := fmt.Sprintf("The %s “%s” was changed successfully.",
@@ -688,7 +687,7 @@ func (s *AdminSite) delete(w http.ResponseWriter, r *http.Request, e *entry) {
 			return
 		}
 		if r.PostForm.Has(isPopupVar) {
-			s.popupResponse(w, r, e, "action", "delete", "value", strconv.FormatInt(pk, 10))
+			s.popupResponse(w, r, e, "action", "delete", "value", pkText(pk))
 			return
 		}
 		_ = messages.Success(r, fmt.Sprintf("The %s “%s” was deleted successfully.", singular, objDisplay))
@@ -1109,18 +1108,13 @@ func (s *AdminSite) redirectPostSave(w http.ResponseWriter, r *http.Request, e *
 	http.Redirect(w, r, s.indexURL(), http.StatusFound)
 }
 
-// parseObjectPK parses objectID as a base-10 int64 primary key.
-func parseObjectPK(objectID string) (int64, bool) {
-	pk, err := strconv.ParseInt(objectID, 10, 64)
-	return pk, err == nil
-}
-
-// loadObject parses objectID as an int64 primary key and loads the matching row
-// of e. It returns (nil, 0, nil) when objectID is non-numeric or no row exists.
-func (s *AdminSite) loadObject(ctx context.Context, e *entry, objectID string) (any, int64, error) {
-	pk, ok := parseObjectPK(objectID)
-	if !ok {
-		return nil, 0, nil
+// loadObject unquotes objectID, the primary key in an admin URL, and loads
+// the matching row of e, Django's ModelAdmin.get_object. It returns a nil
+// object when objectID is not a valid key or no row exists.
+func (s *AdminSite) loadObject(ctx context.Context, e *entry, objectID string) (any, any, error) {
+	pk, err := e.model.ParsePK(Unquote(objectID))
+	if err != nil {
+		return nil, nil, nil //nolint:nilerr // Django's get_object answers None for a key that is not valid.
 	}
 	obj, err := e.ops.get(ctx, pk)
 	if errors.Is(err, orm.ErrDoesNotExist) {

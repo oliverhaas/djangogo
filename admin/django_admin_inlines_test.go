@@ -1002,8 +1002,6 @@ func TestInlineLocalizePKShortcut(t *testing.T) {
 // The "View on Site" link is correct for models with a custom primary key
 // field.
 func TestInlineCustomPKShortcut(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: the admin views look objects up by an integer primary key, " +
-		"Django: ParentModelWithCustomPk has a CharField primary key")
 	djangotest.EachDB(t, inlinesModels(), func(t *testing.T, db *orm.DB) {
 		env := inlinesSuperEnv(t, db)
 		parent := createCustomPKFamily(t, db)
@@ -1181,8 +1179,6 @@ func TestInlineShowChangeLinkRegistered(t *testing.T) {
 //
 // Inlines `show_change_link` disabled for unregistered models.
 func TestInlineShowChangeLinkUnregistered(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: the admin views look objects up by an integer primary key, " +
-		"Django: ParentModelWithCustomPk has a CharField primary key")
 	djangotest.EachDB(t, inlinesModels(), func(t *testing.T, db *orm.DB) {
 		env := inlinesSuperEnv(t, db)
 		parent := createCustomPKFamily(t, db)

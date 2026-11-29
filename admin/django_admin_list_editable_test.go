@@ -79,19 +79,32 @@ type OtherStory struct {
 }
 
 // ParentWithUUIDPK stands in for tests/admin_views/models.py::ParentWithUUIDPK.
-// The admin needs an integer primary key, so its primary key is an integer.
 type ParentWithUUIDPK struct {
-	ID    int64
-	Title string `orm:"max_length=100"`
+	ID    orm.UUID `orm:"pk;default=uuid4;editable=false"`
+	Title string   `orm:"max_length=100"`
 }
 
 // String returns the primary key.
-func (p ParentWithUUIDPK) String() string { return fmt.Sprint(p.ID) }
+func (p ParentWithUUIDPK) String() string { return p.ID.String() }
+
+// Language stands in for tests/admin_views/models.py::Language.
+type Language struct {
+	ISO         string `orm:"pk;max_length=5"`
+	Name        string `orm:"max_length=50"`
+	EnglishName string `orm:"max_length=50"`
+	Shortlist   bool
+}
+
+// String returns the ISO code.
+func (l Language) String() string { return l.ISO }
+
+// Meta orders languages by their ISO code.
+func (Language) Meta() orm.Meta { return orm.Meta{Ordering: []string{"iso"}} }
 
 // listEditableModels returns the models of AdminViewListEditable.
 func listEditableModels() []any {
 	return append(saveAsModels(), djangotest.App("admin_views",
-		&FoodDelivery{}, &Collector{}, &Category{}, &UnorderedObject{}, &Story{}, &OtherStory{}, &ParentWithUUIDPK{}))
+		&FoodDelivery{}, &Collector{}, &Category{}, &UnorderedObject{}, &Story{}, &OtherStory{}, &ParentWithUUIDPK{}, &Language{}))
 }
 
 // personAdmin returns PersonAdmin of tests/admin_views/admin.py. Its
@@ -161,6 +174,10 @@ func listEditableEnv(t *testing.T, db *orm.DB) (*adminTestEnv, [3]*Person) {
 			ListEditable:     []string{"content"},
 			Ordering:         []string{"-id"},
 		})
+		admin.Register[Language](site, admin.ModelAdmin{
+			ListDisplay:  []string{"iso", "shortlist", "english_name", "name"},
+			ListEditable: []string{"shortlist"},
+		})
 	})
 	env.client.ForceLogin(createTestUser(t, db, "super", "secret", true, true))
 	per := [3]*Person{
@@ -207,8 +224,15 @@ func getPerson(t *testing.T, db *orm.DB, name string) *Person {
 // FIXME-PORT: tests/admin_views/tests.py::AdminViewListEditable.test_inheritance
 // and test_inheritance_2 need multi-table inheritance.
 
-// FIXME-PORT: tests/admin_views/tests.py::AdminViewListEditable.test_custom_pk
-// needs an admin for a model with a primary key that is not an integer.
+// Ported from Django: tests/admin_views/tests.py::AdminViewListEditable.test_custom_pk
+func TestListEditableCustomPK(t *testing.T) {
+	djangotest.EachDB(t, listEditableModels(), func(t *testing.T, db *orm.DB) {
+		env, _ := listEditableEnv(t, db)
+		mustCreate(t, db, &Language{ISO: "en", Name: "English", EnglishName: "English"})
+		resp := env.client.Get(mustReverse(t, env.router, "admin:admin_views_language_changelist"))
+		djangotest.AssertStatus(t, resp, http.StatusOK)
+	})
+}
 
 // Ported from Django: tests/admin_views/tests.py::AdminViewListEditable.test_changelist_input_html
 func TestListEditableChangelistInputHTML(t *testing.T) {

@@ -3,7 +3,6 @@ package admin
 import (
 	"context"
 	"fmt"
-	"html"
 	"maps"
 	"net/url"
 	"reflect"
@@ -222,15 +221,15 @@ func rawIDHTML(name, input, relatedURL, label, link string) string {
 	}
 	b.WriteString(input + "\n")
 	if relatedURL != "" {
-		b.WriteString(`<a href="` + html.EscapeString(relatedURL) + `" class="related-lookup" id="lookup_id_` +
-			html.EscapeString(name) + `" title="Lookup"></a>`)
+		b.WriteString(`<a href="` + forms.Escape(relatedURL) + `" class="related-lookup" id="lookup_id_` +
+			forms.Escape(name) + `" title="Lookup"></a>`)
 	}
 	if label != "" {
 		b.WriteString("\n<strong>")
 		if link != "" {
-			b.WriteString(`<a href="` + html.EscapeString(link) + `">` + html.EscapeString(label) + "</a>")
+			b.WriteString(`<a href="` + forms.Escape(link) + `">` + forms.Escape(label) + "</a>")
 		} else {
-			b.WriteString(html.EscapeString(label))
+			b.WriteString(forms.Escape(label))
 		}
 		b.WriteString("</strong>")
 	}

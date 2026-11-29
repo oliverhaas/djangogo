@@ -1278,10 +1278,10 @@ func TestChangelistOrderingPrecedenceAndDeterministicPK(t *testing.T) {
 		uoURL := mustReverse(t, env.router, "admin:admin_changelist_clunorderedobject_changelist")
 		resp1 := env.client.Get(uoURL, djangotest.Query(url.Values{"p": {"1"}}))
 		resp2 := env.client.Get(uoURL, djangotest.Query(url.Values{"p": {"2"}}))
-		pks1 := ctxVal(t, resp1, "result_pks").([]int64)
-		pks2 := ctxVal(t, resp2, "result_pks").([]int64)
+		pks1 := ctxVal(t, resp1, "result_pks").([]any)
+		pks2 := ctxVal(t, resp2, "result_pks").([]any)
 		combined := append(pks1, pks2...)
-		wantDesc := make([]int64, len(uIDs))
+		wantDesc := make([]any, len(uIDs))
 		for i := range uIDs {
 			wantDesc[i] = uIDs[len(uIDs)-1-i]
 		}
@@ -1393,7 +1393,7 @@ func TestListDisplayRelatedFieldAndOrdering(t *testing.T) {
 		gcURL := mustReverse(t, env.router, "admin:admin_changelist_clgrandchild_changelist")
 		resp := env.client.Get(gcURL)
 		djangotest.AssertContains(t, resp, "Alice")
-		djangotest.AssertContains(t, resp, "Alice&#39;s child")
+		djangotest.AssertContains(t, resp, "Alice&#x27;s child")
 		djangotest.AssertContains(t, resp, `<th scope="col" class="sortable column-parent__name">`)
 		djangotest.AssertContains(t, resp, `<th scope="col" class="sortable column-parent__parent__name">`)
 		djangotest.AssertContains(t, resp, `<td class="field-parent__name">-</td>`)
@@ -1479,7 +1479,7 @@ func TestColumnSortingMultiToggleAndSortableBy(t *testing.T) {
 		// Multi-column sort: speed asc (col 2), then load_display desc (col -3).
 		resp := env.client.Get(swURL, djangotest.Query(url.Values{"o": {"2.-3"}}))
 		djangotest.AssertStatus(t, resp, http.StatusOK)
-		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]int64{s2.ID, s1.ID, s3.ID}))
+		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]any{s2.ID, s1.ID, s3.ID}))
 		djangotest.AssertContains(t, resp, `class="sortable column-speed sorted ascending"`)
 		djangotest.AssertContains(t, resp, `class="sortable column-load_display sorted descending"`)
 		djangotest.AssertContains(t, resp, `<span class="sortpriority" title="Sorting priority: 1">1</span>`)

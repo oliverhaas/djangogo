@@ -696,26 +696,29 @@ func (s *AdminSite) addURL(e *entry) string {
 	return s.prefix() + "/" + e.routePrefix() + "add/"
 }
 
-// changeURL returns the URL of e's change view for pk.
-func (s *AdminSite) changeURL(e *entry, pk int64) string {
-	if u := s.reverse(e.urlName("change"), pk); u != "" {
+// changeURL returns the URL of e's change view for pk, quoted as by
+// Quote.
+func (s *AdminSite) changeURL(e *entry, pk any) string {
+	if u := s.reverse(e.urlName("change"), quotePK(pk)); u != "" {
 		return u
 	}
-	return fmt.Sprintf("%s/%s%d/change/", s.prefix(), e.routePrefix(), pk)
+	return fmt.Sprintf("%s/%s%s/change/", s.prefix(), e.routePrefix(), quotePK(pk))
 }
 
-// historyURL returns the URL of e's history view for pk.
-func (s *AdminSite) historyURL(e *entry, pk int64) string {
-	if u := s.reverse(e.urlName("history"), pk); u != "" {
+// historyURL returns the URL of e's history view for pk, quoted as by
+// Quote.
+func (s *AdminSite) historyURL(e *entry, pk any) string {
+	if u := s.reverse(e.urlName("history"), quotePK(pk)); u != "" {
 		return u
 	}
-	return fmt.Sprintf("%s/%s%d/history/", s.prefix(), e.routePrefix(), pk)
+	return fmt.Sprintf("%s/%s%s/history/", s.prefix(), e.routePrefix(), quotePK(pk))
 }
 
-// deleteURL returns the URL of e's delete view for pk.
-func (s *AdminSite) deleteURL(e *entry, pk int64) string {
-	if u := s.reverse(e.urlName("delete"), pk); u != "" {
+// deleteURL returns the URL of e's delete view for pk, quoted as by
+// Quote.
+func (s *AdminSite) deleteURL(e *entry, pk any) string {
+	if u := s.reverse(e.urlName("delete"), quotePK(pk)); u != "" {
 		return u
 	}
-	return fmt.Sprintf("%s/%s%d/delete/", s.prefix(), e.routePrefix(), pk)
+	return fmt.Sprintf("%s/%s%s/delete/", s.prefix(), e.routePrefix(), quotePK(pk))
 }

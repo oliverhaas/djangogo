@@ -365,7 +365,7 @@ func (s *ModelFormSet[T]) pkField(mf *ModelForm[T], required bool) Field {
 		widget = HiddenInput{}
 	}
 	opts := []FieldOption{Required(required), UseWidget(widget)}
-	if !mf.adding() {
+	if !mf.Adding() {
 		rv := reflect.ValueOf(mf.instance).Elem()
 		opts = append(opts, Initial(rv.Field(s.model.PrimaryKey().Index).Interface()))
 	}
@@ -651,7 +651,7 @@ func (s *ModelFormSet[T]) saveExistingObjects(ctx context.Context, commit bool) 
 		mf := s.st.forms[f]
 		// A form without its row (a key outside the queryset, or a row
 		// deleted meanwhile) has nothing to change.
-		if mf.adding() {
+		if mf.Adding() {
 			continue
 		}
 		obj := mf.instance

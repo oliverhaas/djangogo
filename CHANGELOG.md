@@ -1105,6 +1105,14 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   as in Django. `orm.FK[T]` and `orm.O2O[T]` have `Key()` and `SetKey()`
   for a key of any type, and `SetObject()` takes a key of any type; `PK()`
   returns 0 for a key that is not an integer.
+- Admin: models whose primary key is a string, a UUID or an integer that the
+  application sets. The admin URLs carry the key escaped by `admin.Quote`,
+  Django's `quote`, so a key with "/", "_" or "?" reaches the change,
+  history and delete pages; `admin.Unquote` undoes it. Links to the change
+  page of a related object, raw ID widgets and log entries work with these
+  keys too. `orm.Model.ParsePK` converts a key from a URL or a form to the
+  type of the model's key, and `forms.ModelForm.Adding` reports whether
+  saving the form creates a row.
 
 ### Changed
 
@@ -1284,6 +1292,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `json.RawMessage` in the format of Python's `json.dumps`, as Django's
   JSONField does: with `", "` and `": "` separators and ASCII escapes.
   Rows written before the upgrade keep their format.
+- The admin changelist, readonly fields and raw ID widgets wrote a quote
+  character in a value as `&#39;` or `&#34;`; they now write `&#x27;` and
+  `&quot;`, as Django's `escape` and the admin templates do.
 
 ### Fixed
 

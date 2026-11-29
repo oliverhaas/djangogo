@@ -88,13 +88,13 @@ type modelOps struct {
 	facetCounts func(ctx context.Context, spec querySpec, facets []facet) (map[string]int64, error)
 	// get returns the row with the given primary key as a *T, or
 	// orm.ErrDoesNotExist when no such row exists.
-	get func(ctx context.Context, pk int64) (any, error)
+	get func(ctx context.Context, pk any) (any, error)
 	// create inserts obj (a *T) as a new row, writing back the assigned PK.
 	create func(ctx context.Context, obj any) error
-	// update writes obj's non-auto fields onto the row with the given PK.
-	update func(ctx context.Context, pk int64, obj any) error
+	// update saves obj, the row loaded with the given primary key.
+	update func(ctx context.Context, pk any, obj any) error
 	// del removes the row with the given primary key.
-	del func(ctx context.Context, pk int64) error
+	del func(ctx context.Context, pk any) error
 	// changelistSet returns the formset of the list_editable fields with
 	// opts and no extra form, Django's get_changelist_formset: over rows,
 	// which the changelist has loaded, when spec is nil, else over the rows
@@ -225,8 +225,8 @@ func buildOps[T any](db *orm.DB, m *orm.Model) modelOps {
 			return out, nil
 		},
 
-		get: func(ctx context.Context, pk int64) (any, error) {
-			v, err := orm.Query[T](db).Get(ctx, "id", pk)
+		get: func(ctx context.Context, pk any) (any, error) {
+			v, err := orm.Query[T](db).Get(ctx, "pk", pk)
 			if err != nil {
 				return nil, err
 			}
@@ -237,19 +237,23 @@ func buildOps[T any](db *orm.DB, m *orm.Model) modelOps {
 			return orm.Query[T](db).Create(ctx, obj.(*T))
 		},
 
-		update: func(ctx context.Context, pk int64, obj any) error {
+		update: func(ctx context.Context, pk any, obj any) error {
 			// Django's ModelAdmin.save_model calls obj.save(): auto_now
-			// fields are stamped and the save signals fire.
-			if pkField := m.PrimaryKey(); pkField != nil {
-				if f := reflect.ValueOf(obj).Elem().Field(pkField.Index); f.CanInt() {
-					f.SetInt(pk)
+			// fields are stamped and the save signals fire. A form cannot
+			// change an autoincrement key; an editable key that the form
+			// changed saves as a new row, as in Django.
+			if pkField := m.PrimaryKey(); pkField != nil && pkField.Kind == orm.KindAuto {
+				if id, ok := pk.(int64); ok {
+					if f := reflect.ValueOf(obj).Elem().Field(pkField.Index); f.CanInt() {
+						f.SetInt(id)
+					}
 				}
 			}
 			return orm.Query[T](db).Save(ctx, obj.(*T))
 		},
 
-		del: func(ctx context.Context, pk int64) error {
-			_, err := orm.Query[T](db).Filter("id", pk).Delete(ctx)
+		del: func(ctx context.Context, pk any) error {
+			_, err := orm.Query[T](db).Filter("pk", pk).Delete(ctx)
 			return err
 		},
 
@@ -278,6 +282,9 @@ type changelistSet interface {
 	bind(data url.Values)
 	// instances returns the instance of each form, aligned with Forms.
 	instances() []any
+	// adding reports, aligned with Forms, whether saving the form creates
+	// a row.
+	adding() []bool
 }
 
 // typedChangelistSet is the changelistSet of a ModelFormSet of T.
@@ -297,6 +304,16 @@ func (t *typedChangelistSet[T]) instances() []any {
 	out := make([]any, len(mfs))
 	for i, mf := range mfs {
 		out[i] = mf.Instance()
+	}
+	return out
+}
+
+// adding reports, aligned with Forms, whether saving the form creates a row.
+func (t *typedChangelistSet[T]) adding() []bool {
+	mfs := t.fs.ModelForms()
+	out := make([]bool, len(mfs))
+	for i, mf := range mfs {
+		out[i] = mf.Adding()
 	}
 	return out
 }

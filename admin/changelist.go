@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"html"
 	"maps"
 	"net/http"
 	"net/url"
@@ -755,7 +754,7 @@ func (cl *changeList) resultHeaders(r *http.Request) ([]map[string]any, int) {
 				"sortable":           false,
 				"sorted":             false,
 				"sort_priority":      0,
-				"class_attrib":       fmt.Sprintf(` class="column-%s"`, html.EscapeString(col.cssName)),
+				"class_attrib":       fmt.Sprintf(` class="column-%s"`, forms.Escape(col.cssName)),
 				"text":               col.label,
 			})
 			continue
@@ -800,7 +799,7 @@ func (cl *changeList) resultHeaders(r *http.Request) ([]map[string]any, int) {
 			"url_primary":        cl.getQueryString(map[string]any{orderVar: strings.Join(oPrimary, ".")}, nil),
 			"url_remove":         cl.getQueryString(map[string]any{orderVar: strings.Join(oRemove, ".")}, nil),
 			"url_toggle":         cl.getQueryString(map[string]any{orderVar: strings.Join(oToggle, ".")}, nil),
-			"class_attrib":       fmt.Sprintf(` class="%s"`, html.EscapeString(strings.Join(classes, " "))),
+			"class_attrib":       fmt.Sprintf(` class="%s"`, forms.Escape(strings.Join(classes, " "))),
 			"text":               col.label,
 		})
 	}
@@ -812,10 +811,10 @@ func (cl *changeList) resultHeaders(r *http.Request) ([]map[string]any, int) {
 // forms of list_editable (Django's result_hidden_fields). Row i shows the
 // editable fields of rowForms[i] when there is one. It returns the error of
 // a model method that a column shows.
-func (cl *changeList) buildRows(rowForms []*forms.Form) ([]map[string]any, []int64, []string, error) {
+func (cl *changeList) buildRows(rowForms []*forms.Form) ([]map[string]any, []any, []string, error) {
 	emptyVal := cl.entry.emptyValue(cl.site)
 	rows := make([]map[string]any, len(cl.objects))
-	pks := make([]int64, len(cl.objects))
+	pks := make([]any, len(cl.objects))
 	var hidden []string
 	pkName := ""
 	if pkf := cl.entry.model.PrimaryKey(); pkf != nil {
@@ -845,10 +844,10 @@ func (cl *changeList) buildRows(rowForms []*forms.Form) ([]map[string]any, []int
 
 		for _, col := range cl.listDisplay {
 			if col.isActionCheckbox {
-				aria := html.EscapeString("Select this object for an action - " + orm.Label(cl.entry.model, obj))
+				aria := forms.Escape("Select this object for an action - " + orm.Label(cl.entry.model, obj))
 				cell := fmt.Sprintf(
-					`<td class="action-checkbox"><input type="checkbox" name="%s" value="%d" class="action-select" aria-label="%s"></td>`,
-					ActionCheckboxName, pk, aria,
+					`<td class="action-checkbox"><input type="checkbox" name="%s" value="%s" class="action-select" aria-label="%s"></td>`,
+					ActionCheckboxName, forms.Escape(pkText(pk)), aria,
 				)
 				cellsHTML = append(cellsHTML, cell)
 				continue
@@ -862,7 +861,7 @@ func (cl *changeList) buildRows(rowForms []*forms.Form) ([]map[string]any, []int
 			classes := make([]string, 0, 1+len(extraClasses))
 			classes = append(classes, "field-"+col.cssName)
 			classes = append(classes, extraClasses...)
-			classAttr := html.EscapeString(strings.Join(classes, " "))
+			classAttr := forms.Escape(strings.Join(classes, " "))
 
 			if isLink {
 				tag := "td"
@@ -875,7 +874,7 @@ func (cl *changeList) buildRows(rowForms []*forms.Form) ([]map[string]any, []int
 				if cl.isPopup {
 					opener = fmt.Sprintf(` data-popup-opener="%d"`, pk)
 				}
-				linkHTML := fmt.Sprintf(`<a href="%s"%s>%s</a>`, html.EscapeString(changeURL), opener, valHTML)
+				linkHTML := fmt.Sprintf(`<a href="%s"%s>%s</a>`, forms.Escape(changeURL), opener, valHTML)
 				cellsHTML = append(cellsHTML, fmt.Sprintf(`<%s class="%s">%s</%s>`, tag, classAttr, linkHTML, tag))
 			} else {
 				if form != nil {

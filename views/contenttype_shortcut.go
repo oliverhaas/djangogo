@@ -43,8 +43,10 @@ func ContentTypeShortcut(db *orm.DB) HandlerFunc {
 		if !ok {
 			return NotFound(fmt.Sprintf("Content type %s object has no associated model", ctID))
 		}
-		pk, ok := parseObjectPK(m, objectID)
-		if !ok {
+		// An ID that is not a key of the model is Django's ValueError and
+		// ValidationError of get_object_for_this_type.
+		pk, err := m.ParsePK(objectID)
+		if err != nil {
 			return missing
 		}
 		obj, err := orm.GetByPK(r.Context(), db, m, pk)
@@ -71,27 +73,5 @@ func ContentTypeShortcut(db *orm.DB) HandlerFunc {
 		}
 		http.Redirect(w, r, scheme+"://"+r.Host+absURL, http.StatusFound)
 		return nil
-	}
-}
-
-// parseObjectPK converts the object ID of the URL to the type of the primary key of
-// m, as the lookup of Django's get_object_for_this_type does. It reports false
-// for an ID that is not a value of that type, Django's ValueError and
-// ValidationError.
-func parseObjectPK(m *orm.Model, objectID string) (any, bool) {
-	pk := m.PrimaryKey()
-	if pk == nil {
-		return nil, false
-	}
-	switch pk.Kind {
-	case orm.KindAuto, orm.KindInt, orm.KindSmallInt, orm.KindBigInt,
-		orm.KindPositiveSmallInt, orm.KindPositiveInt, orm.KindPositiveBigInt:
-		v, err := strconv.ParseInt(objectID, 10, 64)
-		return v, err == nil
-	case orm.KindUUID:
-		v, err := orm.ParseUUID(objectID)
-		return v, err == nil
-	default:
-		return objectID, true
 	}
 }

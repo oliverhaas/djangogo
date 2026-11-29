@@ -111,16 +111,16 @@ func (s *AdminSite) saveChangelistFormSet(r *http.Request, e *entry, set changel
 	count := 0
 	err := s.db.Atomic(r.Context(), func(ctx context.Context) error {
 		rc := r.WithContext(ctx)
-		objs := set.instances()
+		objs, adding := set.instances(), set.adding()
 		for i, form := range set.base().Forms() {
 			obj := objs[i]
 			if !e.hasChangePermission(s, rc, obj) || !form.HasChanged() {
 				continue
 			}
-			pk := pkOf(reflect.ValueOf(obj).Elem(), e)
-			if pk == 0 {
+			if adding[i] {
 				return errListEditableAdd
 			}
+			pk := pkOf(reflect.ValueOf(obj).Elem(), e)
 			update := func(ctx context.Context) error { return e.ops.update(ctx, pk, obj) }
 			if err := s.saveObject(rc, e, obj, form, nil, true, update); err != nil {
 				return err

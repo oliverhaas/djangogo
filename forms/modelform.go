@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/oliverhaas/djangogo/orm"
@@ -289,7 +288,6 @@ func PopulateStruct(m *orm.Model, cleaned map[string]any, dest any) error {
 // the related row, typed as the target's primary key; nil and "" mean no
 // row.
 func relatedKey(mf *orm.Field, val any) (any, error) {
-	pkField := targetKeyField(mf.Rel.Target)
 	switch v := val.(type) {
 	case nil:
 		return nil, nil
@@ -297,7 +295,7 @@ func relatedKey(mf *orm.Field, val any) (any, error) {
 		if strings.TrimSpace(v) == "" {
 			return nil, nil
 		}
-		key, err := parseKey(pkField, v)
+		key, err := mf.Rel.Target.ParsePK(v)
 		if err != nil {
 			return nil, fmt.Errorf("forms: field %s: %q is not a primary key", mf.Attr, v)
 		}
@@ -313,32 +311,6 @@ func relatedKey(mf *orm.Field, val any) (any, error) {
 		return u, nil
 	}
 	return nil, fmt.Errorf("forms: field %s: cannot use %T as a primary key", mf.Attr, val)
-}
-
-// targetKeyField returns the field that holds the key value of m's primary
-// key: the primary key itself, or, for a primary key that is a relation, the
-// primary key of the row it points at.
-func targetKeyField(m *orm.Model) *orm.Field {
-	pk := m.PrimaryKey()
-	for pk != nil && pk.Rel != nil && pk.Rel.Target != nil {
-		pk = pk.Rel.Target.PrimaryKey()
-	}
-	return pk
-}
-
-// parseKey converts the submitted string s to a key of pkField.
-func parseKey(pkField *orm.Field, s string) (any, error) {
-	if pkField == nil {
-		return strconv.ParseInt(s, 10, 64)
-	}
-	switch pkField.Kind {
-	case orm.KindUUID:
-		return orm.ParseUUID(s)
-	case orm.KindAuto, orm.KindInt, orm.KindSmallInt, orm.KindBigInt,
-		orm.KindPositiveSmallInt, orm.KindPositiveInt, orm.KindPositiveBigInt:
-		return strconv.ParseInt(s, 10, 64)
-	}
-	return s, nil
 }
 
 // instanceKeyValue returns the primary key of value, an instance of m. The
@@ -554,10 +526,10 @@ func (mf *ModelForm[T]) Instance() *T { return mf.instance }
 // Model returns the model of the form.
 func (mf *ModelForm[T]) Model() *orm.Model { return mf.model }
 
-// adding reports whether the form creates a row, Django's
+// Adding reports whether saving the form creates a row, Django's
 // instance._state.adding: the form made its own instance, or the instance of
 // WithInstance has no primary key yet.
-func (mf *ModelForm[T]) adding() bool {
+func (mf *ModelForm[T]) Adding() bool {
 	if !mf.own {
 		return true
 	}
@@ -659,7 +631,7 @@ func (mf *ModelForm[T]) postClean(f *Form) {
 	if mf.model == nil || mf.instance == nil {
 		return
 	}
-	mf.modelSide.postClean(f, mf.instance, mf.adding)
+	mf.modelSide.postClean(f, mf.instance, mf.Adding)
 }
 
 // postClean is the model part of validation, Django's BaseModelForm._post_clean:
@@ -741,7 +713,7 @@ func (mf *ModelForm[T]) Save(ctx context.Context) (*T, error) {
 	if mf.ctx == nil {
 		mf.SetContext(ctx)
 	}
-	adding := mf.adding()
+	adding := mf.Adding()
 	if !mf.IsValid() {
 		if err := mf.Err(); err != nil {
 			return nil, err

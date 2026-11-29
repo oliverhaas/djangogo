@@ -659,24 +659,6 @@ func TestEditSaveAsDeleteInline(t *testing.T) {
 	})
 }
 
-// The admin URLs take an integer primary key, so Section stands in for
-// ModelWithStringPrimaryKey and the primary key needs no quoting.
-//
-// Ported from Django: tests/admin_views/tests.py::AdminViewStringPrimaryKeyTest.test_change_view_history_link
-func TestChangeViewHistoryLink(t *testing.T) {
-	djangotest.EachDB(t, adminViewsModels(), func(t *testing.T, db *orm.DB) {
-		env := newAdminTestEnv(t, db, func(site *admin.AdminSite) {
-			admin.Register[Section](site, admin.ModelAdmin{})
-		})
-		env.client.ForceLogin(createTestUser(t, db, "super", "secret", true, true))
-		s := mustCreate(t, db, &Section{Name: "Test section"})
-		resp := env.client.Get(mustReverse(t, env.router, "admin:admin_views_section_change", s.ID))
-		djangotest.AssertStatus(t, resp, http.StatusOK)
-		expectedLink := mustReverse(t, env.router, "admin:admin_views_section_history", s.ID)
-		djangotest.AssertContains(t, resp, fmt.Sprintf(`<a href="%s" class="historylink"`, expectedLink))
-	})
-}
-
 // No Django test exists: tests/admin_views registers admins with save_on_top
 // but checks the buttons above the form only in Selenium tests. The test
 // checks that SaveOnTop renders the submit row above the form as well, and

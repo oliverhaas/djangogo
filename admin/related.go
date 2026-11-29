@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/oliverhaas/djangogo/forms"
@@ -157,23 +156,9 @@ func (s *AdminSite) loadSelectedChoices(r *http.Request, e *entry, form *forms.F
 // result is never nil.
 func relatedKeys(target *orm.Model, texts []string) []any {
 	out := make([]any, 0, len(texts))
-	pk := target.PrimaryKey()
-	if pk == nil {
-		return out
-	}
 	for _, text := range texts {
-		switch pk.Kind {
-		case orm.KindAuto, orm.KindInt, orm.KindSmallInt, orm.KindBigInt,
-			orm.KindPositiveSmallInt, orm.KindPositiveInt, orm.KindPositiveBigInt:
-			if n, err := strconv.ParseInt(text, 10, 64); err == nil {
-				out = append(out, n)
-			}
-		case orm.KindUUID:
-			if u, err := orm.ParseUUID(text); err == nil {
-				out = append(out, u)
-			}
-		default:
-			out = append(out, text)
+		if key, err := target.ParsePK(text); err == nil {
+			out = append(out, key)
 		}
 	}
 	return out
@@ -193,9 +178,7 @@ func (s *AdminSite) rawIDLabel(ctx context.Context, target *orm.Model, value str
 		return "", ""
 	}
 	if rel := s.entryByModel(target); rel != nil {
-		if pk, ok := keys[0].(int64); ok {
-			link = s.changeURL(rel, pk)
-		}
+		link = s.changeURL(rel, keys[0])
 	}
 	return truncateWords(rows[0][1], rawIDLabelWords), link
 }

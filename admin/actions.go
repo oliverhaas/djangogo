@@ -283,7 +283,7 @@ func handleDeleteSelected(w http.ResponseWriter, r *http.Request, act *ActionCon
 
 	selectedPKs := make([]string, len(objs))
 	for i, obj := range objs {
-		selectedPKs[i] = strconv.FormatInt(pkOf(reflect.ValueOf(obj).Elem(), e), 10)
+		selectedPKs[i] = pkText(pkOf(reflect.ValueOf(obj).Elem(), e))
 	}
 
 	_, plural := modelVerboseNames(e.model)

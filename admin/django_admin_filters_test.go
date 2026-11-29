@@ -238,30 +238,30 @@ func TestBooleanFieldListFilter(t *testing.T) {
 
 		// is_best_seller__exact=0 -> only bio_book.
 		resp := env.client.Get(bookURL, djangotest.Query(url.Values{"is_best_seller__exact": {"0"}}))
-		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]int64{f.bio.ID}))
+		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]any{f.bio.ID}))
 		djangotest.AssertContains(t, resp, `<li class="selected"><a href="?is_best_seller__exact=0">No</a></li>`, djangotest.HTML())
 
 		// is_best_seller__exact=1 -> guitar, djangonaut.
 		resp = env.client.Get(bookURL, djangotest.Query(url.Values{"is_best_seller__exact": {"1"}}))
-		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]int64{f.guitar.ID, f.djangonaut.ID}))
+		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]any{f.guitar.ID, f.djangonaut.ID}))
 		djangotest.AssertContains(t, resp, `<li class="selected"><a href="?is_best_seller__exact=1">Yes</a></li>`, djangotest.HTML())
 
 		// is_best_seller__isnull=True -> django_book.
 		resp = env.client.Get(bookURL, djangotest.Query(url.Values{"is_best_seller__isnull": {"True"}}))
-		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]int64{f.djangoBook.ID}))
+		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]any{f.djangoBook.ID}))
 		djangotest.AssertContains(t, resp, `<li class="selected"><a href="?is_best_seller__isnull=True">Unknown</a></li>`, djangotest.HTML())
 
 		// Boolean with custom choices (Paid / Free / Obscure).
 		resp = env.client.Get(bookURL, djangotest.Query(url.Values{"availability__exact": {"0"}}))
-		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]int64{f.bio.ID}))
+		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]any{f.bio.ID}))
 		djangotest.AssertContains(t, resp, `<li class="selected"><a href="?availability__exact=0">Paid</a></li>`, djangotest.HTML())
 
 		resp = env.client.Get(bookURL, djangotest.Query(url.Values{"availability__exact": {"1"}}))
-		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]int64{f.djangoBook.ID, f.djangonaut.ID}))
+		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]any{f.djangoBook.ID, f.djangonaut.ID}))
 		djangotest.AssertContains(t, resp, `<li class="selected"><a href="?availability__exact=1">Free</a></li>`, djangotest.HTML())
 
 		resp = env.client.Get(bookURL, djangotest.Query(url.Values{"availability__isnull": {"True"}}))
-		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]int64{f.guitar.ID}))
+		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]any{f.guitar.ID}))
 		djangotest.AssertContains(t, resp, `<li class="selected"><a href="?availability__isnull=True">Obscure</a></li>`, djangotest.HTML())
 	})
 }
@@ -277,7 +277,7 @@ func TestChoicesFieldListFilter(t *testing.T) {
 		bookURL := mustReverse(t, env.router, "admin:admin_filters_afbook_changelist")
 
 		resp := env.client.Get(bookURL, djangotest.Query(url.Values{"status__exact": {"pub"}}))
-		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]int64{f.djangoBook.ID, f.djangonaut.ID}))
+		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]any{f.djangoBook.ID, f.djangonaut.ID}))
 		djangotest.AssertContains(t, resp, `<li class="selected"><a href="?status__exact=pub">Published</a></li>`, djangotest.HTML())
 		djangotest.AssertContains(t, resp, `<a href="?status__exact=draft">Draft</a>`)
 	})
@@ -298,7 +298,7 @@ func TestDateFieldListFilter(t *testing.T) {
 			"date_registered__gte": {f.today.String()},
 			"date_registered__lt":  {f.tomorrow.String()},
 		}))
-		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]int64{f.djangoBook.ID, f.djangonaut.ID}))
+		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]any{f.djangoBook.ID, f.djangonaut.ID}))
 		djangotest.AssertContains(t, resp, `>Today</a>`)
 
 		// Past 7 days.
@@ -306,16 +306,16 @@ func TestDateFieldListFilter(t *testing.T) {
 			"date_registered__gte": {f.oneWeekAgo.String()},
 			"date_registered__lt":  {f.tomorrow.String()},
 		}))
-		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]int64{f.guitar.ID, f.djangoBook.ID, f.djangonaut.ID}))
+		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]any{f.guitar.ID, f.djangoBook.ID, f.djangonaut.ID}))
 
 		// No date (isnull=True).
 		resp = env.client.Get(bookURL, djangotest.Query(url.Values{"date_registered__isnull": {"True"}}))
-		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]int64{f.bio.ID}))
+		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]any{f.bio.ID}))
 		djangotest.AssertContains(t, resp, `<li class="selected"><a href="?date_registered__isnull=True">No date</a></li>`, djangotest.HTML())
 
 		// Has date (isnull=False).
 		resp = env.client.Get(bookURL, djangotest.Query(url.Values{"date_registered__isnull": {"False"}}))
-		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]int64{f.guitar.ID, f.djangoBook.ID, f.djangonaut.ID}))
+		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]any{f.guitar.ID, f.djangoBook.ID, f.djangonaut.ID}))
 		djangotest.AssertContains(t, resp, `<li class="selected"><a href="?date_registered__isnull=False">Has date</a></li>`, djangotest.HTML())
 	})
 }
@@ -332,11 +332,11 @@ func TestAllValuesFieldListFilter(t *testing.T) {
 		bookURL := mustReverse(t, env.router, "admin:admin_filters_afbook_changelist")
 
 		resp := env.client.Get(bookURL, djangotest.Query(url.Values{"year__isnull": {"True"}}))
-		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]int64{f.djangoBook.ID}))
+		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]any{f.djangoBook.ID}))
 		djangotest.AssertContains(t, resp, `<li class="selected"><a href="?year__isnull=True">-</a></li>`, djangotest.HTML())
 
 		resp = env.client.Get(bookURL, djangotest.Query(url.Values{"year": {"2002"}}))
-		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]int64{f.guitar.ID}))
+		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]any{f.guitar.ID}))
 		djangotest.AssertContains(t, resp, `<li class="selected"><a href="?year=2002">2002</a></li>`, djangotest.HTML())
 
 		// Custom base queryset restricts displayed year choices to alfred's books (1999, 2009).
@@ -380,33 +380,33 @@ func TestRelatedFieldListFilter(t *testing.T) {
 
 		// FK isnull=True -> guitar.
 		resp := env.client.Get(bookURL, djangotest.Query(url.Values{"author__isnull": {"True"}}))
-		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]int64{f.guitar.ID}))
+		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]any{f.guitar.ID}))
 		djangotest.AssertContains(t, resp, `By Verbose Author`)
 		djangotest.AssertContains(t, resp, `<li class="selected"><a href="?author__isnull=True">-</a></li>`, djangotest.HTML())
 
 		// FK exact -> alfred's books.
 		alfredPK := strconv.FormatInt(f.alfred.ID, 10)
 		resp = env.client.Get(bookURL, djangotest.Query(url.Values{"author__id__exact": {alfredPK}}))
-		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]int64{f.bio.ID, f.djangonaut.ID}))
+		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]any{f.bio.ID, f.djangonaut.ID}))
 		djangotest.AssertContains(t, resp, `<li class="selected"><a href="?author__id__exact=`+alfredPK+`">alfred</a></li>`, djangotest.HTML())
 
 		// M2M isnull=True -> books without contributors.
 		resp = env.client.Get(bookURL, djangotest.Query(url.Values{"contributors__isnull": {"True"}}))
-		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]int64{f.djangoBook.ID, f.bio.ID, f.djangonaut.ID}))
+		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]any{f.djangoBook.ID, f.bio.ID, f.djangonaut.ID}))
 		djangotest.AssertContains(t, resp, `By Verbose Contributors`)
 
 		// M2M exact -> guitar_book.
 		bobPK := strconv.FormatInt(f.bob.ID, 10)
 		resp = env.client.Get(bookURL, djangotest.Query(url.Values{"contributors__id__exact": {bobPK}}))
-		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]int64{f.guitar.ID}))
+		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]any{f.guitar.ID}))
 
 		// Reverse FK & reverse M2M on User.
 		userURL := mustReverse(t, env.router, "admin:auth_user_changelist")
 		resp = env.client.Get(userURL, djangotest.Query(url.Values{"books_authored__isnull": {"True"}}))
-		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]int64{f.lisa.ID}))
+		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]any{f.lisa.ID}))
 
 		resp = env.client.Get(userURL, djangotest.Query(url.Values{"books_contributed__isnull": {"True"}}))
-		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]int64{f.alfred.ID}))
+		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]any{f.alfred.ID}))
 
 		// Related ordering respects related ModelAdmin.Ordering (-name puts John Blue before Jack Red).
 		envOrder := newAdminTestEnv(t, db, func(site *admin.AdminSite) {
@@ -496,26 +496,26 @@ func TestSimpleEmptyAndInvalidListFilters(t *testing.T) {
 		djangotest.AssertEqual(t, ctxVal(t, resp, "result_count"), any(0))
 
 		resp = env.client.Get(bookURL, djangotest.Query(url.Values{"publication-decade": {"the 90s"}}))
-		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]int64{f.bio.ID}))
+		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]any{f.bio.ID}))
 
 		resp = env.client.Get(bookURL, djangotest.Query(url.Values{"publication-decade": {"the 00s"}}))
-		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]int64{f.guitar.ID, f.djangonaut.ID}))
+		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]any{f.guitar.ID, f.djangonaut.ID}))
 
 		resp = env.client.Get(bookURL, djangotest.Query(url.Values{
 			"publication-decade": {"the 00s"},
 			"author__id__exact":  {strconv.FormatInt(f.alfred.ID, 10)},
 		}))
-		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]int64{f.djangonaut.ID}))
+		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]any{f.djangonaut.ID}))
 
 		// Spanning AllValuesFieldListFilter on author__email.
 		resp = env.client.Get(bookURL, djangotest.Query(url.Values{"author__email": {"alfred@example.com"}}))
-		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]int64{f.bio.ID, f.djangonaut.ID}))
+		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]any{f.bio.ID, f.djangonaut.ID}))
 
 		// EmptyFieldListFilter on category (empty string or NULL).
 		resp = env.client.Get(bookURL, djangotest.Query(url.Values{"category__isempty": {"1"}}))
-		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]int64{f.guitar.ID, f.djangoBook.ID}))
+		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]any{f.guitar.ID, f.djangoBook.ID}))
 		resp = env.client.Get(bookURL, djangotest.Query(url.Values{"category__isempty": {"0"}}))
-		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]int64{f.bio.ID, f.djangonaut.ID}))
+		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]any{f.bio.ID, f.djangonaut.ID}))
 
 		// Invalid lookup value redirects to ?e=1.
 		resp = env.client.Get(bookURL, djangotest.Query(url.Values{"author__id__exact": {"StringNotInteger!"}}))
@@ -642,7 +642,7 @@ func afFacetsSetUp(t *testing.T, db *orm.DB, f *afFixture, show admin.ShowFacets
 // the four books, and each link keeps queryString when it is not empty.
 func assertFacets(t *testing.T, f *afFixture, resp *djangotest.Response, queryString string) {
 	t.Helper()
-	djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]int64{f.guitar.ID, f.djangoBook.ID, f.bio.ID, f.djangonaut.ID}))
+	djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]any{f.guitar.ID, f.djangoBook.ID, f.bio.ID, f.djangonaut.ID}))
 	expectedDateFilters := []string{"Any date (4)", "Today (2)", "Past 7 days (3)"}
 	switch {
 	case f.today.Month == f.oneWeekAgo.Month && f.today.Year == f.oneWeekAgo.Year:
@@ -715,7 +715,7 @@ func TestFacetsFilter(t *testing.T) {
 			"author__id__exact": {strconv.FormatInt(f.alfred.ID, 10)},
 			"_facets":           {""},
 		}))
-		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]int64{f.bio.ID, f.djangonaut.ID}))
+		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]any{f.bio.ID, f.djangonaut.ID}))
 		want := [][]string{
 			// RelatedFieldListFilter.
 			{"All", "alfred (2)", "bob (1)", "lisa (0)", "??? (1)"},
@@ -755,7 +755,7 @@ func TestFacetsDisallowed(t *testing.T) {
 		env, bookURL := afFacetsSetUp(t, db, f, admin.ShowFacetsNever)
 		// Facets are not visible even when in the url query.
 		resp := env.client.Get(bookURL + "?_facets")
-		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]int64{f.guitar.ID, f.djangoBook.ID, f.bio.ID, f.djangonaut.ID}))
+		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]any{f.guitar.ID, f.djangoBook.ID, f.bio.ID, f.djangonaut.ID}))
 		want := [][]string{
 			// RelatedFieldListFilter.
 			{"All", "alfred", "bob", "lisa", "???"},

@@ -3,7 +3,6 @@ package admin
 import (
 	"errors"
 	"fmt"
-	"html"
 	"html/template"
 	"net/url"
 	"reflect"
@@ -11,6 +10,7 @@ import (
 	"time"
 
 	"github.com/oliverhaas/djangogo/auth"
+	"github.com/oliverhaas/djangogo/forms"
 	"github.com/oliverhaas/djangogo/internal/naming"
 	"github.com/oliverhaas/djangogo/orm"
 	"github.com/oliverhaas/djangogo/templates"
@@ -348,7 +348,7 @@ func renderColumnCell(col resolvedColumn, obj any, m *orm.Model, emptyVal string
 		if strings.TrimSpace(label) == "" {
 			label = emptyVal
 		}
-		return html.EscapeString(label), nil, nil
+		return forms.Escape(label), nil, nil
 	}
 	if col.custom != nil || col.method != nil {
 		colEmpty, boolean := emptyVal, false
@@ -360,7 +360,7 @@ func renderColumnCell(col resolvedColumn, obj any, m *orm.Model, emptyVal string
 		}
 		val, err := col.value(obj)
 		if errors.Is(err, orm.ErrDoesNotExist) {
-			return html.EscapeString(colEmpty), nil, nil
+			return forms.Escape(colEmpty), nil, nil
 		}
 		if err != nil {
 			return "", nil, err
@@ -383,7 +383,7 @@ func renderColumnCell(col resolvedColumn, obj any, m *orm.Model, emptyVal string
 		for i, step := range col.pathSteps {
 			rv := reflect.ValueOf(curObj)
 			if !rv.IsValid() || (rv.Kind() == reflect.Pointer && rv.IsNil()) {
-				return html.EscapeString(emptyVal), nil, nil
+				return forms.Escape(emptyVal), nil, nil
 			}
 			if rv.Kind() == reflect.Pointer {
 				rv = rv.Elem()
@@ -395,12 +395,12 @@ func renderColumnCell(col resolvedColumn, obj any, m *orm.Model, emptyVal string
 			}
 			relObj, loaded := fkObject(fv)
 			if !loaded || relObj == nil {
-				return html.EscapeString(emptyVal), nil, nil
+				return forms.Escape(emptyVal), nil, nil
 			}
 			curObj = relObj
 		}
 	}
-	return html.EscapeString(emptyVal), nil, nil
+	return forms.Escape(emptyVal), nil, nil
 }
 
 // formatFieldHTML formats a concrete model field value as HTML matching
@@ -418,18 +418,18 @@ func formatFieldHTML(m *orm.Model, obj any, f *orm.Field, fv reflect.Value, empt
 
 	// Forward FK or O2O relation field.
 	if f.Rel != nil && (f.Rel.Kind == orm.RelFK || f.Rel.Kind == orm.RelO2O) {
-		pk, ok := fkPK(fv)
-		if !ok || pk == 0 {
-			return html.EscapeString(emptyVal), extraClasses
+		pk, ok := fkKey(fv)
+		if !ok || pk == nil {
+			return forms.Escape(emptyVal), extraClasses
 		}
 		if relObj, loaded := fkObject(fv); loaded && relObj != nil && f.Rel.Target != nil {
 			lbl := orm.Label(f.Rel.Target, relObj)
 			if strings.TrimSpace(lbl) == "" {
 				lbl = emptyVal
 			}
-			return html.EscapeString(lbl), extraClasses
+			return forms.Escape(lbl), extraClasses
 		}
-		return html.EscapeString(fmt.Sprint(pk)), extraClasses
+		return forms.Escape(fmt.Sprint(pk)), extraClasses
 	}
 
 	// Choices field (other than BooleanField without explicit match, wait:
@@ -440,20 +440,20 @@ func formatFieldHTML(m *orm.Model, obj any, f *orm.Field, fv reflect.Value, empt
 			// Check if choices declare a label for nil.
 			for _, ch := range f.FlatChoices() {
 				if ch.Raw == nil && ch.Value == "" {
-					return html.EscapeString(ch.Label), extraClasses
+					return forms.Escape(ch.Label), extraClasses
 				}
 			}
-			return html.EscapeString(emptyVal), extraClasses
+			return forms.Escape(emptyVal), extraClasses
 		}
 		disp := orm.GetDisplay(m, obj, f.Name)
 		if disp == nil {
-			return html.EscapeString(emptyVal), extraClasses
+			return forms.Escape(emptyVal), extraClasses
 		}
 		s := fmt.Sprint(disp)
 		if strings.TrimSpace(s) == "" {
-			return html.EscapeString(emptyVal), extraClasses
+			return forms.Escape(emptyVal), extraClasses
 		}
-		return html.EscapeString(s), extraClasses
+		return forms.Escape(s), extraClasses
 	}
 
 	// Boolean field renders Django's icon HTML.
@@ -467,20 +467,20 @@ func formatFieldHTML(m *orm.Model, obj any, f *orm.Field, fv reflect.Value, empt
 
 	val, isNil := derefValue(fv)
 	if isNil {
-		return html.EscapeString(emptyVal), extraClasses
+		return forms.Escape(emptyVal), extraClasses
 	}
 
 	// Safe URL link unless avoidLink is true (field is already in list_display_links).
 	if f.Kind == orm.KindURL {
 		s := strings.TrimSpace(fmt.Sprint(val))
 		if s == "" {
-			return html.EscapeString(emptyVal), extraClasses
+			return forms.Escape(emptyVal), extraClasses
 		}
 		if !avoidLink && isSafeHTTPURL(s) {
-			esc := html.EscapeString(s)
+			esc := forms.Escape(s)
 			return fmt.Sprintf(`<a href="%s">%s</a>`, esc, esc), extraClasses
 		}
-		return html.EscapeString(s), extraClasses
+		return forms.Escape(s), extraClasses
 	}
 
 	return formatDisplayValueHTML(val, emptyVal, false), extraClasses
@@ -494,34 +494,34 @@ func formatDisplayValueHTML(val any, emptyVal string, boolean bool) string {
 		return booleanIconHTML(val)
 	}
 	if val == nil {
-		return html.EscapeString(emptyVal)
+		return forms.Escape(emptyVal)
 	}
 	if h, ok := val.(template.HTML); ok {
 		if strings.TrimSpace(string(h)) == "" {
-			return html.EscapeString(emptyVal)
+			return forms.Escape(emptyVal)
 		}
 		return string(h)
 	}
 	rv := reflect.ValueOf(val)
 	if rv.Kind() == reflect.Pointer {
 		if rv.IsNil() {
-			return html.EscapeString(emptyVal)
+			return forms.Escape(emptyVal)
 		}
 		val = rv.Elem().Interface()
 	}
 	if s, ok := val.(string); ok {
 		if strings.TrimSpace(s) == "" {
-			return html.EscapeString(emptyVal)
+			return forms.Escape(emptyVal)
 		}
-		return html.EscapeString(strings.TrimSpace(s))
+		return forms.Escape(strings.TrimSpace(s))
 	}
 	if s, ok := templates.Localize(val); ok {
 		if s == "" {
-			return html.EscapeString(emptyVal)
+			return forms.Escape(emptyVal)
 		}
-		return html.EscapeString(s)
+		return forms.Escape(s)
 	}
-	return html.EscapeString(fmt.Sprint(val))
+	return forms.Escape(fmt.Sprint(val))
 }
 
 // booleanIconHTML returns Django's boolean indicator <img> tag for True, False,
@@ -580,32 +580,42 @@ func derefValue(v reflect.Value) (any, bool) {
 	return v.Interface(), false
 }
 
-// pkOf returns the primary-key value of the struct addressed by elem for model
-// e, as an int64 (0 when the model has no primary key).
-func pkOf(elem reflect.Value, e *entry) int64 {
+// pkOf returns the primary key of the struct addressed by elem for model e:
+// an int64 for an integer key, else the value of the field, such as a string
+// or an orm.UUID, and for a primary key that is a relation the key of the
+// related row. It returns nil when the model has no primary key or the key is
+// the zero value, for a row that is not saved.
+func pkOf(elem reflect.Value, e *entry) any {
 	pk := e.model.PrimaryKey()
 	if pk == nil {
-		return 0
+		return nil
 	}
 	fv := elem.Field(pk.Index)
+	if key, ok := fkKey(fv); ok {
+		return key
+	}
+	if fv.IsZero() {
+		return nil
+	}
 	if fv.CanInt() {
 		return fv.Int()
 	}
-	return 0
+	return fv.Interface()
 }
 
-// fkPK reports whether v is an orm.FK[..] or orm.O2O[..] value and, if so,
-// returns its related primary key by calling its PK method via reflection.
-func fkPK(v reflect.Value) (int64, bool) {
-	m := v.MethodByName("PK")
+// fkKey reports whether v is an orm.FK[..] or orm.O2O[..] value and, if so,
+// returns its related primary key, nil when it is not set, by calling its Key
+// method via reflection.
+func fkKey(v reflect.Value) (any, bool) {
+	m := v.MethodByName("Key")
 	if !m.IsValid() {
-		return 0, false
+		return nil, false
 	}
 	mt := m.Type()
-	if mt.NumIn() != 0 || mt.NumOut() != 1 || mt.Out(0).Kind() != reflect.Int64 {
-		return 0, false
+	if mt.NumIn() != 0 || mt.NumOut() != 1 || mt.Out(0).Kind() != reflect.Interface {
+		return nil, false
 	}
-	return m.Call(nil)[0].Int(), true
+	return m.Call(nil)[0].Interface(), true
 }
 
 // fkObject reports whether v is a loaded orm.FK[..] or orm.O2O[..] value and

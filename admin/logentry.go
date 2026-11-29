@@ -147,13 +147,9 @@ func (l *LogEntry) GetEditedObject(ctx context.Context, db *orm.DB) (any, error)
 		return nil, fmt.Errorf("admin: object of log entry %d: model %s is not installed: %w",
 			l.ID, ct.AppLabeledName(), orm.ErrDoesNotExist)
 	}
-	var pk any = *l.ObjectID
-	if m.PrimaryKey().Kind != orm.KindChar {
-		n, err := strconv.ParseInt(*l.ObjectID, 10, 64)
-		if err != nil {
-			return nil, fmt.Errorf("admin: object of log entry %d: %w", l.ID, orm.ErrDoesNotExist)
-		}
-		pk = n
+	pk, err := m.ParsePK(*l.ObjectID)
+	if err != nil {
+		return nil, fmt.Errorf("admin: object of log entry %d: %w", l.ID, orm.ErrDoesNotExist)
 	}
 	return orm.GetByPK(ctx, db, m, pk)
 }
@@ -173,11 +169,7 @@ func (l *LogEntry) GetAdminURL(ctx context.Context, s *AdminSite) (string, error
 	if e == nil {
 		return "", nil
 	}
-	pk, err := strconv.ParseInt(*l.ObjectID, 10, 64)
-	if err != nil {
-		return "", nil //nolint:nilerr // Django answers None for an id that does not reverse.
-	}
-	return s.changeURL(e, pk), nil
+	return s.changeURL(e, *l.ObjectID), nil
 }
 
 // contentType returns the content type of the entry: the loaded one, or the

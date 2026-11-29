@@ -1166,6 +1166,30 @@ func targetRootPK(f *Field) *Field {
 	return cur
 }
 
+// ParsePK converts s, a primary key as a URL or a form submits it, to the key
+// value of m, as Django's pk.to_python: an int64 for an integer key, a UUID
+// for a UUID key and s itself for a text key. A primary key that is a
+// relation converts as the key of its target. Text that is not a valid key
+// returns an error.
+func (m *Model) ParsePK(s string) (any, error) {
+	pk := targetRootPK(m.PrimaryKey())
+	if pk == nil {
+		return nil, fmt.Errorf("orm: model %s has no primary key", m.Name())
+	}
+	switch pk.Kind {
+	case KindAuto, KindInt, KindSmallInt, KindBigInt,
+		KindPositiveSmallInt, KindPositiveInt, KindPositiveBigInt:
+		n, err := strconv.ParseInt(s, 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("orm: %q is not an integer primary key of %s", s, m.Name())
+		}
+		return n, nil
+	case KindUUID:
+		return ParseUUID(s)
+	}
+	return s, nil
+}
+
 // scanKeyForField converts the raw column value of a relation into the Go
 // key value that the target primary key field pkField holds: int64 for an
 // integer key, a string for a text key and a UUID for a UUID key.

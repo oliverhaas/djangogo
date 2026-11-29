@@ -78,13 +78,12 @@ type ROChapter struct {
 func (c ROChapter) String() string { return c.Title }
 
 // ROReadOnlyRelatedField stands in for
-// tests/admin_views/models.py::ReadOnlyRelatedField. The language foreign key
-// is left out: its target has a string primary key, which orm.FK does not
-// support.
+// tests/admin_views/models.py::ReadOnlyRelatedField.
 type ROReadOnlyRelatedField struct {
-	ID      int64
-	Chapter orm.FK[ROChapter]
-	User    orm.FK[auth.User]
+	ID       int64
+	Chapter  orm.FK[ROChapter]
+	Language orm.FK[Language]
+	User     orm.FK[auth.User]
 }
 
 // LVEmptyModelVisible stands in for
@@ -109,6 +108,7 @@ type LVEmptyModelMixin struct {
 func readonlyModels() []any {
 	return []any{auth.App{}, contenttypes.App{}, admin.App{}, djangotest.App("admin_views",
 		&Section{}, &ROPost{}, &ROLink{}, &ROChoice{}, &ROBook{}, &ROChapter{}, &ROReadOnlyRelatedField{},
+		&Language{},
 		&LVEmptyModelVisible{}, &LVEmptyModelHidden{}, &LVEmptyModelMixin{},
 	)}
 }
@@ -155,7 +155,10 @@ func readonlyEnv(t *testing.T, db *orm.DB, siteName string) (*adminTestEnv, *aut
 		admin.Register[ROChoice](site, admin.ModelAdmin{
 			ListDisplay: []string{"choice"}, ReadonlyFields: []string{"choice"}, Fields: []any{"choice"},
 		})
-		admin.Register[ROReadOnlyRelatedField](site, admin.ModelAdmin{ReadonlyFields: []string{"chapter", "user"}})
+		admin.Register[ROReadOnlyRelatedField](site, admin.ModelAdmin{
+			ReadonlyFields: []string{"chapter", "language", "user"},
+		})
+		admin.Register[Language](site, admin.ModelAdmin{})
 		admin.Register[Section](site, admin.ModelAdmin{
 			ReadonlyFields: []string{"name_property"},
 			SearchFields:   []string{"name"},
@@ -317,7 +320,6 @@ func TestChangeFormRendersCorrectNullChoiceValue(t *testing.T) {
 
 // readonlyForeignKeyLinks is ReadonlyTest._test_readonly_foreignkey_links: a
 // readonly foreign key renders as a link when the related model has an admin.
-// The language half is left out with the language foreign key.
 func readonlyForeignKeyLinks(t *testing.T, siteName string) {
 	djangotest.EachDB(t, readonlyModels(), func(t *testing.T, db *orm.DB) {
 		ctx := context.Background()
@@ -331,8 +333,10 @@ func readonlyForeignKeyLinks(t *testing.T, siteName string) {
 		if err := orm.Query[ROChapter](db).Create(ctx, chapter); err != nil {
 			t.Fatalf("Create(ROChapter): %v", err)
 		}
+		language := mustCreate(t, db, &Language{ISO: "_40", Name: "Test"})
 		obj := &ROReadOnlyRelatedField{}
 		obj.Chapter.SetPK(chapter.ID)
+		obj.Language.SetKey(language.ISO)
 		obj.User.SetPK(super.ID)
 		if err := orm.Query[ROReadOnlyRelatedField](db).Create(ctx, obj); err != nil {
 			t.Fatalf("Create(ROReadOnlyRelatedField): %v", err)
@@ -341,6 +345,9 @@ func readonlyForeignKeyLinks(t *testing.T, siteName string) {
 		// Related ForeignKey object registered in admin.
 		userURL := mustReverse(t, env.router, siteName+":auth_user_change", super.ID)
 		djangotest.AssertContains(t, resp, `<div class="readonly"><a href="`+userURL+`">super</a></div>`, djangotest.HTML())
+		// Related ForeignKey with the string primary key registered in admin.
+		languageURL := mustReverse(t, env.router, siteName+":admin_views_language_change", admin.Quote(language.ISO))
+		djangotest.AssertContains(t, resp, `<div class="readonly"><a href="`+languageURL+`">_40</a></div>`, djangotest.HTML())
 		// Related ForeignKey object not registered in admin.
 		djangotest.AssertContains(t, resp, `<div class="readonly">Chapter 1</div>`, djangotest.HTML())
 	})

@@ -3,7 +3,6 @@ package admin
 import (
 	"context"
 	"fmt"
-	"html"
 	"html/template"
 	"net/http"
 	"reflect"
@@ -295,7 +294,7 @@ func (s *AdminSite) readonlyFieldContext(ctx context.Context, e *entry, af *admi
 	}
 	return map[string]any{
 		"name":         name,
-		"label_tag":    templates.MarkSafe("<label" + class + ">" + html.EscapeString(capFirst(label)) + ":</label>"),
+		"label_tag":    templates.MarkSafe("<label" + class + ">" + forms.Escape(capFirst(label)) + ":</label>"),
 		"help_text":    templates.MarkSafe(help),
 		"id_for_label": "",
 		"is_hidden":    false,
@@ -371,9 +370,9 @@ func (s *AdminSite) readonlyContents(ctx context.Context, e *entry, obj any, f *
 		if !hasPK(e, obj) {
 			// An unsaved object has no related rows; Django's manager
 			// raises ValueError, which shows the empty value.
-			return html.EscapeString(empty)
+			return forms.Escape(empty)
 		}
-		return linebreaksbr(html.EscapeString(s.manyLabels(ctx, obj, f)))
+		return linebreaksbr(forms.Escape(s.manyLabels(ctx, obj, f)))
 	case f != nil && f.Rel != nil:
 		return s.readonlyRelated(ctx, reflect.ValueOf(obj).Elem().Field(f.Index), f, empty)
 	case f != nil:
@@ -387,11 +386,11 @@ func (s *AdminSite) readonlyContents(ctx context.Context, e *entry, obj any, f *
 	} else {
 		mm, found := findModelMethod(e.model, name)
 		if !found {
-			return html.EscapeString(empty)
+			return forms.Escape(empty)
 		}
 		v, err := mm.call(obj)
 		if err != nil {
-			return html.EscapeString(empty)
+			return forms.Escape(empty)
 		}
 		value = v
 	}
@@ -405,24 +404,24 @@ func (s *AdminSite) readonlyContents(ctx context.Context, e *entry, obj any, f *
 		// Django's linebreaksbr turns None into its string.
 		return "None"
 	}
-	return linebreaksbr(html.EscapeString(fmt.Sprint(value)))
+	return linebreaksbr(forms.Escape(fmt.Sprint(value)))
 }
 
 // readonlyRelated returns the HTML of a read-only foreign key: a link to the
 // change page of the related object, its label when its model has no admin
 // on the site, or the empty value when it is not set.
 func (s *AdminSite) readonlyRelated(ctx context.Context, fv reflect.Value, f *orm.Field, empty string) string {
-	pk, ok := fkPK(fv)
-	if !ok || pk == 0 || f.Rel.Target == nil {
-		return html.EscapeString(empty)
+	pk, ok := fkKey(fv)
+	if !ok || pk == nil || f.Rel.Target == nil {
+		return forms.Escape(empty)
 	}
 	rows, err := orm.LabeledRowsOrdered(ctx, s.db, f.Rel.Target, nil, []any{pk})
 	if err != nil || len(rows) == 0 {
-		return html.EscapeString(empty)
+		return forms.Escape(empty)
 	}
-	label := html.EscapeString(rows[0][1])
+	label := forms.Escape(rows[0][1])
 	if rel := s.entryByModel(f.Rel.Target); rel != nil {
-		return `<a href="` + html.EscapeString(s.changeURL(rel, pk)) + `">` + label + `</a>`
+		return `<a href="` + forms.Escape(s.changeURL(rel, pk)) + `">` + label + `</a>`
 	}
 	return linebreaksbr(label)
 }
@@ -430,7 +429,7 @@ func (s *AdminSite) readonlyRelated(ctx context.Context, fv reflect.Value, f *or
 // hasPK reports whether obj, a *T of e, has a primary key, that is, has been
 // saved.
 func hasPK(e *entry, obj any) bool {
-	return pkOf(reflect.ValueOf(obj).Elem(), e) != 0
+	return pkOf(reflect.ValueOf(obj).Elem(), e) != nil
 }
 
 // linebreaksbr replaces the line breaks of escaped text with <br>, Django's

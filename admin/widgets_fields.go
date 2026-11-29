@@ -3,7 +3,6 @@ package admin
 import (
 	"cmp"
 	"fmt"
-	"html"
 	"net/http"
 	"net/url"
 	"slices"
@@ -402,7 +401,7 @@ func (w AdminSplitDateTime) RenderRequired(name string, value any, attrs forms.A
 		if id == "" {
 			return "<label>" + text + "</label>"
 		}
-		return fmt.Sprintf(`<label for="%s_%d">%s</label>`, html.EscapeString(id), i, text)
+		return fmt.Sprintf(`<label for="%s_%d">%s</label>`, forms.Escape(id), i, text)
 	}
 	return "<p class=\"datetime\">\n  " + label(0, "Date:") + " " + subs[0] + "<br>\n  " +
 		label(1, "Time:") + " " + subs[1] + "\n</p>"

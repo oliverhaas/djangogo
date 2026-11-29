@@ -87,11 +87,10 @@ type WidgetEvent struct {
 	MinAge          *int64              `orm:"null;blank"`
 }
 
-// Honeycomb stands in for tests/admin_widgets/models.py::Honeycomb, with an
-// integer primary key: a Go foreign key targets an integer key.
+// Honeycomb stands in for tests/admin_widgets/models.py::Honeycomb.
 type Honeycomb struct {
-	ID       int64
-	Location string `orm:"max_length=20"`
+	ID       orm.UUID `orm:"pk;default=uuid4;editable=false"`
+	Location string   `orm:"max_length=20"`
 }
 
 // Bee stands in for tests/admin_widgets/models.py::Bee: a foreign key to a
@@ -249,12 +248,12 @@ func TestForeignKeyRawIDWidget(t *testing.T) {
 			// should have no magnifying glass link. See #16542
 			bigHoneycomb := create(t, db, &Honeycomb{Location: "Old tree"})
 			bee := &Bee{}
-			bee.Honeycomb.SetPK(bigHoneycomb.ID)
+			bee.Honeycomb.SetKey(bigHoneycomb.ID)
 			create(t, db, bee)
 			_, f := modelField(t, db, "admin_widgets.Bee", "Honeycomb")
 			w := admin.NewForeignKeyRawIDWidget(ctx, env.site, f)
 			djangotest.AssertHTMLEqual(t, w.Render("honeycomb_widget", bigHoneycomb.ID, forms.Attrs{}), fmt.Sprintf(
-				`<input type="text" name="honeycomb_widget" value="%d">&nbsp;<strong>Honeycomb object (%d)</strong>`,
+				`<input type="text" name="honeycomb_widget" value="%s">&nbsp;<strong>Honeycomb object (%s)</strong>`,
 				bigHoneycomb.ID, bigHoneycomb.ID))
 		})
 
@@ -385,10 +384,8 @@ func TestAdminForeignKeyRawIDWidget(t *testing.T) {
 		})
 
 		t.Run("test_label_and_url_for_value_invalid_uuid", func(t *testing.T) {
-			// Django's Honeycomb has a UUID key and the widget is asked for
-			// the label of a value that is no UUID. The Go Honeycomb has an
-			// integer key, so the value is no integer.
 			_, f := modelField(t, db, "admin_widgets.Bee", "Honeycomb")
+			djangotest.AssertEqual(t, f.Rel.Target.PrimaryKey().Kind, orm.KindUUID)
 			w := admin.NewForeignKeyRawIDWidget(ctx, env.site, f)
 			label, link := w.Lookup("invalid-uuid")
 			djangotest.AssertEqual(t, []string{label, link}, []string{"", ""})
