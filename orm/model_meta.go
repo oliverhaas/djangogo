@@ -198,5 +198,5 @@ func applyModelMeta(m *Model, model any) error {
 		return err
 	}
 
-	return nil
+	return applyManagers(m, meta)
 }

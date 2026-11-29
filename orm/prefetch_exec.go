@@ -240,7 +240,7 @@ func prefetchForwardToOne(
 	if len(pks) > 0 {
 		base := customQ
 		if base == nil {
-			base = newQuery(db, targetModel)
+			base = managerQuery(db, targetModel, targetModel.BaseManager())
 		}
 		bs := prefetchBatchSize(db)
 		for start := 0; start < len(pks); start += bs {
@@ -335,7 +335,7 @@ func prefetchReverseO2O(
 	if len(pks) > 0 {
 		base := customQ
 		if base == nil {
-			base = newQuery(db, targetModel)
+			base = managerQuery(db, targetModel, targetModel.BaseManager())
 		}
 		// The foreign key matches a row to its parent.
 		base = base.loading(step.rev.Field)
@@ -410,7 +410,7 @@ func prefetchReverseFK(
 	if len(pks) > 0 {
 		base := customQ
 		if base == nil {
-			base = newQuery(db, targetModel)
+			base = managerQuery(db, targetModel, targetModel.DefaultManager())
 		}
 		// The foreign key matches a row to its parent.
 		base = base.loading(step.rev.Field)
@@ -546,7 +546,7 @@ func prefetchGenericRows(ctx context.Context, db *DB, jobs []genericJob, customQ
 
 	base := customQ
 	if base == nil {
-		base = newQuery(db, targetModel)
+		base = managerQuery(db, targetModel, targetModel.DefaultManager())
 	}
 	// The generic foreign key matches a row to its parent.
 	base = base.loading(gr.ContentType, gr.ObjectID)
@@ -801,7 +801,7 @@ func prefetchObjects(
 	for _, m := range models {
 		base := custom[m]
 		if base == nil {
-			base = newQuery(db, m)
+			base = managerQuery(db, m, m.BaseManager())
 		}
 		var nested []Prefetch
 		if len(base.prefetchRelated) > 0 {
@@ -909,7 +909,7 @@ func prefetchM2M(
 	if len(pks) > 0 {
 		base := customQ
 		if base == nil {
-			base = newQuery(db, targetModel)
+			base = managerQuery(db, targetModel, targetModel.DefaultManager())
 		}
 		bs := prefetchBatchSize(db)
 		parentPKField := parentModel.PrimaryKey()

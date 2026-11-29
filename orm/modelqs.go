@@ -27,7 +27,8 @@ func QueryModel(db *DB, m *Model) *ModelQuerySet {
 // RelatedMany returns a ModelQuerySet of the targets related to owner, a
 // pointer to an instance of a model, through the forward many-to-many field f
 // of that model, in the default ordering of the target model. It is the
-// queryset of Many for code that knows the target model only at run time.
+// queryset of Many for code that knows the target model only at run time, and
+// like it reads the rows of the default manager of the target model.
 func RelatedMany(db *DB, owner any, f *Field) (*ModelQuerySet, error) {
 	if f == nil || f.Rel == nil || f.Rel.Kind != RelM2M {
 		return nil, fmt.Errorf("orm: RelatedMany needs a many-to-many field")
@@ -36,15 +37,7 @@ func RelatedMany(db *DB, owner any, f *Field) (*ModelQuerySet, error) {
 	if err != nil {
 		return nil, err
 	}
-	q := newQuery(db, core.targetModel)
-	q.m2mFilter = &m2mCoreFilter{
-		through:     core.through,
-		targetFKCol: core.targetFK.Column,
-		sourceFKCol: core.sourceFK.Column,
-		sourceField: core.sourceFK,
-		ownerPK:     core.ownerPK,
-	}
-	return &ModelQuerySet{q: q}, nil
+	return &ModelQuerySet{q: core.ownerRows()}, nil
 }
 
 // subquery exposes the query, so that a ModelQuerySet can be the value of

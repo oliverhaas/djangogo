@@ -250,7 +250,7 @@ func RelatedObjects[Child any](db *DB, fkColumn string, parentPK int64) *QuerySe
 }
 
 // Fetch loads the related object. If it is already loaded it is returned
-// directly; otherwise it is fetched via Query[T](db).Get on the stored key. Any
+// directly; otherwise it is fetched via BaseQuery[T](db).Get on the stored key. Any
 // error (including ErrDoesNotExist) is propagated.
 func (f *FK[T]) Fetch(ctx context.Context, db *DB) (*T, error) {
 	if f.loaded {
@@ -270,7 +270,7 @@ func (f *FK[T]) Fetch(ctx context.Context, db *DB) (*T, error) {
 		}
 		return nil, ErrDoesNotExist
 	}
-	v, err := Query[T](db).Get(ctx, "pk", f.key)
+	v, err := BaseQuery[T](db).Get(ctx, "pk", f.key)
 	if err != nil {
 		return nil, err
 	}

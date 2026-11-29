@@ -88,7 +88,7 @@ func (O2O[T]) relTarget() reflect.Type { var z T; return reflect.TypeOf(z) }
 
 // Fetch loads the related object. If it is already loaded it is returned
 // directly without querying the database; otherwise it is fetched via
-// Query[T](db).Get on the stored primary key. An unset O2O returns
+// BaseQuery[T](db).Get on the stored primary key. An unset O2O returns
 // ErrDoesNotExist without querying the database.
 func (o *O2O[T]) Fetch(ctx context.Context, db *DB) (*T, error) {
 	if o.loaded {
@@ -108,7 +108,7 @@ func (o *O2O[T]) Fetch(ctx context.Context, db *DB) (*T, error) {
 		}
 		return nil, ErrDoesNotExist
 	}
-	v, err := Query[T](db).Get(ctx, "pk", o.key)
+	v, err := BaseQuery[T](db).Get(ctx, "pk", o.key)
 	if err != nil {
 		return nil, err
 	}
@@ -119,7 +119,8 @@ func (o *O2O[T]) Fetch(ctx context.Context, db *DB) (*T, error) {
 
 // RelatedOne returns the single Child object pointing to owner through the
 // reverse one-to-one relation named name (the related_name tag, or the
-// lowercased Child model name by default).
+// lowercased Child model name by default), among the rows of the base
+// manager of Child.
 //
 // When owner embeds orm.RelCache and the relation was loaded via SelectRelated
 // or a previous RelatedOne call, the cached object (or cached ErrDoesNotExist)
@@ -151,7 +152,7 @@ func RelatedOne[Child any](ctx context.Context, db *DB, owner any, name string) 
 			return ptr, nil
 		}
 	}
-	child, err := Query[Child](db).Get(ctx, rev.Field.Column, ownerPK)
+	child, err := BaseQuery[Child](db).Get(ctx, rev.Field.Column, ownerPK)
 	if err != nil {
 		if errors.Is(err, ErrDoesNotExist) {
 			setReverseOneCacheModel(ownerModel, ownerVal, rev.Name, nil, rev.Source, true)

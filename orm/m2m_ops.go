@@ -436,8 +436,18 @@ func (c *manyCore) removePKs(ctx context.Context, raw []any) error {
 		}); err != nil {
 			return err
 		}
-		if err := c.execDeletePairs(txCtx, pks); err != nil {
-			return err
+		gone := pks
+		if q := c.managerRows(); q.hasFilters() {
+			keys, err := c.managerKeys(txCtx, q.filter([]any{"pk__in", pks}, false))
+			if err != nil {
+				return err
+			}
+			gone = keys
+		}
+		if len(gone) > 0 {
+			if err := c.execDeletePairs(txCtx, gone); err != nil {
+				return err
+			}
 		}
 		return fireM2MChanged(txCtx, c.declaringModel, c.field, M2MChangedEvent{
 			Sender:   c.through,
@@ -545,6 +555,25 @@ func (c *manyCore) clear(ctx context.Context) error {
 		}); err != nil {
 			return err
 		}
+		if c.managerRows().hasFilters() {
+			keys, err := c.managerKeys(txCtx, c.ownerRows())
+			if err != nil {
+				return err
+			}
+			if len(keys) > 0 {
+				if err := c.execDeletePairs(txCtx, keys); err != nil {
+					return err
+				}
+			}
+			return fireM2MChanged(txCtx, c.declaringModel, c.field, M2MChangedEvent{
+				Sender:   c.through,
+				Instance: c.ownerInstance,
+				Action:   M2MPostClear,
+				Reverse:  c.reverse,
+				Model:    c.targetModel,
+				PKSet:    nil,
+			})
+		}
 		d := c.db.dialect
 		ownerSrcArg, err := bindField(d, c.sourceFK, c.ownerPK)
 		if err != nil {
@@ -607,7 +636,12 @@ func (c *manyCore) setPKs(ctx context.Context, raw []any, opts ...ManyOption) er
 			}
 			return nil
 		}
-		oldList, err := c.fetchAllTargetPKs(txCtx)
+		var oldList []any
+		if c.managerRows().hasFilters() {
+			oldList, err = c.managerKeys(txCtx, c.ownerRows())
+		} else {
+			oldList, err = c.fetchAllTargetPKs(txCtx)
+		}
 		if err != nil {
 			return err
 		}

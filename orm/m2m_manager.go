@@ -75,7 +75,54 @@ type manyCore struct {
 	targetFK       *Field // FK on through pointing to targetModel
 	reverse        bool
 	symmetrical    bool
-	err            error
+	// manager is the manager of the target model that the relation reads
+	// and removes rows through, the default manager unless WithManager
+	// named another.
+	manager AnyManager
+	// named reports a manager that WithManager picked, which never reads
+	// the result that PrefetchRelated cached through the default manager.
+	named bool
+	err   error
+}
+
+// managerRows returns the query of every row of the manager of c, not only
+// the rows related to the owner.
+func (c *manyCore) managerRows() *query {
+	return managerQuery(c.db, c.targetModel, c.manager)
+}
+
+// ownerRows returns the query of the rows of the manager of c that are
+// related to the owner.
+func (c *manyCore) ownerRows() *query {
+	q := c.managerRows().clone()
+	q.m2mFilter = &m2mCoreFilter{
+		through:     c.through,
+		targetFKCol: c.targetFK.Column,
+		sourceFKCol: c.sourceFK.Column,
+		sourceField: c.sourceFK,
+		ownerPK:     c.ownerPK,
+	}
+	return q
+}
+
+// managerKeys returns the primary keys of the rows of q, normalized and
+// without duplicates, for a manager that filters rows.
+func (c *manyCore) managerKeys(ctx context.Context, q *query) ([]any, error) {
+	raw, err := q.pks(ctx)
+	if err != nil {
+		return nil, err
+	}
+	pkField := c.targetModel.PrimaryKey()
+	seen := make(map[any]bool, len(raw))
+	out := make([]any, 0, len(raw))
+	for _, pk := range raw {
+		pk = normalizePK(pkField, pk)
+		if !seen[pk] {
+			seen[pk] = true
+			out = append(out, pk)
+		}
+	}
+	return out, nil
 }
 
 // clearPrefetch removes any cached prefetch list for this M2M relation on the
@@ -171,6 +218,7 @@ func newManyCore(db *DB, owner any, name string, wantTarget reflect.Type) manyCo
 	core.targetFK = targetFK
 	core.reverse = reverse
 	core.symmetrical = field.Rel.Symmetrical
+	core.manager = target.DefaultManager()
 	return core
 }
 
@@ -201,7 +249,20 @@ func Many[T any](db *DB, owner any, name string) *ManyManager[T] {
 	return &ManyManager[T]{core: newManyCore(db, owner, name, reflect.TypeFor[T]())}
 }
 
-// QuerySet returns a QuerySet of T rows currently related to the owner.
+// WithManager returns a copy of m that starts from the manager of T named
+// name instead of the default manager of T, Django's
+// owner.<relation>(manager=name).
+func (m *ManyManager[T]) WithManager(name string) *ManyManager[T] {
+	cp := &ManyManager[T]{core: m.core}
+	if cp.core.err == nil {
+		cp.core.manager, cp.core.err = lookupManager(m.core.targetModel, name)
+		cp.core.named = true
+	}
+	return cp
+}
+
+// QuerySet returns a QuerySet of T rows currently related to the owner,
+// among the rows of the default manager of T.
 func (m *ManyManager[T]) QuerySet() *QuerySet[T] {
 	if m.core.err != nil {
 		var zero T
@@ -210,14 +271,9 @@ func (m *ManyManager[T]) QuerySet() *QuerySet[T] {
 		q.setErr(m.core.err)
 		return &QuerySet[T]{q: q}
 	}
-	qs := Query[T](m.core.db)
-	cp := qs.q.clone()
-	cp.m2mFilter = &m2mCoreFilter{
-		through:     m.core.through,
-		targetFKCol: m.core.targetFK.Column,
-		sourceFKCol: m.core.sourceFK.Column,
-		sourceField: m.core.sourceFK,
-		ownerPK:     m.core.ownerPK,
+	cp := m.core.ownerRows()
+	if m.core.named {
+		return &QuerySet[T]{q: cp}
 	}
 	if items, _, ok := getPrefetchListCache(m.core.ownerModel, m.core.ownerVal, m.core.cacheName); ok {
 		cp.prefetchedList = items
@@ -258,10 +314,14 @@ func (m *ManyManager[T]) First(ctx context.Context) (T, error) {
 
 // Count returns the number of related T rows, reading from the prefetch cache
 // when populated and otherwise querying the through table directly without
-// joining the target table (matching Django's optimization).
+// joining the target table (matching Django's optimization). A manager that
+// is not plain counts the rows of its queryset instead.
 func (m *ManyManager[T]) Count(ctx context.Context) (int64, error) {
 	if m.core.err != nil {
 		return 0, m.core.err
+	}
+	if !m.core.manager.plain() || m.core.named {
+		return m.QuerySet().Count(ctx)
 	}
 	if items, _, ok := getPrefetchListCache(m.core.ownerModel, m.core.ownerVal, m.core.cacheName); ok {
 		if slice, ok := items.([]T); ok {
@@ -294,10 +354,14 @@ func (m *ManyManager[T]) Count(ctx context.Context) (int64, error) {
 
 // Exists reports whether any T row is related to the owner, reading from the
 // prefetch cache when populated and otherwise querying the through table
-// directly without joining the target table.
+// directly without joining the target table. A manager that is not plain
+// checks the rows of its queryset instead.
 func (m *ManyManager[T]) Exists(ctx context.Context) (bool, error) {
 	if m.core.err != nil {
 		return false, m.core.err
+	}
+	if !m.core.manager.plain() || m.core.named {
+		return m.QuerySet().Exists(ctx)
 	}
 	if items, _, ok := getPrefetchListCache(m.core.ownerModel, m.core.ownerVal, m.core.cacheName); ok {
 		if slice, ok := items.([]T); ok {

@@ -1113,6 +1113,21 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   keys too. `orm.Model.ParsePK` converts a key from a URL or a form to the
   type of the model's key, and `forms.ModelForm.Adding` reports whether
   saving the form creates a row.
+- ORM: custom managers, as Django's `models.Manager`. `orm.NewManager` makes
+  a named manager from a function that starts its queryset, Django's
+  `get_queryset`, and `Meta.Managers` lists the managers of a model.
+  `Meta.DefaultManager` and `Meta.BaseManager` name the default and the base
+  manager, Django's `default_manager_name` and `base_manager_name`.
+  `orm.DefaultQuery`, `orm.BaseQuery`, `orm.DefaultQueryModel` and
+  `orm.BaseQueryModel` start a queryset from them, and `Model.Managers`,
+  `Model.Manager`, `Model.DefaultManager` and `Model.BaseManager` return
+  them. `orm.Query` still reads every row. The related managers of reverse
+  foreign keys, many-to-many fields and generic relations, and their
+  prefetch, read the rows of the default manager of the related model;
+  `WithManager` picks another manager, Django's `manager=` argument.
+  `FK.Fetch`, `O2O.Fetch`, `RelatedOne` and the prefetch of a forward
+  relation read the rows of the base manager. `RemoveWith` and `ClearWith`
+  with `orm.Bulk(false)` save or delete each row, as Django's `bulk=False`.
 
 ### Changed
 

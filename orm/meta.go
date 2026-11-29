@@ -59,6 +59,17 @@ type Meta struct {
 	// LimitChoicesToFunc declares per-relation conditions that a function
 	// returns each time they apply (Django's limit_choices_to=callable).
 	LimitChoicesToFunc map[string]func() Cond
+	// Managers declares the managers of the model in order, Django's manager
+	// attributes. The first is the default manager unless DefaultManager
+	// names another. Each is a Manager of the model.
+	Managers []AnyManager
+	// DefaultManager names the default manager in Managers (Django's
+	// Meta.default_manager_name).
+	DefaultManager string
+	// BaseManager names the base manager in Managers (Django's
+	// Meta.base_manager_name). Without it the base manager is a plain
+	// manager. Django advises against a base manager that filters rows.
+	BaseManager string
 }
 
 // withMeta is implemented by models that customize their Meta.

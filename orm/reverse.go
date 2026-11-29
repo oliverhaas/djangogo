@@ -240,7 +240,9 @@ func Related[Child any](db *DB, owner any, name string) *QuerySet[Child] {
 
 // RelatedManager manages the reverse foreign-key set of Child rows belonging
 // to one owner instance, mirroring Django's RelatedManager (all, filter,
-// create, add, remove, clear, set). Construct one with RelatedSet.
+// create, add, remove, clear, set). Construct one with RelatedSet. It reads
+// and removes the rows of the default manager of Child; WithManager picks
+// another manager.
 type RelatedManager[Child any] struct {
 	db         *DB
 	ownerModel *Model
@@ -248,7 +250,11 @@ type RelatedManager[Child any] struct {
 	ownerPtr   reflect.Value
 	ownerPK    any
 	rev        *ReverseRelation
-	err        error
+	manager    AnyManager
+	// named reports a manager that WithManager picked, which never reads
+	// the result that PrefetchRelated cached through the default manager.
+	named bool
+	err   error
 }
 
 // RelatedSet returns a RelatedManager for the reverse foreign-key relation
@@ -282,7 +288,26 @@ func RelatedSet[Child any](db *DB, owner any, name string) *RelatedManager[Child
 	mgr.ownerPtr = ownerPtr
 	mgr.ownerPK = pk
 	mgr.rev = rev
+	mgr.manager = rev.Source.DefaultManager()
 	return mgr
+}
+
+// WithManager returns a copy of m that starts from the manager of Child
+// named name instead of the default manager, Django's
+// owner.<relation>(manager=name).
+func (m *RelatedManager[Child]) WithManager(name string) *RelatedManager[Child] {
+	cp := *m
+	if cp.err == nil {
+		cp.manager, cp.err = lookupManager(m.rev.Source, name)
+		cp.named = true
+	}
+	return &cp
+}
+
+// managerSet returns every row of the manager of m, not only the rows of the
+// owner.
+func (m *RelatedManager[Child]) managerSet() *QuerySet[Child] {
+	return &QuerySet[Child]{q: managerQuery(m.db, m.rev.Source, m.manager)}
 }
 
 // clearPrefetch removes any cached prefetch result for this relation on the
@@ -306,7 +331,10 @@ func (m *RelatedManager[Child]) QuerySet() *QuerySet[Child] {
 		q.setErr(m.err)
 		return &QuerySet[Child]{q: q}
 	}
-	qs := Query[Child](m.db).Filter(m.rev.Field.Column, m.ownerPK)
+	qs := m.managerSet().Filter(m.rev.Field.Column, m.ownerPK)
+	if m.named {
+		return qs
+	}
 	if items, _, ok := getPrefetchListCache(m.ownerModel, m.ownerVal, m.rev.Name); ok {
 		qs.q.prefetchedList = items
 	}
@@ -384,7 +412,7 @@ func (m *RelatedManager[Child]) GetOrCreate(ctx context.Context, defaults Defaul
 		return zero, false, m.err
 	}
 	m.clearPrefetch()
-	return Query[Child](m.db).GetOrCreate(ctx, defaults, m.ownerArgs(args)...)
+	return m.managerSet().GetOrCreate(ctx, defaults, m.ownerArgs(args)...)
 }
 
 // UpdateOrCreate updates the related Child row matching args with defaults,
@@ -397,7 +425,7 @@ func (m *RelatedManager[Child]) UpdateOrCreate(ctx context.Context, defaults Def
 		return zero, false, m.err
 	}
 	m.clearPrefetch()
-	return Query[Child](m.db).UpdateOrCreate(ctx, defaults, m.ownerArgs(args)...)
+	return m.managerSet().UpdateOrCreate(ctx, defaults, m.ownerArgs(args)...)
 }
 
 // ownerArgs returns the conditions args followed by the condition on the
@@ -421,7 +449,8 @@ func (m *RelatedManager[Child]) Add(ctx context.Context, objs ...*Child) error {
 	if err != nil {
 		return err
 	}
-	if _, err := Query[Child](m.db).Filter("pk__in", pks).Update(ctx, m.rev.Field.Column, m.ownerPK); err != nil {
+	base := &QuerySet[Child]{q: managerQuery(m.db, m.rev.Source, m.rev.Source.BaseManager())}
+	if _, err := base.Filter("pk__in", pks).Update(ctx, m.rev.Field.Column, m.ownerPK); err != nil {
 		return err
 	}
 	for _, obj := range objs {
@@ -464,8 +493,16 @@ func (m *RelatedManager[Child]) AddSave(ctx context.Context, objs ...*Child) err
 
 // Remove disassociates the given Child objects from the owner by setting their
 // foreign key to NULL. It returns an error when the foreign key is not
-// nullable.
+// nullable. Only the rows of the manager are removed: Remove through a
+// manager that filters rows leaves the other rows in place.
 func (m *RelatedManager[Child]) Remove(ctx context.Context, objs ...*Child) error {
+	return m.RemoveWith(ctx, objs)
+}
+
+// RemoveWith is Remove with options. Bulk(false) saves each row with its
+// foreign key set to NULL instead of running one UPDATE, Django's
+// remove(..., bulk=False), so that the save signals fire for each row.
+func (m *RelatedManager[Child]) RemoveWith(ctx context.Context, objs []*Child, opts ...ManyOption) error {
 	if m.err != nil {
 		return m.err
 	}
@@ -479,31 +516,83 @@ func (m *RelatedManager[Child]) Remove(ctx context.Context, objs ...*Child) erro
 	if err != nil {
 		return err
 	}
-	if _, err := Query[Child](m.db).Filter(m.rev.Field.Column, m.ownerPK, "pk__in", pks).Update(ctx, m.rev.Field.Column, nil); err != nil {
+	qs := m.managerSet().Filter(m.rev.Field.Column, m.ownerPK, "pk__in", pks)
+	removed, err := m.detach(ctx, qs, parseManyConfig(opts), pks)
+	if err != nil {
 		return err
 	}
-	for _, obj := range objs {
-		setForwardKey(reflect.ValueOf(obj).Elem(), m.rev.Field, nil)
+	pkField := m.rev.Source.PrimaryKey()
+	gone := make(map[any]bool, len(removed))
+	for _, pk := range removed {
+		gone[normalizePK(pkField, pk)] = true
 	}
-	m.clearPrefetch()
+	for i, obj := range objs {
+		if gone[normalizePK(pkField, pks[i])] {
+			setForwardKey(reflect.ValueOf(obj).Elem(), m.rev.Field, nil)
+		}
+	}
 	return nil
 }
 
 // Clear disassociates all Child rows belonging to the owner by setting their
 // foreign key to NULL. It returns an error when the foreign key is not
-// nullable.
+// nullable. Only the rows of the manager are cleared.
 func (m *RelatedManager[Child]) Clear(ctx context.Context) error {
+	return m.ClearWith(ctx)
+}
+
+// ClearWith is Clear with options. Bulk(false) saves each row with its
+// foreign key set to NULL instead of running one UPDATE, Django's
+// clear(bulk=False).
+func (m *RelatedManager[Child]) ClearWith(ctx context.Context, opts ...ManyOption) error {
 	if m.err != nil {
 		return m.err
 	}
 	if !m.rev.Field.Null {
 		return fmt.Errorf("orm: cannot clear non-nullable foreign key %s.%s", m.rev.Source.Name(), m.rev.Field.Attr)
 	}
-	if _, err := Query[Child](m.db).Filter(m.rev.Field.Column, m.ownerPK).Update(ctx, m.rev.Field.Column, nil); err != nil {
-		return err
+	qs := m.managerSet().Filter(m.rev.Field.Column, m.ownerPK)
+	_, err := m.detach(ctx, qs, parseManyConfig(opts), nil)
+	return err
+}
+
+// detach sets the foreign key of the rows of qs to NULL, Django's
+// RelatedManager._clear, and returns the primary keys of those rows. A plain
+// manager runs one UPDATE and returns pks unchanged. A manager that changes
+// the queryset first reads the keys of its rows, and cfg.noBulk saves each
+// row instead.
+func (m *RelatedManager[Child]) detach(ctx context.Context, qs *QuerySet[Child], cfg manyConfig, pks []any) ([]any, error) {
+	defer m.clearPrefetch()
+	if cfg.noBulk {
+		var keys []any
+		err := m.db.Atomic(ctx, func(txCtx context.Context) error {
+			rows, err := qs.All(txCtx)
+			if err != nil {
+				return err
+			}
+			for i := range rows {
+				elem := reflect.ValueOf(&rows[i]).Elem()
+				setForwardKey(elem, m.rev.Field, nil)
+				if err := Query[Child](m.db).Save(txCtx, &rows[i], UpdateFields(m.rev.Field.Attr)); err != nil {
+					return err
+				}
+				keys = append(keys, elem.Field(m.rev.Source.PrimaryKey().Index).Interface())
+			}
+			return nil
+		}, WithoutSavepoint())
+		return keys, err
 	}
-	m.clearPrefetch()
-	return nil
+	if !m.manager.plain() {
+		keys, err := qs.q.pks(ctx)
+		if err != nil || len(keys) == 0 {
+			return nil, err
+		}
+		pks, qs = keys, Query[Child](m.db).Filter("pk__in", keys)
+	}
+	if _, err := qs.Update(ctx, m.rev.Field.Column, nil); err != nil {
+		return nil, err
+	}
+	return pks, nil
 }
 
 // Set replaces the set of Child objects associated with the owner, matching
@@ -521,7 +610,7 @@ func (m *RelatedManager[Child]) Set(ctx context.Context, objs []*Child) error {
 	}
 	err = m.db.Atomic(ctx, func(txCtx context.Context) error {
 		if m.rev.Field.Null {
-			qs := Query[Child](m.db).Filter(m.rev.Field.Column, m.ownerPK)
+			qs := m.managerSet().Filter(m.rev.Field.Column, m.ownerPK)
 			if len(pks) > 0 {
 				qs = qs.Exclude("pk__in", pks)
 			}

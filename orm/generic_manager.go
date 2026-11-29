@@ -10,14 +10,19 @@ import (
 // GenericRelatedManager manages the rows of a generic relation of one owner
 // instance, Django's GenericRelatedObjectManager: the rows of Child whose
 // content type is the owner's and whose object id is the owner's primary
-// key. Construct one with GenericSet.
+// key. Construct one with GenericSet. It reads and removes the rows of the
+// default manager of Child; WithManager picks another manager.
 type GenericRelatedManager[Child any] struct {
 	db         *DB
 	gr         *GenericRelation
 	ownerModel *Model
 	ownerVal   reflect.Value
 	ownerPK    any
-	err        error
+	manager    AnyManager
+	// named reports a manager that WithManager picked, which never reads
+	// the result that PrefetchRelated cached through the default manager.
+	named bool
+	err   error
 }
 
 // GenericSet returns the manager of the generic relation named name of owner,
@@ -52,7 +57,26 @@ func GenericSet[Child any](db *DB, owner any, name string) *GenericRelatedManage
 		return mgr
 	}
 	mgr.gr, mgr.ownerModel, mgr.ownerVal, mgr.ownerPK = gr, ownerModel, ownerVal, pk
+	mgr.manager = gr.Related.DefaultManager()
 	return mgr
+}
+
+// WithManager returns a copy of m that starts from the manager of Child
+// named name instead of the default manager, Django's
+// owner.<relation>(manager=name).
+func (m *GenericRelatedManager[Child]) WithManager(name string) *GenericRelatedManager[Child] {
+	cp := *m
+	if cp.err == nil {
+		cp.manager, cp.err = lookupManager(m.gr.Related, name)
+		cp.named = true
+	}
+	return &cp
+}
+
+// managerSet returns every row of the manager of m, not only the rows of the
+// owner.
+func (m *GenericRelatedManager[Child]) managerSet() *QuerySet[Child] {
+	return &QuerySet[Child]{q: managerQuery(m.db, m.gr.Related, m.manager)}
 }
 
 // QuerySet returns the rows of the relation. A result that PrefetchRelated
@@ -66,7 +90,10 @@ func (m *GenericRelatedManager[Child]) QuerySet() *QuerySet[Child] {
 		q.setErr(m.err)
 		return &QuerySet[Child]{q: q}
 	}
-	qs := &QuerySet[Child]{q: newQuery(m.db, m.gr.Related).genericFilter(m.gr, []any{m.ownerPK})}
+	qs := &QuerySet[Child]{q: m.managerSet().q.genericFilter(m.gr, []any{m.ownerPK})}
+	if m.named {
+		return qs
+	}
 	if items, _, ok := getPrefetchListCache(m.ownerModel, m.ownerVal, m.gr.Name); ok {
 		qs.q.prefetchedList = items
 	}
@@ -174,7 +201,8 @@ func (m *GenericRelatedManager[Child]) Add(ctx context.Context, objs ...*Child) 
 			return err
 		}
 	}
-	_, err = Query[Child](m.db).Filter("pk__in", pks).Update(ctx,
+	base := &QuerySet[Child]{q: managerQuery(m.db, m.gr.Related, m.gr.Related.BaseManager())}
+	_, err = base.Filter("pk__in", pks).Update(ctx,
 		m.gr.ContentType.Column, ctID, m.gr.ObjectID.Column, m.ownerPK)
 	return err
 }
@@ -205,8 +233,15 @@ func (m *GenericRelatedManager[Child]) AddSave(ctx context.Context, objs ...*Chi
 }
 
 // Remove deletes the given rows of the relation. A generic relation has no
-// column to set to NULL, so Django deletes the rows.
+// column to set to NULL, so Django deletes the rows. Only the rows of the
+// manager are deleted.
 func (m *GenericRelatedManager[Child]) Remove(ctx context.Context, objs ...*Child) error {
+	return m.RemoveWith(ctx, objs)
+}
+
+// RemoveWith is Remove with options. Bulk(false) deletes each row on its own
+// instead of with one DELETE, Django's remove(..., bulk=False).
+func (m *GenericRelatedManager[Child]) RemoveWith(ctx context.Context, objs []*Child, opts ...ManyOption) error {
 	if m.err != nil {
 		return m.err
 	}
@@ -218,18 +253,44 @@ func (m *GenericRelatedManager[Child]) Remove(ctx context.Context, objs ...*Chil
 	if err != nil {
 		return err
 	}
-	_, err = m.QuerySet().Filter("pk__in", pks).Delete(ctx)
-	return err
+	return m.deleteRows(ctx, m.QuerySet().Filter("pk__in", pks), parseManyConfig(opts))
 }
 
-// Clear deletes every row of the relation.
+// Clear deletes every row of the relation that the manager holds.
 func (m *GenericRelatedManager[Child]) Clear(ctx context.Context) error {
+	return m.ClearWith(ctx)
+}
+
+// ClearWith is Clear with options. Bulk(false) deletes each row on its own
+// instead of with one DELETE, Django's clear(bulk=False).
+func (m *GenericRelatedManager[Child]) ClearWith(ctx context.Context, opts ...ManyOption) error {
 	if m.err != nil {
 		return m.err
 	}
 	m.clearPrefetch()
-	_, err := m.QuerySet().Delete(ctx)
-	return err
+	return m.deleteRows(ctx, m.QuerySet(), parseManyConfig(opts))
+}
+
+// deleteRows deletes the rows of qs, Django's
+// GenericRelatedObjectManager._clear: with one DELETE, or with cfg.noBulk
+// one row at a time.
+func (m *GenericRelatedManager[Child]) deleteRows(ctx context.Context, qs *QuerySet[Child], cfg manyConfig) error {
+	if !cfg.noBulk {
+		_, err := qs.Delete(ctx)
+		return err
+	}
+	return m.db.Atomic(ctx, func(txCtx context.Context) error {
+		keys, err := qs.q.pks(txCtx)
+		if err != nil {
+			return err
+		}
+		for _, pk := range keys {
+			if _, err := Query[Child](m.db).Filter("pk", pk).Delete(txCtx); err != nil {
+				return err
+			}
+		}
+		return nil
+	}, WithoutSavepoint())
 }
 
 // Set makes objs the rows of the relation, Django's set(): it deletes the
@@ -304,7 +365,7 @@ func (m *GenericRelatedManager[Child]) GetOrCreate(ctx context.Context, defaults
 	}
 	m.clearPrefetch()
 	args = append(args, m.gr.ContentType.Attr, ctID, m.gr.ObjectID.Attr, m.ownerPK)
-	return Query[Child](m.db).GetOrCreate(ctx, defaults, args...)
+	return m.managerSet().GetOrCreate(ctx, defaults, args...)
 }
 
 // UpdateOrCreate updates the row of the relation that matches args with
@@ -321,7 +382,7 @@ func (m *GenericRelatedManager[Child]) UpdateOrCreate(ctx context.Context, defau
 	}
 	m.clearPrefetch()
 	args = append(args, m.gr.ContentType.Attr, ctID, m.gr.ObjectID.Attr, m.ownerPK)
-	return Query[Child](m.db).UpdateOrCreate(ctx, defaults, args...)
+	return m.managerSet().UpdateOrCreate(ctx, defaults, args...)
 }
 
 // genericOwners returns the rows of gr.Model whose generic relation gr holds

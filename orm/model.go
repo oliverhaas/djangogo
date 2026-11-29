@@ -35,6 +35,9 @@ type Model struct {
 	constraints           []Constraint
 	verboseName           string
 	verboseNamePlural     string
+	managers              []AnyManager
+	defaultManager        AnyManager
+	baseManager           AnyManager
 }
 
 // Name returns the Go struct type name (e.g. "Author").
