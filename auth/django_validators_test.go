@@ -201,6 +201,18 @@ func TestDjangoMinimumLengthValidatorL10n(t *testing.T) {
 	djangotest.AssertEqual(t, v.HelpText(), "Your password must contain at least 1 character.")
 }
 
+// Ported from Django: tests/auth_tests/test_validators.py::MinimumLengthValidatorTest.test_custom_error
+func TestDjangoMinimumLengthValidatorCustomError(t *testing.T) {
+	const customMessage = "Your password must be %(min_length)d characters long"
+
+	pe := passwordError(t, auth.MinimumLengthValidator{ErrorMessage: customMessage}.Validate("1234567", nil))
+	djangotest.AssertEqual(t, pe.Message, "Your password must be 8 characters long")
+	djangotest.AssertEqual(t, pe.Code, "password_too_short")
+
+	pe = passwordError(t, auth.MinimumLengthValidator{MinLength: 3, ErrorMessage: customMessage}.Validate("12", nil))
+	djangotest.AssertEqual(t, pe.Message, "Your password must be 3 characters long")
+}
+
 // Ported from Django: tests/auth_tests/test_validators.py::UserAttributeSimilarityValidatorTest.test_validate
 func TestDjangoUserAttributeSimilarityValidatorValidate(t *testing.T) {
 	user := testClientUser()
@@ -278,6 +290,20 @@ func TestDjangoUserAttributeSimilarityValidatorHelpText(t *testing.T) {
 		"Your password can’t be too similar to your other personal information.")
 }
 
+// Ported from Django: tests/auth_tests/test_validators.py::UserAttributeSimilarityValidatorTest.test_custom_error
+func TestDjangoUserAttributeSimilarityValidatorCustomError(t *testing.T) {
+	v := auth.UserAttributeSimilarityValidator{ErrorMessage: "The password is too close to the %(verbose_name)s."}
+	pe := passwordError(t, v.Validate("testclient", testClientUser()))
+	djangotest.AssertEqual(t, pe.Message, "The password is too close to the username.")
+}
+
+// Ported from Django: tests/auth_tests/test_validators.py::UserAttributeSimilarityValidatorTest.test_custom_error_verbose_name_not_used
+func TestDjangoUserAttributeSimilarityValidatorCustomErrorVerboseNameNotUsed(t *testing.T) {
+	v := auth.UserAttributeSimilarityValidator{ErrorMessage: "The password is too close to a user attribute."}
+	pe := passwordError(t, v.Validate("testclient", testClientUser()))
+	djangotest.AssertEqual(t, pe.Message, "The password is too close to a user attribute.")
+}
+
 // Ported from Django: tests/auth_tests/test_validators.py::CommonPasswordValidatorTest.test_validate
 func TestDjangoCommonPasswordValidatorValidate(t *testing.T) {
 	must(t, auth.CommonPasswordValidator{}.Validate("a-safe-password", nil))
@@ -326,6 +352,13 @@ func TestDjangoCommonPasswordValidatorHelpText(t *testing.T) {
 		"Your password can’t be a commonly used password.")
 }
 
+// Ported from Django: tests/auth_tests/test_validators.py::CommonPasswordValidatorTest.test_custom_error
+func TestDjangoCommonPasswordValidatorCustomError(t *testing.T) {
+	v := auth.CommonPasswordValidator{ErrorMessage: "This password has been used too much."}
+	pe := passwordError(t, v.Validate("godzilla", nil))
+	djangotest.AssertEqual(t, pe.Message, "This password has been used too much.")
+}
+
 // Ported from Django: tests/auth_tests/test_validators.py::NumericPasswordValidatorTest.test_validate
 func TestDjangoNumericPasswordValidatorValidate(t *testing.T) {
 	must(t, auth.NumericPasswordValidator{}.Validate("a-safe-password", nil))
@@ -339,6 +372,13 @@ func TestDjangoNumericPasswordValidatorValidate(t *testing.T) {
 func TestDjangoNumericPasswordValidatorHelpText(t *testing.T) {
 	djangotest.AssertEqual(t, auth.NumericPasswordValidator{}.HelpText(),
 		"Your password can’t be entirely numeric.")
+}
+
+// Ported from Django: tests/auth_tests/test_validators.py::NumericPasswordValidatorTest.test_custom_error
+func TestDjangoNumericPasswordValidatorCustomError(t *testing.T) {
+	v := auth.NumericPasswordValidator{ErrorMessage: "This password is all digits."}
+	pe := passwordError(t, v.Validate("42424242", nil))
+	djangotest.AssertEqual(t, pe.Message, "This password is all digits.")
 }
 
 // Ported from Django: tests/auth_tests/test_validators.py::UsernameValidatorsTests.test_unicode_validator

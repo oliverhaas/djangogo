@@ -548,6 +548,19 @@ func TestHashPassArgon2(t *testing.T) {
 	djangotest.AssertEqual(t, hasher.MustUpdate(strong), false)
 }
 
+// Ported from Django: tests/auth_tests/test_hashers.py::TestUtilsHashPassArgon2.test_argon2_decode
+//
+// The hashers keep decode to themselves; the port reads the parameters from
+// SafeSummary, which masks the salt after its sixth character.
+func TestHashPassArgon2Decode(t *testing.T) {
+	useHashers(t, auth.Argon2Hasher{TimeCost: 1, MemoryCost: 64, Parallelism: 1})
+	encoded := makePassword(t, "lètmein", "abcdefghijk", "argon2")
+	djangotest.AssertEqual(t, summaryValue(t, "argon2", encoded, "memory cost"), "64")
+	djangotest.AssertEqual(t, summaryValue(t, "argon2", encoded, "parallelism"), "1")
+	djangotest.AssertEqual(t, summaryValue(t, "argon2", encoded, "salt"), "abcdef*****")
+	djangotest.AssertEqual(t, summaryValue(t, "argon2", encoded, "time cost"), "1")
+}
+
 // Ported from Django: tests/auth_tests/test_hashers.py::TestUtilsHashPassArgon2.test_argon2_upgrade
 //
 // Django changes one attribute of the hasher in place. Here the hasher list is
@@ -615,6 +628,25 @@ func TestHashPassScrypt(t *testing.T) {
 	djangotest.AssertEqual(t, auth.CheckPassword(" ", blank), false)
 }
 
+// Ported from Django: tests/auth_tests/test_hashers.py::TestUtilsHashPassScrypt.test_scrypt_decode
+//
+// As TestHashPassArgon2Decode, through SafeSummary.
+func TestHashPassScryptDecode(t *testing.T) {
+	useHashers(t, auth.ScryptHasher{WorkFactor: 1 << 4, BlockSize: 8, Parallelism: 5})
+	encoded := makePassword(t, "lètmein", "seasalt", "scrypt")
+	tests := []struct{ key, want string }{
+		{"block size", "8"},
+		{"parallelism", "5"},
+		{"salt", "seasal*"},
+		{"work factor", "16"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.key, func(t *testing.T) {
+			djangotest.AssertEqual(t, summaryValue(t, "scrypt", encoded, tt.key), tt.want)
+		})
+	}
+}
+
 // Ported from Django: tests/auth_tests/test_hashers.py::TestUtilsHashPassScrypt.test_scrypt_upgrade
 //
 // Django changes one attribute of the hasher in place. Here the hasher list is
@@ -645,3 +677,20 @@ func TestHashPassScryptUpgrade(t *testing.T) {
 		djangotest.AssertEqual(t, state.upgraded, true)
 	}
 }
+
+// No Go counterpart: tests/auth_tests/test_hashers.py::TestUtilsHashPass.test_bytes,
+// test_invalid_password, test_unspecified_password,
+// test_password_and_salt_in_str_and_bytes and its argon2 and bcrypt variants,
+// and test_encode_password_required pass bytes, an int or None as the
+// password or the salt, which are Go strings.
+
+// No Go counterpart: tests/auth_tests/test_hashers.py::TestUtilsHashPass.test_pbkdf2_harden_runtime
+// and test_bcrypt_harden_runtime count the calls of a mocked encode inside
+// harden_runtime; the Go hashers call their key function directly.
+// TestHashPassCheckPasswordCallsHardenRuntime checks that CheckPassword calls
+// HardenRuntime.
+
+// No Go counterpart: tests/auth_tests/test_hashers.py::BasePasswordHasherTests
+// checks the NotImplementedError methods and the library loading of
+// BasePasswordHasher. Hasher is an interface, and the hashers link their
+// libraries.

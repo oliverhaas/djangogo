@@ -11,6 +11,8 @@ import (
 	"sync"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/oliverhaas/djangogo/validators"
 )
 
 // PasswordError is one reason why a password was refused (a Django
@@ -27,6 +29,16 @@ type PasswordError struct {
 
 // Error returns the message.
 func (e *PasswordError) Error() string { return e.Message }
+
+// newPasswordError returns the error with code and params of a refused
+// password. Its message is custom with the values of params filled in, or
+// message when custom is empty.
+func newPasswordError(code, custom, message string, params map[string]any) *PasswordError {
+	if custom != "" {
+		message = validators.FormatMessage(custom, params)
+	}
+	return &PasswordError{Code: code, Message: message, Params: params}
+}
 
 // PasswordErrors is what ValidatePassword returns for a refused password: one
 // PasswordError per validator that refused it, in the order of the validators.
@@ -185,6 +197,9 @@ func PasswordValidatorsHelpTextHTML(validators []PasswordValidator) string {
 type MinimumLengthValidator struct {
 	// MinLength is the shortest accepted length. Zero means 8.
 	MinLength int
+	// ErrorMessage replaces the message for a short password (Django's
+	// get_error_message). %(min_length)d stands for the shortest length.
+	ErrorMessage string
 }
 
 // minLength returns MinLength or its default.
@@ -201,11 +216,9 @@ func (v MinimumLengthValidator) Validate(password string, _ BaseUser) error {
 	if utf8.RuneCountInString(password) >= n {
 		return nil
 	}
-	return &PasswordError{
-		Code:    "password_too_short",
-		Message: fmt.Sprintf("This password is too short. It must contain at least %d %s.", n, plural(n, "character")),
-		Params:  map[string]any{"min_length": n},
-	}
+	return newPasswordError("password_too_short", v.ErrorMessage,
+		fmt.Sprintf("This password is too short. It must contain at least %d %s.", n, plural(n, "character")),
+		map[string]any{"min_length": n})
 }
 
 // HelpText implements PasswordValidator.
@@ -238,6 +251,10 @@ type UserAttributeSimilarityValidator struct {
 	// 0.1, which would reject nearly every password; here they count as
 	// 0.1.
 	MaxSimilarity float64
+	// ErrorMessage replaces the message for a similar password (Django's
+	// get_error_message). %(verbose_name)s stands for the verbose name of
+	// the attribute.
+	ErrorMessage string
 }
 
 // userAttributes are the default attributes of
@@ -273,11 +290,9 @@ func (v UserAttributeSimilarityValidator) Validate(password string, user BaseUse
 			}
 			if quickRatio(password, part) >= maxSimilarity {
 				verboseName := attrVerboseName(user, name)
-				return &PasswordError{
-					Code:    "password_too_similar",
-					Message: "The password is too similar to the " + verboseName + ".",
-					Params:  map[string]any{"verbose_name": verboseName},
-				}
+				return newPasswordError("password_too_similar", v.ErrorMessage,
+					"The password is too similar to the "+verboseName+".",
+					map[string]any{"verbose_name": verboseName})
 			}
 		}
 	}
@@ -369,6 +384,9 @@ var commonPasswords = sync.OnceValue(func() map[string]struct{} {
 // passwords, compared in lower case. The zero value uses the 20,000 passwords
 // Django ships.
 type CommonPasswordValidator struct {
+	// ErrorMessage replaces the message for a common password (Django's
+	// get_error_message).
+	ErrorMessage string
 	// passwords is a custom list. Nil means the embedded one.
 	passwords map[string]struct{}
 }
@@ -390,7 +408,7 @@ func (v CommonPasswordValidator) Validate(password string, _ BaseUser) error {
 		list = commonPasswords()
 	}
 	if _, common := list[strings.TrimSpace(strings.ToLower(password))]; common {
-		return &PasswordError{Code: "password_too_common", Message: "This password is too common."}
+		return newPasswordError("password_too_common", v.ErrorMessage, "This password is too common.", nil)
 	}
 	return nil
 }
@@ -401,14 +419,18 @@ func (CommonPasswordValidator) HelpText() string {
 }
 
 // NumericPasswordValidator refuses passwords that consist of digits only.
-type NumericPasswordValidator struct{}
+type NumericPasswordValidator struct {
+	// ErrorMessage replaces the message for a numeric password (Django's
+	// get_error_message).
+	ErrorMessage string
+}
 
 // Validate implements PasswordValidator.
-func (NumericPasswordValidator) Validate(password string, _ BaseUser) error {
+func (v NumericPasswordValidator) Validate(password string, _ BaseUser) error {
 	if password == "" || strings.ContainsFunc(password, func(r rune) bool { return !unicode.IsDigit(r) }) {
 		return nil
 	}
-	return &PasswordError{Code: "password_entirely_numeric", Message: "This password is entirely numeric."}
+	return newPasswordError("password_entirely_numeric", v.ErrorMessage, "This password is entirely numeric.", nil)
 }
 
 // HelpText implements PasswordValidator.

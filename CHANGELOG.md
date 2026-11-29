@@ -1425,6 +1425,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   after `SetPassword`, `ChangePassword` and the password forms call it; the
   hash upgrade at login and `CreateUser` do not, as in Django.
   `auth.PasswordChanged` calls the validators.
+- The four password validators of `auth` take an `ErrorMessage` that
+  replaces the message for a refused password, Django's
+  `get_error_message`. It can name the values of the error params, such as
+  `%(min_length)d`.
 
 ### Changed
 
