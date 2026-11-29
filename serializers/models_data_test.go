@@ -174,6 +174,13 @@ type M2MSelfData struct {
 	Data orm.M2M[M2MSelfData] `orm:"symmetrical=false"`
 }
 
+// FKDataToField is Django's serializers.FKDataToField.
+type FKDataToField struct {
+	orm.RelCache
+	ID   int64
+	Data orm.FK[UniqueAnchor] `orm:"null;on_delete=set_null;to_field=data"`
+}
+
 // FKDataToO2O is Django's serializers.FKDataToO2O.
 type FKDataToO2O struct {
 	orm.RelCache
@@ -280,6 +287,13 @@ type UUIDData struct {
 	Data orm.UUID `orm:"pk"`
 }
 
+// FKToUUID is Django's serializers.FKToUUID.
+type FKToUUID struct {
+	orm.RelCache
+	ID   int64
+	Data orm.FK[UUIDData] `orm:"on_delete=cascade"`
+}
+
 // UUIDDefaultData is Django's serializers.UUIDDefaultData.
 type UUIDDefaultData struct {
 	Data orm.UUID `orm:"pk;default=uuid4"`
@@ -340,6 +354,7 @@ func serializerDataModels() []any {
 		&O2OData{},
 		&FKSelfData{},
 		&M2MSelfData{},
+		&FKDataToField{},
 		&FKDataToO2O{},
 		&M2MIntermediateData{},
 		&Intermediate{},
@@ -359,6 +374,7 @@ func serializerDataModels() []any {
 		&TextPKData{},
 		&TimePKData{},
 		&UUIDData{},
+		&FKToUUID{},
 		&UUIDDefaultData{},
 		&AutoNowDateTimeData{},
 		&ModifyingSaveData{},

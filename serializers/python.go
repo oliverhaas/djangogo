@@ -229,7 +229,8 @@ func serializeOneObject(
 }
 
 // handleFKField serializes a ForeignKey or OneToOneField value of sv, a value
-// of m, as its target primary key or, when NaturalForeignKeys is active and
+// of m, as its target key (the primary key or the field of its to_field) or,
+// when NaturalForeignKeys is active and
 // the target implements NaturalKeyer or ContextNaturalKeyer, the target's
 // natural key slice.
 func handleFKField(ctx context.Context, db *orm.DB, m *orm.Model, sv reflect.Value, f *orm.Field, o *Options) (any, error) {
@@ -240,7 +241,7 @@ func handleFKField(ctx context.Context, db *orm.DB, m *orm.Model, sv reflect.Val
 			loadedObj = parentObject(m, sv, f.Rel.Target)
 		}
 	} else {
-		pk, loadedObj = extractRelationState(f.Rel.Target, sv.FieldByIndex(f.Index))
+		pk, loadedObj = extractRelationState(f.Rel, sv.FieldByIndex(f.Index))
 	}
 	if pk == nil && loadedObj == nil {
 		return nil, nil
@@ -251,7 +252,7 @@ func handleFKField(ctx context.Context, db *orm.DB, m *orm.Model, sv reflect.Val
 			if db == nil {
 				return nil, &SerializationError{Message: fmt.Sprintf("serializers: cannot fetch natural foreign key %s.%s without a database", f.Rel.Target.Name(), f.Attr)}
 			}
-			fetched, err := orm.GetByPK(ctx, db, f.Rel.Target, pk)
+			fetched, err := fetchTarget(ctx, db, f.Rel, pk)
 			if err != nil {
 				return nil, err
 			}
@@ -263,7 +264,10 @@ func handleFKField(ctx context.Context, db *orm.DB, m *orm.Model, sv reflect.Val
 		}
 		return nk, nil
 	}
-	return pk, nil
+	if f.Rel.ParentLink {
+		return pk, nil
+	}
+	return relationKeyValue(f.Rel, pk)
 }
 
 // handleM2MField serializes a forward auto-created many-to-many field from the
@@ -342,9 +346,27 @@ func embedsRelCache(m *orm.Model) bool {
 	return false
 }
 
-// extractRelationState reads the primary key, nil when unset, and the
-// optional loaded object from an orm.FK[T] or orm.O2O[T] struct field.
-func extractRelationState(targetModel *orm.Model, fv reflect.Value) (any, any) {
+// fetchTarget returns the row of the base manager of the target of rel
+// whose target key is key, as Django's forward descriptor gets the object of
+// a foreign key.
+func fetchTarget(ctx context.Context, db *orm.DB, rel *orm.Relation, key any) (any, error) {
+	if rel.ToField == "" {
+		return orm.GetByPK(ctx, db, rel.Target, key)
+	}
+	rows, err := orm.BaseQueryModel(db, rel.Target).Filter(rel.TargetKey().Attr, key).All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 {
+		return nil, fmt.Errorf("%s: %w", rel.Target.Name(), orm.ErrDoesNotExist)
+	}
+	return rows[0], nil
+}
+
+// extractRelationState reads the target key, nil when unset, and the
+// optional loaded object from an orm.FK[T] or orm.O2O[T] struct field of the
+// relation rel.
+func extractRelationState(rel *orm.Relation, fv reflect.Value) (any, any) {
 	var pk any
 	if keyed, ok := fv.Interface().(interface{ Key() any }); ok {
 		pk = keyed.Key()
@@ -354,8 +376,8 @@ func extractRelationState(targetModel *orm.Model, fv reflect.Value) (any, any) {
 		res := objMeth.Call(nil)
 		if len(res) == 2 && res[1].Bool() && !res[0].IsNil() {
 			loadedObj = res[0].Interface()
-			if pk == nil && targetModel != nil {
-				pk = instancePKForDisplay(targetModel, res[0].Elem())
+			if key := rel.TargetKey(); pk == nil && key != nil {
+				pk, _ = valueFromField(rel.Target, res[0].Elem(), key)
 			}
 		}
 	}
@@ -416,8 +438,8 @@ func valueFromField(m *orm.Model, sv reflect.Value, f *orm.Field) (any, error) {
 	}
 	fv := sv.FieldByIndex(f.Index)
 	if f.Rel != nil {
-		pk, _ := extractRelationState(f.Rel.Target, fv)
-		return pk, nil
+		key, _ := extractRelationState(f.Rel, fv)
+		return relationKeyValue(f.Rel, key)
 	}
 	if fv.Kind() == reflect.Pointer {
 		if fv.IsNil() {
@@ -425,7 +447,26 @@ func valueFromField(m *orm.Model, sv reflect.Value, f *orm.Field) (any, error) {
 		}
 		fv = fv.Elem()
 	}
+	return kindValue(f, fv)
+}
 
+// relationKeyValue returns key, a target key of rel, as the Python-layer
+// value of the target key field, as Django's value_to_string of a foreign
+// key gives str() of a UUID.
+func relationKeyValue(rel *orm.Relation, key any) (any, error) {
+	tk := rel.TargetKey()
+	if key == nil || tk == nil {
+		return key, nil
+	}
+	if tk.Rel != nil {
+		return relationKeyValue(tk.Rel, key)
+	}
+	return kindValue(tk, reflect.ValueOf(key))
+}
+
+// kindValue returns fv, a non-pointer value of field f, as its Python-layer
+// value.
+func kindValue(f *orm.Field, fv reflect.Value) (any, error) {
 	switch f.Kind {
 	case orm.KindAuto:
 		n := readIntField(fv)
@@ -619,7 +660,7 @@ func handleObject(
 	var pkVal any
 	hasExplicitPK := false
 	if obj.HasPK && pkField != nil {
-		convertedPK, err := toPythonPK(pkField, obj.PK)
+		convertedPK, err := toPythonKey(pkField, obj.PK)
 		if err != nil {
 			return nil, false, DeserializationErrorWithData(err, obj.Model, obj.PK, nil)
 		}
@@ -823,7 +864,7 @@ func deserializeM2MValues(
 				continue
 			}
 		}
-		pk, err := toPythonPK(targetPKField, item)
+		pk, err := toPythonKey(targetPKField, item)
 		if err != nil {
 			if errors.Is(err, orm.ErrDoesNotExist) && handleForwardReferences {
 				return nil, true, nil, nil
@@ -835,8 +876,9 @@ func deserializeM2MValues(
 	return values, false, nil, nil
 }
 
-// deserializeFKValue converts a raw FK or O2O value into the target primary
-// key, porting Django's deserialize_fk_value.
+// deserializeFKValue converts a raw FK or O2O value into the target key, the
+// primary key or the field of its to_field, porting Django's
+// deserialize_fk_value.
 func deserializeFKValue(
 	ctx context.Context,
 	db *orm.DB,
@@ -858,14 +900,18 @@ func deserializeFKValue(
 				return nil, false, err
 			}
 			targetSV := reflect.Indirect(reflect.ValueOf(targetObj))
-			return instancePKForDisplay(targetModel, targetSV), false, nil
+			key, err := valueFromField(targetModel, targetSV, field.Rel.TargetKey())
+			if err != nil {
+				return nil, false, err
+			}
+			return key, false, nil
 		}
 	}
-	pk, err := toPythonPK(targetModel.PrimaryKey(), fieldValue)
+	key, err := toPythonKey(field.Rel.TargetKey(), fieldValue)
 	if err != nil {
 		return nil, false, err
 	}
-	return pk, false, nil
+	return key, false, nil
 }
 
 // asIterableSlice converts v into a []any when v is a non-string, non-[]byte
@@ -914,16 +960,18 @@ func pyTypeName(v any) string {
 	}
 }
 
-// toPythonPK converts raw into the Go value for pkField, unwrapping relation
-// primary keys (such as an O2O primary key) to their underlying integer kind.
-func toPythonPK(pkField *orm.Field, raw any) (any, error) {
-	if pkField == nil || raw == nil {
+// toPythonKey converts raw into the Go value for keyField, unwrapping a
+// relation (such as an O2O primary key) to the key of its target.
+func toPythonKey(keyField *orm.Field, raw any) (any, error) {
+	if keyField == nil || raw == nil {
 		return nil, nil
 	}
-	if pkField.Rel != nil && pkField.Rel.Target != nil && pkField.Rel.Target.PrimaryKey() != nil {
-		return toPythonPK(pkField.Rel.Target.PrimaryKey(), raw)
+	if keyField.Rel != nil {
+		if key := keyField.Rel.TargetKey(); key != nil {
+			return toPythonKey(key, raw)
+		}
 	}
-	return toPython(pkField, raw)
+	return toPython(keyField, raw)
 }
 
 // toPython converts value into the Go representation expected by field f,
@@ -1551,11 +1599,11 @@ func setModelField(f *orm.Field, fv reflect.Value, val any) error {
 		return setModelField(parentLinkKey(f), fv, val)
 	}
 	if f != nil && f.Rel != nil && (f.Rel.Kind == orm.RelFK || f.Rel.Kind == orm.RelO2O) {
-		// Convert with the target's primary key, as Django's
-		// deserialize_fk_value calls to_python of the target field.
+		// Convert with the target key, as Django's deserialize_fk_value
+		// calls to_python of the target field.
 		key := val
-		if f.Rel.Target != nil && f.Rel.Target.PrimaryKey() != nil {
-			converted, err := toPythonPK(f.Rel.Target.PrimaryKey(), val)
+		if tk := f.Rel.TargetKey(); tk != nil {
+			converted, err := toPythonKey(tk, val)
 			if err != nil {
 				return err
 			}

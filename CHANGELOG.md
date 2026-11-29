@@ -1280,8 +1280,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   field can have foreign keys with `to_field`: the managers, filters and
   `PrefetchRelated` use those fields, and `AddPKs`, `RemovePKs`, `SetPKs`
   and the `m2m_changed` signal take their values, as Django's `add()` does.
-  `ManyValues` and `SetManyPKs` keep primary keys. `makemigrations` writes the `to_field` of a foreign key, and `migrate`
-  creates its FOREIGN KEY constraint on the target column. A renamed target
+  `ManyValues` and `SetManyPKs` keep primary keys. The serializers,
+  `dumpdata` and `loaddata` write and read the value of the `to_field`, and
+  with natural foreign keys they look up the target by it. `makemigrations`
+  writes the `to_field` of a foreign key, and `migrate` creates its FOREIGN
+  KEY constraint on the target column. A renamed target
   field gives one `RenameField`, which repoints the `to_field`. A new type of
   the target field gives one `AlterField` of that field, which also changes
   the columns of the foreign keys that refer to it. The new API is
@@ -1485,6 +1488,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 
 ### Fixed
 
+- Serializers: a foreign key to a model with a UUID primary key was written
+  to JSON as a list of 16 numbers, which `loaddata` refused. It is now
+  written as the text of the UUID, as Django does.
 - ORM: on SQLite, datetimes saved with different UTC offsets sorted and
   compared by their text, not by their instant, so `OrderBy` and lookups such
   as `__gt` could return the wrong rows. A datetime field read back in the

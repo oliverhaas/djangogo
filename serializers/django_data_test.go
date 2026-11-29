@@ -341,8 +341,7 @@ func fkCreate(ctx context.Context, t *testing.T, db *orm.DB, pk int64, proto any
 	_, sv, ptr := newModelStruct(t, db, proto)
 	sv.FieldByName("ID").SetInt(pk)
 	if data != nil {
-		targetPK := reflect.ValueOf(data).Int()
-		sv.FieldByName("Data").Addr().MethodByName("SetPK").Call([]reflect.Value{reflect.ValueOf(targetPK)})
+		sv.FieldByName("Data").Addr().Interface().(interface{ SetKey(any) }).SetKey(data)
 	}
 	if err := orm.SaveRaw(ctx, db, ptr); err != nil {
 		t.Fatalf("SaveRaw(%T pk=%d): %v", proto, pk, err)
@@ -355,12 +354,8 @@ func fkCreate(ctx context.Context, t *testing.T, db *orm.DB, pk int64, proto any
 func fkCompare(ctx context.Context, t *testing.T, db *orm.DB, pk int64, proto any, data any) {
 	t.Helper()
 	_, sv, _ := getModelByID(ctx, t, db, proto, pk)
-	gotPK := sv.FieldByName("Data").Interface().(interface{ PK() int64 }).PK()
-	var wantPK int64
-	if data != nil {
-		wantPK = reflect.ValueOf(data).Int()
-	}
-	djangotest.AssertEqual(t, gotPK, wantPK)
+	got := sv.FieldByName("Data").Interface().(interface{ Key() any }).Key()
+	djangotest.AssertEqual(t, got, data)
 }
 
 // m2mCreate creates an instance with ID=pk via orm.SaveRaw and sets its Data
@@ -650,7 +645,9 @@ var serializerTestData = []dataTestRow{
 	{m2mObj, 444, &M2MSelfData{}, []int64{440, 441, 445, 446}},
 	{m2mObj, 445, &M2MSelfData{}, []int64{}},
 	{m2mObj, 446, &M2MSelfData{}, []int64{}},
-	// Rows 450, 451, 452 (FKDataToField) are in unsupportedSerializerTestData.
+	{fkObj, 450, &FKDataToField{}, "UAnchor 1"},
+	{fkObj, 451, &FKDataToField{}, "UAnchor 2"},
+	{fkObj, 452, &FKDataToField{}, nil},
 	{fkObj, 460, &FKDataToO2O{}, int64(300)},
 	{im2mObj, 470, &M2MIntermediateData{}, nil},
 	{imObj, 480, &Intermediate{}, imRowData{right: 300, left: 470}},
@@ -690,7 +687,7 @@ var serializerTestData = []dataTestRow{
 	{pkObj, 752, &SmallPKData{}, int16(0)},
 	{pkObj, 770, &TimePKData{}, orm.NewTime(10, 42, 37, 0)},
 	{pkObj, 791, &UUIDData{}, dataUUIDObj},
-	// Row 792 (FKToUUID) is in unsupportedSerializerTestData.
+	{fkObj, 792, &FKToUUID{}, dataUUIDObj},
 	{pkObj, 793, &UUIDDefaultData{}, dataUUIDObj},
 	{dataObj, 800, &AutoNowDateTimeData{}, time.Date(2006, time.June, 16, 10, 42, 37, 0, time.UTC)},
 	{dataObj, 810, &ModifyingSaveData{}, int64(42)},
@@ -713,11 +710,7 @@ var unsupportedSerializerTestData = []unsupportedDataTestRow{
 	{feature: "FileField", helper: "data_obj", pk: 52, modelName: "FileData", data: ""},
 	{feature: "FilePathField", helper: "data_obj", pk: 60, modelName: "FilePathData", data: "/foo/bar/whiz.txt"},
 	{feature: "FilePathField", helper: "data_obj", pk: 62, modelName: "FilePathData", data: ""},
-	{feature: "ForeignKey to_field and non-integer target", helper: "fk_obj", pk: 450, modelName: "FKDataToField", data: "UAnchor 1"},
-	{feature: "ForeignKey to_field and non-integer target", helper: "fk_obj", pk: 451, modelName: "FKDataToField", data: "UAnchor 2"},
-	{feature: "ForeignKey to_field and non-integer target", helper: "fk_obj", pk: 452, modelName: "FKDataToField", data: nil},
 	{feature: "FilePathField", helper: "pk_obj", pk: 660, modelName: "FilePathPKData", data: "/foo/bar/whiz.txt"},
-	{feature: "ForeignKey to non-integer primary key", helper: "fk_obj", pk: 792, modelName: "FKToUUID", data: dataUUIDObj},
 	{feature: "ImageField", helper: "data_obj", pk: 86, modelName: "ImageData", data: "file:///foo/bar/whiz.png"},
 	{feature: "ImageField", helper: "data_obj", pk: 88, modelName: "ImageData", data: ""},
 	{feature: "an integer primary key that is not an auto field (an int64 pk is always auto, and an auto key of 0 counts as unset)", helper: "pk_obj", pk: 682, modelName: "IntegerPKData", data: int64(0)},

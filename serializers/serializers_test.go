@@ -42,6 +42,12 @@ func (*naturalThing) GetByNaturalKey(ctx context.Context, db *orm.DB, key ...any
 	return &row, nil
 }
 
+// naturalRef refers to a naturalThing by its key, a to_field.
+type naturalRef struct {
+	ID    int64
+	Thing orm.FK[naturalThing] `orm:"null;on_delete=cascade;to_field=key"`
+}
+
 // depStore is a natural-key model with no dependencies for SortDependencies tests.
 type depStore struct {
 	ID   int64
@@ -189,6 +195,52 @@ func TestPythonObjectsNaturalKeysAndDeferredFields(t *testing.T) {
 		}
 		djangotest.AssertEqual(t, len(deserialized), 1)
 		djangotest.AssertEqual(t, deserialized[0].Object.(*naturalThing).ID, gotT1.ID)
+	})
+}
+
+// No Django test exists: a foreign key with to_field serializes the value of
+// that field, or with NaturalForeignKeys the natural key of the target, and
+// the deserializer turns either back into the value of that field, as
+// Django's handle_fk_field and deserialize_fk_value do.
+func TestToFieldForeignKeyRoundtrip(t *testing.T) {
+	models := []any{djangotest.App("serializers", &naturalThing{}, &naturalRef{})}
+	djangotest.EachDB(t, models, func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		mustCreate(t, db, &naturalThing{Key: "t1"})
+		var thing orm.FK[naturalThing]
+		thing.SetKey("t1")
+		ref := mustCreate(t, db, &naturalRef{Thing: thing})
+
+		cases := []struct {
+			name string
+			opts []serializers.Option
+			want any
+		}{
+			{"plain", nil, "t1"},
+			{"natural", []serializers.Option{serializers.NaturalForeignKeys()}, []any{"t1"}},
+		}
+		for _, tc := range cases {
+			for _, format := range []string{"json", "xml"} {
+				out, err := serializers.Serialize(ctx, db, format, []*naturalRef{ref}, tc.opts...)
+				if err != nil {
+					t.Fatalf("%s %s: Serialize: %v", tc.name, format, err)
+				}
+				if format == "json" {
+					var rows []struct {
+						Fields map[string]any `json:"fields"`
+					}
+					if err := json.Unmarshal([]byte(out), &rows); err != nil {
+						t.Fatalf("%s: Unmarshal: %v", tc.name, err)
+					}
+					djangotest.AssertEqual(t, rows[0].Fields["thing"], tc.want)
+				}
+				got, err := collectDeserialized(ctx, db, format, out)
+				if err != nil {
+					t.Fatalf("%s %s: Deserialize: %v", tc.name, format, err)
+				}
+				djangotest.AssertEqual(t, got[0].Object.(*naturalRef).Thing.Key(), any("t1"))
+			}
+		}
 	})
 }
 
