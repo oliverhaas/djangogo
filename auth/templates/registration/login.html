@@ -12,11 +12,11 @@
 {% csrf_token %}
 <input type="hidden" name="{{ redirect_field_name }}" value="{{ next }}">
 <p>{% for error in field_errors.username %}<span class="errorlist">{{ error }}</span>
-{% endfor %}<label for="id_username">Username:</label>
-<input type="text" name="username" id="id_username" value="{{ username }}" maxlength="150" autocapitalize="none" autocomplete="username" autofocus required></p>
+{% endfor %}{{ form.username.label_tag }}
+{{ form.username }}</p>
 <p>{% for error in field_errors.password %}<span class="errorlist">{{ error }}</span>
-{% endfor %}<label for="id_password">Password:</label>
-<input type="password" name="password" id="id_password" autocomplete="current-password" required></p>
+{% endfor %}{{ form.password.label_tag }}
+{{ form.password }}</p>
 <p><button type="submit">Log in</button></p>
 </form>
 </body>

@@ -1,6 +1,8 @@
 package forms_test
 
 import (
+	"errors"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -268,4 +270,27 @@ func TestOnlyHiddenFields(t *testing.T) {
 		`<tr><td colspan="2"><ul class="errorlist nonfield">`+
 			`<li>(Hidden field data) This field is required.</li></ul>`+
 			`<input type="hidden" name="data" id="id_data"></td></tr>`)
+}
+
+// No Django test exists: Django's clean methods raise other exceptions than
+// ValidationError past is_valid. A clean function returns forms.Fail(err)
+// instead, and the form records err in Err, adds no message and is not
+// valid.
+func TestCleanFunctionFail(t *testing.T) {
+	errDown := errors.New("database down")
+	f := forms.New(forms.F("name", forms.NewCharField()), forms.F("code", forms.NewCharField()))
+	f.CleanFieldWith("code", func(*forms.Form, any) (any, error) { return nil, forms.Fail(errDown) })
+	bound := f.Bind(url.Values{"name": {"a"}, "code": {"b"}})
+	equal(t, bound.IsValid(), false)
+	equal(t, errors.Is(bound.Err(), errDown), true)
+	equal(t, bound.Errors().Len(), 0)
+	_, cleaned := bound.CleanedData()["code"]
+	equal(t, cleaned, false)
+
+	f = forms.New(forms.F("name", forms.NewCharField()))
+	f.CleanWith(func(*forms.Form) error { return forms.Fail(errDown) })
+	bound = f.Bind(url.Values{"name": {"a"}})
+	equal(t, bound.IsValid(), false)
+	equal(t, bound.Err(), errDown)
+	equal(t, bound.Errors().Len(), 0)
 }

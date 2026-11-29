@@ -304,6 +304,11 @@ func (e *queryError) Error() string { return e.err.Error() }
 // Unwrap returns the database error.
 func (e *queryError) Unwrap() error { return e.err }
 
+// Fail marks err as a failure that is not a validation error, such as a
+// database error, for a clean function of CleanWith or CleanFieldWith to
+// return. The form records it, see Form.Err, and is not valid.
+func Fail(err error) error { return &queryError{err} }
+
 // ModelChoiceField is a field whose options are the rows of a model, the
 // counterpart of Django's ModelChoiceField. It renders as a <select> with an
 // empty first option and submits the primary key, or the field named with

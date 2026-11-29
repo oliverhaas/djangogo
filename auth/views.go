@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/oliverhaas/djangogo/csrf"
+	"github.com/oliverhaas/djangogo/forms"
 	"github.com/oliverhaas/djangogo/orm"
 	"github.com/oliverhaas/djangogo/templates"
 )
@@ -26,8 +27,6 @@ const (
 // Messages of the login and password forms, in Django's wording.
 const (
 	msgRequired          = "This field is required."
-	msgInvalidLogin      = "Please enter a correct username and password. Note that both fields may be case-sensitive."
-	msgInactive          = "This account is inactive."
 	msgPasswordIncorrect = "Your old password was entered incorrectly. Please enter it again."
 	msgPasswordMismatch  = "The two password fields didn’t match."
 	msgRedirectLoop      = "Redirection loop for authenticated user detected. Check that your " +
@@ -232,13 +231,14 @@ func merge(data, extra map[string]any) map[string]any {
 }
 
 // LoginView shows the login form and logs the user in (Django's LoginView).
-// GET shows the form; POST checks the credentials with Authenticate, logs the
-// user in with LoginRequest and redirects to the page named in the next field
-// of the form or the query string, when that page is safe, and to NextPage or
-// Config.LoginRedirectURL otherwise. Responses are marked as not cacheable.
+// GET shows the form; POST checks the credentials with an
+// AuthenticationForm, logs the user of a valid form in with LoginRequest and
+// redirects to the page named in the next field of the form or the query
+// string, when that page is safe, and to NextPage or Config.LoginRedirectURL
+// otherwise. Responses are marked as not cacheable.
 //
-// The page is rendered from TemplateName with this context, in place of
-// Django's form object: "username" (the submitted value), "next" (the safe
+// The page is rendered from TemplateName with this context: "form" (the
+// AuthenticationForm), "username" (the submitted value), "next" (the safe
 // page to return to, also under the name of the redirect field),
 // "redirect_field_name", "errors" (field name to messages, "__all__" for the
 // form as a whole), "field_errors", "non_field_errors", "title", "site_name"
@@ -267,6 +267,9 @@ type LoginView struct {
 	RedirectAuthenticatedUser bool
 	// ExtraContext is added to the template context.
 	ExtraContext map[string]any
+	// AuthenticationForm returns the unbound login form for a request
+	// (Django's authentication_form). Nil means NewAuthenticationForm.
+	AuthenticationForm func(r *http.Request, db *orm.DB) *AuthenticationForm
 }
 
 // successURL returns where the user goes after login (Django's
@@ -313,27 +316,43 @@ func (v *LoginView) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	var errs formErrors
+	db := viewDB(r, v.DB)
+	newForm := v.AuthenticationForm
+	if newForm == nil {
+		newForm = NewAuthenticationForm
+	}
+	form := newForm(r, db)
 	username := ""
 	if r.Method == http.MethodPost || r.Method == http.MethodPut {
 		username = r.PostForm.Get("username")
-		u, err := v.authenticate(r, username, r.PostForm.Get("password"), &errs)
-		if err != nil {
-			serverError(w)
-			return
-		}
-		if u != nil {
-			if err := LoginRequest(r, viewDB(r, v.DB), u); err != nil {
+		form = form.Bind(r.PostForm)
+		if form.IsValid() {
+			if err := LoginRequest(r, db, form.User()); err != nil {
 				serverError(w)
 				return
 			}
 			redirect(w, v.successURL(r))
 			return
 		}
+		if err := form.Err(); err != nil {
+			logServerError(r, err)
+			serverError(w)
+			return
+		}
+	}
+	var errs formErrors
+	for name, msgs := range form.Errors().Messages() {
+		if name == forms.NonFieldErrors {
+			name = ""
+		}
+		for _, msg := range msgs {
+			errs.add(name, msg)
+		}
 	}
 	field := redirectField(v.RedirectFieldName)
 	next := redirectTarget(r, field, v.SuccessURLAllowedHosts)
 	data := map[string]any{
+		"form":                form,
 		"title":               "Log in",
 		"username":            username,
 		"next":                next,
@@ -351,40 +370,6 @@ func (v *LoginView) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		name = LoginTemplate
 	}
 	render(w, r, v.Templates, name, merge(data, v.ExtraContext))
-}
-
-// authenticate validates the submitted credentials like Django's
-// AuthenticationForm and returns the user they belong to, or nil with the
-// reasons in errs. The error is a failure of the database.
-func (v *LoginView) authenticate(r *http.Request, username, password string, errs *formErrors) (BaseUser, error) {
-	username = NormalizeUsername(strings.TrimFunc(username, isPythonSpace))
-	if username == "" {
-		errs.add("username", msgRequired)
-	}
-	// The password is not stripped: spaces may be part of it.
-	if password == "" {
-		errs.add("password", msgRequired)
-	}
-	if !errs.empty() {
-		return nil, nil
-	}
-	db := viewDB(r, v.DB)
-	if db == nil {
-		return nil, errNoDatabase
-	}
-	u, err := AuthenticateRequest(r, db, username, password)
-	if errors.Is(err, ErrInvalidCredentials) {
-		errs.add("", msgInvalidLogin)
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	if !IsActive(u) {
-		errs.add("", msgInactive)
-		return nil, nil
-	}
-	return u, nil
 }
 
 // LogoutView logs the user out on POST and shows the logged-out page or

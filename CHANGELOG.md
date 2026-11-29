@@ -1400,6 +1400,13 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   names, through `auth.RemoteUserBackend` or
   `auth.AllowAllUsersRemoteUserBackend`, Django's remote user middleware and
   backends. The web server must remove that header from client requests.
+- `auth.AuthenticationForm`, Django's login form, checks a username and a
+  password with the configured backends; its `ConfirmLoginAllowed` decides
+  which users can log in. `LoginView` uses it, puts it in the context as
+  "form", and takes another one through `LoginView.AuthenticationForm`.
+- `forms.Fail` lets a clean function report a failure that is not a
+  validation error, such as a database error: the form is not valid, shows
+  no message, and `Form.Err` returns the failure.
 
 ### Changed
 
@@ -1662,6 +1669,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 
 ### Fixed
 
+- Auth: with a custom user model, the login page labeled the username field
+  "Username", cut it at 150 characters and said "username" in the invalid
+  login error. It now uses the verbose name and the maximum length of the
+  username field of the user model.
 - Serializers: a foreign key to a model with a UUID primary key was written
   to JSON as a list of 16 numbers, which `loaddata` refused. It is now
   written as the text of the UUID, as Django does.

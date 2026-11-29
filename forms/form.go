@@ -416,12 +416,22 @@ func (f *Form) fullClean() {
 				}
 			}
 		}
+		if qe := (*queryError)(nil); errors.As(err, &qe) {
+			f.fail(fmt.Errorf("forms: field %q: %w", name, qe.err))
+			delete(f.cleaned, name)
+			continue
+		}
 		if err != nil {
 			f.AddError(name, err)
 		}
 	}
 	for _, clean := range f.cleaners {
-		if err := clean(f); err != nil {
+		err := clean(f)
+		if qe := (*queryError)(nil); errors.As(err, &qe) {
+			f.fail(qe.err)
+			continue
+		}
+		if err != nil {
 			f.AddError("", err)
 		}
 	}

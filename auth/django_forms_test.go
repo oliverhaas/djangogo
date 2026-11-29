@@ -4,11 +4,8 @@ package auth_test
 // forms, AdminPasswordChangeForm and the read-only password hash field.
 //
 // SetPasswordFormTest, PasswordChangeFormTest and PasswordResetFormTest are
-// ported in django_forms_reset_test.go.
-//
-// FIXME-PORT: AuthenticationFormTest. The login view validates the
-// credentials without a form type; django_views_test.go covers them through
-// the view.
+// ported in django_forms_reset_test.go, AuthenticationFormTest in
+// django_forms_authentication_test.go.
 //
 // No Go counterpart: SensitiveVariablesTest, about the sensitive_variables
 // decorator of Django's debug pages.

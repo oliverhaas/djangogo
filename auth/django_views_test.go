@@ -37,6 +37,7 @@ func viewsURLs() *http.ServeMux {
 	mux.Handle("/login/get_default_redirect_url/", &auth.LoginView{NextPage: "/custom/"})
 	mux.Handle("/login/next_page/", &auth.LoginView{NextPage: "/somewhere/"})
 	mux.Handle("/login/next_page/named/", &auth.LoginView{NextPage: "/password_reset/"})
+	mux.Handle("/custom_request_auth_login/", &auth.LoginView{AuthenticationForm: customRequestAuthenticationForm})
 	mux.Handle("/logout_then_login/", auth.LogoutThenLogin(""))
 	mux.Handle("/logout_then_login/custom/", auth.LogoutThenLogin("/custom/"))
 	mux.Handle("/permission_required_redirect/", auth.PermissionRequired("unknown.permission")(emptyResponseView))
@@ -45,6 +46,15 @@ func viewsURLs() *http.ServeMux {
 	mux.Handle("/login_and_permission_required_exception/",
 		auth.LoginRequired("")(auth.PermissionRequired("unknown.permission", auth.WithRaiseException())(emptyResponseView)))
 	return mux
+}
+
+// customRequestAuthenticationForm is a login form that needs the request
+// (Django's CustomRequestAuthenticationForm in tests/auth_tests/urls.py).
+func customRequestAuthenticationForm(r *http.Request, db *orm.DB) *auth.AuthenticationForm {
+	if r == nil {
+		panic("customRequestAuthenticationForm: no request")
+	}
+	return auth.NewAuthenticationForm(r, db)
 }
 
 // viewsSite is the setup of Django's AuthViewsTestCase: the users testclient
@@ -314,8 +324,8 @@ func TestDjangoPasswordChangeAccessUnderLoginRequiredMiddleware(t *testing.T) {
 
 // Ported from Django: tests/auth_tests/test_views.py::LoginTest.test_current_site_in_context_after_login
 //
-// Go has no sites framework and no form object: the context holds the request
-// host as "site_name" and the form errors as "errors".
+// Go has no sites framework: the context holds the request host as
+// "site_name".
 func TestDjangoLoginCurrentSiteInContextAfterLogin(t *testing.T) {
 	eachDB(t, func(t *testing.T, db *orm.DB) {
 		s := newViewsSite(t, db)
@@ -323,6 +333,19 @@ func TestDjangoLoginCurrentSiteInContextAfterLogin(t *testing.T) {
 		djangotest.AssertStatus(t, resp, http.StatusOK)
 		name, _ := resp.Context("site_name")
 		djangotest.AssertEqual(t, name, any("testserver"))
+		form, _ := resp.Context("form")
+		if _, ok := form.(*auth.AuthenticationForm); !ok {
+			t.Errorf("context form = %T, want *auth.AuthenticationForm", form)
+		}
+	})
+}
+
+// Ported from Django: tests/auth_tests/test_views.py::LoginTest.test_login_form_contains_request
+func TestDjangoLoginFormContainsRequest(t *testing.T) {
+	eachDB(t, func(t *testing.T, db *orm.DB) {
+		s := newViewsSite(t, db)
+		resp := s.login(t, "testclient", "password", "/custom_request_auth_login/")
+		djangotest.AssertRedirects(t, resp, auth.DefaultLoginRedirectURL, djangotest.FetchRedirectResponse(false))
 	})
 }
 

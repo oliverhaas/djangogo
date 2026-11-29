@@ -5,6 +5,7 @@ package naming
 import (
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // SnakeCase converts a Go identifier in PascalCase or camelCase, with or
@@ -26,4 +27,15 @@ func SnakeCase(s string) string {
 		b.WriteRune(unicode.ToLower(r))
 	}
 	return b.String()
+}
+
+// Capfirst returns s with its first letter in upper case (Django's
+// capfirst): the verbose name "email address" becomes the label "Email
+// address".
+func Capfirst(s string) string {
+	r, size := utf8.DecodeRuneInString(s)
+	if size == 0 {
+		return s
+	}
+	return string(unicode.ToUpper(r)) + s[size:]
 }
