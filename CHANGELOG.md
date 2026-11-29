@@ -1381,6 +1381,19 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `*auth.User` to `auth.BaseUser`: a backend that keeps the old signature no
   longer implements the interface and is not asked. `admin.LogActions` takes
   the primary key of the user as `any`.
+- **BREAKING**: password reset tokens, the password validators and
+  `auth.ChangePassword` work with a user of any user model. A token signs
+  the primary key and the email field that the model names.
+  `PasswordResetTokenGenerator.MakeToken` and `CheckToken` take the
+  `*orm.DB` and an `auth.BaseUser`, and `MakeToken` returns an error for a
+  user without a primary key; the database can be nil for an `*auth.User`.
+  `PasswordValidator.Validate`, `auth.ValidatePassword` and
+  `auth.ChangePassword` take an `auth.BaseUser`. Change the `Validate`
+  method of a custom validator from `*auth.User` to `auth.BaseUser`: a
+  validator that keeps the old signature no longer implements the
+  interface. `UserAttributeSimilarityValidator` compares with any text field
+  or method of the user, by its snake_case name, and names it by its verbose
+  name. Tokens made by an earlier version keep working.
 - **BREAKING**: `admin.LogEntry.User` is an `orm.AnyFK`, so its `Object` and
   `Fetch` return `any`; assert the result to `*auth.User`. The column and the
   migrations stay the same.

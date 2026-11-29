@@ -221,13 +221,17 @@ func (f *PasswordResetForm) Save(ctx context.Context, db *orm.DB, opts PasswordR
 		send = sendPasswordResetMail
 	}
 	for _, u := range users {
+		token, err := generator.MakeToken(db, u)
+		if err != nil {
+			return err
+		}
 		data := map[string]any{
 			"email":     u.Email,
 			"domain":    domain,
 			"site_name": domain,
 			"uid":       URLSafeBase64Encode([]byte(strconv.FormatInt(u.ID, 10))),
 			"user":      templateUser(nil, u),
-			"token":     generator.MakeToken(u),
+			"token":     token,
 			"protocol":  protocol,
 		}
 		for k, v := range opts.ExtraEmailContext {

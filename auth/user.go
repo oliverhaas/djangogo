@@ -12,13 +12,18 @@ import (
 func (u *User) SetPassword(raw string) error { return setPassword(u.base(), raw) }
 
 // ChangePassword hashes raw, makes it the password of u and stores it
-// (Django's set_password followed by save). Sessions of u that were logged in
-// with the old password end; UpdateSessionAuthHash keeps the current one.
-func ChangePassword(ctx context.Context, db *orm.DB, u *User, raw string) error {
+// (Django's set_password followed by save). u can be of any user model; db
+// finds its model. Sessions of u that were logged in with the old password
+// end; UpdateSessionAuthHash keeps the current one.
+func ChangePassword(ctx context.Context, db *orm.DB, u BaseUser, raw string) error {
+	m, pk, err := userKey(db, u)
+	if err != nil {
+		return err
+	}
 	if err := u.SetPassword(raw); err != nil {
 		return err
 	}
-	if _, err := orm.Query[User](db).Filter("id", u.ID).Update(ctx, "password", u.Password); err != nil {
+	if _, err := orm.BaseQueryModel(db, m).Filter("pk", pk).Update(ctx, "password", passwordOf(u)); err != nil {
 		return fmt.Errorf("auth: store password: %w", err)
 	}
 	return nil

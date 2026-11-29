@@ -236,11 +236,11 @@ func (v *PasswordResetConfirmView) ServeHTTP(w http.ResponseWriter, r *http.Requ
 	if user != nil {
 		if token == resetToken {
 			sessionToken, _ := sess.Get(InternalResetSessionToken)
-			if s, _ := sessionToken.(string); generator.CheckToken(user, s) {
+			if s, _ := sessionToken.(string); generator.CheckToken(db, user, s) {
 				v.serveForm(w, r, db, sess, user)
 				return
 			}
-		} else if generator.CheckToken(user, token) {
+		} else if generator.CheckToken(db, user, token) {
 			sess.Set(InternalResetSessionToken, token)
 			redirect(w, strings.ReplaceAll(r.URL.Path, token, resetToken))
 			return

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/oliverhaas/djangogo/auth"
+	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/orm"
 )
 
@@ -31,13 +32,21 @@ func tokenUser(t *testing.T, db *orm.DB, username, email string) *auth.User {
 	return u
 }
 
+// mustToken returns the token of g for u.
+func mustToken(t *testing.T, g *auth.PasswordResetTokenGenerator, db *orm.DB, u auth.BaseUser) string {
+	t.Helper()
+	tk, err := g.MakeToken(db, u)
+	must(t, err)
+	return tk
+}
+
 // Ported from Django: tests/auth_tests/test_tokens.py::TokenGeneratorTest.test_make_token
 func TestDjangoTokenGeneratorMakeToken(t *testing.T) {
 	eachDB(t, func(t *testing.T, db *orm.DB) {
 		user := tokenUser(t, db, "tokentestuser", "test2@example.com")
 		p0 := &auth.PasswordResetTokenGenerator{}
-		tk1 := p0.MakeToken(user)
-		if !p0.CheckToken(user, tk1) {
+		tk1 := mustToken(t, p0, db, user)
+		if !p0.CheckToken(db, user, tk1) {
 			t.Errorf("CheckToken(%q) = false, want true", tk1)
 		}
 	})
@@ -52,7 +61,7 @@ func TestDjangoTokenGenerator10265(t *testing.T) {
 		user := tokenUser(t, db, "comebackkid", "test3@example.com")
 		userReload := reload(t, db, user.ID)
 		p0 := &auth.PasswordResetTokenGenerator{Now: fixedClock(time.Now())}
-		if tk1, tk2 := p0.MakeToken(user), p0.MakeToken(userReload); tk1 != tk2 {
+		if tk1, tk2 := mustToken(t, p0, db, user), mustToken(t, p0, db, userReload); tk1 != tk2 {
 			t.Errorf("tokens differ: %q and %q", tk1, tk2)
 		}
 	})
@@ -60,23 +69,43 @@ func TestDjangoTokenGenerator10265(t *testing.T) {
 
 // Ported from Django: tests/auth_tests/test_tokens.py::TokenGeneratorTest.test_token_with_different_email
 //
-// Updating the user email address invalidates the token. The subtests with
-// the CustomEmailField model need a custom user model.
+// Updating the user email address invalidates the token.
 func TestDjangoTokenGeneratorTokenWithDifferentEmail(t *testing.T) {
-	t.Run("CustomEmailField", func(t *testing.T) {
-		t.Skip("needs a custom user model with another email field, which djangogo does not have")
-	})
+	for _, email := range []*string{nil, new("test4@example.com")} {
+		name := "CustomEmailField/None"
+		if email != nil {
+			name = "CustomEmailField/" + *email
+		}
+		t.Run(name, func(t *testing.T) {
+			djangotest.EachDB(t, customUserModels(nil), func(t *testing.T, db *orm.DB) {
+				ctx := context.Background()
+				user := &CustomEmailField{Username: "changeemailuser", EmailAddress: email}
+				must(t, user.SetPassword("testpw"))
+				must(t, orm.Query[CustomEmailField](db).Create(ctx, user))
+				p0 := &auth.PasswordResetTokenGenerator{}
+				tk1 := mustToken(t, p0, db, user)
+				if !p0.CheckToken(db, user, tk1) {
+					t.Fatalf("CheckToken(%q) = false, want true", tk1)
+				}
+				user.EmailAddress = new("test4new@example.com")
+				must(t, orm.Query[CustomEmailField](db).Save(ctx, user))
+				if p0.CheckToken(db, user, tk1) {
+					t.Error("CheckToken after the email change = true, want false")
+				}
+			})
+		})
+	}
 	eachDB(t, func(t *testing.T, db *orm.DB) {
 		user := tokenUser(t, db, "changeemailuser", "test4@example.com")
 		p0 := &auth.PasswordResetTokenGenerator{}
-		tk1 := p0.MakeToken(user)
-		if !p0.CheckToken(user, tk1) {
+		tk1 := mustToken(t, p0, db, user)
+		if !p0.CheckToken(db, user, tk1) {
 			t.Fatalf("CheckToken(%q) = false, want true", tk1)
 		}
 		user.Email = "test4new@example.com"
 		_, err := orm.Query[auth.User](db).Filter("id", user.ID).Update(context.Background(), "email", user.Email)
 		must(t, err)
-		if p0.CheckToken(user, tk1) {
+		if p0.CheckToken(db, user, tk1) {
 			t.Error("CheckToken after the email change = true, want false")
 		}
 	})
@@ -90,11 +119,11 @@ func TestDjangoTokenGeneratorTimeout(t *testing.T) {
 		user := tokenUser(t, db, "tokentestuser", "test2@example.com")
 		now := time.Now()
 		p0 := &auth.PasswordResetTokenGenerator{Now: fixedClock(now)}
-		tk1 := p0.MakeToken(user)
+		tk1 := mustToken(t, p0, db, user)
 		check := func(after time.Duration, want bool) {
 			t.Helper()
 			p := &auth.PasswordResetTokenGenerator{Now: fixedClock(now.Add(after))}
-			if got := p.CheckToken(user, tk1); got != want {
+			if got := p.CheckToken(db, user, tk1); got != want {
 				t.Errorf("CheckToken after %v = %v, want %v", after, got, want)
 			}
 		}
@@ -111,11 +140,11 @@ func TestDjangoTokenGeneratorCheckTokenWithNonexistentTokenAndUser(t *testing.T)
 	eachDB(t, func(t *testing.T, db *orm.DB) {
 		user := tokenUser(t, db, "tokentestuser", "test2@example.com")
 		p0 := &auth.PasswordResetTokenGenerator{}
-		tk1 := p0.MakeToken(user)
-		if p0.CheckToken(nil, tk1) {
+		tk1 := mustToken(t, p0, db, user)
+		if p0.CheckToken(db, nil, tk1) {
 			t.Error("CheckToken(nil, token) = true, want false")
 		}
-		if p0.CheckToken(user, "") {
+		if p0.CheckToken(db, user, "") {
 			t.Error(`CheckToken(user, "") = true, want false`)
 		}
 	})
@@ -130,16 +159,16 @@ func TestDjangoTokenGeneratorTokenWithDifferentSecret(t *testing.T) {
 	eachDB(t, func(t *testing.T, db *orm.DB) {
 		user := tokenUser(t, db, "tokentestuser", "test2@example.com")
 		p0 := &auth.PasswordResetTokenGenerator{Secret: "abcdefghijkl"}
-		tk0 := p0.MakeToken(user)
-		if !p0.CheckToken(user, tk0) {
+		tk0 := mustToken(t, p0, db, user)
+		if !p0.CheckToken(db, user, tk0) {
 			t.Fatal("CheckToken with the new secret = false, want true")
 		}
 		p1 := &auth.PasswordResetTokenGenerator{}
-		tk1 := p1.MakeToken(user)
-		if p0.CheckToken(user, tk1) {
+		tk1 := mustToken(t, p1, db, user)
+		if p0.CheckToken(db, user, tk1) {
 			t.Error("a token of SECRET_KEY checks out with the new secret")
 		}
-		if p1.CheckToken(user, tk0) {
+		if p1.CheckToken(db, user, tk0) {
 			t.Error("a token of the new secret checks out with SECRET_KEY")
 		}
 	})
@@ -158,12 +187,12 @@ func TestDjangoTokenGeneratorCheckTokenSecretFallbacks(t *testing.T) {
 	eachDB(t, func(t *testing.T, db *orm.DB) {
 		user := tokenUser(t, db, "tokentestuser", "test2@example.com")
 		p1 := &auth.PasswordResetTokenGenerator{Secret: "secret"}
-		tk := p1.MakeToken(user)
+		tk := mustToken(t, p1, db, user)
 		p2 := &auth.PasswordResetTokenGenerator{Secret: "newsecret", SecretFallbacks: []string{"secret"}}
-		if !p1.CheckToken(user, tk) {
+		if !p1.CheckToken(db, user, tk) {
 			t.Error("CheckToken with the secret = false, want true")
 		}
-		if !p2.CheckToken(user, tk) {
+		if !p2.CheckToken(db, user, tk) {
 			t.Error("CheckToken with the fallback = false, want true")
 		}
 	})
@@ -174,8 +203,8 @@ func TestDjangoTokenGeneratorCheckTokenSecretKeyFallbacks(t *testing.T) {
 	useSecret(t, "secret", "oldsecret")
 	eachDB(t, func(t *testing.T, db *orm.DB) {
 		user := tokenUser(t, db, "tokentestuser", "test2@example.com")
-		tk := (&auth.PasswordResetTokenGenerator{Secret: "oldsecret"}).MakeToken(user)
-		if !(&auth.PasswordResetTokenGenerator{}).CheckToken(user, tk) {
+		tk := mustToken(t, &auth.PasswordResetTokenGenerator{Secret: "oldsecret"}, db, user)
+		if !(&auth.PasswordResetTokenGenerator{}).CheckToken(db, user, tk) {
 			t.Error("CheckToken with SECRET_KEY_FALLBACKS = false, want true")
 		}
 	})
@@ -186,9 +215,9 @@ func TestDjangoTokenGeneratorCheckTokenSecretKeyFallbacksOverride(t *testing.T) 
 	useSecret(t, "secret", "oldsecret")
 	eachDB(t, func(t *testing.T, db *orm.DB) {
 		user := tokenUser(t, db, "tokentestuser", "test2@example.com")
-		tk := (&auth.PasswordResetTokenGenerator{Secret: "oldsecret"}).MakeToken(user)
+		tk := mustToken(t, &auth.PasswordResetTokenGenerator{Secret: "oldsecret"}, db, user)
 		p2 := &auth.PasswordResetTokenGenerator{SecretFallbacks: []string{}}
-		if p2.CheckToken(user, tk) {
+		if p2.CheckToken(db, user, tk) {
 			t.Error("CheckToken with empty SecretFallbacks = true, want false")
 		}
 	})
@@ -207,17 +236,17 @@ func TestTokenGeneratorMatchesDjango(t *testing.T) {
 	now := time.Date(2026, 1, 2, 3, 4, 5, 0, berlin)
 	user := &auth.User{ID: 7, Password: "pbkdf2_sha256$1000000$salt$hash=", Email: "alice@example.com"}
 	g := &auth.PasswordResetTokenGenerator{Secret: "oracle-secret", Now: fixedClock(now)}
-	if got, want := g.MakeToken(user), "d1rcit-82b88db026298f538b6e328f1a71d75a"; got != want {
+	if got, want := mustToken(t, g, nil, user), "d1rcit-82b88db026298f538b6e328f1a71d75a"; got != want {
 		t.Errorf("MakeToken without last login = %q, want %q", got, want)
 	}
 	login := time.Date(2025, 3, 4, 5, 6, 7, 890000000, time.UTC)
 	user.LastLogin = &login
 	want := "d1rcit-f0fe21000cb3a26b7c8571fbed110975"
-	if got := g.MakeToken(user); got != want {
+	if got := mustToken(t, g, nil, user); got != want {
 		t.Errorf("MakeToken with last login = %q, want %q", got, want)
 	}
 	later := &auth.PasswordResetTokenGenerator{Secret: "oracle-secret", Now: fixedClock(now.Add(time.Hour))}
-	if !later.CheckToken(user, want) {
+	if !later.CheckToken(nil, user, want) {
 		t.Errorf("CheckToken(%q) = false, want true", want)
 	}
 }

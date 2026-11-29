@@ -48,9 +48,9 @@ func (e PasswordErrors) Messages() []string {
 // validator).
 type PasswordValidator interface {
 	// Validate returns nil for a password that passes the rule, and a
-	// *PasswordError otherwise. user is the user the password is for; it
-	// is nil when no user is known yet.
-	Validate(password string, user *User) error
+	// *PasswordError otherwise. user is the user the password is for, of
+	// any user model; it is nil when no user is known yet.
+	Validate(password string, user BaseUser) error
 	// HelpText tells the user what the rule asks for.
 	HelpText() string
 }
@@ -91,9 +91,13 @@ func passwordValidators(validators []PasswordValidator) []PasswordValidator {
 
 // ValidatePassword checks password against validators and returns nil when
 // all of them pass, and PasswordErrors with every complaint otherwise
-// (Django's validate_password). user may be nil. A nil validators means
+// (Django's validate_password). user may be nil or a nil pointer, which
+// the validators receive as nil. A nil validators means
 // Config.PasswordValidators; an empty, non-nil list accepts every password.
-func ValidatePassword(password string, user *User, validators []PasswordValidator) error {
+func ValidatePassword(password string, user BaseUser, validators []PasswordValidator) error {
+	if isNilUser(user) {
+		user = nil
+	}
 	var errs PasswordErrors
 	for _, v := range passwordValidators(validators) {
 		err := v.Validate(password, user)
@@ -156,7 +160,7 @@ func (v MinimumLengthValidator) minLength() int {
 }
 
 // Validate implements PasswordValidator.
-func (v MinimumLengthValidator) Validate(password string, _ *User) error {
+func (v MinimumLengthValidator) Validate(password string, _ BaseUser) error {
 	n := v.minLength()
 	if utf8.RuneCountInString(password) >= n {
 		return nil
@@ -184,10 +188,14 @@ func plural(n int, word string) string {
 
 // UserAttributeSimilarityValidator refuses passwords that resemble the name
 // or the email address of the user. It compares with the whole value and with
-// its parts, such as the two sides of an email address.
+// its parts, such as the two sides of an email address. It reads the text
+// fields and the methods without arguments that return text, of any user
+// model.
 type UserAttributeSimilarityValidator struct {
-	// UserAttributes are the columns to compare with. Nil means username,
-	// first_name, last_name and email. Other names are ignored.
+	// UserAttributes are the attribute names to compare with, the
+	// snake_case forms of the Go names. Nil means username, first_name,
+	// last_name and email. Names that the user has no text for are
+	// ignored.
 	UserAttributes []string
 	// MaxSimilarity is the similarity from which a password is refused, on
 	// a scale from 0 to 1. Zero means 0.7. Django refuses values below
@@ -196,28 +204,13 @@ type UserAttributeSimilarityValidator struct {
 	MaxSimilarity float64
 }
 
-// userAttributes are the default columns of UserAttributeSimilarityValidator.
+// userAttributes are the default attributes of
+// UserAttributeSimilarityValidator.
 var userAttributes = []string{"username", "first_name", "last_name", "email"}
 
-// attribute returns the value and Django's verbose name of a user column.
-func attribute(u *User, name string) (value, verboseName string) {
-	switch name {
-	case "username":
-		return u.Username, "username"
-	case "first_name":
-		return u.FirstName, "first name"
-	case "last_name":
-		return u.LastName, "last name"
-	case "email":
-		return u.Email, "email address"
-	default:
-		return "", ""
-	}
-}
-
 // Validate implements PasswordValidator.
-func (v UserAttributeSimilarityValidator) Validate(password string, user *User) error {
-	if user == nil {
+func (v UserAttributeSimilarityValidator) Validate(password string, user BaseUser) error {
+	if isNilUser(user) {
 		return nil
 	}
 	maxSimilarity := v.MaxSimilarity
@@ -233,7 +226,7 @@ func (v UserAttributeSimilarityValidator) Validate(password string, user *User) 
 	}
 	password = strings.ToLower(password)
 	for _, name := range attrs {
-		value, verboseName := attribute(user, name)
+		value := stringAttr(user, name)
 		if value == "" {
 			continue
 		}
@@ -243,6 +236,7 @@ func (v UserAttributeSimilarityValidator) Validate(password string, user *User) 
 				continue
 			}
 			if quickRatio(password, part) >= maxSimilarity {
+				verboseName := attrVerboseName(user, name)
 				return &PasswordError{
 					Code:    "password_too_similar",
 					Message: "The password is too similar to the " + verboseName + ".",
@@ -354,7 +348,7 @@ func NewCommonPasswordValidator(passwords []string) CommonPasswordValidator {
 }
 
 // Validate implements PasswordValidator.
-func (v CommonPasswordValidator) Validate(password string, _ *User) error {
+func (v CommonPasswordValidator) Validate(password string, _ BaseUser) error {
 	list := v.passwords
 	if list == nil {
 		list = commonPasswords()
@@ -374,7 +368,7 @@ func (CommonPasswordValidator) HelpText() string {
 type NumericPasswordValidator struct{}
 
 // Validate implements PasswordValidator.
-func (NumericPasswordValidator) Validate(password string, _ *User) error {
+func (NumericPasswordValidator) Validate(password string, _ BaseUser) error {
 	if password == "" || strings.ContainsFunc(password, func(r rune) bool { return !unicode.IsDigit(r) }) {
 		return nil
 	}

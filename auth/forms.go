@@ -260,7 +260,7 @@ func cleanOptionalPasswords(form *forms.Form) {
 // validatePasswordForUser runs the password validators over password2 for
 // user and reports their complaints on password2, Django's
 // validate_password_for_user. A form that sets no usable password skips it.
-func validatePasswordForUser(form *forms.Form, user *User) {
+func validatePasswordForUser(form *forms.Form, user BaseUser) {
 	if usable, ok := form.CleanedData()["set_usable_password"].(bool); ok && !usable {
 		return
 	}
@@ -270,7 +270,7 @@ func validatePasswordForUser(form *forms.Form, user *User) {
 // validatePasswordField runs the password validators over the value of field
 // for user and reports their complaints on field, Django's
 // validate_password_for_user with the name of the field.
-func validatePasswordField(form *forms.Form, user *User, field string) {
+func validatePasswordField(form *forms.Form, user BaseUser, field string) {
 	password, _ := form.CleanedData()[field].(string)
 	if password == "" {
 		return

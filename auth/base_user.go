@@ -309,17 +309,40 @@ func GetUsername(u BaseUser) string {
 // userAttr returns the field of the struct that u points to whose attribute
 // name is attr, as the orm names it: the snake_case form of the Go name.
 func userAttr(u any, attr string) (reflect.Value, bool) {
+	v, _, ok := userField(u, attr)
+	return v, ok
+}
+
+// userField is userAttr that also returns the declaration of the field.
+func userField(u any, attr string) (reflect.Value, reflect.StructField, bool) {
 	v := reflect.ValueOf(u)
 	if v.Kind() != reflect.Pointer || v.IsNil() || v.Elem().Kind() != reflect.Struct {
-		return reflect.Value{}, false
+		return reflect.Value{}, reflect.StructField{}, false
 	}
 	v = v.Elem()
 	for _, sf := range reflect.VisibleFields(v.Type()) {
 		if sf.IsExported() && !sf.Anonymous && naming.SnakeCase(sf.Name) == attr {
-			return v.FieldByIndex(sf.Index), true
+			return v.FieldByIndex(sf.Index), sf, true
 		}
 	}
-	return reflect.Value{}, false
+	return reflect.Value{}, reflect.StructField{}, false
+}
+
+// attrVerboseName returns the verbose name of the attribute attr of u, as
+// Django's UserAttributeSimilarityValidator finds it: the verbose_name of
+// the orm tag of the field, or else attr with underscores replaced by
+// spaces. An attribute that is no field, such as a method, is named attr.
+func attrVerboseName(u BaseUser, attr string) string {
+	_, sf, ok := userField(u, attr)
+	if !ok {
+		return attr
+	}
+	for _, token := range strings.Split(sf.Tag.Get("orm"), ";") {
+		if name, found := strings.CutPrefix(strings.TrimSpace(token), "verbose_name="); found {
+			return name
+		}
+	}
+	return strings.ReplaceAll(attr, "_", " ")
 }
 
 // baseUserType is the type of the interface BaseUser.
@@ -449,20 +472,55 @@ func IsSuperuser(u BaseUser) bool {
 // bool, or else the value of a bool field, whose snake_case Go name is attr.
 // def is the value for a user without such an attribute.
 func boolAttr(u BaseUser, attr string, def bool) bool {
+	if v, ok := attrOf(u, attr, func(t reflect.Type) bool { return t.Kind() == reflect.Bool }); ok {
+		return v.Bool()
+	}
+	return def
+}
+
+// stringAttr returns the attribute attr of u when it is text, as Django's
+// getattr(u, attr, "") or "" does: the result of a method of u without
+// arguments that returns a string or a *string, or else the value of a field
+// of such a type, whose snake_case Go name is attr. It returns "" for a nil
+// *string and for a user without such an attribute.
+func stringAttr(u BaseUser, attr string) string {
+	v, ok := attrOf(u, attr, func(t reflect.Type) bool {
+		if t.Kind() == reflect.Pointer {
+			t = t.Elem()
+		}
+		return t.Kind() == reflect.String
+	})
+	if !ok {
+		return ""
+	}
+	if v.Kind() == reflect.Pointer {
+		if v.IsNil() {
+			return ""
+		}
+		v = v.Elem()
+	}
+	return v.String()
+}
+
+// attrOf returns the attribute attr of u, as Django's getattr does: the
+// result of a method of u without arguments whose snake_case name is attr,
+// or else the field of that name. Only a method result or a field of a type
+// that want accepts counts.
+func attrOf(u BaseUser, attr string, want func(reflect.Type) bool) (reflect.Value, bool) {
 	if isNilUser(u) {
-		return def
+		return reflect.Value{}, false
 	}
 	v := reflect.ValueOf(u)
 	t := v.Type()
 	for i := range t.NumMethod() {
 		mt := t.Method(i)
 		if naming.SnakeCase(mt.Name) == attr && mt.Type.NumIn() == 1 && mt.Type.NumOut() == 1 &&
-			mt.Type.Out(0).Kind() == reflect.Bool {
-			return v.Method(i).Call(nil)[0].Bool()
+			want(mt.Type.Out(0)) {
+			return v.Method(i).Call(nil)[0], true
 		}
 	}
-	if f, ok := userAttr(u, attr); ok && f.Kind() == reflect.Bool {
-		return f.Bool()
+	if f, ok := userAttr(u, attr); ok && want(f.Type()) {
+		return f, true
 	}
-	return def
+	return reflect.Value{}, false
 }

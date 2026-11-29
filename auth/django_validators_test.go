@@ -110,8 +110,8 @@ func TestDjangoPasswordValidatorsHelpTextHTML(t *testing.T) {
 // ampersandValidator has a help text that needs escaping.
 type ampersandValidator struct{}
 
-func (ampersandValidator) Validate(string, *auth.User) error { return nil }
-func (ampersandValidator) HelpText() string                  { return "Must contain &" }
+func (ampersandValidator) Validate(string, auth.BaseUser) error { return nil }
+func (ampersandValidator) HelpText() string                     { return "Must contain &" }
 
 // Ported from Django: tests/auth_tests/test_validators.py::PasswordValidationTest.test_password_validators_help_text_html_escaping
 func TestDjangoPasswordValidatorsHelpTextHTMLEscaping(t *testing.T) {
@@ -193,6 +193,40 @@ func TestDjangoUserAttributeSimilarityValidatorValidate(t *testing.T) {
 	}
 
 	must(t, auth.UserAttributeSimilarityValidator{UserAttributes: []string{"first_name"}}.Validate("testclient", user))
+}
+
+// propertyUser is a user whose username is a method, not a field (the
+// TestUser of Django's test_validate_property).
+type propertyUser struct {
+	auth.AbstractBaseUser
+}
+
+// Username returns the username.
+func (*propertyUser) Username() string { return "foobar" }
+
+// Ported from Django: tests/auth_tests/test_validators.py::UserAttributeSimilarityValidatorTest.test_validate_property
+func TestDjangoUserAttributeSimilarityValidatorValidateProperty(t *testing.T) {
+	pe := passwordError(t, auth.UserAttributeSimilarityValidator{}.Validate("foobar", &propertyUser{}))
+	djangotest.AssertEqual(t, pe.Message, "The password is too similar to the username.")
+}
+
+// No Django test exists: the validator reads the fields of a custom user
+// model and names them by their verbose names.
+func TestUserAttributeSimilarityValidatorCustomUser(t *testing.T) {
+	user := &CustomUser{Email: "jsmith@example.com", FirstName: "Joachim"}
+	v := auth.UserAttributeSimilarityValidator{UserAttributes: []string{"email", "first_name", "date_of_birth"}}
+	pe := passwordError(t, v.Validate("jsmith@example.com", user))
+	djangotest.AssertEqual(t, pe.Message, "The password is too similar to the email address.")
+	pe = passwordError(t, v.Validate("joachim", user))
+	djangotest.AssertEqual(t, pe.Message, "The password is too similar to the first name.")
+	must(t, v.Validate("2000-01-01", user))
+
+	ce := &CustomEmailField{Username: "jsmith"}
+	must(t, auth.UserAttributeSimilarityValidator{UserAttributes: []string{"email_address"}}.Validate("x", ce))
+	ce.EmailAddress = new("jsmith@example.com")
+	pe = passwordError(t, auth.UserAttributeSimilarityValidator{UserAttributes: []string{"email_address"}}.
+		Validate("jsmith@example.com", ce))
+	djangotest.AssertEqual(t, pe.Message, "The password is too similar to the email address.")
 }
 
 // Ported from Django: tests/auth_tests/test_validators.py::UserAttributeSimilarityValidatorTest.test_help_text
