@@ -8,9 +8,8 @@ import (
 	"github.com/oliverhaas/djangogo/orm"
 )
 
-// Models ported from Django's tests/defer_regress/models.py. ProxyRelated,
-// Proxy, Base and Derived need proxy models or multi-table inheritance, which
-// the ORM does not have.
+// Models ported from Django's tests/defer_regress/models.py. Base and
+// Derived need multi-table inheritance, which the ORM does not have.
 
 // drItem is Django's defer_regress.Item.
 type drItem struct {
@@ -29,6 +28,19 @@ type drRelatedItem struct {
 	ID   int64
 	Item orm.FK[drItem] `orm:"on_delete=cascade"`
 }
+
+// drProxyRelated is Django's defer_regress.ProxyRelated, a proxy of
+// RelatedItem.
+type drProxyRelated struct{ drRelatedItem }
+
+// Meta makes drProxyRelated a proxy model.
+func (drProxyRelated) Meta() orm.Meta { return orm.Meta{Proxy: true} }
+
+// drProxy is Django's defer_regress.Proxy, a proxy of Item.
+type drProxy struct{ drItem }
+
+// Meta makes drProxy a proxy model.
+func (drProxy) Meta() orm.Meta { return orm.Meta{Proxy: true} }
 
 // drChild is Django's defer_regress.Child.
 type drChild struct {
@@ -124,7 +136,7 @@ type drRequest struct {
 // drModels returns the models of the defer_regress tests.
 func drModels() []any {
 	return []any{djangotest.App("defer_regress",
-		&drItem{}, &drRelatedItem{}, &drChild{}, &drLeaf{}, &drResolveThis{}, &drSimpleItem{},
+		&drItem{}, &drRelatedItem{}, &drProxyRelated{}, &drProxy{}, &drChild{}, &drLeaf{}, &drResolveThis{}, &drSimpleItem{},
 		&drFeature{}, &drSpecialFeature{}, &drOneToOneItem{}, &drItemAndSimpleItem{},
 		&drProfile{}, &drLocation{}, &drRequest{},
 	)}
@@ -244,9 +256,31 @@ func TestDeferRegressTicket23270(t *testing.T) {
 	t.Skip("needs multi-table inheritance, which the ORM does not have")
 }
 
-// Skipped: tests/defer_regress/tests.py::DeferRegressionTest.test_only_and_defer_usage_on_proxy_models
+// Ported from Django: tests/defer_regress/tests.py::DeferRegressionTest.test_only_and_defer_usage_on_proxy_models
 func TestDeferRegressOnlyAndDeferUsageOnProxyModels(t *testing.T) {
-	t.Skip("needs proxy models, which the ORM does not have")
+	djangotest.EachDB(t, drModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		proxy := create(t, db, &drProxy{drItem{Name: "proxy", Value: 42}})
+
+		// Django loads the deferred fields on access; Go loads them with
+		// RefreshFromDB.
+		dp, err := orm.Query[drProxy](db).Only("other_value").Get(ctx, "pk", proxy.ID)
+		if err != nil {
+			t.Fatalf("Get: %v", err)
+		}
+		drRefresh(t, db, &dp, "name", "value")
+		djangotest.AssertEqual(t, dp.Name, proxy.Name)
+		djangotest.AssertEqual(t, dp.Value, proxy.Value)
+
+		// also test things with Defer
+		dp, err = orm.Query[drProxy](db).Defer("name", "text", "value").Get(ctx, "pk", proxy.ID)
+		if err != nil {
+			t.Fatalf("Get: %v", err)
+		}
+		drRefresh(t, db, &dp, "name", "value")
+		djangotest.AssertEqual(t, dp.Name, proxy.Name)
+		djangotest.AssertEqual(t, dp.Value, proxy.Value)
+	})
 }
 
 // Ported from Django: tests/defer_regress/tests.py::DeferRegressionTest.test_resolve_columns
@@ -344,9 +378,23 @@ func TestDeferRegressDeferWithSelectRelated(t *testing.T) {
 	})
 }
 
-// Skipped: tests/defer_regress/tests.py::DeferRegressionTest.test_proxy_model_defer_with_select_related
+// Ported from Django: tests/defer_regress/tests.py::DeferRegressionTest.test_proxy_model_defer_with_select_related
 func TestDeferRegressProxyModelDeferWithSelectRelated(t *testing.T) {
-	t.Skip("needs proxy models, which the ORM does not have")
+	djangotest.EachDB(t, drModels(), func(t *testing.T, db *orm.DB) {
+		item := create(t, db, &drItem{Name: "first", Value: 47})
+		create(t, db, &drRelatedItem{Item: fkTo[drItem](item.ID)})
+		// Django's select_related() follows every foreign key; the Go
+		// SelectRelated names them.
+		obj := dfFirst(t, orm.Query[drProxyRelated](db).SelectRelated("item").Only("item__name"))
+		related := drObject[drItem](t, obj.Item)
+		djangotest.AssertNumQueries(t, db, 0, func() {
+			djangotest.AssertEqual(t, related.Name, "first")
+		})
+		// Django loads the deferred value on access; Go loads it with
+		// RefreshFromDB.
+		drRefresh(t, db, related, "value")
+		djangotest.AssertEqual(t, related.Value, int64(47))
+	})
 }
 
 // Ported from Django: tests/defer_regress/tests.py::DeferRegressionTest.test_only_with_select_related
@@ -503,9 +551,35 @@ func TestDeferRegressSelfReferentialOneToOne(t *testing.T) {
 // checks that the sender of the delete signals of a deferred instance is the
 // model, not Django's deferred subclass of it; Go has no deferred classes.
 
-// Skipped: tests/defer_regress/tests.py::DeferDeletionSignalsTests.test_delete_defered_proxy_model
+// Ported from Django: tests/defer_regress/tests.py::DeferDeletionSignalsTests.test_delete_defered_proxy_model
 func TestDeferRegressDeleteDeferedProxyModel(t *testing.T) {
-	t.Skip("needs proxy models, which the ORM does not have")
+	djangotest.EachDB(t, drModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		item := create(t, db, &drItem{Name: "Item", Value: 7})
+		var preSenders, postSenders []string
+		record := func(senders *[]string, sender string) func(context.Context, any) error {
+			return func(context.Context, any) error {
+				*senders = append(*senders, sender)
+				return nil
+			}
+		}
+		preItem, postItem := record(&preSenders, "Item"), record(&postSenders, "Item")
+		preProxy, postProxy := record(&preSenders, "Proxy"), record(&postSenders, "Proxy")
+		t.Cleanup(orm.OnPreDelete(func(ctx context.Context, obj *drItem) error { return preItem(ctx, obj) }))
+		t.Cleanup(orm.OnPostDelete(func(ctx context.Context, obj *drItem) error { return postItem(ctx, obj) }))
+		t.Cleanup(orm.OnPreDelete(func(ctx context.Context, obj *drProxy) error { return preProxy(ctx, obj) }))
+		t.Cleanup(orm.OnPostDelete(func(ctx context.Context, obj *drProxy) error { return postProxy(ctx, obj) }))
+
+		obj, err := orm.Query[drProxy](db).Only("value").Get(ctx, "pk", item.ID)
+		if err != nil {
+			t.Fatalf("Get: %v", err)
+		}
+		if _, err := orm.Query[drProxy](db).Filter("pk", obj.ID).Delete(ctx); err != nil {
+			t.Fatalf("Delete: %v", err)
+		}
+		djangotest.AssertEqual(t, preSenders, []string{"Proxy"})
+		djangotest.AssertEqual(t, postSenders, []string{"Proxy"})
+	})
 }
 
 // drDeferredCopy returns a SimpleItem loaded with value deferred, with its

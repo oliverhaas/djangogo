@@ -8,9 +8,10 @@ import (
 	"github.com/oliverhaas/djangogo/orm"
 )
 
-// Models ported from Django's tests/defer/models.py. Child, BigChild,
-// ChildProxy, RefreshPrimaryProxy and ShadowChild need multi-table
-// inheritance or proxy models, which the ORM does not have.
+// Models ported from Django's tests/defer/models.py. Child, BigChild and
+// ShadowChild need multi-table inheritance, which the ORM does not have, so
+// ChildProxy proxies Primary. RefreshPrimaryProxy overrides refresh_from_db,
+// which has no Go counterpart.
 
 // dfSecondary is Django's defer.Secondary.
 type dfSecondary struct {
@@ -41,6 +42,14 @@ type dfPrimaryOneToOne struct {
 	Related orm.O2O[dfSecondary] `orm:"on_delete=cascade;related_name=primary_o2o"`
 }
 
+// dfChildProxy is Django's defer.ChildProxy. Django's ChildProxy proxies
+// Child, a multi-table child of Primary that adds no fields; this one
+// proxies dfPrimary.
+type dfChildProxy struct{ dfPrimary }
+
+// Meta makes dfChildProxy a proxy model.
+func (dfChildProxy) Meta() orm.Meta { return orm.Meta{Proxy: true} }
+
 // dfPlain is dfSecondary without orm.RelCache.
 type dfPlain struct {
 	ID    int64
@@ -49,7 +58,7 @@ type dfPlain struct {
 
 // dfModels returns the models of the defer tests.
 func dfModels() []any {
-	return []any{djangotest.App("defer", &dfSecondary{}, &dfPrimary{}, &dfPrimaryOneToOne{}, &dfPlain{})}
+	return []any{djangotest.App("defer", &dfSecondary{}, &dfPrimary{}, &dfPrimaryOneToOne{}, &dfChildProxy{}, &dfPlain{})}
 }
 
 // dfSetUp creates the rows of Django's DeferTests.setUpTestData.
@@ -377,9 +386,28 @@ func TestDeferOnlySubclass(t *testing.T) {
 	t.Skip("needs multi-table inheritance, which the ORM does not have")
 }
 
-// Skipped: tests/defer/tests.py::TestDefer2.test_defer_proxy
+// Ported from Django: tests/defer/tests.py::TestDefer2.test_defer_proxy
 func TestDeferProxy(t *testing.T) {
-	t.Skip("needs proxy models, which the ORM does not have")
+	djangotest.EachDB(t, dfModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		related := create(t, db, &dfSecondary{First: "x1", Second: "x2"})
+		create(t, db, &dfChildProxy{dfPrimary{Name: "p1", Value: "xx", Related: fkTo[dfSecondary](related.ID)}})
+		// Django's select_related() without names skips the deferred foreign
+		// key related, so it follows no relation here. The Go SelectRelated
+		// names its relations and refuses a deferred one, so the query leaves
+		// it out.
+		children := mustAll(t, orm.Query[dfChildProxy](db).Only("id", "name"))
+		djangotest.AssertEqual(t, len(children), 1)
+		child := children[0]
+		dfAssertDelayed(t, child, 2)
+		djangotest.AssertEqual(t, child.Name, "p1")
+		// Django loads the deferred value on access; Go loads it with
+		// RefreshFromDB.
+		if err := orm.Query[dfChildProxy](db).RefreshFromDB(ctx, &child, "value"); err != nil {
+			t.Fatalf("RefreshFromDB: %v", err)
+		}
+		djangotest.AssertEqual(t, child.Value, "xx")
+	})
 }
 
 // Skipped: tests/defer/tests.py::TestDefer2.test_defer_inheritance_pk_chaining

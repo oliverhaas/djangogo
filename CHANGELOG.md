@@ -1153,7 +1153,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `func (MyPerson) Meta() orm.Meta { return orm.Meta{Proxy: true} }`.
   Register the embedded model first. As in Django, a proxy model takes the
   managers of the embedded model whose names it does not declare, and its
-  ordering when it sets none. A relation to a proxy model is a relation to
+  ordering when it sets none. `orm.ManagerQuery` starts a queryset from the
+  manager of a given name, Django's `Model.<name>`, also from a manager
+  that a proxy model takes from the embedded model, whose `Query` method
+  returns rows of that model. A relation to a proxy model is a relation to
   the table of its concrete model, and a proxy model has the reverse
   relations of its concrete model. `Model.Proxy`, `Model.ProxyFor` and
   `Model.ConcreteModel` are Django's `proxy`, `proxy_for_model` and

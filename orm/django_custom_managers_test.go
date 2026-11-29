@@ -96,6 +96,24 @@ func (cmCar) Meta() orm.Meta {
 	return orm.Meta{Managers: []orm.AnyManager{cmCars, cmFastCars}}
 }
 
+// cmFastCarAsBase is Django's custom_managers.FastCarAsBase, a proxy of
+// cmCar whose base manager is fast_cars.
+type cmFastCarAsBase struct{ cmCar }
+
+// Meta makes cmFastCarAsBase a proxy model with fast_cars as its base
+// manager.
+func (cmFastCarAsBase) Meta() orm.Meta { return orm.Meta{Proxy: true, BaseManager: "fast_cars"} }
+
+// cmFastCarAsDefault is Django's custom_managers.FastCarAsDefault, a proxy
+// of cmCar whose default manager is fast_cars.
+type cmFastCarAsDefault struct{ cmCar }
+
+// Meta makes cmFastCarAsDefault a proxy model with fast_cars as its default
+// manager.
+func (cmFastCarAsDefault) Meta() orm.Meta {
+	return orm.Meta{Proxy: true, DefaultManager: "fast_cars"}
+}
+
 // cmRelatedModel is Django's custom_managers.RelatedModel.
 type cmRelatedModel struct {
 	ID   int64
@@ -175,6 +193,8 @@ func cmModels() []any {
 			&cmFunPerson{},
 			&cmBook{},
 			&cmCar{},
+			&cmFastCarAsBase{},
+			&cmFastCarAsDefault{},
 			&cmRelatedModel{},
 			&cmRestrictedModel{},
 			&cmOneToOneRestrictedModel{},
@@ -793,7 +813,41 @@ func TestCustomManagerRemovalThroughSpecifiedM2MRelatedManager(t *testing.T) {
 
 // Ported from Django: tests/custom_managers/tests.py::TestCars.test_managers
 func TestCustomManagerCars(t *testing.T) {
-	t.Skip("FIXME-PORT: needs proxy models (FastCarAsBase, FastCarAsDefault)")
+	djangotest.EachDB(t, cmModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		for _, car := range []*cmCar{
+			{Name: "Corvette", Mileage: 21, TopSpeed: 180},
+			{Name: "Neon", Mileage: 31, TopSpeed: 100},
+		} {
+			if err := cmCars.Query(db).Create(ctx, car); err != nil {
+				t.Fatal(err)
+			}
+		}
+		name := func(c cmCar) string { return c.Name }
+		baseName := func(c cmFastCarAsBase) string { return c.Name }
+		defaultName := func(c cmFastCarAsDefault) string { return c.Name }
+
+		both := []string{"Corvette", "Neon"}
+		djangotest.AssertQuerySetEqual(t, orm.DefaultQuery[cmCar](db).OrderBy("name"), both, name)
+		djangotest.AssertQuerySetEqual(t, cmCars.Query(db).OrderBy("name"), both, name)
+		// alternate manager
+		djangotest.AssertQuerySetEqual(t, cmFastCars.Query(db), []string{"Corvette"}, name)
+		// explicit default manager
+		djangotest.AssertQuerySetEqual(t, orm.ManagerQuery[cmFastCarAsDefault](db, "cars").OrderBy("name"), both, defaultName)
+		djangotest.AssertQuerySetEqual(t, orm.DefaultQuery[cmFastCarAsDefault](db), []string{"Corvette"}, defaultName)
+		// explicit base manager
+		djangotest.AssertQuerySetEqual(t, orm.ManagerQuery[cmFastCarAsBase](db, "cars").OrderBy("name"), both, baseName)
+		djangotest.AssertQuerySetEqual(t, orm.BaseQuery[cmFastCarAsBase](db), []string{"Corvette"}, baseName)
+	})
+}
+
+// No Django test exists: orm.ManagerQuery reports a manager name that the
+// model does not have.
+func TestCustomManagerManagerQueryUnknownName(t *testing.T) {
+	djangotest.EachDB(t, cmModels(), func(t *testing.T, db *orm.DB) {
+		_, err := orm.ManagerQuery[cmFastCarAsBase](db, "slow_cars").All(context.Background())
+		assertErrorContains(t, err, `cmFastCarAsBase has no manager named "slow_cars"`)
+	})
 }
 
 // Ported from Django: tests/custom_managers/tests.py::CustomManagersRegressTestCase.test_filtered_default_manager

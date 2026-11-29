@@ -154,6 +154,24 @@ func BaseQuery[T any](db *DB) *QuerySet[T] {
 	return &QuerySet[T]{q: qs.q.model.BaseManager().apply(qs.q)}
 }
 
+// ManagerQuery starts a new QuerySet for model T from its manager named name,
+// Django's Model.<name>. It reaches the managers that a proxy model takes
+// from the model it embeds, whose Query method returns rows of that model. A
+// name that T has no manager for is reported when the queryset runs.
+func ManagerQuery[T any](db *DB, name string) *QuerySet[T] {
+	qs := Query[T](db)
+	if qs.q.err != nil {
+		return qs
+	}
+	mgr, err := lookupManager(qs.q.model, name)
+	if err != nil {
+		cp := qs.q.clone()
+		cp.setErr(err)
+		return &QuerySet[T]{q: cp}
+	}
+	return &QuerySet[T]{q: mgr.apply(qs.q)}
+}
+
 // DefaultQueryModel starts a ModelQuerySet of model m from its default
 // manager. It is DefaultQuery[T](db) for code that knows the model only at
 // run time.
