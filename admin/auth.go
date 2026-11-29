@@ -73,7 +73,7 @@ func UserAdmin(db *orm.DB) ModelAdmin {
 			if obj == nil {
 				return auth.AdminUserCreationFormOptions(db)
 			}
-			user, _ := obj.(*auth.User)
+			user, _ := obj.(auth.BaseUser)
 			return auth.UserChangeFormOptions(user)
 		},
 		ListDisplay:      []string{"username", "email", "first_name", "last_name", "is_staff"},
@@ -137,7 +137,7 @@ func allowUserAdd(s *AdminSite, w http.ResponseWriter, r *http.Request, e *entry
 // prepareNewUser readies the user of a valid add form, with
 // auth.PrepareNewUser.
 func prepareNewUser(form *forms.Form, obj any) error {
-	user, ok := obj.(*auth.User)
+	user, ok := obj.(auth.BaseUser)
 	if !ok {
 		return fmt.Errorf("admin: the admin of users got a %T", obj)
 	}

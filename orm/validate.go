@@ -858,6 +858,14 @@ func queryExists(ctx context.Context, q *query) (bool, error) {
 	return exists, nil
 }
 
+// UniqueErrorMessage returns the error of a row that repeats the values of
+// the fields uniqueCheck, named by attribute, of a unique field or of a
+// unique_together constraint, Django's Model.unique_error_message. A single
+// field gives its "unique" error message. Every name must be a field of m.
+func (m *Model) UniqueErrorMessage(uniqueCheck ...string) *ValidationError {
+	return uniqueErrorMessage(m, uniqueCheck)
+}
+
 // uniqueErrorMessage constructs Django's verbatim ValidationError for a single
 // unique field or a multi-field unique_together constraint.
 func uniqueErrorMessage(m *Model, uniqueCheck []string) *ValidationError {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -20,7 +21,6 @@ import (
 const (
 	msgNoPasswordSet     = "No password set."
 	msgInvalidPassword   = "Invalid password format or unknown hashing algorithm."
-	msgUsernameTaken     = "A user with that username already exists."
 	helpPasswordConfirm  = "Enter the same password as before, for verification."
 	helpPasswordReadOnly = "Raw passwords are not stored, so there is no way to see the user’s password."
 	helpPasswordUnusable = "Enable password-based authentication for this user by setting a password."
@@ -300,15 +300,24 @@ func SetPasswordFromForm(user BaseUser, form *forms.Form) error {
 	return user.SetPassword(password)
 }
 
-// UserCreationFormOptions returns the options of a model form of User that
-// creates a user from a username and a password, Django's UserCreationForm:
-// the username as a UsernameField with autofocus, the fields password1 and
-// password2, the rejection of a username that differs from a stored one only
-// in case, and the password validators. Add the fields with forms.WithFields;
-// NewUserCreationForm does that for the username. Save the user with
-// SetPasswordFromForm, as UserCreationForm.Save does.
+// BaseUserCreationFormOptions returns the options of a model form of a user
+// model that creates a user from a username and a password, Django's
+// BaseUserCreationForm: the fields password1 and password2, a field named
+// username as a UsernameField, the autofocus attribute on the field of the
+// USERNAME_FIELD of the model, and the password validators, which see the
+// user that the cleaned data describes. Add the fields with
+// forms.WithFields. Save the user with SetPasswordFromForm, as
+// BaseUserCreationForm.Save does.
+func BaseUserCreationFormOptions(db *orm.DB) []forms.ModelFormOption {
+	return creationFormOptions(db, false, false)
+}
+
+// UserCreationFormOptions returns the options of BaseUserCreationFormOptions
+// with the rejection of a username that differs from a stored one of the
+// model only in case, Django's UserCreationForm. NewUserCreationForm builds
+// a form of User with them and the username.
 func UserCreationFormOptions(db *orm.DB) []forms.ModelFormOption {
-	return creationFormOptions(db, false)
+	return creationFormOptions(db, false, true)
 }
 
 // AdminUserCreationFormOptions returns the options of UserCreationFormOptions
@@ -317,20 +326,19 @@ func UserCreationFormOptions(db *orm.DB) []forms.ModelFormOption {
 // fields, which are optional. A user created without a usable password gets
 // an unusable one.
 func AdminUserCreationFormOptions(db *orm.DB) []forms.ModelFormOption {
-	return creationFormOptions(db, true)
+	return creationFormOptions(db, true, true)
 }
 
 // creationFormOptions returns the options of the user creation forms; admin
-// selects those of the admin.
-func creationFormOptions(db *orm.DB, admin bool) []forms.ModelFormOption {
+// selects those of the admin and checkCase the check of the username case.
+func creationFormOptions(db *orm.DB, admin, checkCase bool) []forms.ModelFormOption {
 	password1, password2 := newPasswordFields("Password", "Password confirmation")
 	opts := []forms.ModelFormOption{
-		forms.WithFieldClass("username", newAutofocusUsernameField),
+		forms.ForModel(func(m *orm.Model) []forms.ModelFormOption {
+			return usernameOptions(db, m, checkCase)
+		}),
 		forms.WithFormField("password1", password1),
 		forms.WithFormField("password2", password2),
-		forms.WithCleanField("username", func(form *forms.Form, value any) (any, error) {
-			return cleanNewUsername(db, form, value)
-		}),
 	}
 	cleanPasswordFields := cleanPasswords
 	if admin {
@@ -338,57 +346,123 @@ func creationFormOptions(db *orm.DB, admin bool) []forms.ModelFormOption {
 		opts = append(opts, forms.WithFormField("usable_password", newUsablePasswordField(helpUsablePassword)))
 		cleanPasswordFields = cleanOptionalPasswords
 	}
-	return append(opts, forms.WithClean(func(form *forms.Form) error {
-		cleanPasswordFields(form)
-		validatePasswordForUser(form, userFromCleanedData(db, form))
-		return nil
+	return append(opts, forms.ForModel(func(m *orm.Model) []forms.ModelFormOption {
+		return []forms.ModelFormOption{forms.WithClean(func(form *forms.Form) error {
+			cleanPasswordFields(form)
+			validatePasswordForUser(form, userFromCleanedData(m, form))
+			return nil
+		})}
 	}))
 }
 
-// cleanNewUsername rejects a username that differs from a stored one only in
-// case, Django's UserCreationForm.clean_username. The message is the one of
-// the unique error of the username, or the form field's "unique" message.
-func cleanNewUsername(db *orm.DB, form *forms.Form, value any) (any, error) {
+// usernameOptions returns the options of the user creation forms for the
+// username of the user model m: the field username as a UsernameField, the
+// autofocus attribute on the field of the USERNAME_FIELD, and with checkCase
+// the check of Django's UserCreationForm.clean_username.
+func usernameOptions(db *orm.DB, m *orm.Model, checkCase bool) []forms.ModelFormOption {
+	name := UsernameFieldName(m)
+	var opts []forms.ModelFormOption
+	if name == "username" {
+		opts = append(opts, forms.WithFieldClass("username", newAutofocusUsernameField))
+	} else {
+		opts = append(opts, forms.WithFieldClass("username", NewUsernameField))
+		if w := autofocusWidget(m, name); w != nil {
+			opts = append(opts, forms.WithFieldOptions(name, forms.UseWidget(w)))
+		}
+	}
+	if _, ok := m.FieldByAttr("username"); ok && checkCase {
+		opts = append(opts, forms.WithCleanField("username", func(form *forms.Form, value any) (any, error) {
+			return cleanNewUsername(db, m, form, value)
+		}))
+	}
+	return opts
+}
+
+// autofocusWidget returns the default widget of the form field of the model
+// field name of m with the autofocus attribute, or nil for a field whose
+// widget is not a text, email or number input.
+func autofocusWidget(m *orm.Model, name string) forms.Widget {
+	mf, ok := m.FieldByAttr(name)
+	if !ok || mf.Rel != nil || len(mf.Choices) > 0 {
+		return nil
+	}
+	attrs := forms.Attrs{"autofocus": true}
+	switch mf.Kind {
+	case orm.KindEmail:
+		return forms.EmailInput{Attrs: attrs}
+	case orm.KindChar, orm.KindSlug:
+		return forms.TextInput{Attrs: attrs}
+	case orm.KindInt, orm.KindSmallInt, orm.KindBigInt,
+		orm.KindPositiveSmallInt, orm.KindPositiveInt, orm.KindPositiveBigInt:
+		return forms.NumberInput{Attrs: attrs}
+	default:
+		return nil
+	}
+}
+
+// cleanNewUsername rejects a username that differs from one of a stored user
+// of m only in case, Django's UserCreationForm.clean_username. The message is
+// the form field's "unique" message, or else the unique error of the
+// username field of m.
+func cleanNewUsername(db *orm.DB, m *orm.Model, form *forms.Form, value any) (any, error) {
 	username, _ := value.(string)
 	if username == "" {
 		return value, nil
 	}
-	taken, err := orm.Query[User](db).Filter("username__iexact", username).Exists(form.Context())
+	n, err := orm.DefaultQueryModel(db, m).Filter("username__iexact", username).Count(form.Context())
 	if err != nil {
 		return nil, fmt.Errorf("auth: check username: %w", err)
 	}
-	if !taken {
+	if n == 0 {
 		return value, nil
 	}
-	msg := msgUsernameTaken
 	if field, ok := form.FieldDef("username"); ok {
 		if custom, ok := field.Base().ErrorMessages["unique"]; ok {
-			msg = custom
+			return nil, forms.NewValidationError(custom, "unique")
 		}
 	}
-	return nil, forms.NewValidationError(msg, "unique")
+	return nil, m.UniqueErrorMessage("username")
 }
 
-// userFromCleanedData returns a new user with the cleaned data of form, the
-// instance that Django's BaseUserCreationForm validates the password for
-// after the model form filled it.
-func userFromCleanedData(db *orm.DB, form *forms.Form) *User {
-	user := &User{}
-	if model, ok := db.Registry().ModelOf(user); ok {
-		// A value that does not fit leaves the field empty, as the model
-		// validation reports it.
-		_ = forms.PopulateStruct(model, form.CleanedData(), user)
-	}
+// userFromCleanedData returns a new user of the model m with the cleaned
+// data of form, the instance that Django's BaseUserCreationForm validates
+// the password for after the model form filled it. It returns nil when m is
+// not a user model.
+func userFromCleanedData(m *orm.Model, form *forms.Form) BaseUser {
+	obj := reflect.New(m.GoType()).Interface()
+	// A value that does not fit leaves the field empty, as the model
+	// validation reports it.
+	_ = forms.PopulateStruct(m, form.CleanedData(), obj)
+	user, _ := obj.(BaseUser)
 	return user
 }
 
-// UserCreationForm creates a user from a username and a password, Django's
-// UserCreationForm and AdminUserCreationForm.
+// BaseUserCreationForm is a model form of the user model T that creates a
+// user, Django's BaseUserCreationForm: Save sets the password from the form
+// before it saves the user. NewBaseUserCreationForm builds one. To check the
+// username case as well, wrap a model form built with
+// UserCreationFormOptions or AdminUserCreationFormOptions:
+//
+//	form := &auth.BaseUserCreationForm[MyUser]{ModelForm: forms.NewModelForm[MyUser](db,
+//		append(auth.UserCreationFormOptions(db), forms.WithFields("username"))...)}
+type BaseUserCreationForm[T any] struct {
+	*forms.ModelForm[T]
+}
+
+// UserCreationForm creates an auth.User from a username and a password,
+// Django's UserCreationForm and AdminUserCreationForm.
 //
 //	form := auth.NewUserCreationForm(db).Bind(r.PostForm)
 //	user, err := form.Save(r.Context())
-type UserCreationForm struct {
-	*forms.ModelForm[User]
+type UserCreationForm = BaseUserCreationForm[User]
+
+// NewBaseUserCreationForm returns an unbound BaseUserCreationForm of the
+// user model T with the options of BaseUserCreationFormOptions and then
+// opts. Select the fields with forms.WithFields, as a subclass of Django's
+// BaseUserCreationForm sets Meta.fields; without it the form has every
+// editable field of T.
+func NewBaseUserCreationForm[T any](db *orm.DB, opts ...forms.ModelFormOption) *BaseUserCreationForm[T] {
+	return &BaseUserCreationForm[T]{forms.NewModelForm[T](db, slices.Concat(BaseUserCreationFormOptions(db), opts)...)}
 }
 
 // NewUserCreationForm returns an unbound UserCreationForm with the username
@@ -407,19 +481,23 @@ func NewAdminUserCreationForm(db *orm.DB, opts ...forms.ModelFormOption) *UserCr
 }
 
 // Bind returns a copy of the form bound to data.
-func (f *UserCreationForm) Bind(data url.Values) *UserCreationForm {
-	return &UserCreationForm{f.ModelForm.Bind(data)}
+func (f *BaseUserCreationForm[T]) Bind(data url.Values) *BaseUserCreationForm[T] {
+	return &BaseUserCreationForm[T]{f.ModelForm.Bind(data)}
 }
 
 // Save validates the form, sets the password with SetPasswordFromForm and
-// saves the user, as Django's UserCreationForm.save does. A new user that
-// the form gives no value for is_active and date_joined is active and joins
-// now, Django's defaults of the user model.
-func (f *UserCreationForm) Save(ctx context.Context) (*User, error) {
+// saves the user with its many-to-many fields, as Django's
+// BaseUserCreationForm.save does. A new auth.User, or a user of a model
+// that embeds AbstractUser, that the form gives no value for is_active and
+// date_joined is active and joins now, Django's defaults of these fields.
+func (f *BaseUserCreationForm[T]) Save(ctx context.Context) (*T, error) {
 	f.SetContext(ctx)
 	if f.IsValid() {
-		user := f.Instance()
-		if user.ID == 0 {
+		user, ok := any(f.Instance()).(BaseUser)
+		if !ok {
+			return nil, fmt.Errorf("auth: %T is not a user model", f.Instance())
+		}
+		if f.Adding() {
 			applyUserDefaults(user, f.Form)
 		}
 		if err := SetPasswordFromForm(user, f.Form); err != nil {
@@ -429,35 +507,56 @@ func (f *UserCreationForm) Save(ctx context.Context) (*User, error) {
 	return f.ModelForm.Save(ctx)
 }
 
-// PrepareNewUser readies user, filled from a valid form of
-// UserCreationFormOptions, for its first save: an active user that joins now
-// unless the form has the fields is_active and date_joined, with the password
-// of SetPasswordFromForm. The admin of users calls it before it creates the
-// user.
-func PrepareNewUser(user *User, form *forms.Form) error {
+// PrepareNewUser readies user, filled from a valid form of the options of
+// the user creation forms, for its first save: the defaults of Save for
+// is_active and date_joined, and the password of SetPasswordFromForm. The
+// admin of users calls it before it creates the user.
+func PrepareNewUser(user BaseUser, form *forms.Form) error {
 	applyUserDefaults(user, form)
 	return SetPasswordFromForm(user, form)
 }
 
-// applyUserDefaults gives a new user the defaults of Django's user model for
-// the fields that form does not have: is_active true and date_joined now.
-func applyUserDefaults(user *User, form *forms.Form) {
-	if _, ok := form.FieldDef("is_active"); !ok {
-		user.IsActive = true
+// abstractUserEmbedder is a user model that embeds AbstractUser.
+type abstractUserEmbedder interface {
+	abstractUser() *AbstractUser
+}
+
+// abstractUser returns u, for the models that embed AbstractUser.
+func (u *AbstractUser) abstractUser() *AbstractUser { return u }
+
+// applyUserDefaults gives a new auth.User, or a user of a model that embeds
+// AbstractUser, the defaults of Django's AbstractUser for the fields that
+// form does not have: is_active true and date_joined now. Another user model
+// keeps its own defaults.
+func applyUserDefaults(user BaseUser, form *forms.Form) {
+	var isActive *bool
+	var dateJoined *time.Time
+	switch u := user.(type) {
+	case *User:
+		isActive, dateJoined = &u.IsActive, &u.DateJoined
+	case abstractUserEmbedder:
+		a := u.abstractUser()
+		isActive, dateJoined = &a.IsActive, &a.DateJoined
+	default:
+		return
 	}
-	if _, ok := form.FieldDef("date_joined"); !ok && user.DateJoined.IsZero() {
-		user.DateJoined = time.Now().UTC()
+	if _, ok := form.FieldDef("is_active"); !ok {
+		*isActive = true
+	}
+	if _, ok := form.FieldDef("date_joined"); !ok && dateJoined.IsZero() {
+		*dateJoined = time.Now().UTC()
 	}
 }
 
-// UserChangeFormOptions returns the options of a model form of User that
-// edits user, Django's UserChangeForm: the username as a UsernameField and
-// the password as a ReadOnlyPasswordHashField, whose help text tells how to
-// set a password for a user without a usable one. Select the fields with
-// forms.WithFields; NewUserChangeForm selects all of them.
-func UserChangeFormOptions(user *User) []forms.ModelFormOption {
+// UserChangeFormOptions returns the options of a model form of a user model
+// that edits user, Django's UserChangeForm: a field named username as a
+// UsernameField and the password as a ReadOnlyPasswordHashField, whose help
+// text tells how to set a password for a user without a usable one. Select
+// the fields with forms.WithFields; NewUserChangeForm selects all of them.
+// user is nil for a form without an instance.
+func UserChangeFormOptions(user BaseUser) []forms.ModelFormOption {
 	help := helpPasswordReadOnly
-	if user != nil && !user.HasUsablePassword() {
+	if !isNilUser(user) && !user.HasUsablePassword() {
 		help = helpPasswordUnusable
 	}
 	return []forms.ModelFormOption{
@@ -466,12 +565,14 @@ func UserChangeFormOptions(user *User) []forms.ModelFormOption {
 	}
 }
 
-// NewUserChangeForm returns a model form that edits user with every field of
-// User and the options of UserChangeFormOptions, as Django's UserChangeForm
-// with fields = "__all__". opts apply after them.
-func NewUserChangeForm(db *orm.DB, user *User, opts ...forms.ModelFormOption) *forms.ModelForm[User] {
-	base := slices.Concat([]forms.ModelFormOption{forms.WithFields(forms.AllFields)}, UserChangeFormOptions(user), opts)
-	return forms.NewModelForm[User](db, base...).WithInstance(user)
+// NewUserChangeForm returns a model form that edits user, a user of the
+// model T, with every field of T and the options of UserChangeFormOptions,
+// as Django's UserChangeForm with fields = "__all__". opts apply after
+// them.
+func NewUserChangeForm[T any](db *orm.DB, user *T, opts ...forms.ModelFormOption) *forms.ModelForm[T] {
+	u, _ := any(user).(BaseUser)
+	base := slices.Concat([]forms.ModelFormOption{forms.WithFields(forms.AllFields)}, UserChangeFormOptions(u), opts)
+	return forms.NewModelForm[T](db, base...).WithInstance(user)
 }
 
 // AdminPasswordChangeForm sets the password of a user in the admin, Django's

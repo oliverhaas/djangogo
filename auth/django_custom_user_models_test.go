@@ -105,6 +105,25 @@ type CustomUserWithoutIsActiveField struct {
 	Email    string `orm:"max_length=254;unique"`
 }
 
+// Organization is the model that CustomUserWithM2M relates to (Django's
+// auth_tests.models.Organization).
+type Organization struct {
+	ID   int64
+	Name string `orm:"max_length=255"`
+}
+
+// CustomUserWithM2M requires organizations, a many-to-many field (Django's
+// auth_tests.models.CustomUserWithM2M).
+type CustomUserWithM2M struct {
+	ID int64
+	auth.AbstractBaseUser
+	Username string `orm:"max_length=30;unique"`
+	Orgs     orm.M2M[Organization]
+}
+
+// RequiredFields names the organizations.
+func (*CustomUserWithM2M) RequiredFields() []string { return []string{"orgs"} }
+
 // UUIDUser is AbstractUser with a UUID primary key (Django's
 // auth_tests.models.UUIDUser). Like ExtensionUser it is only installed as
 // the user model.
@@ -120,11 +139,14 @@ type UUIDUser struct {
 // of auth.User.
 func customUserModels(user any) []any {
 	var out []any
-	models := []any{&CustomUser{}, &CustomEmailField{}}
+	models := []any{
+		&CustomUser{}, &CustomEmailField{}, &CustomUserWithoutIsActiveField{},
+		&Organization{}, &CustomUserWithM2M{},
+	}
 	if user != nil {
 		out = append(out, djangotest.Swap("AUTH_USER_MODEL", customUserApp+"."+modelName(user)))
 		switch user.(type) {
-		case *CustomUser, *CustomEmailField:
+		case *CustomUser, *CustomEmailField, *CustomUserWithoutIsActiveField, *CustomUserWithM2M:
 		default:
 			models = append(models, user)
 		}

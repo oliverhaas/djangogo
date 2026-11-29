@@ -83,18 +83,22 @@ func userNamed(t *testing.T, db *orm.DB, username string) *auth.User {
 // newCreationForm builds a user creation form, as auth.NewUserCreationForm.
 type newCreationForm func(db *orm.DB, opts ...forms.ModelFormOption) *auth.UserCreationForm
 
-// eachCreationForm runs fn for the forms that inherit Django's
-// BaseUserCreationFormTest: UserCreationFormTest and
+// newBaseCreationForm builds the form of Django's BaseUserCreationForm for
+// User, with the username as its Meta.fields.
+func newBaseCreationForm(db *orm.DB, opts ...forms.ModelFormOption) *auth.UserCreationForm {
+	return auth.NewBaseUserCreationForm[auth.User](db, slices.Concat([]forms.ModelFormOption{forms.WithFields("username")}, opts)...)
+}
+
+// eachCreationForm runs fn for the forms of Django's BaseUserCreationFormTest
+// and of the tests that inherit it: UserCreationFormTest and
 // AdminUserCreationFormTest. Each form gets a database of its own.
-//
-// No Go counterpart: BaseUserCreationForm, the base class without the check
-// of the username case. The tests of the base class run for its subclasses.
 func eachCreationForm(t *testing.T, fn func(t *testing.T, db *orm.DB, newForm newCreationForm)) {
 	t.Helper()
 	for _, variant := range []struct {
 		name    string
 		newForm newCreationForm
 	}{
+		{"BaseUserCreationForm", newBaseCreationForm},
 		{"UserCreationForm", auth.NewUserCreationForm},
 		{"AdminUserCreationForm", auth.NewAdminUserCreationForm},
 	} {
@@ -363,8 +367,115 @@ func TestUserCreationFormHTMLAutocompleteAttributes(t *testing.T) {
 // No Go counterpart: BaseUserCreationFormTest.test_user_creation_form_class_getitem,
 // about __class_getitem__.
 
-// FIXME-PORT: CustomUserCreationFormTest. The forms work with the User model
-// only; there is no custom user model.
+// customFormsTestDB runs fn for each database with the custom user models,
+// AUTH_USER_MODEL set to the model of user, the cheap hashers and no
+// password validators.
+func customFormsTestDB(t *testing.T, user any, fn func(t *testing.T, db *orm.DB)) {
+	t.Helper()
+	useHashers(t, cheapDefaults()...)
+	usePasswordValidators(t)
+	djangotest.EachDB(t, customUserModels(user), fn)
+}
+
+// createExtensionUser stores an ExtensionUser with the password "password".
+func createExtensionUser(t *testing.T, db *orm.DB, username, email string, dateOfBirth orm.Date) *ExtensionUser {
+	t.Helper()
+	u := &ExtensionUser{AbstractUser: auth.AbstractUser{Username: username, Email: email}, DateOfBirth: dateOfBirth}
+	must(t, u.SetPassword("password"))
+	must(t, orm.Query[ExtensionUser](db).Create(t.Context(), u))
+	return u
+}
+
+// Ported from Django: tests/auth_tests/test_forms.py::CustomUserCreationFormTest.test_custom_form
+//
+// ExtensionUser is installed as the user model, because its groups and
+// permissions clash with the ones of auth.User otherwise.
+func TestCustomUserCreationFormCustomForm(t *testing.T) {
+	customFormsTestDB(t, &ExtensionUser{}, func(t *testing.T, db *orm.DB) {
+		form := auth.NewBaseUserCreationForm[ExtensionUser](db, forms.WithFields("username", "date_of_birth")).Bind(values(
+			"username", "testclient",
+			"password1", "testclient",
+			"password2", "testclient",
+			"date_of_birth", "1988-02-24",
+		))
+		djangotest.AssertEqual(t, form.IsValid(), true)
+	})
+}
+
+// Ported from Django: tests/auth_tests/test_forms.py::CustomUserCreationFormTest.test_custom_form_with_different_username_field
+func TestCustomUserCreationFormWithDifferentUsernameField(t *testing.T) {
+	customFormsTestDB(t, nil, func(t *testing.T, db *orm.DB) {
+		form := auth.NewBaseUserCreationForm[CustomUser](db, forms.WithFields("email", "date_of_birth")).Bind(values(
+			"email", "test@client222.com",
+			"password1", "testclient",
+			"password2", "testclient",
+			"date_of_birth", "1988-02-24",
+		))
+		djangotest.AssertEqual(t, form.IsValid(), true)
+	})
+}
+
+// No Django test exists: the autofocus attribute goes to the field of the
+// USERNAME_FIELD, also when that is not a field named username.
+func TestBaseUserCreationFormAutofocusUsernameField(t *testing.T) {
+	customFormsTestDB(t, nil, func(t *testing.T, db *orm.DB) {
+		form := auth.NewBaseUserCreationForm[CustomUser](db, forms.WithFields("email", "date_of_birth"))
+		djangotest.AssertEqual(t, widgetAttrs(t, form.Form, "email")["autofocus"], any(true))
+		djangotest.AssertEqual(t, widgetAttrs(t, form.Form, "date_of_birth")["autofocus"], nil)
+		other := auth.NewBaseUserCreationForm[CustomUserWithoutIsActiveField](db, forms.WithFields("username", "email"))
+		djangotest.AssertEqual(t, widgetAttrs(t, other.Form, "username")["autofocus"], any(true))
+		djangotest.AssertEqual(t, widgetAttrs(t, other.Form, "email")["autofocus"], nil)
+	})
+}
+
+// Ported from Django: tests/auth_tests/test_forms.py::CustomUserCreationFormTest.test_custom_form_hidden_username_field
+func TestCustomUserCreationFormHiddenUsernameField(t *testing.T) {
+	customFormsTestDB(t, nil, func(t *testing.T, db *orm.DB) {
+		form := auth.NewBaseUserCreationForm[CustomUserWithoutIsActiveField](db, forms.WithFields("email")).Bind(values(
+			"email", "testclient@example.com",
+			"password1", "testclient",
+			"password2", "testclient",
+		))
+		djangotest.AssertEqual(t, form.IsValid(), true)
+	})
+}
+
+// Ported from Django: tests/auth_tests/test_forms.py::CustomUserCreationFormTest.test_custom_form_saves_many_to_many_field
+func TestCustomUserCreationFormSavesManyToManyField(t *testing.T) {
+	customFormsTestDB(t, nil, func(t *testing.T, db *orm.DB) {
+		ctx := t.Context()
+		organization := &Organization{Name: "organization 1"}
+		must(t, orm.Query[Organization](db).Create(ctx, organization))
+		form := auth.NewBaseUserCreationForm[CustomUserWithM2M](db, forms.WithFields("username", "orgs")).Bind(values(
+			"username", "testclient@example.com",
+			"password1", "testclient",
+			"password2", "testclient",
+			"orgs", fmt.Sprint(organization.ID),
+		))
+		djangotest.AssertEqual(t, form.IsValid(), true)
+		user, err := form.Save(ctx)
+		must(t, err)
+		orgs, err := orm.Many[Organization](db, user, "orgs").All(ctx)
+		must(t, err)
+		ids := make([]int64, len(orgs))
+		for i, org := range orgs {
+			ids[i] = org.ID
+		}
+		djangotest.AssertEqual(t, ids, []int64{organization.ID})
+	})
+}
+
+// Ported from Django: tests/auth_tests/test_forms.py::CustomUserCreationFormTest.test_custom_form_with_non_required_password
+func TestCustomUserCreationFormWithNonRequiredPassword(t *testing.T) {
+	formsTestDB(t, func(t *testing.T, db *orm.DB) {
+		form := newBaseCreationForm(db,
+			forms.WithFormField("password1", forms.NewCharField(forms.Required(false))),
+			forms.WithFormField("password2", forms.NewCharField(forms.Required(false))),
+			forms.WithFormField("another_field", forms.NewCharField()),
+		).Bind(values("username", "testclientnew", "another_field", "Content"))
+		djangotest.AssertEqual(t, form.IsValid(), true)
+	})
+}
 
 // Ported from Django: tests/auth_tests/test_forms.py::UserCreationFormTest.test_case_insensitive_username
 func TestUserCreationFormCaseInsensitiveUsername(t *testing.T) {
@@ -376,14 +487,19 @@ func TestUserCreationFormCaseInsensitiveUsername(t *testing.T) {
 }
 
 // Ported from Django: tests/auth_tests/test_forms.py::UserCreationFormTest.test_case_insensitive_username_custom_user_and_error_message
-//
-// FIXME-PORT: ExtensionUser and its date_of_birth field. The test checks the
-// custom message with the User model.
 func TestUserCreationFormCaseInsensitiveUsernameErrorMessage(t *testing.T) {
-	formsTestDB(t, func(t *testing.T, db *orm.DB) {
-		form := auth.NewUserCreationForm(db,
+	customFormsTestDB(t, &ExtensionUser{}, func(t *testing.T, db *orm.DB) {
+		createExtensionUser(t, db, "testclient", "testclient@example.com", orm.NewDate(1984, 3, 5))
+		opts := slices.Concat(auth.UserCreationFormOptions(db), []forms.ModelFormOption{
+			forms.WithFields("username", "date_of_birth"),
 			forms.WithErrorMessages("username", map[string]string{"unique": "This username has already been taken."}),
-		).Bind(values("username", "TeStClIeNt", "password1", "test123", "password2", "test123"))
+		})
+		form := forms.NewModelForm[ExtensionUser](db, opts...).Bind(values(
+			"username", "TeStClIeNt",
+			"password1", "test123",
+			"password2", "test123",
+			"date_of_birth", "1980-01-01",
+		))
 		djangotest.AssertEqual(t, form.IsValid(), false)
 		djangotest.AssertEqual(t, formErrors(form.Form, "username"), []string{"This username has already been taken."})
 	})
@@ -511,8 +627,26 @@ func TestUserChangeFormLinkToPasswordReset(t *testing.T) {
 	})
 }
 
-// FIXME-PORT: UserChangeFormTest.test_custom_form, with ExtensionUser. There
-// is no custom user model.
+// Ported from Django: tests/auth_tests/test_forms.py::UserChangeFormTest.test_custom_form
+//
+// The form edits an ExtensionUser. Django's test gives the form of
+// ExtensionUser a User, which the Go types do not allow.
+func TestUserChangeFormCustomForm(t *testing.T) {
+	customFormsTestDB(t, &ExtensionUser{}, func(t *testing.T, db *orm.DB) {
+		user := createExtensionUser(t, db, "testclient", "testclient@example.com", orm.NewDate(1984, 3, 5))
+		opts := append(auth.UserChangeFormOptions(user), forms.WithFields("username", "password", "date_of_birth"))
+		form := forms.NewModelForm[ExtensionUser](db, opts...).WithInstance(user).Bind(values(
+			"username", "testclient",
+			"password", "testclient",
+			"date_of_birth", "1998-02-24",
+		))
+		djangotest.AssertEqual(t, form.IsValid(), true)
+		_, err := form.Save(t.Context())
+		must(t, err)
+		djangotest.AssertEqual(t, form.CleanedData()["username"], any("testclient"))
+		djangotest.AssertEqual(t, form.CleanedData()["date_of_birth"], any(time.Date(1998, 2, 24, 0, 0, 0, 0, time.UTC)))
+	})
+}
 
 // Ported from Django: tests/auth_tests/test_forms.py::UserChangeFormTest.test_password_excluded
 //
@@ -530,7 +664,7 @@ func TestUserChangeFormPasswordExcluded(t *testing.T) {
 // Ported from Django: tests/auth_tests/test_forms.py::UserChangeFormTest.test_username_field_autocapitalize_none
 func TestUserChangeFormUsernameFieldAutocapitalizeNone(t *testing.T) {
 	formsTestDB(t, func(t *testing.T, db *orm.DB) {
-		form := auth.NewUserChangeForm(db, nil)
+		form := auth.NewUserChangeForm[auth.User](db, nil)
 		djangotest.AssertEqual(t, widgetAttrs(t, form.Form, "username")["autocapitalize"], any("none"))
 	})
 }

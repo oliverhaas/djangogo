@@ -31,6 +31,7 @@ type fieldClass func(opts ...FieldOption) Field
 
 // modelFormConfig accumulates the options of a model form.
 type modelFormConfig struct {
+	model         *orm.Model // nil for ModelFormLabels
 	only          []string
 	fieldsSet     bool // WithFields was given, maybe without names
 	declared      []string
@@ -214,9 +215,27 @@ func WithCleanField(field string, fn func(form *Form, value any) (any, error)) M
 	return func(c *modelFormConfig) { c.fieldCleaners[field] = fn }
 }
 
-// newModelFormConfig applies opts to an empty configuration.
-func newModelFormConfig(opts []ModelFormOption) *modelFormConfig {
+// ForModel adds the options that fn returns for the model of the form, at
+// the place of ForModel among the options, as a method of a Django ModelForm
+// reads self._meta.model. A reusable set of options, such as the ones of the
+// user creation forms, uses it to query or describe the model it is given.
+// ModelFormLabels, which has no model, skips it.
+func ForModel(fn func(m *orm.Model) []ModelFormOption) ModelFormOption {
+	return func(c *modelFormConfig) {
+		if c.model == nil {
+			return
+		}
+		for _, opt := range fn(c.model) {
+			opt(c)
+		}
+	}
+}
+
+// newModelFormConfig applies opts to an empty configuration of a form of m;
+// m is nil when only the labels are needed.
+func newModelFormConfig(m *orm.Model, opts []ModelFormOption) *modelFormConfig {
 	c := &modelFormConfig{
+		model:         m,
 		exclude:       map[string]bool{},
 		labels:        map[string]string{},
 		widgets:       map[string]Widget{},
@@ -240,7 +259,7 @@ func newModelFormConfig(opts []ModelFormOption) *modelFormConfig {
 // ModelForm._meta.labels and _meta.help_texts. The admin reads them for
 // read-only fields, which the form leaves out.
 func ModelFormLabels(opts ...ModelFormOption) (labels, helpTexts map[string]string) {
-	c := newModelFormConfig(opts)
+	c := newModelFormConfig(nil, opts)
 	return c.labels, c.helpTexts
 }
 

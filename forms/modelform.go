@@ -34,7 +34,7 @@ func (invalidSaveError) Unwrap() error { return ErrInvalid }
 // default carry over. A foreign key becomes a ModelChoiceField whose options
 // the caller sets with Form.SetChoices; NewModelForm loads them itself.
 func FromModel(m *orm.Model, opts ...ModelFormOption) *Form {
-	form, _ := buildModelForm(nil, m, newModelFormConfig(opts))
+	form, _ := buildModelForm(nil, m, newModelFormConfig(m, opts))
 	return form
 }
 
@@ -178,7 +178,7 @@ func structValue(obj any) (reflect.Value, bool) {
 //		// post holds the cleaned data.
 //	}
 func FromInstance(db *orm.DB, m *orm.Model, obj any, opts ...ModelFormOption) *Form {
-	cfg := newModelFormConfig(opts)
+	cfg := newModelFormConfig(m, opts)
 	form, included := buildModelForm(nil, m, cfg)
 	side := newModelSide(db, m, cfg, included)
 	adding := !hasPK(m, obj)
@@ -389,7 +389,7 @@ func NewModelForm[T any](db *orm.DB, opts ...ModelFormOption) *ModelForm[T] {
 		mf.fail(fmt.Errorf("forms: %T is not a registered model", *mf.instance))
 		return mf
 	}
-	cfg := newModelFormConfig(opts)
+	cfg := newModelFormConfig(model, opts)
 	mf.model = model
 	mf.instance = mf.newInstance()
 	form, included := buildModelForm(db, model, cfg)

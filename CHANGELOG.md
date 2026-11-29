@@ -1336,8 +1336,7 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `EMAIL_FIELD` and `REQUIRED_FIELDS`. `auth.BaseUser` is the interface of a
   user of any model, and `auth.GetUsername` reads its username. The check
   `CheckUserModel` of `auth.App` reports `auth.E002`, `auth.E003` and
-  `auth.W004`. The user creation and change forms still work with
-  `auth.User` only.
+  `auth.W004`.
 - Users of a custom user model log in: `auth.Authenticate`, the model
   backends, `auth.Login`, the session and the auth middleware work with the
   model that `AUTH_USER_MODEL` names, with any primary key type such as a
@@ -1356,6 +1355,22 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   except the password.
 - `orm.ModelQuerySet` gains `Get`, `Update`, `Create` and `Save`, and
   `orm.Model` gains `PKOf`, for code that knows a model only at run time.
+- A custom user model gets the user creation and change forms.
+  `auth.NewBaseUserCreationForm[T]` builds Django's `BaseUserCreationForm`
+  for the user model `T` with the options of the new
+  `auth.BaseUserCreationFormOptions`; its `Save` sets the password and saves
+  the many-to-many fields. `auth.UserCreationFormOptions` and
+  `auth.AdminUserCreationFormOptions` work in a model form of any user model
+  and check the case of the username against that model. The field of the
+  `USERNAME_FIELD` of the model gets the autofocus attribute.
+  `auth.UserChangeFormOptions` and `auth.PrepareNewUser` take an
+  `auth.BaseUser`, and `auth.NewUserChangeForm` edits a user of any model. A
+  new user of a model that embeds `auth.AbstractUser` is active and joins
+  now unless the form sets these fields, as an `auth.User`.
+- `forms.ForModel` adds model form options that depend on the model of the
+  form, as a method of a Django form that reads `self._meta.model`.
+  `orm.Model.UniqueErrorMessage` returns the error of a repeated unique
+  value, Django's `Model.unique_error_message`.
 
 ### Changed
 
@@ -1404,6 +1419,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   forms return one; assert it to `*auth.User` where the code needs its
   fields. `auth.PasswordResetUsers` returns `[]auth.BaseUser`, and
   `auth.SetPasswordFromForm` takes an `auth.BaseUser`.
+- **BREAKING**: a call of `auth.NewUserChangeForm` with an untyped `nil`
+  user no longer compiles, because the function takes a user of any model.
+  Name the model, as in `auth.NewUserChangeForm[auth.User](db, nil)`.
+  `auth.UserCreationForm` is now an alias of
+  `auth.BaseUserCreationForm[auth.User]`.
 - **BREAKING**: `admin.LogEntry.User` is an `orm.AnyFK`, so its `Object` and
   `Fetch` return `any`; assert the result to `*auth.User`. The column and the
   migrations stay the same.
