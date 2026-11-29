@@ -179,16 +179,17 @@ it. The known gaps are below. The template engine's divergences from Django are
 listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
 
 - **Model fields:** no file, image or generated fields and no composite
-  primary keys. A foreign key, one-to-one or many-to-many field can only target
-  an integer primary key, and there is no `to_field`. Use a pointer field
+  primary keys. A foreign key, one-to-one or many-to-many field has no
+  `to_field`. Use a pointer field
   (`*int64`) for a nullable column: a plain field reads NULL as its zero value.
   A declared `default=` replaces an explicit Go zero value, where Django keeps
   the explicit value. A Go field name that ends in digits snake-cases without an
   underscore (`Parent1` becomes `parent1`).
 - **Model options:** `orm.Meta` has `ordering`, `unique_together`, `indexes`,
   verbose names, `db_table`, per-field choices, validators and error
-  messages, `limit_choices_to` and `constraints`. There are no custom
-  managers and no abstract, proxy or multi-table inheritance.
+  messages, `limit_choices_to`, `constraints`, managers and proxy models.
+  There is no abstract or multi-table inheritance, and the serializers,
+  `dumpdata` and `loaddata` do not handle proxy models.
   `unique_for_date`, `unique_for_year` and `unique_for_month` read a datetime
   in UTC. A constraint has no `deferrable`, `include` or `opclasses`,
   cannot refer to a field across a relation, and its expressions cannot be

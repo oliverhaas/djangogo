@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/oliverhaas/djangogo/auth"
 	"github.com/oliverhaas/djangogo/contenttypes"
 	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/orm"
@@ -53,6 +54,11 @@ func (pmMyPerson) Meta() orm.Meta {
 		Ordering: []string{"name"},
 		Managers: []orm.AnyManager{pmMyPersonObjects, pmMyPersonOther},
 	}
+}
+
+// Permissions is Django's Meta.permissions of MyPerson.
+func (pmMyPerson) Permissions() []auth.ModelPermission {
+	return []auth.ModelPermission{{Codename: "display_users", Name: "May display users information"}}
 }
 
 // HasSpecialName reports whether the name is "special", Django's
@@ -379,8 +385,22 @@ func TestProxyOtherPersonManager(t *testing.T) {
 }
 
 // Ported from Django: tests/proxy_models/tests.py::ProxyModelTests.test_permissions_created
+//
+// pmMyPersonProxy embeds pmMyPerson, so Go promotes its Permissions method.
+// The proxy of the proxy does not get the permission as well, so Get finds
+// exactly one.
 func TestProxyPermissionsCreated(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: the permissions of a proxy model come with the proxy support of auth, Django: creates the display_users permission of MyPerson")
+	models := append([]any{contenttypes.App{}, auth.App{}}, pmModels()...)
+	djangotest.EachDB(t, models, func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		_, err := auth.SyncPermissions(ctx, db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := orm.Query[auth.Permission](db).Get(ctx, "name", "May display users information"); err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 // Ported from Django: tests/proxy_models/tests.py::ProxyModelTests.test_proxy_model_signals

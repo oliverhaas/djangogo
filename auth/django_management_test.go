@@ -37,9 +37,21 @@ func (CustomOnly) Permissions() []auth.ModelPermission {
 // DefaultPermissions is Django's Meta.default_permissions.
 func (CustomOnly) DefaultPermissions() []string { return nil }
 
+// UserProxy is Django's auth_tests.UserProxy, a proxy of auth.User in an app
+// of its own.
+type UserProxy struct{ auth.User }
+
+// Meta makes UserProxy a proxy.
+func (UserProxy) Meta() orm.Meta { return orm.Meta{Proxy: true} }
+
+// Permissions is Django's Meta.permissions.
+func (UserProxy) Permissions() []auth.ModelPermission {
+	return []auth.ModelPermission{{Codename: "use_different_app_label", Name: "May use a different app label"}}
+}
+
 // permissionModels is authModels plus the models that declare permissions.
 func permissionModels() []any {
-	return append(authModels(), djangotest.App("auth_tests", &Report{}, &CustomOnly{}))
+	return append(authModels(), djangotest.App("auth_tests", &Report{}, &CustomOnly{}, &UserProxy{}))
 }
 
 // countPerms returns the number of permissions of the content type of
@@ -114,6 +126,78 @@ func TestCreatePermissionsChecksContentTypesCreated(t *testing.T) {
 		djangotest.AssertEqual(t, countPerms(t, db, &auth.Group{}), int64(4))
 	})
 }
+
+// Ported from Django: tests/auth_tests/test_management.py::CreatePermissionsTests.test_permission_with_proxy_content_type_created
+//
+// A proxy model's permissions use its own content type rather than the
+// content type of the concrete model.
+func TestCreatePermissionsWithProxyContentTypeCreated(t *testing.T) {
+	djangotest.EachDB(t, permissionModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		_, err := auth.SyncPermissions(ctx, db)
+		must(t, err)
+
+		ct, err := contenttypes.GetByNaturalKey(ctx, db, "auth_tests", "userproxy")
+		must(t, err)
+		exists, err := orm.Query[auth.Permission](db).Filter("content_type_id", ct.ID, "codename", "add_userproxy").Exists(ctx)
+		must(t, err)
+		djangotest.AssertEqual(t, exists, true)
+	})
+}
+
+// No Django test exists: a proxy model gets the default permissions and only
+// the permissions it declares itself. Go promotes the Permissions and
+// DefaultPermissions methods of the embedded model, and they do not count,
+// as Django proxies do not inherit Meta.permissions and
+// Meta.default_permissions. The names use the verbose name of the model.
+func TestCreatePermissionsProxyDoesNotInherit(t *testing.T) {
+	models := append(authModels(), djangotest.App("auth_tests", &CustomOnly{}, &CustomOnlyProxy{}, &NamedReport{}))
+	djangotest.EachDB(t, models, func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		_, err := auth.SyncPermissions(ctx, db)
+		must(t, err)
+
+		names := func(instance any) []string {
+			t.Helper()
+			ct, err := contenttypes.GetForInstance(ctx, db, instance, contenttypes.ForConcreteModel(false))
+			must(t, err)
+			perms, err := orm.Query[auth.Permission](db).Filter("content_type_id", ct.ID).OrderBy("codename").All(ctx)
+			must(t, err)
+			got := make([]string, 0, len(perms))
+			for _, p := range perms {
+				got = append(got, p.Codename+": "+p.Name)
+			}
+			return got
+		}
+		djangotest.AssertSequenceEqual(t, names(&CustomOnly{}), []string{"my_custom_permission: Some permission"})
+		djangotest.AssertSequenceEqual(t, names(&CustomOnlyProxy{}), []string{
+			"add_customonlyproxy: Can add custom only proxy",
+			"change_customonlyproxy: Can change custom only proxy",
+			"delete_customonlyproxy: Can delete custom only proxy",
+			"view_customonlyproxy: Can view custom only proxy",
+		})
+		djangotest.AssertSequenceEqual(t, names(&NamedReport{}), []string{
+			"add_namedreport: Can add quarterly report",
+			"change_namedreport: Can change quarterly report",
+			"delete_namedreport: Can delete quarterly report",
+			"view_namedreport: Can view quarterly report",
+		})
+	})
+}
+
+// CustomOnlyProxy is a proxy of CustomOnly that declares no permissions.
+type CustomOnlyProxy struct{ CustomOnly }
+
+// Meta makes CustomOnlyProxy a proxy.
+func (CustomOnlyProxy) Meta() orm.Meta { return orm.Meta{Proxy: true} }
+
+// NamedReport has a verbose name of its own.
+type NamedReport struct {
+	ID int64
+}
+
+// Meta sets the verbose name.
+func (NamedReport) Meta() orm.Meta { return orm.Meta{VerboseName: "quarterly report"} }
 
 // TestSyncPermissionsNamesAndIdempotence checks the codenames and names of
 // the default permissions and that a second run creates nothing.

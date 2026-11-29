@@ -1171,8 +1171,14 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `GenericInlineFormSet.ForConcreteModel` give the rows of a proxy instance
   the content type of the proxy model. The admin log and the "view on
   site" link use the content type of the proxy model, as Django's
-  `get_content_type_for_model` does. Permissions, the admin and the
-  serializers do not handle proxy models yet.
+  `get_content_type_for_model` does. `auth.SyncPermissions` gives a proxy
+  model the default permissions and the ones its own type declares, on its
+  own content type; as in Django, the `Permissions` and `DefaultPermissions`
+  methods that Go promotes from the embedded model do not count. The admin
+  registers proxy models, and an inline formset or admin inline finds a
+  foreign key to a proxy model, or from a proxy parent to its concrete
+  model, as Django's `_get_foreign_key` does. The serializers, `dumpdata`
+  and `loaddata` do not handle proxy models yet.
 
 ### Changed
 
@@ -1480,6 +1486,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - Admin: the change, delete, history and password pages opened rows that
   `GetQuerysetFilter` hides from the changelist. They now treat such a row
   as missing, as Django does for rows outside `get_queryset`.
+- Auth: `SyncPermissions` named the default permissions of a model with
+  `Meta.VerboseName` after its type name, such as "Can add named report"
+  for `NamedReport`. The names now use the verbose name, as Django's
+  `verbose_name_raw`. `SyncPermissions` creates missing permissions only,
+  so permissions that exist keep their old names.
 
 ### Security
 

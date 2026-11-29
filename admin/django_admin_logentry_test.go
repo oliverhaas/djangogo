@@ -49,6 +49,12 @@ func (LogArticle) Meta() orm.Meta { return orm.Meta{VerboseName: "article"} }
 // String returns the title, as Django's Article.__str__ does.
 func (a LogArticle) String() string { return a.Title }
 
+// LogArticleProxy is Django's admin_utils.ArticleProxy.
+type LogArticleProxy struct{ LogArticle }
+
+// Meta makes LogArticleProxy a proxy.
+func (LogArticleProxy) Meta() orm.Meta { return orm.Meta{Proxy: true} }
+
 // LogCar is Django's admin_utils.Car without the multi-table inheritance
 // from Vehicle, which the ORM does not support.
 type LogCar struct {
@@ -61,7 +67,7 @@ func logEntryModels() []any {
 		auth.App{},
 		contenttypes.App{},
 		admin.App{},
-		djangotest.App("admin_utils", &LogSite{}, &LogArticle{}, &LogCar{}),
+		djangotest.App("admin_utils", &LogSite{}, &LogArticle{}, &LogArticleProxy{}, &LogCar{}),
 	}
 }
 
@@ -98,10 +104,10 @@ func newLogEntryEnv(t *testing.T, db *orm.DB) *logEntryEnv {
 }
 
 // registerLogEntryAdmin registers the models as Django's admin_utils/admin.py
-// does on its site "admin". ArticleProxy is missing: the ORM has no proxy
-// models.
+// does on its site "admin".
 func registerLogEntryAdmin(site *admin.AdminSite) {
 	admin.Register[LogArticle](site, admin.ModelAdmin{})
+	admin.Register[LogArticleProxy](site, admin.ModelAdmin{})
 	admin.Register[LogSite](site, admin.ModelAdmin{
 		Inlines: []admin.Inline{admin.TabularInline[LogSite, LogArticle](admin.InlineModelAdmin{
 			Fields: []any{"title"},
@@ -516,8 +522,57 @@ func TestRecentActionsWithoutContentType(t *testing.T) {
 	})
 }
 
-// FIXME-PORT: tests/admin_utils/test_logentry.py::LogEntryTests.test_proxy_model_content_type_is_used_for_log_entries
-// needs proxy models, which the ORM does not have.
+// Ported from Django: tests/admin_utils/test_logentry.py::LogEntryTests.test_proxy_model_content_type_is_used_for_log_entries
+//
+// Log entries for proxy models should have the proxy model's contenttype
+// (#21084).
+func TestLogEntryProxyModelContentTypeIsUsed(t *testing.T) {
+	djangotest.EachDB(t, logEntryModels(), func(t *testing.T, db *orm.DB) {
+		env := newLogEntryEnv(t, db)
+		signals := saveSignals(t)
+		m, _ := db.Registry().ModelOf(&LogArticleProxy{})
+		proxyContentType, err := contenttypes.GetForModel(context.Background(), db, m, contenttypes.ForConcreteModel(false))
+		if err != nil {
+			t.Fatalf("GetForModel: %v", err)
+		}
+		postData := map[string]string{
+			"site":      fmt.Sprint(env.logSite.ID),
+			"title":     "Foo",
+			"hist":      "Bar",
+			"created_0": "2015-12-25",
+			"created_1": "00:00",
+		}
+		const changelistURL = "/admin/admin_utils/logarticleproxy/"
+		var expectedSignals []string
+		djangotest.AssertSequenceEqual(t, *signals, expectedSignals)
+		check := func(flag int16) *admin.LogEntry {
+			t.Helper()
+			log := newestLogEntry(t, db)
+			djangotest.AssertEqual(t, log.ActionFlag, flag)
+			djangotest.AssertEqual(t, log.ContentType.PK(), proxyContentType.ID)
+			expectedSignals = append(expectedSignals,
+				"pre_save "+log.ChangeMessage, fmt.Sprintf("post_save %d %s", log.ID, log.ChangeMessage))
+			djangotest.AssertSequenceEqual(t, *signals, expectedSignals)
+			return log
+		}
+
+		// add
+		resp := env.client.Post(changelistURL+"add/", postData)
+		djangotest.AssertRedirects(t, resp, changelistURL)
+		articleID := *check(admin.Addition).ObjectID
+
+		// change
+		postData["title"] = "New"
+		resp = env.client.Post(changelistURL+articleID+"/change/", postData)
+		djangotest.AssertRedirects(t, resp, changelistURL)
+		check(admin.Change)
+
+		// delete
+		resp = env.client.Post(changelistURL+articleID+"/delete/", map[string]string{"post": "yes"})
+		djangotest.AssertRedirects(t, resp, changelistURL)
+		check(admin.Deletion)
+	})
+}
 
 // Ported from Django: tests/admin_utils/test_logentry.py::LogEntryTests.test_action_flag_choices
 func TestLogEntryActionFlagChoices(t *testing.T) {

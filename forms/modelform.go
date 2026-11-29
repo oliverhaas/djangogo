@@ -312,8 +312,9 @@ func relatedKey(mf *orm.Field, val any) (any, error) {
 	return nil, fmt.Errorf("forms: field %s: cannot use %T as a primary key", mf.Attr, val)
 }
 
-// instanceKeyValue returns the primary key of value, an instance of m. The
-// second result is false when value is not an instance of m.
+// instanceKeyValue returns the primary key of value, an instance of m or of
+// a model that shares its table: the concrete model of m or a proxy of it.
+// The second result is false when value is none of these.
 func instanceKeyValue(m *orm.Model, value any) (any, bool) {
 	rv := reflect.ValueOf(value)
 	for rv.Kind() == reflect.Pointer {
@@ -322,9 +323,17 @@ func instanceKeyValue(m *orm.Model, value any) (any, bool) {
 		}
 		rv = rv.Elem()
 	}
-	pk := m.PrimaryKey()
-	if pk == nil || rv.Type() != m.GoType() {
+	concrete := m.ConcreteModel()
+	pk := concrete.PrimaryKey()
+	if pk == nil {
 		return nil, false
+	}
+	// A proxy struct embeds the model it stands for as its first field.
+	for rv.Type() != concrete.GoType() {
+		if rv.Kind() != reflect.Struct || rv.NumField() == 0 || !rv.Type().Field(0).Anonymous {
+			return nil, false
+		}
+		rv = rv.Field(0)
 	}
 	key := rv.FieldByIndex(pk.Index).Interface()
 	if rel, ok := key.(interface{ Key() any }); ok && pk.Rel != nil {

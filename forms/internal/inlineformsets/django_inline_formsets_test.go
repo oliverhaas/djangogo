@@ -19,6 +19,35 @@ func poemFormSet(db *orm.DB) *forms.InlineFormSet[Poet, Poem] {
 	return fs
 }
 
+// No Django test exists: an inline formset whose parent is a proxy of the
+// model the foreign key points at lists the rows of the parent and saves new
+// rows with its primary key.
+func TestInlineFormsetProxyParent(t *testing.T) {
+	eachDB(t, func(t *testing.T, db *orm.DB) {
+		poet := create(t, db, &Poet{Name: "test"})
+		create(t, db, &Poem{Poet: fk[Poet](poet.ID), Name: "first poem"})
+		proxy, err := orm.Query[PoetProxy](db).Get(context.Background(), "pk", poet.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fs := forms.NewInlineFormSet[PoetProxy, Poem](db, "", forms.WithFields("name"))
+		djangotest.AssertEqual(t, fs.Err(), nil)
+		djangotest.AssertEqual(t, len(fs.WithInstance(&proxy).InitialForms()), 1)
+
+		data := postData(
+			"poem_set-TOTAL_FORMS", "1",
+			"poem_set-INITIAL_FORMS", "0",
+			"poem_set-MAX_NUM_FORMS", "0",
+			"poem_set-0-name", "second poem",
+		)
+		formset := fs.WithInstance(&proxy).Bind(data)
+		if _, err := formset.Save(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, count(t, orm.Query[Poem](db).Filter("poet", poet.ID)), int64(2))
+	})
+}
+
 // Ported from Django: tests/inline_formsets/tests.py::DeletionTests.test_deletion
 func TestDeletion(t *testing.T) {
 	eachDB(t, func(t *testing.T, db *orm.DB) {

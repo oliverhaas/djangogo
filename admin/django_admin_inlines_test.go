@@ -120,6 +120,13 @@ type Novel struct {
 	Name string `orm:"max_length=40"`
 }
 
+// NovelReadonlyChapter stands in for
+// tests/admin_inlines/models.py::NovelReadonlyChapter, a proxy of Novel.
+type NovelReadonlyChapter struct{ Novel }
+
+// Meta makes NovelReadonlyChapter a proxy.
+func (NovelReadonlyChapter) Meta() orm.Meta { return orm.Meta{Proxy: true} }
+
 // Chapter stands in for tests/admin_inlines/models.py::Chapter.
 type Chapter struct {
 	ID    int64
@@ -349,7 +356,7 @@ func inlinesModels() []any {
 	return []any{auth.App{}, contenttypes.App{}, admin.App{}, djangotest.App("admin_inlines",
 		&Holder{}, &Inner{}, &Holder2{}, &Inner2{}, &Holder3{}, &Inner3{},
 		&Holder4{}, &Inner4Stacked{}, &Inner4Tabular{}, &TitleCollection{}, &Title{},
-		&Poll{}, &PollQuestion{}, &Novel{}, &Chapter{}, &FootNote{},
+		&Poll{}, &PollQuestion{}, &Novel{}, &NovelReadonlyChapter{}, &Chapter{}, &FootNote{},
 		&CapoFamiglia{}, &Consigliere{}, &SottoCapo{}, &ReadOnlyInline{}, &BinaryTree{},
 		&SomeParentModel{}, &SomeChildModel{}, &ShowInlineParent{}, &ShowInlineChild{},
 		&ProfileCollection{}, &Profile{}, &VerboseNameProfile{}, &VerboseNamePluralProfile{},
@@ -457,6 +464,11 @@ func registerInlinesAdmin(site *admin.AdminSite, db *orm.DB) {
 			ReadonlyFields:               []string{"call_me"},
 			DisplayColumns:               callable("Callable in ChapterInline"),
 			DeleteConfirmationMaxDisplay: new(3),
+		}),
+	}})
+	admin.Register[NovelReadonlyChapter](site, admin.ModelAdmin{Inlines: []admin.Inline{
+		admin.TabularInline[NovelReadonlyChapter, Chapter](admin.InlineModelAdmin{
+			HasChangePermission: func(*http.Request, any) bool { return false },
 		}),
 	}})
 	admin.Register[Holder4](site, admin.ModelAdmin{Inlines: []admin.Inline{
@@ -1203,20 +1215,11 @@ func TestInlineTabularShowChangeLinkFalseRegistered(t *testing.T) {
 
 // Ported from Django: tests/admin_inlines/tests.py::TestInline.test_noneditable_inline_has_field_inputs
 //
-// Django registers the proxy NovelReadonlyChapter of Novel a second time; the
-// ORM has no proxy models, so Novel goes on a site of its own with the same
-// inline.
+// Inlines without change permission shows field inputs on add form.
 func TestInlineNonEditableHasFieldInputs(t *testing.T) {
 	djangotest.EachDB(t, inlinesModels(), func(t *testing.T, db *orm.DB) {
-		env := newAdminTestEnv(t, db, func(site *admin.AdminSite) {
-			admin.Register[Novel](site, admin.ModelAdmin{Inlines: []admin.Inline{
-				admin.TabularInline[Novel, Chapter](admin.InlineModelAdmin{
-					HasChangePermission: func(*http.Request, any) bool { return false },
-				}),
-			}})
-		})
-		env.client.ForceLogin(createTestUser(t, db, "super", "secret", true, true))
-		resp := env.client.Get(mustReverse(t, env.router, "admin:admin_inlines_novel_add"))
+		env := inlinesSuperEnv(t, db)
+		resp := env.client.Get(mustReverse(t, env.router, "admin:admin_inlines_novelreadonlychapter_add"))
 		djangotest.AssertContains(t, resp, `<input type="text" name="chapter_set-0-name" `+
 			`class="vTextField" maxlength="40" id="id_chapter_set-0-name">`, djangotest.HTML())
 	})

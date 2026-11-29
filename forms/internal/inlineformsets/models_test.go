@@ -63,9 +63,16 @@ func (Poem) Meta() orm.Meta { return orm.Meta{UniqueTogether: [][]string{{"Poet"
 // String returns the name.
 func (p Poem) String() string { return p.Name }
 
+// PoetProxy is a proxy of Poet for the Go test of an inline formset with a
+// proxy parent.
+type PoetProxy struct{ Poet }
+
+// Meta makes PoetProxy a proxy.
+func (PoetProxy) Meta() orm.Meta { return orm.Meta{Proxy: true} }
+
 // models returns the models of the ported tests.
 func models() []any {
-	return []any{djangotest.App("inline_formsets", &School{}, &Parent{}, &Child{}, &Poet{}, &Poem{})}
+	return []any{djangotest.App("inline_formsets", &School{}, &Parent{}, &Child{}, &Poet{}, &PoetProxy{}, &Poem{})}
 }
 
 // eachDB runs fn on every database with the models of the ported tests.

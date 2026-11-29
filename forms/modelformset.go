@@ -6,6 +6,7 @@ import (
 	"maps"
 	"net/url"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -934,24 +935,40 @@ func NewInlineFormSet[P, T any](db *orm.DB, fkName string, opts ...ModelFormOpti
 }
 
 // inlineForeignKey returns the foreign key of model to parent, Django's
-// _get_foreign_key.
+// _get_foreign_key. A key to a proxy model counts for the model the proxy
+// stands for and its other proxies, and a key to the concrete model counts
+// for its proxies.
+//
+// An fk_name that points at parent itself is valid for a proxy of a proxy
+// too, where Django raises: Django compares the proxy_for_model of such a
+// key with the parents of parent only.
 func inlineForeignKey(parent, model *orm.Model, fkName string) (*orm.Field, error) {
-	isFK := func(f *orm.Field) bool {
-		return f.Rel != nil && (f.Rel.Kind == orm.RelFK || f.Rel.Kind == orm.RelO2O)
+	// parents is Django's (*parent_model._meta.all_parents, parent_model).
+	parents := []*orm.Model{parent}
+	if parent.Proxy() {
+		parents = append(parents, parent.ConcreteModel())
+	}
+	toParent := func(f *orm.Field) bool {
+		if f.Rel == nil || (f.Rel.Kind != orm.RelFK && f.Rel.Kind != orm.RelO2O) {
+			return false
+		}
+		target := f.Rel.Target
+		return slices.Contains(parents, target) ||
+			(target.Proxy() && slices.Contains(parents, target.ProxyFor()))
 	}
 	if fkName != "" {
 		f, ok := model.FieldByAttr(fkName)
 		if !ok {
 			return nil, fmt.Errorf("forms: '%s' has no field named '%s'.", model.Label(), fkName) //nolint:revive,staticcheck // Django's message
 		}
-		if !isFK(f) || f.Rel.Target != parent {
+		if !toParent(f) {
 			return nil, fmt.Errorf("forms: fk_name '%s' is not a ForeignKey to '%s'.", fkName, parent.Label()) //nolint:revive,staticcheck // Django's message
 		}
 		return f, nil
 	}
 	var found []*orm.Field
 	for _, f := range model.Fields() {
-		if isFK(f) && f.Rel.Target == parent {
+		if toParent(f) {
 			found = append(found, f)
 		}
 	}

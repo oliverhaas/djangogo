@@ -117,6 +117,61 @@ type BandArtist struct {
 	Band   orm.FK[Band]   `orm:"on_delete=cascade"`
 }
 
+// The models of the proxy tests of FkNameCheckTests, which Django declares
+// inside the tests.
+
+// FkReporter is the Reporter of FkNameCheckTests.test_proxy_model.
+type FkReporter struct{ ID int64 }
+
+// FkProxyJournalist is the ProxyJournalist of test_proxy_model.
+type FkProxyJournalist struct{ FkReporter }
+
+// Meta makes FkProxyJournalist a proxy.
+func (FkProxyJournalist) Meta() orm.Meta { return orm.Meta{Proxy: true} }
+
+// FkArticle is the Article of test_proxy_model.
+type FkArticle struct {
+	ID       int64
+	Reporter orm.FK[FkProxyJournalist] `orm:"on_delete=cascade"`
+}
+
+// FkReporterFkName is the ReporterFkName of test_proxy_model_fk_name.
+type FkReporterFkName struct{ ID int64 }
+
+// FkProxyJournalistFkName is the ProxyJournalistFkName of
+// test_proxy_model_fk_name.
+type FkProxyJournalistFkName struct{ FkReporterFkName }
+
+// Meta makes FkProxyJournalistFkName a proxy.
+func (FkProxyJournalistFkName) Meta() orm.Meta { return orm.Meta{Proxy: true} }
+
+// FkArticleFkName is the ArticleFkName of test_proxy_model_fk_name.
+type FkArticleFkName struct {
+	ID       int64
+	Reporter orm.FK[FkProxyJournalistFkName] `orm:"on_delete=cascade"`
+}
+
+// FkParent is the Parent of test_proxy_model_parent.
+type FkParent struct{ ID int64 }
+
+// FkProxyChild is the ProxyChild of test_proxy_model_parent.
+type FkProxyChild struct{ FkParent }
+
+// Meta makes FkProxyChild a proxy.
+func (FkProxyChild) Meta() orm.Meta { return orm.Meta{Proxy: true} }
+
+// FkProxyProxyChild is the ProxyProxyChild of test_proxy_model_parent.
+type FkProxyProxyChild struct{ FkProxyChild }
+
+// Meta makes FkProxyProxyChild a proxy.
+func (FkProxyProxyChild) Meta() orm.Meta { return orm.Meta{Proxy: true} }
+
+// FkRelated is the Related of test_proxy_model_parent.
+type FkRelated struct {
+	ID         int64
+	ProxyChild orm.FK[FkProxyChild] `orm:"on_delete=cascade"`
+}
+
 // modeladminCheckModels returns the model set of the ported
 // tests/modeladmin/test_checks.py tests.
 func modeladminCheckModels() []any {
@@ -127,6 +182,9 @@ func modeladminCheckModels() []any {
 		djangotest.App("modeladmin",
 			&Band{}, &Song{}, &Concert{}, &ValidationTestModel{}, &ValidationTestInlineModel{},
 			&Contact{}, &Customer{}, &Artist{}, &BandArtist{},
+			&FkReporter{}, &FkProxyJournalist{}, &FkArticle{},
+			&FkReporterFkName{}, &FkProxyJournalistFkName{}, &FkArticleFkName{},
+			&FkParent{}, &FkProxyChild{}, &FkProxyProxyChild{}, &FkRelated{},
 		),
 	}
 }
@@ -548,6 +606,9 @@ func TestFieldsCheck(t *testing.T) {
 // Ported from Django: tests/modeladmin/test_checks.py::InlinesCheckTests.test_valid_case
 // Ported from Django: tests/modeladmin/test_checks.py::FkNameCheckTests.test_missing_field
 // Ported from Django: tests/modeladmin/test_checks.py::FkNameCheckTests.test_valid_case
+// Ported from Django: tests/modeladmin/test_checks.py::FkNameCheckTests.test_proxy_model
+// Ported from Django: tests/modeladmin/test_checks.py::FkNameCheckTests.test_proxy_model_fk_name
+// Ported from Django: tests/modeladmin/test_checks.py::FkNameCheckTests.test_proxy_model_parent
 // Ported from Django: tests/modeladmin/test_checks.py::ExtraCheckTests.test_valid_case
 // Ported from Django: tests/modeladmin/test_checks.py::MaxNumCheckTests.test_valid_case
 // Ported from Django: tests/modeladmin/test_checks.py::MinNumCheckTests.test_valid_case
@@ -560,8 +621,7 @@ func TestInlinesCheck(t *testing.T) {
 	// Extra and MaxNum are *int, MinNum is an int, and an inline has no
 	// formset class.
 	// test_missing_model_field has none either: TabularInline and
-	// StackedInline take the model as a type parameter. The proxy tests of
-	// FkNameCheckTests have none, as the ORM has no proxy models.
+	// StackedInline take the model as a type parameter.
 	const model = "modeladmin.ValidationTestModel"
 	const inlineModel = "modeladmin.ValidationTestInlineModel"
 	inlineSite := func(t *testing.T, db *orm.DB, inlines ...admin.Inline) *admin.AdminSite {
@@ -600,6 +660,31 @@ func TestInlinesCheck(t *testing.T) {
 
 		t.Run("FkNameCheckTests.test_valid_case", func(t *testing.T) {
 			assertIsValid(t, inlineSite(t, db, tabular(admin.InlineModelAdmin{FKName: "parent"})))
+		})
+
+		t.Run("FkNameCheckTests.test_proxy_model", func(t *testing.T) {
+			assertIsValid(t, checkSite(t, db, func(site *admin.AdminSite) {
+				admin.Register[FkReporter](site, admin.ModelAdmin{Inlines: []admin.Inline{
+					admin.TabularInline[FkReporter, FkArticle](admin.InlineModelAdmin{}),
+				}})
+			}))
+		})
+
+		t.Run("FkNameCheckTests.test_proxy_model_fk_name", func(t *testing.T) {
+			assertIsValid(t, checkSite(t, db, func(site *admin.AdminSite) {
+				admin.Register[FkReporterFkName](site, admin.ModelAdmin{Inlines: []admin.Inline{
+					admin.TabularInline[FkReporterFkName, FkArticleFkName](admin.InlineModelAdmin{FKName: "reporter"}),
+				}})
+			}))
+		})
+
+		t.Run("FkNameCheckTests.test_proxy_model_parent", func(t *testing.T) {
+			assertIsValid(t, checkSite(t, db, func(site *admin.AdminSite) {
+				admin.Register[FkProxyProxyChild](site, admin.ModelAdmin{Inlines: []admin.Inline{
+					admin.TabularInline[FkProxyProxyChild, FkRelated](admin.InlineModelAdmin{FKName: "proxy_child"}),
+					admin.TabularInline[FkProxyProxyChild, FkRelated](admin.InlineModelAdmin{}),
+				}})
+			}))
 		})
 
 		t.Run("ExtraCheckTests.test_valid_case", func(t *testing.T) {
