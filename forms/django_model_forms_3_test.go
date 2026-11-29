@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -670,11 +671,15 @@ func TestOtherModelFormForeignkeysWhichUseToField(t *testing.T) {
 		ctx := context.Background()
 		apple := &Inventory{Barcode: 86, Name: "Apple"}
 		pear := &Inventory{Barcode: 22, Name: "Pear"}
-		core := &Inventory{Barcode: 87, Name: "Core"}
-		for _, item := range []*Inventory{apple, pear, core} {
+		for _, item := range []*Inventory{apple, pear} {
 			if err := orm.Query[Inventory](db).Create(ctx, item); err != nil {
 				t.Fatal(err)
 			}
+		}
+		core := &Inventory{Barcode: 87, Name: "Core"}
+		core.Parent.SetObject(apple, apple.Barcode)
+		if err := orm.Query[Inventory](db).Create(ctx, core); err != nil {
+			t.Fatal(err)
 		}
 
 		field := forms.NewModelChoiceField(db, orm.Query[Inventory](db), forms.ToFieldName("barcode"))
@@ -709,7 +714,30 @@ func TestOtherModelFormForeignkeysWhichUseToField(t *testing.T) {
 		djangotest.AssertEqual(t, len(form.CleanedData()), 1)
 		djangotest.AssertEqual(t, inventoryNames(form.CleanedData()["items"]), []string{"Core", "Pear"})
 
-		t.Skip("FIXME-PORT: Go: a foreign key has no to_field, so Inventory has no parent and there is no InventoryForm, Django: the parent select submits the barcode of the parent")
+		inventoryForm := forms.NewModelForm[Inventory](db, forms.WithFields(forms.AllFields)).WithInstance(core)
+		assertHTMLEqual(t, inventoryForm.Field("parent").String(),
+			`<select name="parent" id="id_parent">`+
+				`<option value="">---------</option>`+
+				`<option value="86" selected>Apple</option>`+
+				`<option value="87">Core</option>`+
+				`<option value="22">Pear</option>`+
+				`</select>`)
+
+		data := url.Values{}
+		for name, value := range forms.InitialFromStruct(inventoryForm.Model(), core) {
+			data.Set(name, fmt.Sprint(value))
+		}
+		data.Set("parent", "22")
+		bound := forms.NewModelForm[Inventory](db, forms.WithFields(forms.AllFields)).WithInstance(core).Bind(data)
+		saved, err := bound.Save(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		parent, err := saved.Parent.Fetch(ctx, db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, parent.Name, "Pear")
 	})
 }
 

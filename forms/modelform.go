@@ -164,19 +164,6 @@ func structValue(obj any) (reflect.Value, bool) {
 	return rv, rv.Kind() == reflect.Struct
 }
 
-// relationPK returns the primary key held by a relation field.
-func relationPK(fv reflect.Value) int64 {
-	method := fv.MethodByName("PK")
-	if !method.IsValid() {
-		return 0
-	}
-	out := method.Call(nil)
-	if len(out) != 1 || !out[0].CanInt() {
-		return 0
-	}
-	return out[0].Int()
-}
-
 // FromInstance derives an unbound form from a model for obj, a pointer to an
 // instance of it, and validates the bound form against the model as a
 // ModelForm does: validation fills obj from the cleaned data, also when the
@@ -283,9 +270,9 @@ func PopulateStruct(m *orm.Model, cleaned map[string]any, dest any) error {
 	return nil
 }
 
-// relatedKey converts the cleaned value of a relation to the primary key of
-// the related row, typed as the target's primary key; nil and "" mean no
-// row.
+// relatedKey converts the cleaned value of a relation to the target key of
+// the related row, the primary key or the field of its to_field, typed as
+// that field; nil and "" mean no row.
 func relatedKey(mf *orm.Field, val any) (any, error) {
 	switch v := val.(type) {
 	case nil:
@@ -294,28 +281,29 @@ func relatedKey(mf *orm.Field, val any) (any, error) {
 		if strings.TrimSpace(v) == "" {
 			return nil, nil
 		}
-		key, err := mf.Rel.Target.ParsePK(v)
+		key, err := mf.Rel.ParseKey(v)
 		if err != nil {
-			return nil, fmt.Errorf("forms: field %s: %q is not a primary key", mf.Attr, v)
+			return nil, fmt.Errorf("forms: field %s: %q is not a key of %s", mf.Attr, v, mf.Rel.Target.Name())
 		}
 		return key, nil
 	}
 	if n, ok := toInt(val); ok {
 		return n, nil
 	}
-	if key, ok := instanceKeyValue(mf.Rel.Target, val); ok {
+	if key, ok := instanceKeyValue(mf.Rel.Target, mf.Rel.TargetKey(), val); ok {
 		return key, nil
 	}
 	if u, ok := val.(orm.UUID); ok {
 		return u, nil
 	}
-	return nil, fmt.Errorf("forms: field %s: cannot use %T as a primary key", mf.Attr, val)
+	return nil, fmt.Errorf("forms: field %s: cannot use %T as a key of %s", mf.Attr, val, mf.Rel.Target.Name())
 }
 
-// instanceKeyValue returns the primary key of value, an instance of m or of
-// a model that shares its table: the concrete model of m or a proxy of it.
-// The second result is false when value is none of these.
-func instanceKeyValue(m *orm.Model, value any) (any, bool) {
+// instanceKeyValue returns the value of the field key of m, the primary key
+// when key is nil, of value, an instance of m or of a model that shares its
+// table: the concrete model of m or a proxy of it. The second result is
+// false when value is none of these.
+func instanceKeyValue(m *orm.Model, key *orm.Field, value any) (any, bool) {
 	rv := reflect.ValueOf(value)
 	for rv.Kind() == reflect.Pointer {
 		if rv.IsNil() {
@@ -324,8 +312,11 @@ func instanceKeyValue(m *orm.Model, value any) (any, bool) {
 		rv = rv.Elem()
 	}
 	concrete := m.ConcreteModel()
-	pk := concrete.PrimaryKey()
-	if pk == nil {
+	field := concrete.PrimaryKey()
+	if key != nil {
+		field, _ = concrete.FieldByAttr(key.Attr)
+	}
+	if field == nil {
 		return nil, false
 	}
 	// A proxy struct embeds the model it stands for as its first field.
@@ -335,11 +326,11 @@ func instanceKeyValue(m *orm.Model, value any) (any, bool) {
 		}
 		rv = rv.Field(0)
 	}
-	key := rv.FieldByIndex(pk.Index).Interface()
-	if rel, ok := key.(interface{ Key() any }); ok && pk.Rel != nil {
+	v := rv.FieldByIndex(field.Index).Interface()
+	if rel, ok := v.(interface{ Key() any }); ok && field.Rel != nil {
 		return rel.Key(), true
 	}
-	return key, true
+	return v, true
 }
 
 // ModelForm is a form derived from the model T that saves an instance of it,

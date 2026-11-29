@@ -296,15 +296,19 @@ func coerceForField(mf *orm.Field) func(string) (any, error) {
 }
 
 // fieldInitial returns the value of a model field of an instance as a form
-// shows it: the primary key for a relation, nil for nil pointers or zero dates
-// and times, and the form-side representation for ORM value types.
+// shows it: the target key for a relation, the primary key or the value of
+// its to_field, nil for nil pointers or zero dates and times, and the
+// form-side representation for ORM value types.
 func fieldInitial(mf *orm.Field, fv reflect.Value) any {
 	if mf.Rel != nil {
-		pk := relationPK(fv)
-		if pk == 0 {
+		keyed, ok := fv.Interface().(interface{ Key() any })
+		if !ok {
 			return nil
 		}
-		return pk
+		if u, ok := keyed.Key().(orm.UUID); ok {
+			return u.String()
+		}
+		return keyed.Key()
 	}
 	if fv.Kind() == reflect.Pointer {
 		if fv.IsNil() {

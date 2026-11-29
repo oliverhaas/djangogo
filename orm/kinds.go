@@ -5,6 +5,7 @@ import (
 	"database/sql/driver"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net/netip"
@@ -1179,6 +1180,17 @@ func (m *Model) ParsePK(s string) (any, error) {
 		return nil, fmt.Errorf("orm: model %s has no primary key", m.Name())
 	}
 	return parseKey(pk, s, "primary key of "+m.Name())
+}
+
+// ParseKey converts s, a key as a form submits it, to a value of the target
+// key of r, the primary key of the target or the field of its to_field, as
+// ParsePK does for a primary key.
+func (r *Relation) ParseKey(s string) (any, error) {
+	key := targetRootKey(r.TargetKey())
+	if key == nil {
+		return nil, errors.New("orm: the relation has no target key")
+	}
+	return parseKey(key, s, key.Name)
 }
 
 // parseKey converts s to a value of the scalar key field key: an int64 for

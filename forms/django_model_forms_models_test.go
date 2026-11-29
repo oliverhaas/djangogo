@@ -361,12 +361,13 @@ func assertErrContains(t *testing.T, err error, want string) {
 	}
 }
 
-// Inventory is the Inventory model of Django's tests/model_forms/models.py,
-// without its parent foreign key, which needs to_field="barcode".
+// Inventory is the Inventory model of Django's tests/model_forms/models.py.
 type Inventory struct {
+	orm.RelCache
 	ID      int64
-	Barcode uint32 `orm:"unique"`
-	Name    string `orm:"max_length=20"`
+	Barcode uint32            `orm:"unique"`
+	Parent  orm.FK[Inventory] `orm:"on_delete=set_null;to_field=barcode;blank;null"`
+	Name    string            `orm:"max_length=20"`
 }
 
 // Meta orders the items by name, as Django's Inventory.Meta.ordering.

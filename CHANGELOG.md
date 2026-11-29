@@ -1282,14 +1282,17 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   and the `m2m_changed` signal take their values, as Django's `add()` does.
   `ManyValues` and `SetManyPKs` keep primary keys. The serializers,
   `dumpdata` and `loaddata` write and read the value of the `to_field`, and
-  with natural foreign keys they look up the target by it. `makemigrations`
-  writes the `to_field` of a foreign key, and `migrate` creates its FOREIGN
-  KEY constraint on the target column. A renamed target
-  field gives one `RenameField`, which repoints the `to_field`. A new type of
-  the target field gives one `AlterField` of that field, which also changes
-  the columns of the foreign keys that refer to it. The new API is
-  `orm.Relation.ToField`, `orm.Relation.TargetKey`,
-  `orm.Model.IsUniqueTarget` and `migrations.FieldState.RelToField`.
+  with natural foreign keys they look up the target by it. The `ModelForm`
+  field of such a foreign key lists, submits and cleans the values of the
+  `to_field`, as Django's `to_field_name`. `makemigrations` writes the
+  `to_field` of a foreign key, and `migrate` creates its FOREIGN KEY
+  constraint on the target column. A renamed target field gives one
+  `RenameField`, which repoints the `to_field`. A new type of the target
+  field gives one `AlterField` of that field, which also changes the columns
+  of the foreign keys that refer to it. The new API is
+  `orm.Relation.ToField`, `orm.Relation.TargetKey`, `orm.Relation.ParseKey`,
+  `orm.LabeledKeyRows`, `orm.Model.IsUniqueTarget` and
+  `migrations.FieldState.RelToField`.
 - `RelatedManager.Set` of a reverse foreign key takes the options
   `orm.SetClear()` and `orm.Bulk(false)`, as Django's `set(clear=True)` and
   `set(bulk=False)`.
@@ -1491,6 +1494,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - Serializers: a foreign key to a model with a UUID primary key was written
   to JSON as a list of 16 numbers, which `loaddata` refused. It is now
   written as the text of the UUID, as Django does.
+- Forms: on a `ModelForm` with an instance, and so on the admin change form,
+  the select of a foreign key to a model with a string or UUID primary key
+  showed no option as selected. Saving the form unchanged then failed as
+  required or cleared the relation. The select now shows the related row as
+  selected.
 - ORM: on SQLite, datetimes saved with different UTC offsets sorted and
   compared by their text, not by their instant, so `OrderBy` and lookups such
   as `__gt` could return the wrong rows. A datetime field read back in the

@@ -457,13 +457,18 @@ func queryRows[T any](db *orm.DB, qs *orm.QuerySet[T], model *orm.Model, key *or
 
 // newRelatedChoiceField returns the field of the foreign key rel. With a
 // database the rows of its target that match its LimitChoicesTo are the
-// options; without one the options are set with Form.SetChoices. The cleaned
-// value is the primary key.
+// options; without one the options are set with Form.SetChoices. The field
+// submits the target key, the primary key or the field of the to_field of
+// rel, as Django's ForeignKey.formfield passes to_field_name, and the cleaned
+// value is that key.
 func newRelatedChoiceField(db *orm.DB, rel *orm.Relation, o *fieldOptions) *ModelChoiceField {
 	f := newModelChoiceField(o)
-	target := rel.Target
-	f.key = keyField(target, "")
-	f.keyOf = func(value any) (string, bool) { return instancePK(target, value) }
+	target, key := rel.Target, rel.TargetKey()
+	f.key = key
+	if rel.ToField != "" {
+		f.toFieldName = key.Attr
+	}
+	f.keyOf = func(value any) (string, bool) { return instanceKey(target, key, value) }
 	if db != nil && target != nil {
 		f.load, f.find = relatedRows(db, rel)
 	}
@@ -473,35 +478,61 @@ func newRelatedChoiceField(db *orm.DB, rel *orm.Relation, o *fieldOptions) *Mode
 // relatedRows returns the load and find functions of a relation field over
 // the rows of the default manager of the target of rel, as Django's
 // ForeignKey.formfield reads, that match its LimitChoicesTo, which is
-// evaluated on each query. The key of a row is its primary key.
+// evaluated on each query. The key of a row is its target key.
 func relatedRows(db *orm.DB, rel *orm.Relation) (
 	load func(context.Context) ([]modelRow, error),
 	find func(context.Context, string, []any) ([]modelRow, error),
 ) {
-	rowsOf := func(ctx context.Context, pks []any) ([]modelRow, error) {
-		pairs, err := orm.LabeledRowsWhere(ctx, db, rel.Target, rel.LimitChoicesTo(), nil, pks)
+	key := rel.TargetKey()
+	rowsOf := func(ctx context.Context, attr string, values []any) ([]modelRow, error) {
+		where, keys := rel.LimitChoicesTo(), values
+		if values != nil && attr == "pk" && key != rel.Target.PrimaryKey() {
+			where, keys = where.And(orm.Q("pk__in", values)), nil
+		}
+		pairs, err := orm.LabeledKeyRows(ctx, db, rel.Target, key, where, keys)
 		if err != nil {
 			return nil, err
 		}
-		return pairRows(pairs), nil
+		return pairRows(pairs, key), nil
 	}
-	load = func(ctx context.Context) ([]modelRow, error) { return rowsOf(ctx, nil) }
-	find = func(ctx context.Context, _ string, pks []any) ([]modelRow, error) { return rowsOf(ctx, pks) }
+	load = func(ctx context.Context) ([]modelRow, error) { return rowsOf(ctx, "", nil) }
+	find = func(ctx context.Context, attr string, values []any) ([]modelRow, error) {
+		return rowsOf(ctx, attr, values)
+	}
 	return load, find
 }
 
-// pairRows converts (primary key, label) pairs to rows whose cleaned value is
-// the integer primary key.
-func pairRows(pairs [][2]string) []modelRow {
+// pairRows converts (key, label) pairs to rows whose cleaned value is the
+// key, an int64 when key is an integer field. A nil key converts every
+// integer text.
+func pairRows(pairs [][2]string, key *orm.Field) []modelRow {
+	integer := key == nil || isIntegerKey(key)
 	rows := make([]modelRow, len(pairs))
 	for i, p := range pairs {
 		var value any = p[0]
-		if pk, err := strconv.ParseInt(p[0], 10, 64); err == nil {
-			value = pk
+		if n, err := strconv.ParseInt(p[0], 10, 64); integer && err == nil {
+			value = n
 		}
 		rows[i] = modelRow{key: p[0], label: p[1], value: value}
 	}
 	return rows
+}
+
+// isIntegerKey reports whether key, or the target key that a relation key
+// refers to, is an integer field.
+func isIntegerKey(key *orm.Field) bool {
+	for key != nil && key.Rel != nil && key.Rel.Target != nil {
+		key = key.Rel.TargetKey()
+	}
+	if key == nil {
+		return false
+	}
+	switch key.Kind {
+	case orm.KindAuto, orm.KindInt, orm.KindSmallInt, orm.KindBigInt,
+		orm.KindPositiveSmallInt, orm.KindPositiveInt, orm.KindPositiveBigInt:
+		return true
+	}
+	return false
 }
 
 // instancePK returns the primary key of a model instance as the string a
@@ -607,11 +638,11 @@ func (f *ModelChoiceField) rowsOfKeys(keys []string, values []any) ([]modelRow, 
 // keyValue converts a submitted key to a value of the key field f for a
 // query: an integer for an integer field and a UUID for a UUID field. The
 // second result is false when key is no such value, where Django's lookup
-// fails. A relation field takes the type of the primary key of its target,
+// fails. A relation field takes the type of the target key of its target,
 // and any other field the text.
 func keyValue(f *orm.Field, key string) (any, bool) {
-	if f != nil && f.Rel != nil && f.Rel.Target != nil {
-		f = f.Rel.Target.PrimaryKey()
+	for f != nil && f.Rel != nil && f.Rel.Target != nil {
+		f = f.Rel.TargetKey()
 	}
 	if f == nil {
 		return key, true
@@ -662,7 +693,7 @@ func (f *ModelChoiceField) setChoices(choices []Choice) {
 			pairs = append(pairs, [2]string{c.Value, c.Label})
 		}
 	}
-	f.rows, f.load, f.find = pairRows(pairs), nil, nil
+	f.rows, f.load, f.find = pairRows(pairs, f.key), nil, nil
 }
 
 // PrepareValue returns the submitted key of an object, its primary key or the

@@ -596,6 +596,73 @@ func TestModelFormGroupedChoices(t *testing.T) {
 	})
 }
 
+// CodeTarget is a model with a string primary key, the target of a foreign
+// key in TestModelFormForeignKeyInitialOfKeyKinds.
+type CodeTarget struct {
+	Code string `orm:"pk;max_length=5"`
+}
+
+// String returns the code.
+func (c CodeTarget) String() string { return c.Code }
+
+// UUIDTarget is a model with a UUID primary key, the target of a foreign
+// key in TestModelFormForeignKeyInitialOfKeyKinds.
+type UUIDTarget struct {
+	ID orm.UUID `orm:"pk;default=uuid4;editable=false"`
+}
+
+// String returns the primary key.
+func (u UUIDTarget) String() string { return u.ID.String() }
+
+// KeyKindsRef has foreign keys to a string and to a UUID primary key.
+type KeyKindsRef struct {
+	ID   int64
+	Code orm.FK[CodeTarget] `orm:"on_delete=cascade"`
+	Item orm.FK[UUIDTarget] `orm:"on_delete=cascade"`
+}
+
+// No Django test exists: the select of a foreign key to a string or UUID
+// primary key shows the key of the instance as selected, as Django's
+// model_to_dict gives it, and a form bound to that value saves it again.
+func TestModelFormForeignKeyInitialOfKeyKinds(t *testing.T) {
+	djangotest.EachDB(t, []any{&CodeTarget{}, &UUIDTarget{}, &KeyKindsRef{}}, func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		code := &CodeTarget{Code: "abc"}
+		item := &UUIDTarget{}
+		if err := orm.Query[CodeTarget](db).Create(ctx, code); err != nil {
+			t.Fatal(err)
+		}
+		if err := orm.Query[UUIDTarget](db).Create(ctx, item); err != nil {
+			t.Fatal(err)
+		}
+		ref := &KeyKindsRef{}
+		ref.Code.SetKey(code.Code)
+		ref.Item.SetKey(item.ID)
+		if err := orm.Query[KeyKindsRef](db).Create(ctx, ref); err != nil {
+			t.Fatal(err)
+		}
+
+		form := forms.NewModelForm[KeyKindsRef](db, forms.WithFields(forms.AllFields)).WithInstance(ref)
+		djangotest.AssertHTMLEqual(t, form.Field("code").String(),
+			`<select name="code" required id="id_code">`+
+				`<option value="">---------</option>`+
+				`<option value="abc" selected>abc</option></select>`)
+		djangotest.AssertHTMLEqual(t, form.Field("item").String(),
+			`<select name="item" required id="id_item">`+
+				`<option value="">---------</option>`+
+				`<option value="`+item.ID.String()+`" selected>`+item.ID.String()+`</option></select>`)
+
+		bound := forms.NewModelForm[KeyKindsRef](db, forms.WithFields(forms.AllFields)).WithInstance(ref).
+			Bind(vals("code", "abc", "item", item.ID.String()))
+		saved, err := bound.Save(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, saved.Code.Key(), any("abc"))
+		djangotest.AssertEqual(t, saved.Item.Key(), any(item.ID))
+	})
+}
+
 // typeNameOf returns the Go type name of v.
 func typeNameOf(v any) string {
 	switch v.(type) {

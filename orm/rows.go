@@ -11,23 +11,40 @@ import (
 // a model with a String() or a ContextLabeler method drives the displayed text. It is the data source for a
 // foreign-key <select> in forms and the admin changelist's FK column.
 func LabeledRows(ctx context.Context, db *DB, m *Model) ([][2]string, error) {
-	return labeledRows(ctx, newQuery(db, m).orderBy([]string{"pk"}), Cond{}, nil)
+	return labeledRows(ctx, newQuery(db, m).orderBy([]string{"pk"}), nil, Cond{}, nil)
 }
 
-// labelRows returns the (primary key, label) pairs of objs, pointers to
-// instances of m. Call it after the rows are closed: a ContextLabeler may
-// query the database on the same connection.
-func labelRows(ctx context.Context, db *DB, m *Model, objs []reflect.Value) ([][2]string, error) {
-	pk := m.PrimaryKey()
+// labelRows returns the (key, label) pairs of objs, pointers to instances of
+// m, with the value of the field key. Call it after the rows are closed: a
+// ContextLabeler may query the database on the same connection.
+func labelRows(ctx context.Context, db *DB, m *Model, key *Field, objs []reflect.Value) ([][2]string, error) {
 	out := make([][2]string, 0, len(objs))
 	for _, obj := range objs {
 		label, err := LabelContext(ctx, db, m, obj.Interface())
 		if err != nil {
 			return nil, fmt.Errorf("orm: labeled rows %s: %w", m.Name(), err)
 		}
-		out = append(out, [2]string{fmt.Sprint(obj.Elem().FieldByIndex(pk.Index).Interface()), label})
+		out = append(out, [2]string{keyText(obj.Elem().FieldByIndex(key.Index)), label})
 	}
 	return out, nil
+}
+
+// keyText returns fv, the value of a key field, as text: the key of a
+// relation, the pointed-to value of a pointer and "" for a nil pointer.
+func keyText(fv reflect.Value) string {
+	if k, ok := fv.Interface().(interface{ Key() any }); ok {
+		if v := k.Key(); v != nil {
+			return fmt.Sprint(v)
+		}
+		return ""
+	}
+	if fv.Kind() == reflect.Pointer {
+		if fv.IsNil() {
+			return ""
+		}
+		fv = fv.Elem()
+	}
+	return fmt.Sprint(fv.Interface())
 }
 
 // LabeledRowsOrdered returns (primary key, label) pairs for the rows of the
@@ -47,7 +64,15 @@ func LabeledRowsWhere(ctx context.Context, db *DB, m *Model, where Cond, orderin
 	if len(ordering) > 0 {
 		q = q.orderByArgs(ordering)
 	}
-	return labeledRows(ctx, q, where, pks)
+	return labeledRows(ctx, q, nil, where, pks)
+}
+
+// LabeledKeyRows is LabeledRowsWhere with the value of the field key of m in
+// place of the primary key, as the options of a foreign key with to_field
+// submit it, and without an ordering of its own. When keys is not nil, only
+// the rows whose key is in keys are returned. A nil key is the primary key.
+func LabeledKeyRows(ctx context.Context, db *DB, m *Model, key *Field, where Cond, keys []any) ([][2]string, error) {
+	return labeledRows(ctx, managerQuery(db, m, m.DefaultManager()), key, where, keys)
 }
 
 // LabeledQuerySetRows is LabeledRowsWhere for the rows of qs, a queryset of
@@ -62,22 +87,29 @@ func LabeledQuerySetRows(ctx context.Context, m *Model, qs AnyQuerySet, where Co
 	if q == nil || q.model != m || q.values != nil {
 		return nil, fmt.Errorf("orm: labeled rows %s: the queryset does not select rows of %s", m.Name(), m.Name())
 	}
-	return labeledRows(ctx, q, where, pks)
+	return labeledRows(ctx, q, nil, where, pks)
 }
 
-// labeledRows returns the (primary key, label) pairs of the rows of q that
-// match where, for LabeledRowsWhere and LabeledQuerySetRows. When pks is not
-// nil, only the rows whose primary key is in pks are returned.
-func labeledRows(ctx context.Context, q *query, where Cond, pks []any) ([][2]string, error) {
+// labeledRows returns the (key, label) pairs of the rows of q that match
+// where, for LabeledRowsWhere, LabeledKeyRows and LabeledQuerySetRows, with
+// the value of the field key, the primary key when key is nil. When keys is
+// not nil, only the rows whose key is in keys are returned.
+func labeledRows(ctx context.Context, q *query, key *Field, where Cond, keys []any) ([][2]string, error) {
 	db, m := q.db, q.model
 	if m.PrimaryKey() == nil {
 		return nil, fmt.Errorf("orm: model %s has no primary key", m.Name())
 	}
-	if pks != nil && len(pks) == 0 {
+	lookup := "pk"
+	if key == nil || key == m.PrimaryKey() {
+		key = m.PrimaryKey()
+	} else {
+		lookup = key.Attr
+	}
+	if keys != nil && len(keys) == 0 {
 		return nil, nil
 	}
-	if pks != nil {
-		q = q.filter([]any{"pk__in", pks}, false)
+	if keys != nil {
+		q = q.filter([]any{lookup + "__in", keys}, false)
 	}
 	if !where.empty() || where.err != nil {
 		q = q.filter([]any{"pk__in", newQuery(db, m).filter([]any{where}, false)}, false)
@@ -121,7 +153,7 @@ func labeledRows(ctx context.Context, q *query, where Cond, pks []any) ([][2]str
 		return nil, fmt.Errorf("orm: labeled rows %s: %w", m.Name(), err)
 	}
 	_ = rows.Close()
-	return labelRows(ctx, db, m, objs)
+	return labelRows(ctx, db, m, key, objs)
 }
 
 // DistinctValues returns the distinct values of the field key over the rows
