@@ -3,7 +3,6 @@ package migrations
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 
 	"github.com/oliverhaas/djangogo/orm"
@@ -116,15 +115,30 @@ func (e *SchemaEditor) dropConstraints(ctx context.Context, table, column, conty
 // COLUMN, so the table is not rewritten more than PostgreSQL needs. The steps
 // follow Django's schema editor: drop what depends on the old definition,
 // rename, change the type, change NULL, then add what the new definition needs.
-func (e *SchemaEditor) alterFieldPostgres(ctx context.Context, state *ProjectState, oldMS, newMS *ModelState, oldF, newF FieldState, oneOff any) error {
+// A new type of a primary key or unique field also changes the columns of the
+// foreign keys that refer to it, with their foreign key constraints dropped
+// meanwhile.
+func (e *SchemaEditor) alterFieldPostgres(ctx context.Context, from, state *ProjectState, oldMS, newMS *ModelState, oldF, newF FieldState, oneOff any) error {
 	if oldF.PrimaryKey != newF.PrimaryKey || (oldF.Kind == orm.KindAuto) != (newF.Kind == orm.KindAuto) {
 		return errors.New("migrations: changing the primary key of a model is not supported on PostgreSQL")
 	}
 	table := newMS.Table
 	alter := "ALTER TABLE " + e.q(table) + " "
 	typeChanged := e.bareType(oldF) != e.bareType(newF)
+	var referrers []referrer
+	if typeChanged && ((oldF.PrimaryKey && newF.PrimaryKey) || (oldF.Unique && newF.Unique)) {
+		referrers = referrersOf(from, state, newMS.Label(), newF)
+	}
+	for _, r := range referrers {
+		if r.old.hasFKConstraint() {
+			if err := e.dropConstraints(ctx, r.model.Table, r.old.Column, "f"); err != nil {
+				return err
+			}
+		}
+	}
 	relChanged := typeChanged || oldF.IsRelation() != newF.IsRelation() || oldF.RelTo != newF.RelTo ||
-		oldF.RelOnDelete != newF.RelOnDelete || oldF.RelNoDBConstraint != newF.RelNoDBConstraint
+		oldF.RelToField != newF.RelToField || oldF.RelOnDelete != newF.RelOnDelete ||
+		oldF.RelNoDBConstraint != newF.RelNoDBConstraint
 	renamed := oldF.Column != newF.Column
 
 	if oldF.hasFKConstraint() && relChanged {
@@ -164,6 +178,11 @@ func (e *SchemaEditor) alterFieldPostgres(ctx context.Context, state *ProjectSta
 		}
 		if err := e.Execute(ctx, stmt); err != nil {
 			return err
+		}
+		for _, r := range referrers {
+			if err := e.retypeColumn(ctx, r.model.Table, r.old, r.new); err != nil {
+				return err
+			}
 		}
 	}
 	switch {
@@ -207,8 +226,73 @@ func (e *SchemaEditor) alterFieldPostgres(ctx context.Context, state *ProjectSta
 			return err
 		}
 	}
+	for _, r := range referrers {
+		if r.new.hasFKConstraint() {
+			if err := e.addForeignKey(ctx, state, r.model.Table, r.new); err != nil {
+				return err
+			}
+		}
+	}
 	if renamed {
 		return e.renameUniqueTogether(ctx, oldMS, newMS)
+	}
+	return nil
+}
+
+// referrer is a foreign key whose column refers to a field that changes
+// type, in its old and its new state.
+type referrer struct {
+	model    *ModelState
+	old, new FieldState
+}
+
+// referrersOf returns the foreign keys of the state to whose columns refer
+// to the field key of the model label, and in turn those that refer to such
+// a foreign key when it is a primary key or unique. The old definition of
+// each comes from the state from.
+func referrersOf(from, to *ProjectState, label string, key FieldState) []referrer {
+	var out []referrer
+	for _, ref := range to.referringKeys(label, key.Name, key.PrimaryKey) {
+		r := referrer{model: ref.model, old: *ref.field, new: *ref.field}
+		if ms, ok := from.Models[ref.model.Label()]; ok {
+			if f, ok := ms.FieldByName(ref.field.Name); ok {
+				r.old = *f
+			}
+		}
+		if r.old.Kind == r.new.Kind && r.old.MaxLength == r.new.MaxLength &&
+			r.old.MaxDigits == r.new.MaxDigits && r.old.DecimalPlaces == r.new.DecimalPlaces {
+			continue
+		}
+		out = append(out, r)
+		if r.new.PrimaryKey || r.new.Unique {
+			out = append(out, referrersOf(from, to, ref.model.Label(), r.new)...)
+		}
+	}
+	return out
+}
+
+// retypeColumn changes the type of the column of a foreign key from that of
+// oldF to that of newF, with the CHECK of a positive integer kind.
+func (e *SchemaEditor) retypeColumn(ctx context.Context, table string, oldF, newF FieldState) error {
+	alter := "ALTER TABLE " + e.q(table) + " "
+	if positiveCheck(oldF) && !positiveCheck(newF) {
+		if err := e.dropConstraints(ctx, table, oldF.Column, "c"); err != nil {
+			return err
+		}
+	}
+	col := e.q(newF.Column)
+	typ := e.bareType(newF)
+	stmt := alter + "ALTER COLUMN " + col + " TYPE " + typ
+	oldBase, _, _ := strings.Cut(e.bareType(oldF), "(")
+	if newBase, _, _ := strings.Cut(typ, "("); oldBase != newBase {
+		stmt += " USING " + col + "::" + typ
+	}
+	if err := e.Execute(ctx, stmt); err != nil {
+		return err
+	}
+	if positiveCheck(newF) && !positiveCheck(oldF) {
+		name := createIndexName(table, []string{newF.Column}, "_check", maxNameLength(e.dialect))
+		return e.Execute(ctx, alter+"ADD CONSTRAINT "+e.q(name)+" CHECK ("+col+" >= 0)")
 	}
 	return nil
 }
@@ -225,21 +309,18 @@ func positiveCheck(f FieldState) bool {
 }
 
 // addForeignKey adds a named FOREIGN KEY constraint for f. The name follows
-// Django: table, column, digest, and "_fk_<target table>_<target column>".
+// Django: table, column, digest, and "_fk_<target table>_<target column>",
+// where the target column is that of the target key of f.
 func (e *SchemaEditor) addForeignKey(ctx context.Context, state *ProjectState, table string, f FieldState) error {
-	target, err := state.relatedTo(f)
+	target, key, err := state.relatedKey(f)
 	if err != nil {
 		return err
-	}
-	pk := target.PrimaryKey()
-	if pk == nil {
-		return fmt.Errorf("migrations: model %s has no primary key to refer to", target.Label())
 	}
 	ref, err := e.referencesClause(state, f)
 	if err != nil {
 		return err
 	}
-	name := createIndexName(table, []string{f.Column}, "_fk_"+target.Table+"_"+pk.Column, maxNameLength(e.dialect))
+	name := createIndexName(table, []string{f.Column}, "_fk_"+target.Table+"_"+key.Column, maxNameLength(e.dialect))
 	return e.Execute(ctx, "ALTER TABLE "+e.q(table)+" ADD CONSTRAINT "+e.q(name)+
 		" FOREIGN KEY ("+e.q(f.Column)+") "+ref)
 }

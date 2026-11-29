@@ -1278,9 +1278,13 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   refuses a `to_field` that names no field of the target or a field that the
   target inherits from a parent model, and a foreign key with `to_field` in
   the through model of a many-to-many field, which the ORM does not support
-  yet. `makemigrations` and `migrate` do not handle `to_field` yet: create
-  such tables with `CreateTables`. The new API is `orm.Relation.ToField`,
-  `orm.Relation.TargetKey` and `orm.Model.IsUniqueTarget`.
+  yet. `makemigrations` writes the `to_field` of a foreign key, and `migrate`
+  creates its FOREIGN KEY constraint on the target column. A renamed target
+  field gives one `RenameField`, which repoints the `to_field`. A new type of
+  the target field gives one `AlterField` of that field, which also changes
+  the columns of the foreign keys that refer to it. The new API is
+  `orm.Relation.ToField`, `orm.Relation.TargetKey`,
+  `orm.Model.IsUniqueTarget` and `migrations.FieldState.RelToField`.
 - `RelatedManager.Set` of a reverse foreign key takes the options
   `orm.SetClear()` and `orm.Bulk(false)`, as Django's `set(clear=True)` and
   `set(bulk=False)`.

@@ -119,18 +119,15 @@ func (e *SchemaEditor) bareType(f FieldState) string {
 	return e.dialect.ColumnType(of)
 }
 
-// referencesClause returns `REFERENCES "table" ("pk") ON DELETE ...
-// DEFERRABLE INITIALLY DEFERRED` for a foreign-key field.
+// referencesClause returns `REFERENCES "table" ("column") ON DELETE ...
+// DEFERRABLE INITIALLY DEFERRED` for a foreign-key field, with the column of
+// its target key: the field of its to_field, or the primary key.
 func (e *SchemaEditor) referencesClause(state *ProjectState, f FieldState) (string, error) {
-	target, err := state.relatedTo(f)
+	target, key, err := state.relatedKey(f)
 	if err != nil {
 		return "", err
 	}
-	pk := target.PrimaryKey()
-	if pk == nil {
-		return "", fmt.Errorf("migrations: model %s has no primary key to refer to", target.Label())
-	}
-	return "REFERENCES " + e.q(target.Table) + " (" + e.q(pk.Column) + ")" + f.RelOnDelete.Clause() + orm.DeferredClause, nil
+	return "REFERENCES " + e.q(target.Table) + " (" + e.q(key.Column) + ")" + f.RelOnDelete.Clause() + orm.DeferredClause, nil
 }
 
 // createTableSQL renders CREATE TABLE named table for the fields of ms, with
@@ -394,7 +391,8 @@ func schemaEqual(a, b FieldState) bool {
 	return a.Kind == b.Kind && a.PrimaryKey == b.PrimaryKey && a.Null == b.Null && a.Unique == b.Unique &&
 		a.MaxLength == b.MaxLength && a.MaxDigits == b.MaxDigits && a.DecimalPlaces == b.DecimalPlaces &&
 		shouldIndex(a) == shouldIndex(b) && a.IsRelation() == b.IsRelation() &&
-		a.RelTo == b.RelTo && a.RelOnDelete == b.RelOnDelete && a.RelNoDBConstraint == b.RelNoDBConstraint
+		a.RelTo == b.RelTo && a.RelToField == b.RelToField && a.RelOnDelete == b.RelOnDelete &&
+		a.RelNoDBConstraint == b.RelNoDBConstraint
 }
 
 // alterField changes the column of oldF into the column of newF, or updates
@@ -424,10 +422,36 @@ func (e *SchemaEditor) alterField(ctx context.Context, from, to *ProjectState, o
 				exprs[newF.Column] = "coalesce(" + e.q(oldF.Column) + ", " + literal + ")"
 			}
 		}
-		return e.remakeTable(ctx, to, oldMS, newMS, exprs)
+		if err := e.remakeTable(ctx, to, oldMS, newMS, exprs); err != nil {
+			return err
+		}
+		return e.remakeReferrers(ctx, from, to, newMS, oldF, newF)
 	default:
-		return e.alterFieldPostgres(ctx, to, oldMS, newMS, oldF, newF, oneOff)
+		return e.alterFieldPostgres(ctx, from, to, oldMS, newMS, oldF, newF, oneOff)
 	}
+}
+
+// remakeReferrers rebuilds the SQLite tables of the foreign keys that refer
+// to a primary key or unique field whose type changed from oldF to newF, so
+// their columns take the new type. The table of ms itself was rebuilt by the
+// caller.
+func (e *SchemaEditor) remakeReferrers(ctx context.Context, from, to *ProjectState, ms *ModelState, oldF, newF FieldState) error {
+	if (!newF.PrimaryKey && !newF.Unique) || e.bareType(oldF) == e.bareType(newF) {
+		return nil
+	}
+	done := map[string]bool{ms.Label(): true}
+	for _, r := range referrersOf(from, to, ms.Label(), newF) {
+		label := r.model.Label()
+		oldMS, ok := from.Models[label]
+		if done[label] || !ok {
+			continue
+		}
+		done[label] = true
+		if err := e.remakeTable(ctx, to, oldMS, r.model, nil); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // derivedName is one index or constraint whose name is computed from the

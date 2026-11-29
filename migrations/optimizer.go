@@ -410,11 +410,15 @@ func referencesModel(op Operation, name, app string) bool {
 }
 
 // referencesField reports whether op touches the field of the model in app. A
-// foreign key to the model counts as a reference to each of its fields,
-// because the referenced column is not known here.
+// foreign key with a to_field references that field only. A foreign key to
+// the primary key counts as a reference to each field of the model, because
+// the primary key is not known here.
 func referencesField(op Operation, model, field, app string) bool {
 	label := ModelLabel(app, model)
-	pointsTo := func(f FieldState) bool { return f.IsRelation() && (f.RelTo == label || f.RelThrough == label) }
+	pointsTo := func(f FieldState) bool {
+		return f.IsRelation() && (f.RelThrough == label ||
+			(f.RelTo == label && (f.RelToField == "" || f.RelToField == field)))
+	}
 	switch o := op.(type) {
 	case AddField:
 		return (o.Model == model && o.Field.Name == field) || pointsTo(o.Field)

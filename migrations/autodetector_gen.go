@@ -456,7 +456,10 @@ func (a *Autodetector) generateAddedFields() error {
 
 // generateAlteredFields generates AlterField for the fields whose definition
 // changed. A renamed field is left alone: RenameField covers its name and
-// column, and nothing else may differ for the rename to be offered.
+// column, and nothing else may differ for the rename to be offered. A foreign
+// key whose column type changed only with the field it refers to is left
+// alone too: AlterField of that field retypes it, as in Django, where the
+// type of a foreign key is not part of its definition.
 func (a *Autodetector) generateAlteredFields() error {
 	for _, key := range sortedCommon(a.oldFields, a.newFields, compareFieldKeys) {
 		mk := modelKey{key.app, key.model}
@@ -475,6 +478,19 @@ func (a *Autodetector) generateAlteredFields() error {
 			tApp, tName := splitLabel(field.RelTo)
 			if _, ok := a.renamedModels[modelKey{tApp, tName}]; ok {
 				compared.RelTo = old.RelTo
+			}
+			// RenameField repoints the to_field of the foreign keys to the
+			// renamed field.
+			if field.RelToField != "" {
+				if oldName, ok := a.renamedFields[fieldKey{tApp, tName, field.RelToField}]; ok && oldName == old.RelToField {
+					compared.RelTo, compared.RelToField = old.RelTo, old.RelToField
+				}
+			}
+			// The column type of a foreign key follows the field it refers
+			// to, so it is no alteration of the foreign key itself.
+			if !field.IsManyToMany() && !old.IsManyToMany() {
+				compared.Kind, compared.MaxLength = old.Kind, old.MaxLength
+				compared.MaxDigits, compared.DecimalPlaces = old.MaxDigits, old.DecimalPlaces
 			}
 			if field.RelThrough != "" {
 				thApp, thName := splitLabel(field.RelThrough)

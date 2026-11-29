@@ -395,6 +395,9 @@ func (w *writer) fieldParts(f FieldState) string {
 	if f.RelTo != "" {
 		parts = append(parts, fmt.Sprintf("RelTo: %q", f.RelTo))
 	}
+	if f.RelToField != "" {
+		parts = append(parts, fmt.Sprintf("RelToField: %q", f.RelToField))
+	}
 	if f.RelOnDelete != orm.OnDeleteDoNothing {
 		parts = append(parts, "RelOnDelete: "+onDeleteSource(f.RelOnDelete))
 	}

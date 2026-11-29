@@ -210,9 +210,9 @@ func TestRenameFieldCase(t *testing.T) {
 
 // Ported from Django: tests/migrations/test_operations.py::OperationTests.test_rename_referenced_field_state_forward
 //
-// The Go state has no to_field and no from_fields, so only the part that
-// renames the referenced field is ported: the foreign key to the model keeps
-// pointing at it and the field is renamed.
+// The Go state has no ForeignObject and no from_fields, so the part about
+// the ForeignObject fo is left out: the to_field of the foreign key follows
+// the renamed field.
 func TestRenameReferencedFieldStateForward(t *testing.T) {
 	state := migrations.NewProjectState()
 	state.AddModel(&migrations.ModelState{App: "app", Name: "Model", Table: "app_model", Fields: []migrations.FieldState{
@@ -220,7 +220,7 @@ func TestRenameReferencedFieldStateForward(t *testing.T) {
 		{Name: "Field", Column: "field", Kind: orm.KindInt, Unique: true},
 	}})
 	state.AddModel(&migrations.ModelState{App: "app", Name: "OtherModel", Table: "app_othermodel", Fields: []migrations.FieldState{
-		idField, fkField("FK", "fk_id", "app.Model"),
+		idField, toField(fkField("FK", "fk_id", "app.Model"), "Field"),
 	}})
 	operation := migrations.RenameField{Model: "Model", OldName: "Field", NewName: "Renamed"}
 	newState := stateForwards(t, "app", state, operation)
@@ -228,6 +228,8 @@ func TestRenameReferencedFieldStateForward(t *testing.T) {
 		t.Error("the state has no field Renamed")
 	}
 	djangotest.AssertEqual(t, fieldOf(t, newState, "app", "OtherModel", "FK").RelTo, "app.Model")
+	djangotest.AssertEqual(t, fieldOf(t, newState, "app", "OtherModel", "FK").RelToField, "Renamed")
+	djangotest.AssertEqual(t, fieldOf(t, state, "app", "OtherModel", "FK").RelToField, "Field")
 }
 
 // Ported from Django: tests/migrations/test_operations.py::OperationTests.test_remove_unique_together_on_pk_field

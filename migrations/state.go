@@ -42,6 +42,10 @@ type FieldState struct {
 	RelKind orm.RelKind
 	// RelTo is the label of the referenced model, "app.Model", for a relation.
 	RelTo string
+	// RelToField is the Go name of the field of the referenced model that a
+	// foreign key or one-to-one field refers to under the tag to_field=, or
+	// "" for its primary key.
+	RelToField string
 	// RelOnDelete is the ON DELETE action of a foreign key.
 	RelOnDelete orm.OnDelete
 	// RelNoDBConstraint reports db_constraint=false: the column of a foreign
@@ -147,6 +151,9 @@ func fieldStateFromField(f *orm.Field) FieldState {
 		if f.Rel.Target != nil {
 			target := f.Rel.Target.ConcreteModel()
 			fs.RelTo = ModelLabel(target.App(), target.Name())
+			if key := f.Rel.TargetKey(); key != nil && !key.PrimaryKey {
+				fs.RelToField = key.Name
+			}
 		}
 	}
 	return fs
@@ -376,6 +383,65 @@ func (ps *ProjectState) relatedTo(f FieldState) (*ModelState, error) {
 			f.Name, f.RelTo)
 	}
 	return ms, nil
+}
+
+// relatedKey returns the model a foreign key or one-to-one field f points
+// to and the field of it that the column of f refers to: the field that
+// RelToField names, or the primary key.
+func (ps *ProjectState) relatedKey(f FieldState) (*ModelState, *FieldState, error) {
+	target, err := ps.relatedTo(f)
+	if err != nil {
+		return nil, nil, err
+	}
+	if f.RelToField == "" {
+		pk := target.PrimaryKey()
+		if pk == nil {
+			return nil, nil, fmt.Errorf("migrations: model %s has no primary key to refer to", target.Label())
+		}
+		return target, pk, nil
+	}
+	key, ok := target.FieldByName(f.RelToField)
+	if !ok {
+		return nil, nil, fmt.Errorf("migrations: field %s refers to field %s of model %s, which is not in the migration state",
+			f.Name, f.RelToField, target.Label())
+	}
+	return target, key, nil
+}
+
+// referringKeys returns every foreign key and one-to-one field whose column
+// refers to the field named name of the model label: by its RelToField, or
+// as the primary key when pk is set and the field has no RelToField.
+func (ps *ProjectState) referringKeys(label, name string, pk bool) []fieldRef {
+	var out []fieldRef
+	for _, ref := range ps.referencing(label) {
+		f := ref.field
+		if f.IsManyToMany() || f.RelTo != label {
+			continue
+		}
+		if f.RelToField == name || (pk && f.RelToField == "") {
+			out = append(out, ref)
+		}
+	}
+	return out
+}
+
+// retypeReferringKeys gives every foreign key whose column refers to the
+// field key of the model label the column type of key, and follows the chain
+// to the foreign keys that refer to such a foreign key in turn.
+func (ps *ProjectState) retypeReferringKeys(label string, key FieldState) {
+	for _, ref := range ps.referringKeys(label, key.Name, key.PrimaryKey) {
+		f := ref.field
+		kind := fkKindForPK(&key)
+		if f.Kind == kind && f.MaxLength == key.MaxLength && f.MaxDigits == key.MaxDigits &&
+			f.DecimalPlaces == key.DecimalPlaces {
+			continue
+		}
+		f.Kind = kind
+		f.MaxLength, f.MaxDigits, f.DecimalPlaces = key.MaxLength, key.MaxDigits, key.DecimalPlaces
+		if f.PrimaryKey || f.Unique {
+			ps.retypeReferringKeys(ref.model.Label(), *f)
+		}
+	}
 }
 
 // referencing returns every (model, field) whose relation points to label

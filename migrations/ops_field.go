@@ -137,7 +137,8 @@ type AlterField struct {
 	Default any
 }
 
-// StateForwards replaces the field definition.
+// StateForwards replaces the field definition. The foreign keys whose column
+// refers to the field take over its column type.
 func (o AlterField) StateForwards(app string, state *ProjectState) error {
 	ms, err := state.mustModel(app, o.Model)
 	if err != nil {
@@ -148,6 +149,7 @@ func (o AlterField) StateForwards(app string, state *ProjectState) error {
 		return errNoField(ms, o.Field.Name)
 	}
 	*f = o.Field
+	state.retypeReferringKeys(ms.Label(), *f)
 	return nil
 }
 
@@ -203,7 +205,8 @@ type RenameField struct {
 }
 
 // StateForwards renames the field and the references to it in the indexes and
-// unique-together sets of the model.
+// unique-together sets of the model and in the to_field of the foreign keys
+// that refer to it.
 func (o RenameField) StateForwards(app string, state *ProjectState) error {
 	ms, err := state.mustModel(app, o.Model)
 	if err != nil {
@@ -228,6 +231,9 @@ func (o RenameField) StateForwards(app string, state *ProjectState) error {
 	}
 	for _, set := range ms.UniqueTogether {
 		renameIn(set, o.OldName, o.NewName)
+	}
+	for _, ref := range state.referringKeys(ms.Label(), o.OldName, false) {
+		ref.field.RelToField = o.NewName
 	}
 	return nil
 }

@@ -192,14 +192,14 @@ func (e *SchemaEditor) syncThroughTable(ctx context.Context, state *ProjectState
 	mid := noUT.clone()
 	mid.Fields[1] = newTh.Fields[1]
 	if !f1Same {
-		if err := e.alterFieldPostgres(ctx, state, noUT, mid, noUT.Fields[1], mid.Fields[1], nil); err != nil {
+		if err := e.alterFieldPostgres(ctx, state, state, noUT, mid, noUT.Fields[1], mid.Fields[1], nil); err != nil {
 			return err
 		}
 	}
 	afterF2 := mid.clone()
 	afterF2.Fields[2] = newTh.Fields[2]
 	if !f2Same {
-		if err := e.alterFieldPostgres(ctx, state, mid, afterF2, mid.Fields[2], afterF2.Fields[2], nil); err != nil {
+		if err := e.alterFieldPostgres(ctx, state, state, mid, afterF2, mid.Fields[2], afterF2.Fields[2], nil); err != nil {
 			return err
 		}
 	}
