@@ -218,6 +218,20 @@ func applyManagers(m *Model, meta Meta) error {
 		}
 	}
 	m.managers = append([]AnyManager(nil), meta.Managers...)
+	if base := m.proxyFor; base != nil {
+		// A proxy model takes the managers of its base whose names it does not
+		// declare, and the default manager of the base when it declares no
+		// manager, as Django's Options.managers and default_manager do.
+		for _, mgr := range base.Managers() {
+			if !seen[mgr.Name()] {
+				m.managers = append(m.managers, mgr)
+			}
+		}
+		if len(meta.Managers) == 0 {
+			m.defaultManager = base.defaultManager
+		}
+		m.baseManager = base.baseManager
+	}
 	if meta.DefaultManager != "" {
 		mgr, ok := m.Manager(meta.DefaultManager)
 		if !ok {

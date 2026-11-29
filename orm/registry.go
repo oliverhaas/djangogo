@@ -79,6 +79,11 @@ func (r *Registry) RegisterApp(app string, model any) (*Model, error) {
 	if _, exists := r.byLabel[label]; exists {
 		return nil, fmt.Errorf("orm: model %s already registered", label)
 	}
+	if wm, ok := model.(withMeta); ok {
+		if meta := wm.Meta(); meta.Proxy {
+			return r.registerProxy(app, label, st, model, meta)
+		}
+	}
 
 	// Step 4: collect concrete fields and many-to-many fields.
 	var fields []*Field
@@ -91,6 +96,12 @@ func (r *Registry) RegisterApp(app string, model any) (*Model, error) {
 		if sf.Type == relCacheType {
 			cacheIndex = []int{i}
 			continue
+		}
+		if bm, ok := r.byType[sf.Type]; ok && sf.Anonymous {
+			return nil, fmt.Errorf(
+				"orm: model %s embeds the model %s: multi-table inheritance is not supported; "+
+					"for a proxy model declare a Meta method of %s that sets Proxy",
+				name, bm.Label(), name)
 		}
 		pf, gr, private, err := parsePrivateField(sf, []int{i})
 		if err != nil {

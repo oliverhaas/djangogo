@@ -265,7 +265,9 @@ func (r *Registry) resolveGenericRelation(m *Model, gr *GenericRelation) error {
 		return fmt.Errorf("orm: model %s field %s: %w", m.name, gr.Name, err)
 	}
 	gr.ctConds = conds
-	if gr.QueryName != "" {
+	// The generic relation of a proxy model is a copy of that of its concrete
+	// model, which owns the query name.
+	if gr.QueryName != "" && !m.Proxy() {
 		if related.byGenericQuery == nil {
 			related.byGenericQuery = make(map[string]*GenericRelation)
 		}

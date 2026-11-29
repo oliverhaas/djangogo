@@ -1145,6 +1145,22 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   the `OrderBy` terms of the queryset. `QuerySet.ExplicitOrdering` returns
   these terms without the default ordering of the model, Django's
   `query.order_by`.
+- ORM: proxy models, Django's `Meta.proxy`. A struct that embeds the struct
+  of a registered model and declares a `Meta` method that sets `Proxy` reads
+  and writes the rows of that model, with methods, managers, an ordering,
+  verbose names and signal handlers of its own:
+  `type MyPerson struct{ Person }` and
+  `func (MyPerson) Meta() orm.Meta { return orm.Meta{Proxy: true} }`.
+  Register the embedded model first. As in Django, a proxy model takes the
+  managers of the embedded model whose names it does not declare, and its
+  ordering when it sets none. A relation to a proxy model is a relation to
+  the table of its concrete model, and a proxy model has the reverse
+  relations of its concrete model. `Model.Proxy`, `Model.ProxyFor` and
+  `Model.ConcreteModel` are Django's `proxy`, `proxy_for_model` and
+  `concrete_model`. `CreateTables`, the migrations and the model checks skip
+  proxy models. Registration refuses a struct that embeds a registered model
+  without `Meta.Proxy`, Django's multi-table inheritance. Content types,
+  permissions, the admin and the serializers do not handle proxy models yet.
 
 ### Changed
 

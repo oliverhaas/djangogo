@@ -65,20 +65,26 @@ type incomingFK struct {
 }
 
 // incomingFKs returns every resolved FK in r (including auto-created M2M
-// through tables) that points to target, in registration and field-declaration
-// order.
+// through tables) that points to the table of target, in registration and
+// field-declaration order. A FK to a proxy model points to the table of its
+// concrete model, and the fields of a proxy model are left out: they are
+// those of the concrete model.
 func incomingFKs(r *Registry, target *Model) []incomingFK {
 	var out []incomingFK
+	target = target.ConcreteModel()
 	for _, m := range r.Models() {
+		if m.Proxy() {
+			continue
+		}
 		for _, f := range m.fields {
-			if f.Rel != nil && f.Rel.Target == target {
+			if f.Rel != nil && f.Rel.Target != nil && f.Rel.Target.ConcreteModel() == target {
 				out = append(out, incomingFK{model: m, field: f})
 			}
 		}
 	}
 	for _, tm := range r.autoThroughModels {
 		for _, f := range tm.fields {
-			if f.Rel != nil && f.Rel.Target == target {
+			if f.Rel != nil && f.Rel.Target != nil && f.Rel.Target.ConcreteModel() == target {
 				out = append(out, incomingFK{model: tm, field: f})
 			}
 		}

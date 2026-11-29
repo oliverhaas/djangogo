@@ -102,7 +102,8 @@ func fieldStateFromField(f *orm.Field) FieldState {
 			RelSymmetrical: f.Rel.Symmetrical,
 		}
 		if f.Rel.Target != nil {
-			fs.RelTo = ModelLabel(f.Rel.Target.App(), f.Rel.Target.Name())
+			target := f.Rel.Target.ConcreteModel()
+			fs.RelTo = ModelLabel(target.App(), target.Name())
 		}
 		if !f.Rel.AutoCreated && f.Rel.Through != nil {
 			fs.RelThrough = ModelLabel(f.Rel.Through.App(), f.Rel.Through.Name())
@@ -131,7 +132,8 @@ func fieldStateFromField(f *orm.Field) FieldState {
 		fs.RelKind = f.Rel.Kind
 		fs.RelOnDelete = f.Rel.OnDelete
 		if f.Rel.Target != nil {
-			fs.RelTo = ModelLabel(f.Rel.Target.App(), f.Rel.Target.Name())
+			target := f.Rel.Target.ConcreteModel()
+			fs.RelTo = ModelLabel(target.App(), target.Name())
 		}
 	}
 	return fs
@@ -391,6 +393,11 @@ type fieldRef struct {
 func StateFromRegistry(r *orm.Registry) *ProjectState {
 	ps := NewProjectState()
 	for _, m := range r.Models() {
+		if m.Proxy() {
+			// A proxy model has no table of its own; a relation to it is a
+			// relation to its concrete model.
+			continue
+		}
 		raw := m.Fields()
 		m2m := m.ManyToMany()
 		fields := make([]FieldState, 0, len(raw)+len(m2m))

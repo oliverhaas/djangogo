@@ -70,6 +70,18 @@ type Meta struct {
 	// Meta.base_manager_name). Without it the base manager is a plain
 	// manager. Django advises against a base manager that filters rows.
 	BaseManager string
+	// Proxy makes the model a proxy model (Django's Meta.proxy): the struct
+	// embeds the struct of one registered model and declares no fields of
+	// its own, and the model reads and writes the table of that model:
+	//	type MyPerson struct{ Person }
+	//	func (MyPerson) Meta() orm.Meta { return orm.Meta{Proxy: true} }
+	// Register the embedded model first. A proxy model has managers, an
+	// ordering, verbose names, signals and methods of its own. It takes the
+	// managers of the embedded model whose names Managers does not use,
+	// after those of Managers, and its ordering when Ordering and
+	// OrderingExprs are empty. Table, UniqueTogether, Indexes, Constraints
+	// and the options of fields belong to the concrete model.
+	Proxy bool
 }
 
 // withMeta is implemented by models that customize their Meta.

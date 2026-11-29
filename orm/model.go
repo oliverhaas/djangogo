@@ -38,6 +38,25 @@ type Model struct {
 	managers              []AnyManager
 	defaultManager        AnyManager
 	baseManager           AnyManager
+	proxyFor              *Model
+	concrete              *Model
+}
+
+// Proxy reports whether m is a proxy model, Django's Options.proxy.
+func (m *Model) Proxy() bool { return m.proxyFor != nil }
+
+// ProxyFor returns the model whose struct the proxy model m embeds, Django's
+// Options.proxy_for_model, or nil when m is not a proxy model.
+func (m *Model) ProxyFor() *Model { return m.proxyFor }
+
+// ConcreteModel returns the model whose table m reads and writes, Django's
+// Options.concrete_model: m itself, or for a proxy model the concrete model
+// at the end of its chain of proxies.
+func (m *Model) ConcreteModel() *Model {
+	if m.concrete != nil {
+		return m.concrete
+	}
+	return m
 }
 
 // Name returns the Go struct type name (e.g. "Author").

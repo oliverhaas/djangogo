@@ -107,6 +107,11 @@ func (r *Registry) resolveM2MRelations() error {
 	autoTables := make(map[string]*Model)
 
 	for _, m := range r.models {
+		if m.Proxy() {
+			// The fields of a proxy model share the relation of the concrete
+			// model, which this loop resolves.
+			continue
+		}
 		for _, f := range m.m2mFields {
 			tm, ok := r.byType[f.Rel.targetType]
 			if !ok {

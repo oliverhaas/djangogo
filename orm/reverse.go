@@ -83,6 +83,11 @@ func (m *Model) reverseForField(f *Field) *ReverseRelation {
 // resolveReverseRelations populates reverse relation metadata on every target
 // model in r. Existing reverse metadata is cleared first so Resolve remains
 // idempotent.
+//
+// As in Django, whose relation tree holds concrete models only, a relation
+// to a proxy model is a reverse relation of the concrete model, and every
+// proxy model shares the reverse relations of its concrete model. The fields
+// of a proxy model add none.
 func (r *Registry) resolveReverseRelations() {
 	for _, m := range r.models {
 		m.reverseRels = nil
@@ -92,6 +97,9 @@ func (r *Registry) resolveReverseRelations() {
 		m.ambiguousReverseQuery = make(map[string]bool)
 	}
 	for _, src := range r.models {
+		if src.Proxy() {
+			continue
+		}
 		lowerSrc := strings.ToLower(src.name)
 		registerReverse := func(f *Field) {
 			if f.Rel == nil || f.Rel.Target == nil {
@@ -102,7 +110,7 @@ func (r *Registry) resolveReverseRelations() {
 			if f.Rel.Kind == RelM2M && f.Rel.Symmetrical {
 				return
 			}
-			target := f.Rel.Target
+			target := f.Rel.Target.ConcreteModel()
 			hidden := strings.HasSuffix(f.Rel.RelatedName, "+")
 
 			accessorName := f.Rel.RelatedName
@@ -155,6 +163,15 @@ func (r *Registry) resolveReverseRelations() {
 		}
 		for _, f := range src.m2mFields {
 			registerReverse(f)
+		}
+	}
+	for _, m := range r.models {
+		if c := m.ConcreteModel(); c != m {
+			m.reverseRels = c.reverseRels
+			m.byReverseName = c.byReverseName
+			m.byReverseQuery = c.byReverseQuery
+			m.ambiguousReverseName = c.ambiguousReverseName
+			m.ambiguousReverseQuery = c.ambiguousReverseQuery
 		}
 	}
 }

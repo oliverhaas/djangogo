@@ -40,6 +40,12 @@ func checkModels(ctx *Context) []Message {
 		if len(ctx.Apps) > 0 && !slices.Contains(ctx.Apps, m.App()) {
 			continue
 		}
+		if m.Proxy() {
+			// A proxy model shares the table of its concrete model and has no
+			// fields of its own, Django's empty local_fields.
+			messages = append(messages, checkModelName(m)...)
+			continue
+		}
 		table := m.Table()
 		if _, seen := users[table]; !seen {
 			tables = append(tables, table)

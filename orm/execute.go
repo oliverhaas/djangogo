@@ -97,7 +97,10 @@ func (db *DB) createTable(ctx context.Context, m *Model, created map[*Model]bool
 // whose table is not in created.
 func refersAhead(m *Model, created map[*Model]bool) bool {
 	for _, f := range m.Fields() {
-		if f.Rel != nil && f.Rel.Target != nil && f.Rel.Target != m && !created[f.Rel.Target] {
+		if f.Rel == nil || f.Rel.Target == nil {
+			continue
+		}
+		if t := f.Rel.Target.ConcreteModel(); t != m && !created[t] {
 			return true
 		}
 	}
@@ -113,6 +116,7 @@ func creationOrder(models []*Model) []*Model {
 	state := make(map[*Model]int, len(models)) // 0 new, 1 visiting, 2 done
 	var visit func(m *Model)
 	visit = func(m *Model) {
+		m = m.ConcreteModel()
 		if state[m] != 0 {
 			return
 		}
