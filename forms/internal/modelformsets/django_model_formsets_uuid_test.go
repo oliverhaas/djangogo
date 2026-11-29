@@ -80,15 +80,37 @@ func TestInlineformsetFactoryNullsDefaultPKsChildEditablePK(t *testing.T) {
 }
 
 // Ported from Django: tests/model_formsets/test_uuid.py::InlineFormsetTests.test_inlineformset_factory_nulls_default_pks_alternate_key_relation
+//
+// #24958 - Variant of test_inlineformset_factory_nulls_default_pks for
+// the case of a parent object with a UUID alternate key and a child
+// object that relates to that alternate key.
 func TestInlineformsetFactoryNullsDefaultPKsAlternateKeyRelation(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: relations have no to_field, " +
-		"Django: ChildRelatedViaAK points at the uuid of ParentWithUUIDAlternateKey")
+	eachDB(t, func(t *testing.T, db *orm.DB) {
+		formSet := forms.NewInlineFormSet[ParentWithUUIDAlternateKey, ChildRelatedViaAK](db, "",
+			forms.WithFields(forms.AllFields))
+		assertParentInitialNil(t, formSet.Forms()[0])
+	})
 }
 
 // Ported from Django: tests/model_formsets/test_uuid.py::InlineFormsetTests.test_inlineformset_factory_nulls_default_pks_alternate_key_relation_data
+//
+// If form data is provided, a parent's auto-generated alternate key is
+// set.
 func TestInlineformsetFactoryNullsDefaultPKsAlternateKeyRelationData(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: relations have no to_field, " +
-		"Django: ChildRelatedViaAK points at the uuid of ParentWithUUIDAlternateKey")
+	eachDB(t, func(t *testing.T, db *orm.DB) {
+		formSet := forms.NewInlineFormSet[ParentWithUUIDAlternateKey, ChildRelatedViaAK](db, "",
+			forms.WithFields(forms.AllFields)).Bind(url.Values{
+			"childrelatedviaak_set-TOTAL_FORMS":   {"3"},
+			"childrelatedviaak_set-INITIAL_FORMS": {"0"},
+			"childrelatedviaak_set-MAX_NUM_FORMS": {""},
+			"childrelatedviaak_set-0-name":        {"Test"},
+			"childrelatedviaak_set-1-name":        {""},
+			"childrelatedviaak_set-2-name":        {""},
+		})
+		djangotest.AssertEqual(t, formSet.IsValid(), true)
+		djangotest.AssertEqual(t, formSet.Instance().UUID.IsZero(), false)
+		djangotest.AssertEqual(t, formSet.ModelForms()[0].Instance().Parent.Key(), any(formSet.Instance().UUID))
+	})
 }
 
 // fieldDefer is a form whose fields can be looked up by name.

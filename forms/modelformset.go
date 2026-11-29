@@ -157,7 +157,7 @@ func (s *ModelFormSet[T]) GetQuerySet() *orm.QuerySet[T] {
 			// null key would match the rows without a parent.
 			qs = qs.None()
 		case in.fk != nil:
-			qs = qs.Filter(in.fk.Attr, in.parentPKValue())
+			qs = qs.Filter(in.fk.Attr, in.parentKeyValue())
 		default:
 			rows, err := in.genericRows(s.context(), s.db)
 			if err != nil {
@@ -793,7 +793,10 @@ type inlineSpec struct {
 	ctField, idField *orm.Field
 	parentModel      *orm.Model // nil for a generic relation without a parent
 	parent           any        // a pointer to the parent instance
-	saveAsNew        *bool
+	// ownParent is true while parent is the new row of the formset itself,
+	// not one of WithInstance, so that each bound copy gets a new row.
+	ownParent bool
+	saveAsNew *bool
 	// forConcrete points at the ForConcreteModel field of a generic inline
 	// formset.
 	forConcrete *bool
@@ -822,12 +825,61 @@ func (in *inlineSpec) parentPKValue() any {
 	return rv.FieldByIndex(in.parentModel.PrimaryKey().Index).Interface()
 }
 
+// parentKey returns the field of the parent model that the foreign key
+// holds: the primary key, or the field of its to_field.
+func (in *inlineSpec) parentKey() *orm.Field {
+	if in.fk == nil || in.fk.Rel.ToField == "" {
+		return in.parentModel.PrimaryKey()
+	}
+	key, _ := in.parentModel.FieldByAttr(in.fk.Rel.TargetKey().Attr)
+	return key
+}
+
+// parentKeyValue returns the value of the parent that the foreign key
+// holds, Django's fk_value of _construct_form: the primary key, or the value
+// of the to_field.
+func (in *inlineSpec) parentKeyValue() any {
+	key, _ := instanceKeyValue(in.parentModel, in.parentKey(), in.parent)
+	return key
+}
+
+// parentKeyText returns the value of parentKeyValue as a widget submits it.
+// The second result is false while the parent has no such value.
+func (in *inlineSpec) parentKeyText() (string, bool) {
+	if isZeroKey(in.parentKeyValue()) {
+		return "", false
+	}
+	return instanceKey(in.parentModel, in.parentKey(), in.parent)
+}
+
+// isZeroKey reports whether v, a key value, is nil or the zero value of its
+// type.
+func isZeroKey(v any) bool { return v == nil || reflect.ValueOf(v).IsZero() }
+
+// setParentKeyDefault gives a new parent the default of the to_field of the
+// foreign key, as Django's Model() does and its add_fields keeps when the
+// formset has data. Django drops that default without data, and always for
+// the primary key; Go gives a new parent no defaults, so these keep none.
+func (in *inlineSpec) setParentKeyDefault(ctx context.Context) error {
+	key := in.parentKey()
+	if in.fk == nil || key == nil || key == in.parentModel.PrimaryKey() || !key.HasDefault ||
+		in.parentHasPK() || !isZeroKey(in.parentKeyValue()) {
+		return nil
+	}
+	def, err := key.DefaultValue(ctx)
+	if err != nil || def == nil {
+		return err
+	}
+	return PopulateStruct(in.parentModel, map[string]any{key.Attr: def}, in.parent)
+}
+
 // addField puts the hidden foreign key field on a form, Django's add_fields
 // of BaseInlineFormSet. Its label is that of the field it replaces, or the
-// verbose name of the foreign key.
+// verbose name of the foreign key. A foreign key with to_field holds the
+// value of that field of the parent.
 func (in *inlineSpec) addField(f *Form) {
 	name := in.fk.Attr
-	field := &InlineForeignKeyField{parent: in.parent, parentModel: in.parentModel, pkField: in.fk.PrimaryKey}
+	field := &InlineForeignKeyField{parent: in.parent, parentKey: in.parentKeyText, pkField: in.fk.PrimaryKey}
 	opts := []FieldOption{Required(false)}
 	if !in.fk.PrimaryKey {
 		label := fieldLabel(in.fk)
@@ -836,8 +888,8 @@ func (in *inlineSpec) addField(f *Form) {
 		}
 		opts = append(opts, Label(label))
 	}
-	if in.parentHasPK() {
-		opts = append(opts, Initial(in.parentPKValue()))
+	if _, ok := in.parentKeyText(); ok {
+		opts = append(opts, Initial(in.parentKeyValue()))
 	}
 	field.init(field, HiddenInput{}, map[string]string{
 		"invalid_choice": "The inline value did not match the parent instance.",
@@ -854,9 +906,11 @@ func (in *inlineSpec) addField(f *Form) {
 type InlineForeignKeyField struct {
 	BaseField
 
-	parent      any
-	parentModel *orm.Model
-	pkField     bool
+	parent any
+	// parentKey returns the key of the parent that the foreign key holds as
+	// text, false while the parent has none.
+	parentKey func() (string, bool)
+	pkField   bool
 }
 
 // Clean returns the parent for an empty value or the key of the parent;
@@ -868,9 +922,9 @@ func (f *InlineForeignKeyField) Clean(value any) (any, error) {
 		}
 		return f.parent, nil
 	}
-	orig := "None"
-	if hasPK(f.parentModel, f.parent) {
-		orig, _ = instancePK(f.parentModel, f.parent)
+	orig, ok := f.parentKey()
+	if !ok {
+		orig = "None"
 	}
 	if pyString(value) != orig {
 		return nil, f.Error("invalid_choice")
@@ -930,7 +984,7 @@ func NewInlineFormSet[P, T any](db *orm.DB, fkName string, opts ...ModelFormOpti
 		s.MaxNum = 1
 	}
 	s.Prefix = accessorName(s.model, fk)
-	s.inline = &inlineSpec{fk: fk, parentModel: parentModel, parent: new(P), saveAsNew: &s.SaveAsNew}
+	s.inline = &inlineSpec{fk: fk, parentModel: parentModel, parent: new(P), ownParent: true, saveAsNew: &s.SaveAsNew}
 	return s
 }
 
@@ -1001,13 +1055,15 @@ func accessorName(model *orm.Model, fk *orm.Field) string {
 // Django's instance argument. Without it, or with nil, the parent is a new,
 // unsaved row and the formset has no initial forms.
 func (s *InlineFormSet[P, T]) WithInstance(parent *P) *InlineFormSet[P, T] {
-	if parent == nil {
+	own := parent == nil
+	if own {
 		parent = new(P)
 	}
 	c := *s
 	c.ModelFormSet = s.derive(s.clone())
 	if c.inline != nil {
 		c.inline.parent = parent
+		c.inline.ownParent = own
 		c.inline.saveAsNew = &c.SaveAsNew
 	}
 	return &c
@@ -1020,6 +1076,14 @@ func (s *InlineFormSet[P, T]) Bind(data url.Values) *InlineFormSet[P, T] {
 	c.ModelFormSet = s.ModelFormSet.Bind(data)
 	if c.inline != nil {
 		c.inline.saveAsNew = &c.SaveAsNew
+		if c.inline.ownParent {
+			c.inline.parent = new(P)
+		}
+		if len(data) > 0 {
+			if err := c.inline.setParentKeyDefault(c.context()); err != nil {
+				c.fail(err)
+			}
+		}
 	}
 	return &c
 }

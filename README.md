@@ -239,8 +239,7 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
   `{% lorem %}` is pongo2's tag. A template never runs a query: a relation renders empty unless the view loaded it with
   `SelectRelated` or `PrefetchRelated`.
 - **Forms:** no file fields, no localization and no custom
-  renderers. A model formset has no to_field relations.
-  The widget options of `ModelChoiceField` and `ModelMultipleChoiceField` do
+  renderers. The widget options of `ModelChoiceField` and `ModelMultipleChoiceField` do
   not carry the model instance, and a `limit_choices_to` function runs on each
   query of the options, where Django runs it once per form.
 - **Admin:** a registered model needs an integer primary key. An

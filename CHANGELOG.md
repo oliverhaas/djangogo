@@ -1284,7 +1284,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `dumpdata` and `loaddata` write and read the value of the `to_field`, and
   with natural foreign keys they look up the target by it. The `ModelForm`
   field of such a foreign key lists, submits and cleans the values of the
-  `to_field`, as Django's `to_field_name`. `makemigrations` writes the
+  `to_field`, as Django's `to_field_name`. An inline formset over such a
+  foreign key selects, checks and saves the rows by the value of the
+  `to_field` of the parent. A bound inline formset gives a new parent the
+  default of that field, as Django does. `makemigrations` writes the
   `to_field` of a foreign key, and `migrate` creates its FOREIGN KEY
   constraint on the target column. A renamed target field gives one
   `RenameField`, which repoints the `to_field`. A new type of the target

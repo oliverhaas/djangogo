@@ -16,8 +16,81 @@ import (
 
 // Ported from Django: tests/model_formsets_regress/tests.py::InlineFormsetTests.test_formset_over_to_field
 func TestFormsetOverToField(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: a relation points at the primary key of its target, there is no to_field; " +
-		"Django: UserSite.user has to_field=\"username\"")
+	// A formset over a ForeignKey with a to_field can be saved.
+	eachDB(t, func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		form := forms.NewModelForm[User](db, forms.WithFields(forms.AllFields))
+		formSet := forms.NewInlineFormSet[User, UserSite](db, "", forms.WithFields(forms.AllFields))
+
+		// Instantiate the Form and FormSet to prove
+		// you can create a form with no data
+		djangotest.AssertEqual(t, form.Err(), nil)
+		djangotest.AssertEqual(t, formSet.WithInstance(&User{}).Err(), nil)
+
+		// Now create a new User and UserSite instance
+		data := postData(
+			"serial", "1",
+			"username", "apollo13",
+			"usersite_set-TOTAL_FORMS", "1",
+			"usersite_set-INITIAL_FORMS", "0",
+			"usersite_set-MAX_NUM_FORMS", "0",
+			"usersite_set-0-data", "10",
+			"usersite_set-0-user", "apollo13",
+		)
+		bound := form.Bind(data)
+		if !bound.IsValid() {
+			t.Fatalf("Errors found on form:%v", bound.Errors().Messages())
+		}
+		user, err := bound.Save(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		save := func(data url.Values) {
+			t.Helper()
+			formset := formSet.WithInstance(user).Bind(data)
+			if !formset.IsValid() {
+				t.Fatalf("Errors found on formset:%v", errorMessages(formset.Errors()))
+			}
+			if _, err := formset.Save(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+		save(data)
+		usersite := all(t, orm.Query[UserSite](db))
+		djangotest.AssertEqual(t, usersite[0].Data, 10)
+		djangotest.AssertEqual(t, usersite[0].User.Key(), any("apollo13"))
+
+		// Now update the UserSite instance
+		save(postData(
+			"usersite_set-TOTAL_FORMS", "1",
+			"usersite_set-INITIAL_FORMS", "1",
+			"usersite_set-MAX_NUM_FORMS", "0",
+			"usersite_set-0-id", strconv.FormatInt(usersite[0].ID, 10),
+			"usersite_set-0-data", "11",
+			"usersite_set-0-user", "apollo13",
+		))
+		usersite = all(t, orm.Query[UserSite](db))
+		djangotest.AssertEqual(t, usersite[0].Data, 11)
+		djangotest.AssertEqual(t, usersite[0].User.Key(), any("apollo13"))
+
+		// Now add a new UserSite instance
+		save(postData(
+			"usersite_set-TOTAL_FORMS", "2",
+			"usersite_set-INITIAL_FORMS", "1",
+			"usersite_set-MAX_NUM_FORMS", "0",
+			"usersite_set-0-id", strconv.FormatInt(usersite[0].ID, 10),
+			"usersite_set-0-data", "11",
+			"usersite_set-0-user", "apollo13",
+			"usersite_set-1-data", "42",
+			"usersite_set-1-user", "apollo13",
+		))
+		usersite = all(t, orm.Query[UserSite](db).OrderBy("data"))
+		djangotest.AssertEqual(t, usersite[0].Data, 11)
+		djangotest.AssertEqual(t, usersite[0].User.Key(), any("apollo13"))
+		djangotest.AssertEqual(t, usersite[1].Data, 42)
+		djangotest.AssertEqual(t, usersite[1].User.Key(), any("apollo13"))
+	})
 }
 
 // Ported from Django: tests/model_formsets_regress/tests.py::InlineFormsetTests.test_formset_over_inherited_model
@@ -92,20 +165,58 @@ func TestFormsetOverInheritedModel(t *testing.T) {
 
 // Ported from Django: tests/model_formsets_regress/tests.py::InlineFormsetTests.test_inline_model_with_to_field
 func TestInlineModelWithToField(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: a relation points at the primary key of its target, there is no to_field; " +
-		"Django: UserSite.user has to_field=\"username\"")
+	// #13794 --- An inline model with a to_field of a formset with instance
+	// has working relations. Go has no exclude of is_superuser, a field
+	// that User does not have: the form takes every field.
+	eachDB(t, func(t *testing.T, db *orm.DB) {
+		formSet := forms.NewInlineFormSet[User, UserSite](db, "", forms.WithFields(forms.AllFields))
+
+		user := create(t, db, &User{Username: "guido", Serial: 1337})
+		create(t, db, &UserSite{User: fkKey[User](user.Username), Data: 10})
+		formset := formSet.WithInstance(user)
+
+		// Testing the inline model's relation
+		djangotest.AssertEqual(t, formset.ModelForms()[0].Instance().User.Key(), any("guido"))
+	})
 }
 
 // Ported from Django: tests/model_formsets_regress/tests.py::InlineFormsetTests.test_inline_model_with_primary_to_field
 func TestInlineModelWithPrimaryToField(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: a relation points at the primary key of its target, there is no to_field; " +
-		"Django: UserPreferences.user has to_field=\"username\"")
+	// An inline model with a OneToOneField with to_field & primary key.
+	eachDB(t, func(t *testing.T, db *orm.DB) {
+		formSet := forms.NewInlineFormSet[User, UserPreferences](db, "", forms.WithFields(forms.AllFields))
+		user := create(t, db, &User{Username: "guido", Serial: 1337})
+		create(t, db, &UserPreferences{User: o2oKey[User](user.Username), FavoriteNumber: 10})
+		formset := formSet.WithInstance(user)
+		field, ok := formset.Forms()[0].FieldDef("user")
+		if !ok {
+			t.Fatal("the form has no field user")
+		}
+		djangotest.AssertEqual(t, field.Base().Initial, any("guido"))
+	})
 }
 
 // Ported from Django: tests/model_formsets_regress/tests.py::InlineFormsetTests.test_inline_model_with_to_field_to_rel
+//
+// Django's formset sets profile_id to 1, the primary key of the user that
+// the to_field of the profile points at, while the column holds the
+// username. Go keeps the username, the value that the relation stores.
 func TestInlineModelWithToFieldToRel(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: a relation points at the primary key of its target, there is no to_field; " +
-		"Django: ProfileNetwork.profile has to_field=\"user\"")
+	// #13794 --- An inline model with a to_field to a related field of a
+	// formset with instance has working relations.
+	eachDB(t, func(t *testing.T, db *orm.DB) {
+		formSet := forms.NewInlineFormSet[UserProfile, ProfileNetwork](db, "", forms.WithFields(forms.AllFields))
+
+		user := create(t, db, &User{Username: "guido", Serial: 1337, ID: 1})
+		djangotest.AssertEqual(t, user.ID, int64(1))
+		profile := create(t, db, &UserProfile{User: fkKey[User](user.Username), About: "about", ID: 2})
+		djangotest.AssertEqual(t, profile.ID, int64(2))
+		create(t, db, &ProfileNetwork{Profile: fkKey[UserProfile](user.Username), Network: 10, Identifier: 10})
+		formset := formSet.WithInstance(profile)
+
+		// Testing the inline model's relation
+		djangotest.AssertEqual(t, formset.ModelForms()[0].Instance().Profile.Key(), any("guido"))
+	})
 }
 
 // Ported from Django: tests/model_formsets_regress/tests.py::InlineFormsetTests.test_formset_with_none_instance
@@ -188,7 +299,7 @@ func TestSaveAsNewWithNewInlines(t *testing.T) {
 func TestInlineFormsetInitialData(t *testing.T) {
 	eachDB(t, func(t *testing.T, db *orm.DB) {
 		user := create(t, db, &User{Username: "bibi", Serial: 1})
-		create(t, db, &UserSite{User: fk[User](user.ID), Data: 7})
+		create(t, db, &UserSite{User: fkKey[User](user.Username), Data: 7})
 		formSet := forms.NewInlineFormSet[User, UserSite](db, "", forms.WithFields(forms.AllFields))
 		formSet.Extra = 2
 
@@ -496,7 +607,6 @@ func TestShouldDeleteCustomDelete(t *testing.T) {
 }
 
 // redeleteData is the data of RedeleteTests for the user u and the row us.
-// The user value is the primary key of the user, as UserSite points at it.
 func redeleteData(u *User, us *UserSite) []string {
 	return []string{
 		"serial", "1",
@@ -506,7 +616,7 @@ func redeleteData(u *User, us *UserSite) []string {
 		"usersite_set-MAX_NUM_FORMS", "1",
 		"usersite_set-0-id", strconv.FormatInt(us.ID, 10),
 		"usersite_set-0-data", "7",
-		"usersite_set-0-user", strconv.FormatInt(u.ID, 10),
+		"usersite_set-0-user", u.Username,
 		"usersite_set-0-DELETE", "1",
 	}
 }
@@ -515,7 +625,7 @@ func redeleteData(u *User, us *UserSite) []string {
 func TestResubmit(t *testing.T) {
 	eachDB(t, func(t *testing.T, db *orm.DB) {
 		u := create(t, db, &User{Username: "foo", Serial: 1})
-		us := create(t, db, &UserSite{User: fk[User](u.ID), Data: 7})
+		us := create(t, db, &UserSite{User: fkKey[User](u.Username), Data: 7})
 		formsetCls := forms.NewInlineFormSet[User, UserSite](db, "", forms.WithFields(forms.AllFields))
 		data := postData(redeleteData(u, us)...)
 		formset := formsetCls.WithInstance(u).Bind(data)
@@ -539,7 +649,7 @@ func TestResubmit(t *testing.T) {
 func TestDeleteAlreadyDeleted(t *testing.T) {
 	eachDB(t, func(t *testing.T, db *orm.DB) {
 		u := create(t, db, &User{Username: "foo", Serial: 1})
-		us := create(t, db, &UserSite{User: fk[User](u.ID), Data: 7})
+		us := create(t, db, &UserSite{User: fkKey[User](u.Username), Data: 7})
 		formsetCls := forms.NewInlineFormSet[User, UserSite](db, "", forms.WithFields(forms.AllFields))
 		formset := formsetCls.WithInstance(u).Bind(postData(redeleteData(u, us)...))
 		if _, err := orm.Query[UserSite](db).Filter("pk", us.ID).Delete(context.Background()); err != nil {

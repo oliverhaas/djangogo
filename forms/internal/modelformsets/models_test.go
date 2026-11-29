@@ -313,12 +313,35 @@ type User struct {
 }
 
 // UserSite is the UserSite model of Django's
-// tests/model_formsets_regress/models.py. Its foreign key points at the
-// primary key of User: the Go ORM has no to_field="username".
+// tests/model_formsets_regress/models.py.
 type UserSite struct {
 	ID   int64
-	User orm.FK[User]
+	User orm.FK[User] `orm:"on_delete=cascade;to_field=username"`
 	Data int
+}
+
+// UserProfile is the UserProfile model of Django's
+// tests/model_formsets_regress/models.py.
+type UserProfile struct {
+	ID    int64
+	User  orm.FK[User] `orm:"on_delete=cascade;unique;to_field=username"`
+	About string       `orm:"type=text"`
+}
+
+// UserPreferences is the UserPreferences model of Django's
+// tests/model_formsets_regress/models.py.
+type UserPreferences struct {
+	User           orm.O2O[User] `orm:"on_delete=cascade;to_field=username;pk"`
+	FavoriteNumber int
+}
+
+// ProfileNetwork is the ProfileNetwork model of Django's
+// tests/model_formsets_regress/models.py.
+type ProfileNetwork struct {
+	ID         int64
+	Profile    orm.FK[UserProfile] `orm:"on_delete=cascade;to_field=user"`
+	Network    int
+	Identifier int
 }
 
 // Network is the Network model of Django's
@@ -360,6 +383,22 @@ type Host struct {
 // String returns the hostname.
 func (h Host) String() string { return h.Hostname }
 
+// ParentWithUUIDAlternateKey is the ParentWithUUIDAlternateKey model of
+// Django's tests/model_formsets/models.py.
+type ParentWithUUIDAlternateKey struct {
+	ID   int64
+	UUID orm.UUID `orm:"unique;default=uuid4;editable=false"`
+	Name string   `orm:"max_length=50"`
+}
+
+// ChildRelatedViaAK is the ChildRelatedViaAK model of Django's
+// tests/model_formsets/models.py.
+type ChildRelatedViaAK struct {
+	ID     int64
+	Name   string                             `orm:"max_length=255"`
+	Parent orm.FK[ParentWithUUIDAlternateKey] `orm:"on_delete=cascade;to_field=uuid"`
+}
+
 // ConstraintPrice is Price with a unique constraint in place of
 // unique_together.
 type ConstraintPrice struct {
@@ -385,9 +424,10 @@ func models() []any {
 			&Product{}, &Price{}, &Repository{}, &Revision{}, &Person{}, &Team{}, &Player{},
 			&Poet{}, &Poem{}, &Post{}, &AutoPKParent{}, &UUIDPKChildOfAutoPKParent{}, &ConstraintPrice{},
 			&UUIDPKParent{}, &UUIDPKChild{}, &ChildWithEditablePK{}, &AutoPKChildOfUUIDPKParent{},
+			&ParentWithUUIDAlternateKey{}, &ChildRelatedViaAK{},
 		),
-		djangotest.App("model_formsets_regress", &User{}, &UserSite{}, &RegressPlace{}, &RegressRestaurant{},
-			&Manager{}, &Network{}, &Host{}),
+		djangotest.App("model_formsets_regress", &User{}, &UserSite{}, &UserProfile{}, &UserPreferences{},
+			&ProfileNetwork{}, &RegressPlace{}, &RegressRestaurant{}, &Manager{}, &Network{}, &Host{}),
 	}
 }
 
@@ -457,6 +497,22 @@ func assertErrContains(t *testing.T, err error, want string) {
 func fk[T any](pk int64) orm.FK[T] {
 	var f orm.FK[T]
 	f.SetPK(pk)
+	return f
+}
+
+// fkKey returns a foreign key that holds key, the primary key or the value
+// of the to_field of the row it points at.
+func fkKey[T any](key any) orm.FK[T] {
+	var f orm.FK[T]
+	f.SetKey(key)
+	return f
+}
+
+// o2oKey returns a one-to-one relation that holds key, the primary key or
+// the value of the to_field of the row it points at.
+func o2oKey[T any](key any) orm.O2O[T] {
+	var f orm.O2O[T]
+	f.SetKey(key)
 	return f
 }
 
