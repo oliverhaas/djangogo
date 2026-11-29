@@ -1237,6 +1237,20 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   the rows of the content type of the child and has no reverse query
   name, as Django's copy with `mti_inherited`. A model has one concrete
   parent at most, and there is no explicit `parent_link=True` field.
+- Deleting a row can now give the foreign keys that refer to it their default
+  or a fixed value instead of NULL: `on_delete=set_default` and
+  `on_delete=set(<primary key>)` (`set()` for NULL) work as Django's
+  `SET_DEFAULT` and `SET(value)`. A foreign key takes a `default=` tag with a
+  primary key of its target. A default that a function computes, Django's
+  `default=callable`, comes from the new `Meta.DefaultFunc`, and a computed
+  value of `on_delete=set` from `Meta.OnDeleteSet`. Both take an
+  `orm.ValueFunc`, which gets the context of the save or the delete, so a
+  query in it runs in the same transaction; an error stops the save or the
+  delete. The delete calls the function only when rows refer to the deleted
+  ones, as Django's collector does. The registration refuses
+  `on_delete=set_default` without a default and `on_delete=set` without a
+  value, and `checks` reports `fields.E321`. `orm.Model.ApplyDefaults` and
+  the new `orm.Field.DefaultValue` take a context and return an error.
 
 ### Changed
 

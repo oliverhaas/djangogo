@@ -8,6 +8,7 @@
 package modelinheritanceregress_test
 
 import (
+	"context"
 	"time"
 
 	"github.com/oliverhaas/djangogo/djangotest"
@@ -61,12 +62,18 @@ type Wholesaler struct {
 	Retailer orm.FK[Supplier] `orm:"on_delete=cascade;related_name=wholesale_supplier"`
 }
 
-// Parent is tests/model_inheritance_regress/models.py::Parent without the
-// default datetime.now of created, which a tag cannot express; the test
-// sets it.
+// Parent is tests/model_inheritance_regress/models.py::Parent.
 type Parent struct {
 	ID      int64
 	Created time.Time
+}
+
+// Meta sets the default of created to the current time, Django's
+// default=datetime.datetime.now.
+func (Parent) Meta() orm.Meta {
+	return orm.Meta{DefaultFunc: map[string]orm.ValueFunc{
+		"created": func(context.Context) (any, error) { return time.Now(), nil },
+	}}
 }
 
 // Child is tests/model_inheritance_regress/models.py::Child.

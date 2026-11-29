@@ -1,6 +1,7 @@
 package orm
 
 import (
+	"context"
 	"fmt"
 	"reflect"
 	"strconv"
@@ -110,12 +111,19 @@ type Field struct {
 	// Rel describes the relation when this field is a relation field (e.g. FK[T]);
 	// it is nil for scalar fields.
 	Rel *Relation
-	// HasDefault reports whether a default= tag was given. It distinguishes a
-	// zero-valued default (e.g. default=0) from "no default at all".
+	// HasDefault reports whether the field has a default, a default= tag or
+	// a function of Meta.DefaultFunc. It distinguishes a zero-valued default
+	// (e.g. default=0) from "no default at all".
 	HasDefault bool
 	// Default is the parsed default value, typed by Kind: int64 for KindInt, bool
-	// for KindBool, string for KindChar/KindText. It is nil when HasDefault is false.
+	// for KindBool, string for KindChar/KindText. For a relation it is the
+	// primary key of the target that the default= tag gives, nil for an
+	// empty one (Django's default=None). It is nil when HasDefault is false
+	// and for a default of DefaultFunc.
 	Default any
+	// DefaultFunc is the function of Meta.DefaultFunc, Django's callable
+	// default, or nil. DefaultValue calls it.
+	DefaultFunc ValueFunc
 	// AutoNowAdd stamps a KindDateTime field with the current time on Create only.
 	AutoNowAdd bool
 	// AutoNow stamps a KindDateTime field with the current time on every Create
@@ -177,6 +185,40 @@ type Field struct {
 	// field that the model inherits through multi-table inheritance, or nil
 	// for a field of the table of the model itself.
 	inheritedFrom *Model
+	// defaultRaw is the text of the default= tag of a relation, which
+	// Resolve parses against the primary key of the target.
+	defaultRaw string
+}
+
+// DefaultValue returns the default of f, Django's Field.get_default: what
+// DefaultFunc returns for ctx, called anew each time, or Default. For a
+// relation, a pointer to an object of the target stands for its primary
+// key, as in Django's ForeignKey.get_default.
+func (f *Field) DefaultValue(ctx context.Context) (any, error) {
+	if f.DefaultFunc == nil {
+		return f.Default, nil
+	}
+	v, err := f.DefaultFunc(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("orm: default of field %s: %w", f.Name, err)
+	}
+	if f.Rel != nil {
+		return relationKey(f.Rel, v), nil
+	}
+	return v, nil
+}
+
+// relationKey returns the primary key of v when v is a pointer to an object
+// of the target of rel, and v itself otherwise.
+func relationKey(rel *Relation, v any) any {
+	if rel.Target == nil || rel.Target.goType == nil {
+		return v
+	}
+	rv := reflect.ValueOf(v)
+	if rv.Kind() != reflect.Pointer || rv.IsNil() || rv.Elem().Type() != rel.Target.goType {
+		return v
+	}
+	return pkValue(rel.Target, v)
 }
 
 // InheritedFrom returns the ancestor model whose table holds the column of f
@@ -412,19 +454,30 @@ func parseDefault(kind Kind, raw string) (any, error) {
 // applyRelationTagOption applies a single parsed tag token to a relation field.
 // A relation field accepts the common options (null, unique, blank, index,
 // editable=, verbose_name=, help_text=, unique_for_date=, unique_for_year=,
-// unique_for_month=, column=) and on_delete=, but rejects
-// scalar-only options such as max_length, type=text, and pk.
+// unique_for_month=, column=), on_delete= and default= (a primary key of the
+// target, empty for NULL), but rejects scalar-only options such as
+// max_length, type=text, and pk.
 func applyRelationTagOption(f *Field, fieldName, token string) error {
 	if handled, err := applyCommonTagOption(f, fieldName, token); handled || err != nil {
 		return err
 	}
 	switch {
 	case strings.HasPrefix(token, "on_delete="):
-		od, err := ParseOnDelete(token[len("on_delete="):])
+		raw := token[len("on_delete="):]
+		if inner, ok := strings.CutPrefix(raw, "set("); ok && strings.HasSuffix(inner, ")") {
+			f.Rel.OnDelete = OnDeleteSet
+			f.Rel.hasSetValue = true
+			f.Rel.setRaw = strings.TrimSuffix(inner, ")")
+			return nil
+		}
+		od, err := ParseOnDelete(raw)
 		if err != nil {
 			return fmt.Errorf("orm: field %s: %w", fieldName, err)
 		}
 		f.Rel.OnDelete = od
+	case strings.HasPrefix(token, "default="):
+		f.HasDefault = true
+		f.defaultRaw = token[len("default="):]
 	case strings.HasPrefix(token, "related_name="):
 		rn := token[len("related_name="):]
 		if rn == "" {
@@ -443,7 +496,7 @@ func applyRelationTagOption(f *Field, fieldName, token string) error {
 		}
 		f.PrimaryKey = true
 	case token == "type=text" || strings.HasPrefix(token, "max_length="),
-		token == "auto_now", token == "auto_now_add", strings.HasPrefix(token, "default="):
+		token == "auto_now", token == "auto_now_add":
 		return fmt.Errorf("orm: field %s: %q is not valid on a relation field", fieldName, token)
 	default:
 		return fmt.Errorf("orm: field %s: unknown tag option %q", fieldName, token)

@@ -77,6 +77,42 @@ type A struct {
 	Child           orm.FK[RChild] `orm:"related_name=child;on_delete=cascade"`
 	ChildSetNull    orm.FK[RChild] `orm:"null;related_name=child_setnull;on_delete=set_null"`
 	CascadeP        orm.FK[P]      `orm:"null;on_delete=cascade"`
+	SetValue        orm.FK[R]      `orm:"on_delete=set;related_name=setvalue"`
+	SetDefault      orm.FK[R]      `orm:"on_delete=set_default;related_name=setdefault_set"`
+	SetDefaultNone  orm.FK[R]      `orm:"null;default=;on_delete=set_default;related_name=setnull_nullable_set"`
+	O2oSetNull      orm.FK[R]      `orm:"null;on_delete=set_null;related_name=o2o_nullable_set"`
+}
+
+// Meta sets the default of set_default and the value of set_value to
+// getDefaultR, Django's default=get_default_r and SET(get_default_r).
+func (A) Meta() orm.Meta {
+	return orm.Meta{
+		DefaultFunc: map[string]orm.ValueFunc{"set_default": getDefaultR},
+		OnDeleteSet: map[string]orm.ValueFunc{"set_value": getDefaultR},
+	}
+}
+
+// deleteDB is the database of the running delete test. getDefaultR queries
+// it, as Django's get_default_r queries the default database.
+var deleteDB *orm.DB
+
+// getDefaultR mirrors Django's tests/delete/models.py::get_default_r: the
+// primary key of the R with is_default set, created on first use.
+func getDefaultR(ctx context.Context) (any, error) {
+	r, _, err := orm.Query[R](deleteDB).GetOrCreate(ctx, nil, "is_default", true)
+	return r.ID, err
+}
+
+// defaultR returns what getDefaultR returns, Django's
+// OnDeleteTests.setUp.
+func defaultR(t *testing.T, db *orm.DB) any {
+	t.Helper()
+	deleteDB = db
+	pk, err := getDefaultR(context.Background())
+	if err != nil {
+		t.Fatalf("getDefaultR: %v", err)
+	}
+	return pk
 }
 
 // B is Django's delete.B.
@@ -167,6 +203,7 @@ func deleteModels() []any {
 // createA mirrors Django's tests/delete/models.py::create_a.
 func createA(t *testing.T, db *orm.DB, name string) *A {
 	t.Helper()
+	deleteDB = db
 	newR := func() orm.FK[R] {
 		return fkTo[R](create(t, db, &R{}).ID)
 	}
@@ -182,6 +219,68 @@ func createA(t *testing.T, db *orm.DB, name string) *A {
 		DoNothing:       newR(),
 		Child:           fkTo[RChild](create(t, db, &RChild{}).ID),
 		ChildSetNull:    fkTo[RChild](create(t, db, &RChild{}).ID),
+		SetValue:        newR(),
+		SetDefault:      newR(),
+		SetDefaultNone:  newR(),
+		O2oSetNull:      newR(),
+	})
+}
+
+// No Go counterpart: tests/delete/tests.py::OnDeleteTests.test_non_callable
+// checks that on_delete=None raises TypeError; the on_delete tag takes a
+// name, and an unknown name fails the registration.
+
+// Ported from Django: tests/delete/tests.py::OnDeleteTests.test_setvalue
+func TestDeleteSetValue(t *testing.T) {
+	djangotest.EachDB(t, deleteModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		def := defaultR(t, db)
+		a := createA(t, db, "setvalue")
+		if _, err := orm.Query[R](db).Filter("pk", a.SetValue.PK()).Delete(ctx); err != nil {
+			t.Fatalf("Delete: %v", err)
+		}
+		got := mustGet(t, orm.Query[A](db), "pk", a.ID)
+		djangotest.AssertEqual[any](t, got.SetValue.PK(), def)
+	})
+}
+
+// Ported from Django: tests/delete/tests.py::OnDeleteTests.test_setdefault
+func TestDeleteSetDefault(t *testing.T) {
+	djangotest.EachDB(t, deleteModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		def := defaultR(t, db)
+		a := createA(t, db, "setdefault")
+		if _, err := orm.Query[R](db).Filter("pk", a.SetDefault.PK()).Delete(ctx); err != nil {
+			t.Fatalf("Delete: %v", err)
+		}
+		got := mustGet(t, orm.Query[A](db), "pk", a.ID)
+		djangotest.AssertEqual[any](t, got.SetDefault.PK(), def)
+	})
+}
+
+// Ported from Django: tests/delete/tests.py::OnDeleteTests.test_setdefault_none
+func TestDeleteSetDefaultNone(t *testing.T) {
+	djangotest.EachDB(t, deleteModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		a := createA(t, db, "setdefault_none")
+		if _, err := orm.Query[R](db).Filter("pk", a.SetDefaultNone.PK()).Delete(ctx); err != nil {
+			t.Fatalf("Delete: %v", err)
+		}
+		got := mustGet(t, orm.Query[A](db), "pk", a.ID)
+		djangotest.AssertEqual(t, got.SetDefaultNone.Key(), nil)
+	})
+}
+
+// Ported from Django: tests/delete/tests.py::OnDeleteTests.test_o2o_setnull
+func TestDeleteO2oSetNull(t *testing.T) {
+	djangotest.EachDB(t, deleteModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		a := createA(t, db, "o2o_setnull")
+		if _, err := orm.Query[R](db).Filter("pk", a.O2oSetNull.PK()).Delete(ctx); err != nil {
+			t.Fatalf("Delete: %v", err)
+		}
+		got := mustGet(t, orm.Query[A](db), "pk", a.ID)
+		djangotest.AssertEqual(t, got.O2oSetNull.Key(), nil)
 	})
 }
 

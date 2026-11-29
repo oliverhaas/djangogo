@@ -156,8 +156,9 @@ func checkMaxLength(f *orm.Field, obj Option) []Message {
 }
 
 // checkRelation reports a relation to a model that is not registered
-// (fields.E300) and on_delete=set_null on a field that is not nullable
-// (fields.E320).
+// (fields.E300), on_delete=set_null on a field that is not nullable
+// (fields.E320) and on_delete=set_default on a field without a default
+// (fields.E321).
 func checkRelation(reg *orm.Registry, m *orm.Model, f *orm.Field, obj Option) []Message {
 	var messages []Message
 	if name, missing := missingTarget(reg, m, f); missing {
@@ -173,6 +174,14 @@ func checkRelation(reg *orm.Registry, m *orm.Model, f *orm.Field, obj Option) []
 			Hint("Set null=True argument on the field, or change the on_delete rule."),
 			obj,
 			ID("fields.E320"),
+		))
+	}
+	if f.Rel.OnDelete == orm.OnDeleteSetDefault && !f.HasDefault {
+		messages = append(messages, Error(
+			"Field specifies on_delete=SET_DEFAULT, but has no default value.",
+			Hint("Set a default value, or change the on_delete rule."),
+			obj,
+			ID("fields.E321"),
 		))
 	}
 	return messages

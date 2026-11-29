@@ -68,6 +68,16 @@ type Relation struct {
 	// limitChoicesTo returns the condition of Meta.LimitChoicesTo or
 	// Meta.LimitChoicesToFunc; it is nil without one.
 	limitChoicesTo func() Cond
+
+	// hasSetValue reports that the tag on_delete=set(<value>) gave the
+	// value of OnDeleteSet. setRaw is the text of that value and setValue
+	// the key that Resolve parses from it, nil for set().
+	hasSetValue bool
+	setRaw      string
+	setValue    any
+	// setFunc is the function of Meta.OnDeleteSet, called for each delete
+	// that reaches referencing rows.
+	setFunc ValueFunc
 }
 
 // LimitChoicesTo returns the condition that a row of Target must match to be
@@ -83,8 +93,8 @@ func (r *Relation) LimitChoicesTo() Cond {
 }
 
 // OnDelete is the referential action applied when the row a foreign key points
-// to is deleted; it maps to the SQL ON DELETE clause. djangogo has no app-level
-// cascade collector, so the action is enforced entirely by the database.
+// to is deleted. The delete collector applies it, as Django's Collector does,
+// and the FOREIGN KEY constraint carries the ON DELETE clause of Clause.
 type OnDelete uint8
 
 const (
@@ -106,10 +116,21 @@ const (
 	// OnDeleteProtect always rejects the delete while referencing rows exist,
 	// matching Django's PROTECT.
 	OnDeleteProtect
+	// OnDeleteSetDefault sets the foreign key to its default (the default=
+	// tag or the function of Meta.DefaultFunc), matching Django's
+	// SET_DEFAULT. The field must have a default. The delete sets it, not
+	// the database.
+	OnDeleteSetDefault
+	// OnDeleteSet sets the foreign key to a value, matching Django's SET: the
+	// value of the tag on_delete=set(<value>), or what the function of
+	// Meta.OnDeleteSet returns for the tag on_delete=set. The delete sets
+	// it, not the database.
+	OnDeleteSet
 )
 
 // Clause returns the SQL ON DELETE fragment for od with a leading space, or ""
-// for OnDeleteDoNothing (NO ACTION is the SQL default, so no clause is emitted).
+// for OnDeleteDoNothing, OnDeleteSetDefault and OnDeleteSet (NO ACTION is the
+// SQL default, so no clause is emitted).
 func (od OnDelete) Clause() string {
 	switch od {
 	case OnDeleteCascade:
@@ -140,13 +161,17 @@ func (od OnDelete) String() string {
 		return "restrict"
 	case OnDeleteProtect:
 		return "protect"
+	case OnDeleteSetDefault:
+		return "set_default"
+	case OnDeleteSet:
+		return "set"
 	default:
 		return "do_nothing"
 	}
 }
 
 // ParseOnDelete maps an on_delete tag value to an OnDelete, erroring on an
-// unknown value.
+// unknown value. The value of set(<value>) is left to the tag parser.
 func ParseOnDelete(raw string) (OnDelete, error) {
 	switch raw {
 	case "cascade":
@@ -159,8 +184,13 @@ func ParseOnDelete(raw string) (OnDelete, error) {
 		return OnDeleteProtect, nil
 	case "do_nothing":
 		return OnDeleteDoNothing, nil
+	case "set_default":
+		return OnDeleteSetDefault, nil
+	case "set":
+		return OnDeleteSet, nil
 	default:
-		return OnDeleteDoNothing, fmt.Errorf("invalid on_delete %q: must be cascade, set_null, protect, restrict, or do_nothing", raw)
+		return OnDeleteDoNothing, fmt.Errorf(
+			"invalid on_delete %q: must be cascade, set_null, set_default, set, set(<value>), protect, restrict, or do_nothing", raw)
 	}
 }
 

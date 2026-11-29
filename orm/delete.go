@@ -117,11 +117,16 @@ func canFastDelete(r *Registry, m *Model) bool {
 	return true
 }
 
-// setNullUpdate records a pending ON DELETE SET NULL update on a child table.
-type setNullUpdate struct {
-	model     *Model
-	column    string
-	parentPKs []any
+// fieldUpdate records a pending update of a foreign key on a child table,
+// Django's Collector.field_updates: the column of the field gets value (nil
+// for NULL) on the rows whose primary key is in pks, or, when byColumn is
+// set, on the rows whose foreign key is in pks.
+type fieldUpdate struct {
+	model    *Model
+	field    *Field
+	value    any
+	byColumn bool
+	pks      []any
 }
 
 // restrictedEntry records referencing rows discovered along an ON DELETE
@@ -134,7 +139,8 @@ type restrictedEntry struct {
 
 // deleteCollector mirrors Django's Collector: it walks incoming foreign keys
 // to enforce PROTECT and RESTRICT, collect CASCADE dependents, schedule
-// SET_NULL updates, and delete rows in dependency order (children before
+// SET_NULL, SET_DEFAULT and SET updates, and delete rows in dependency order
+// (children before
 // parents) while firing PreDelete and PostDelete signals.
 type deleteCollector struct {
 	db             *DB
@@ -142,9 +148,9 @@ type deleteCollector struct {
 	collectedSet   map[*Model]map[any]bool
 	collectedOrder []*Model
 	// deps[parent][child] = true means child must be deleted before parent.
-	deps       map[*Model]map[*Model]bool
-	setNulls   []setNullUpdate
-	restricted []restrictedEntry
+	deps         map[*Model]map[*Model]bool
+	fieldUpdates []fieldUpdate
+	restricted   []restrictedEntry
 }
 
 // newDeleteCollector returns an empty collector for db.
@@ -523,11 +529,13 @@ func (c *deleteCollector) collectIncoming(ctx context.Context, tg relTarget, anc
 				})
 			}
 		case OnDeleteSetNull:
-			c.setNulls = append(c.setNulls, setNullUpdate{
-				model:     inc.model,
-				column:    inc.field.Column,
-				parentPKs: tg.pks,
+			c.fieldUpdates = append(c.fieldUpdates, fieldUpdate{
+				model: inc.model, field: inc.field, byColumn: true, pks: tg.pks,
 			})
+		case OnDeleteSet, OnDeleteSetDefault:
+			if err := c.collectSet(ctx, inc, tg.pks); err != nil {
+				return err
+			}
 		case OnDeleteCascade:
 			childPKs, err := c.fetchPKsByColumn(ctx, inc.model, inc.field.Column, tg.pks)
 			if err != nil {
@@ -547,6 +555,40 @@ func (c *deleteCollector) collectIncoming(ctx context.Context, tg relTarget, anc
 			}
 		}
 	}
+	return nil
+}
+
+// collectSet schedules the update of the foreign key inc.field of the rows
+// of inc.model that refer to the rows pks, for on_delete=set and
+// on_delete=set_default. A constant of on_delete=set(<value>) updates them
+// without a query first, as Django's SET(value) with lazy_sub_objs. Any
+// other value is computed only when rows refer to pks, as Django fetches
+// the sub objects and calls the on_delete handler only for some.
+func (c *deleteCollector) collectSet(ctx context.Context, inc incomingFK, pks []any) error {
+	rel := inc.field.Rel
+	if rel.OnDelete == OnDeleteSet && rel.hasSetValue {
+		c.fieldUpdates = append(c.fieldUpdates, fieldUpdate{
+			model: inc.model, field: inc.field, value: rel.setValue, byColumn: true, pks: pks,
+		})
+		return nil
+	}
+	childPKs, err := c.fetchPKsByColumn(ctx, inc.model, inc.field.Column, pks)
+	if err != nil || len(childPKs) == 0 {
+		return err
+	}
+	var value any
+	if rel.OnDelete == OnDeleteSet {
+		v, err := rel.setFunc(ctx)
+		if err != nil {
+			return fmt.Errorf("orm: delete: on_delete=set of %s.%s: %w", inc.model.Name(), inc.field.Name, err)
+		}
+		value = relationKey(rel, v)
+	} else if value, err = inc.field.DefaultValue(ctx); err != nil {
+		return fmt.Errorf("orm: delete: on_delete=set_default of %s.%s: %w", inc.model.Name(), inc.field.Name, err)
+	}
+	c.fieldUpdates = append(c.fieldUpdates, fieldUpdate{
+		model: inc.model, field: inc.field, value: value, pks: childPKs,
+	})
 	return nil
 }
 
@@ -606,8 +648,8 @@ func (c *deleteCollector) execute(ctx context.Context) (int64, error) {
 		}
 	}
 
-	for _, upd := range c.setNulls {
-		if err := c.execSetNull(ctx, upd); err != nil {
+	for _, upd := range c.fieldUpdates {
+		if err := c.execFieldUpdate(ctx, upd); err != nil {
 			return 0, err
 		}
 	}
@@ -858,19 +900,34 @@ func (c *deleteCollector) fetchObjectsByColumn(ctx context.Context, m *Model, co
 	return out, nil
 }
 
-// execSetNull sets upd.column = NULL on upd.model where upd.column IN upd.parentPKs.
-func (c *deleteCollector) execSetNull(ctx context.Context, upd setNullUpdate) error {
+// execFieldUpdate sets the column of upd.field to upd.value on upd.model for
+// the rows that upd selects, in batches.
+func (c *deleteCollector) execFieldUpdate(ctx context.Context, upd fieldUpdate) error {
 	d := c.db.dialect
+	value, err := bindField(d, upd.field, upd.value)
+	if err != nil {
+		return fmt.Errorf("orm: delete %s %s.%s: %w", upd.field.Rel.OnDelete, upd.model.Name(), upd.field.Column, err)
+	}
+	where := upd.model.PrimaryKey().Column
+	if upd.byColumn {
+		where = upd.field.Column
+	}
 	bs := c.batchSize()
-	for start := 0; start < len(upd.parentPKs); start += bs {
-		chunk := upd.parentPKs[start:min(start+bs, len(upd.parentPKs))]
+	for start := 0; start < len(upd.pks); start += bs {
+		chunk := upd.pks[start:min(start+bs, len(upd.pks))]
 		w := newSQLWriter(d)
 		w.write("UPDATE ")
 		w.ident(upd.model.Table())
 		w.write(" SET ")
-		w.ident(upd.column)
-		w.write(" = NULL WHERE ")
-		w.ident(upd.column)
+		w.ident(upd.field.Column)
+		w.write(" = ")
+		if value == nil {
+			w.write("NULL")
+		} else {
+			w.param(value)
+		}
+		w.write(" WHERE ")
+		w.ident(where)
 		w.write(" IN (")
 		for i, v := range chunk {
 			if i > 0 {
@@ -880,7 +937,7 @@ func (c *deleteCollector) execSetNull(ctx context.Context, upd setNullUpdate) er
 		}
 		w.write(")")
 		if _, err := c.db.conn(ctx).ExecContext(ctx, w.String(), w.args...); err != nil {
-			return fmt.Errorf("orm: delete set_null %s.%s: %w", upd.model.Name(), upd.column, err)
+			return fmt.Errorf("orm: delete %s %s.%s: %w", upd.field.Rel.OnDelete, upd.model.Name(), upd.field.Column, err)
 		}
 	}
 	return nil
@@ -1088,7 +1145,7 @@ func CollectDelete(ctx context.Context, db *DB, m *Model, pks []any) (*DeletePla
 					continue
 				}
 				switch inc.field.Rel.OnDelete {
-				case OnDeleteDoNothing, OnDeleteSetNull:
+				case OnDeleteDoNothing, OnDeleteSetNull, OnDeleteSetDefault, OnDeleteSet:
 					continue
 				case OnDeleteProtect:
 					childPKs, err := col.fetchPKsByColumn(ctx, inc.model, inc.field.Column, tg.pks)

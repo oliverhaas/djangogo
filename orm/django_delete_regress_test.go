@@ -10,9 +10,9 @@ import (
 	"github.com/oliverhaas/djangogo/orm"
 )
 
-// Models ported from Django's tests/delete_regress/models.py. Eaten, the
-// location_value field of Item and Collector are left out: they need
-// to_field, on_delete SET and SET_DEFAULT, which the ORM does not have.
+// Models ported from Django's tests/delete_regress/models.py. Eaten and the
+// location_value field of Item are left out: they need to_field and
+// db_constraint, which the ORM does not have.
 
 // dlAward is tests/delete_regress/models.py::Award.
 type dlAward struct {
@@ -188,6 +188,40 @@ type dlOrderedPerson struct {
 // Meta orders by name.
 func (dlOrderedPerson) Meta() orm.Meta { return orm.Meta{Ordering: []string{"name"}} }
 
+// dlCollector is tests/delete_regress/models.py::Collector.
+type dlCollector struct {
+	ID       int64
+	BestToy  orm.FK[dlToy] `orm:"on_delete=set_default;related_name=toys"`
+	WorstToy orm.FK[dlToy] `orm:"on_delete=set;related_name=bad_toys"`
+}
+
+// Meta sets the default of best_toy to dlBestToy and the value of
+// worst_toy to dlWorstToy, Django's default=get_best_toy and
+// SET(get_worst_toy).
+func (dlCollector) Meta() orm.Meta {
+	return orm.Meta{
+		DefaultFunc: map[string]orm.ValueFunc{"best_toy": dlBestToy},
+		OnDeleteSet: map[string]orm.ValueFunc{"worst_toy": dlWorstToy},
+	}
+}
+
+// deleteRegressDB is the database of the running delete_regress test.
+// dlBestToy and dlWorstToy query it, as Django's get_best_toy and
+// get_worst_toy query the default database.
+var deleteRegressDB *orm.DB
+
+// dlBestToy is tests/delete_regress/models.py::get_best_toy.
+func dlBestToy(ctx context.Context) (any, error) { return dlToyNamed(ctx, "best") }
+
+// dlWorstToy is tests/delete_regress/models.py::get_worst_toy.
+func dlWorstToy(ctx context.Context) (any, error) { return dlToyNamed(ctx, "worst") }
+
+// dlToyNamed returns the toy with the name name, created on first use.
+func dlToyNamed(ctx context.Context, name string) (any, error) {
+	toy, _, err := orm.Query[dlToy](deleteRegressDB).GetOrCreate(ctx, nil, "name", name)
+	return &toy, err
+}
+
 // deleteRegressModels is the registry of the ported delete_regress tests.
 func deleteRegressModels() []any {
 	return []any{contenttypes.App{}, djangotest.App("delete_regress",
@@ -195,7 +229,7 @@ func deleteRegressModels() []any {
 		&dlPlayedWith{}, &dlPlayedWithNote{}, &dlContact{}, &dlEmail{}, &dlResearcher{},
 		&dlPolicy{}, &dlVersion{}, &dlLocation{}, &dlItem{},
 		&dlFile{}, &dlImage{}, &dlPhoto{}, &dlFooImage{}, &dlFooFile{}, &dlFooPhoto{}, &dlFooFileProxy{},
-		&dlOrgUnit{}, &dlLogin{}, &dlHouse{}, &dlOrderedPerson{})}
+		&dlOrgUnit{}, &dlLogin{}, &dlHouse{}, &dlOrderedPerson{}, &dlCollector{})}
 }
 
 // dlCreate saves obj through the queryset of its model and returns it.
@@ -645,10 +679,56 @@ func TestDeleteRegressDisallowedDeleteDistinctOn(t *testing.T) {
 
 // Ported from Django: tests/delete_regress/tests.py::SetQueryCountTests.test_set_querycount
 func TestDeleteRegressSetQuerycount(t *testing.T) {
-	t.Skip("FIXME-PORT: needs on_delete SET and db_constraint, which the ORM does not have")
+	t.Skip("FIXME-PORT: needs db_constraint, which the ORM does not have")
 }
 
 // Ported from Django: tests/delete_regress/tests.py::SetCallableCollectorDefaultTests.test_set
 func TestDeleteRegressSetCallableCollectorDefault(t *testing.T) {
-	t.Skip("FIXME-PORT: needs on_delete SET and SET_DEFAULT with a callable, which the ORM does not have")
+	djangotest.EachDB(t, deleteRegressModels(), func(t *testing.T, db *orm.DB) {
+		deleteRegressDB = db
+		// The delete calls the functions of on_delete=set and
+		// on_delete=set_default only when rows refer to the deleted toys.
+		dlCreate(t, db, &dlToy{Name: "test"})
+		dlDeleteAll[dlToy](t, db)
+		djangotest.AssertEqual(t, dlCount[dlToy](t, db), int64(0))
+	})
+}
+
+// No Django test exists: the delete of a toy that a collector refers to
+// calls the functions of on_delete=set_default and on_delete=set in the
+// transaction of the delete, each returning an object of the target.
+func TestDeleteRegressSetCallableCollectorReferenced(t *testing.T) {
+	djangotest.EachDB(t, deleteRegressModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		deleteRegressDB = db
+		toy := dlCreate(t, db, &dlToy{Name: "test"})
+		c := dlCreate(t, db, &dlCollector{BestToy: fkTo[dlToy](toy.ID), WorstToy: fkTo[dlToy](toy.ID)})
+		dlDelete[dlToy](t, db, toy.ID)
+		got, err := orm.Query[dlCollector](db).Get(ctx, "pk", c.ID)
+		if err != nil {
+			t.Fatalf("Get: %v", err)
+		}
+		best, err := orm.Query[dlToy](db).Get(ctx, "name", "best")
+		if err != nil {
+			t.Fatalf("Get best: %v", err)
+		}
+		worst, err := orm.Query[dlToy](db).Get(ctx, "name", "worst")
+		if err != nil {
+			t.Fatalf("Get worst: %v", err)
+		}
+		djangotest.AssertEqual(t, got.BestToy.PK(), best.ID)
+		djangotest.AssertEqual(t, got.WorstToy.PK(), worst.ID)
+	})
+}
+
+// No Django test exists: Create gives a collector without a best toy the
+// toy that the function of Meta.DefaultFunc returns.
+func TestDeleteRegressCallableDefaultOnCreate(t *testing.T) {
+	djangotest.EachDB(t, deleteRegressModels(), func(t *testing.T, db *orm.DB) {
+		deleteRegressDB = db
+		toy := dlCreate(t, db, &dlToy{Name: "test"})
+		c := dlCreate(t, db, &dlCollector{WorstToy: fkTo[dlToy](toy.ID)})
+		best := mustGet(t, orm.Query[dlToy](db), "name", "best")
+		djangotest.AssertEqual(t, c.BestToy.PK(), best.ID)
+	})
 }

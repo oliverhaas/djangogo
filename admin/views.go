@@ -370,7 +370,10 @@ func (s *AdminSite) addForm(w http.ResponseWriter, r *http.Request, e *entry) {
 	// The form fills the new row and the inlines point at it; the save gives
 	// it its primary key before the rows of the inlines are saved.
 	obj := e.ops.newPtr()
-	e.model.ApplyDefaults(obj)
+	if err := e.model.ApplyDefaults(r.Context(), obj); err != nil {
+		http.Error(w, "admin: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
 	af := s.changeForm(r, e, nil, obj, true)
 	if err := af.form.Err(); err != nil {
 		http.Error(w, "invalid admin form: "+err.Error(), http.StatusInternalServerError)

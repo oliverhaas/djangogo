@@ -714,7 +714,9 @@ func buildInstance(
 ) (any, error) {
 	ptr := reflect.New(m.GoType())
 	elem := ptr.Elem()
-	m.ApplyDefaults(ptr.Interface())
+	if err := m.ApplyDefaults(ctx, ptr.Interface()); err != nil {
+		return nil, err
+	}
 	if v, ok := fieldValues[pkField]; ok && v != nil && !hasExplicitPK {
 		// A field set the primary key, as the parent link of a child under
 		// multi-table inheritance does with natural primary keys.

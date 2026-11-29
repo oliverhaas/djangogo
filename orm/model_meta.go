@@ -208,6 +208,9 @@ func applyModelMeta(m *Model, meta Meta, options []fieldOptions) error {
 			return err
 		}
 	}
+	if err := checkOnDeleteValues(m); err != nil {
+		return err
+	}
 
 	return applyManagers(m, meta)
 }

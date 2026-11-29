@@ -321,6 +321,31 @@ func TestOnDeleteSetNullOnNonNullableField(t *testing.T) {
 	))
 }
 
+// TestOnDeleteSetDefaultWithoutDefaultValue reports on_delete=SET_DEFAULT on
+// a field without a default. The registry refuses the tag
+// on_delete=set_default without a default, so the port sets the action in
+// the metadata.
+//
+// Ported from Django: tests/invalid_models_tests/test_relative_fields.py::RelativeFieldTests.test_on_delete_set_default_without_default_value
+func TestOnDeleteSetDefaultWithoutDefaultValue(t *testing.T) {
+	type Person struct {
+		ID int64
+	}
+	type Model struct {
+		ID         int64
+		ForeignKey orm.FK[Person]
+	}
+	reg := modelRegistry(t, invalidModelsApp, &Person{}, &Model{})
+	field(t, reg, &Model{}, "ForeignKey").Rel.OnDelete = orm.OnDeleteSetDefault
+
+	assertMessages(t, modelMessages(reg), checks.Error(
+		"Field specifies on_delete=SET_DEFAULT, but has no default value.",
+		checks.Hint("Set a default value, or change the on_delete rule."),
+		checks.Obj("invalid_models_tests.Model.foreign_key"),
+		checks.ID("fields.E321"),
+	))
+}
+
 // TestNullablePrimaryKey reports a primary key that allows NULL.
 //
 // Ported from Django: tests/invalid_models_tests/test_relative_fields.py::RelativeFieldTests.test_nullable_primary_key

@@ -104,15 +104,41 @@ func TestDefaultOnDateTimeRejected(t *testing.T) {
 	}
 }
 
-func TestDefaultOnFKRejected(t *testing.T) {
+// No Django test exists: the default= tag of a foreign key is a primary key
+// of the target, which Resolve parses with the kind of that key.
+func TestDefaultOnFKParsed(t *testing.T) {
 	type Target struct{ ID int64 }
 	type M struct {
 		ID  int64
 		Ref FK[Target] `orm:"default=1"`
 	}
-	err := registerErr(&M{})
-	if err == nil || !strings.Contains(err.Error(), "relation field") {
-		t.Errorf("err = %v, want a relation-field error", err)
+	type Bad struct {
+		ID  int64
+		Ref FK[Target] `orm:"default=x"`
+	}
+	r := NewRegistry()
+	for _, ptr := range []any{&Target{}, &M{}} {
+		if _, err := r.Register(ptr); err != nil {
+			t.Fatalf("Register(%T): %v", ptr, err)
+		}
+	}
+	if err := r.Resolve(); err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	m, _ := r.ModelOf(&M{})
+	f, _ := m.FieldByName("Ref")
+	if !f.HasDefault || f.Default != int64(1) {
+		t.Errorf("HasDefault=%v Default=%#v, want true / int64(1)", f.HasDefault, f.Default)
+	}
+
+	r = NewRegistry()
+	for _, ptr := range []any{&Target{}, &Bad{}} {
+		if _, err := r.Register(ptr); err != nil {
+			t.Fatalf("Register(%T): %v", ptr, err)
+		}
+	}
+	if err := r.Resolve(); err == nil || !strings.Contains(err.Error(), "default") {
+		t.Errorf("Resolve: err = %v, want an error about the default", err)
 	}
 }
 

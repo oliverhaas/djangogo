@@ -1,5 +1,7 @@
 package orm
 
+import "context"
+
 // Index declares a model-level database index in Meta.Indexes, the analog of
 // Django's models.Index. Name is optional: when omitted, the registry derives
 // Django's default 30-character name from the table and columns.
@@ -11,6 +13,13 @@ type Index struct {
 	// "-" for descending order.
 	Fields []string
 }
+
+// ValueFunc computes a value of a field when it is needed: a default of
+// Meta.DefaultFunc or the value of Meta.OnDeleteSet. ctx is the context of
+// the save or the delete, which carries its transaction, so a query run
+// with ctx sees and joins it. An error stops the save or the delete. A form
+// calls it with context.Background to show the initial value of a field.
+type ValueFunc func(ctx context.Context) (any, error)
 
 // Meta is the optional per-model configuration hook (the analog of Django's Meta).
 type Meta struct {
@@ -59,6 +68,19 @@ type Meta struct {
 	// LimitChoicesToFunc declares per-relation conditions that a function
 	// returns each time they apply (Django's limit_choices_to=callable).
 	LimitChoicesToFunc map[string]func() Cond
+	// DefaultFunc declares per-field defaults that a function returns each
+	// time one applies, keyed like Choices (Django's Field(default=callable)).
+	// A new object that Create or BulkCreate saves gets it for a field that
+	// holds its zero value. For a relation the function returns a primary key
+	// of the target or a pointer to an object of it. A field with a default=
+	// tag cannot have one. See ValueFunc for the context.
+	DefaultFunc map[string]ValueFunc
+	// OnDeleteSet declares the value that the delete of a target row gives a
+	// foreign key tagged on_delete=set, Django's on_delete=SET(callable): a
+	// primary key of the target or a pointer to an object of it, nil for
+	// NULL. The delete calls the function only when rows refer to the
+	// deleted ones. See ValueFunc for the context.
+	OnDeleteSet map[string]ValueFunc
 	// Managers declares the managers of the model in order, Django's manager
 	// attributes. The first is the default manager unless DefaultManager
 	// names another. Each is a Manager of the model.
@@ -102,7 +124,8 @@ type Meta struct {
 	// no Meta method gets the Meta of its abstract base through Go's method
 	// promotion, without Abstract. A model that declares one gets only the
 	// options of the fields of the base (Choices, ChoicesFunc, Validators,
-	// ErrorMessages, LimitChoicesTo and LimitChoicesToFunc); to extend the
+	// ErrorMessages, LimitChoicesTo, LimitChoicesToFunc, DefaultFunc and
+	// OnDeleteSet); to extend the
 	// Meta of the base, start from it and clear Abstract:
 	//	m := CommonInfo{}.Meta()
 	//	m.Abstract = false

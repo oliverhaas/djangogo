@@ -54,7 +54,9 @@ func (qs *QuerySet[T]) insertFrom(ctx context.Context, obj *T, from int, update 
 		return err
 	}
 	for _, part := range m.tableParts()[from:] {
-		applyDefaults(v, part.fields)
+		if err := applyDefaults(ctx, v, part.fields); err != nil {
+			return err
+		}
 		applyAutoNowOnCreate(v, part.fields, db.now())
 	}
 	if err := db.insertParts(ctx, m, v, from, update); err != nil {
@@ -384,30 +386,67 @@ func (db *DB) insertReturning(ctx context.Context, m *Model, pk *Field, objs []r
 	return nil
 }
 
-// applyDefaults sets every field that carries a default= and holds its zero
+// applyDefaults sets every field that has a default and holds its zero
 // value to the default, as Django applies a default when the object is
-// created. A relation or an auto primary key never carries a default.
+// created. A relation holds its zero value while it has no key; an auto
+// primary key never has a default.
 //
 // A Go zero value cannot be told apart from "not set": an explicit zero, such
-// as Active=false against default=true, is replaced by the default.
-func applyDefaults(v reflect.Value, fields []*Field) {
+// as Active=false against default=true, is replaced by the default. The
+// functions of Meta.DefaultFunc get ctx; the first error stops.
+func applyDefaults(ctx context.Context, v reflect.Value, fields []*Field) error {
 	for _, f := range fields {
-		if !f.HasDefault {
+		if !f.HasDefault || f.Index == nil {
 			continue
 		}
 		fv := v.FieldByIndex(f.Index)
-		if fv.IsZero() {
-			setDefaultValue(fv, f.Default)
+		if f.Rel != nil {
+			rel, ok := fv.Interface().(relationObject)
+			if !ok || rel.Key() != nil {
+				continue
+			}
+			key, err := f.DefaultValue(ctx)
+			if err != nil {
+				return err
+			}
+			if key != nil {
+				setForwardKey(v, f, key)
+			}
+			continue
 		}
+		if !fv.IsZero() {
+			continue
+		}
+		def, err := f.DefaultValue(ctx)
+		if err != nil {
+			return err
+		}
+		setFieldDefault(fv, def)
 	}
+	return nil
 }
 
-// ApplyDefaults sets every field of obj, a *T of m, that carries a default=
-// and holds its zero value to the default, the values Django's Model() gives
+// setFieldDefault assigns the default def to the struct field fv: a value
+// of the type of the field as it is, any other as setDefaultValue converts
+// it.
+func setFieldDefault(fv reflect.Value, def any) {
+	if def == nil {
+		return
+	}
+	if dv := reflect.ValueOf(def); dv.Type().AssignableTo(fv.Type()) {
+		fv.Set(dv)
+		return
+	}
+	setDefaultValue(fv, def)
+}
+
+// ApplyDefaults sets every field of obj, a *T of m, that has a default (a
+// default= tag or Meta.DefaultFunc) and holds its zero value to the default, the values Django's Model() gives
 // a new instance. Create does this itself; the admin calls it to show the
-// read-only fields of an unsaved object.
-func (m *Model) ApplyDefaults(obj any) {
-	applyDefaults(reflect.ValueOf(obj).Elem(), m.fields)
+// read-only fields of an unsaved object. ctx goes to the functions of
+// Meta.DefaultFunc.
+func (m *Model) ApplyDefaults(ctx context.Context, obj any) error {
+	return applyDefaults(ctx, reflect.ValueOf(obj).Elem(), m.fields)
 }
 
 // setDefaultValue assigns a parsed default value onto a struct field, matching

@@ -419,10 +419,22 @@ func (mf *ModelForm[T]) newInstance() *T {
 	}
 	rv := reflect.ValueOf(obj).Elem()
 	for _, field := range mf.model.Fields() {
-		if field.HasDefault {
-			// A default that does not fit the Go field is left to the ORM.
-			_ = setScalar(field, rv.FieldByIndex(field.Index), field.Default)
+		// The ORM calls a function of Meta.DefaultFunc when it saves the
+		// object, with the context of the save.
+		if !field.HasDefault || field.DefaultFunc != nil {
+			continue
 		}
+		fv := rv.FieldByIndex(field.Index)
+		if field.Rel != nil {
+			if field.Default != nil {
+				if keyed, ok := fv.Addr().Interface().(interface{ SetKey(key any) }); ok {
+					keyed.SetKey(field.Default)
+				}
+			}
+			continue
+		}
+		// A default that does not fit the Go field is left to the ORM.
+		_ = setScalar(field, fv, field.Default)
 	}
 	return obj
 }

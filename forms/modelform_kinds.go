@@ -1,6 +1,7 @@
 package forms
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -34,9 +35,20 @@ var (
 func formFieldFor(db *orm.DB, mf *orm.Field, factory fieldFactory, class fieldClass, extra []FieldOption) Field {
 	opts := []FieldOption{Required(!mf.Blank), Label(fieldLabel(mf)), HelpText(mf.HelpText)}
 	if mf.HasDefault {
-		if mf.Default == orm.DefaultUUID4 {
+		switch {
+		case mf.DefaultFunc != nil:
+			opts = append(opts, Initial(func() any {
+				// A default whose function fails shows no initial value; the
+				// save reports the error.
+				v, err := mf.DefaultValue(context.Background())
+				if err != nil {
+					return nil
+				}
+				return v
+			}))
+		case mf.Default == orm.DefaultUUID4:
 			opts = append(opts, Initial(func() any { return orm.NewUUID().String() }))
-		} else {
+		default:
 			opts = append(opts, Initial(mf.Default))
 		}
 	}

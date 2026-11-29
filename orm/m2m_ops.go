@@ -227,8 +227,12 @@ func (c *manyCore) insertPairs(
 			cols = append(cols, f)
 			vals[f] = temporalAutoValue(f.Kind, now)
 		case f.HasDefault:
+			def, err := f.DefaultValue(ctx)
+			if err != nil {
+				return err
+			}
 			cols = append(cols, f)
-			vals[f] = f.Default
+			vals[f] = def
 		}
 	}
 

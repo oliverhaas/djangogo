@@ -492,6 +492,10 @@ func onDeleteSource(od orm.OnDelete) string {
 		return "orm.OnDeleteRestrict"
 	case orm.OnDeleteProtect:
 		return "orm.OnDeleteProtect"
+	case orm.OnDeleteSetDefault:
+		return "orm.OnDeleteSetDefault"
+	case orm.OnDeleteSet:
+		return "orm.OnDeleteSet"
 	default:
 		return "orm.OnDeleteDoNothing"
 	}

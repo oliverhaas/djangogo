@@ -1024,7 +1024,9 @@ func (s *AdminSite) inlineFormContext(
 	shown := obj
 	if shown == nil {
 		shown = ie.ops.newPtr()
-		ie.model.ApplyDefaults(shown)
+		// A default whose function fails stays empty in the read-only view;
+		// the save reports the error.
+		_ = ie.model.ApplyDefaults(ctx, shown)
 	}
 	af := &adminForm{form: form, sets: ifs.sets, readonly: readonly, obj: shown, opts: ie.admin.FormOptions, skip: in.fkAttr()}
 	sets := s.fieldsetContext(ctx, ie, af)

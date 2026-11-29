@@ -321,6 +321,9 @@ func (r *Registry) Resolve() error {
 			}
 			f.Rel.Target = tm
 			applyFKTargetKind(f, r.rootPrimaryKey(tm))
+			if err := parseRelationKeys(m, f); err != nil {
+				return err
+			}
 		}
 	}
 	if err := r.resolveM2MRelations(); err != nil {
@@ -328,6 +331,37 @@ func (r *Registry) Resolve() error {
 	}
 	r.resolveReverseRelations()
 	return r.resolvePrivateFields()
+}
+
+// parseRelationKeys parses the default= tag and the value of the tag
+// on_delete=set(<value>) of the relation field f of m as primary keys of
+// the target. An empty text stands for NULL.
+func parseRelationKeys(m *Model, f *Field) error {
+	parse := func(option, raw string) (any, error) {
+		if raw == "" {
+			return nil, nil
+		}
+		key, err := f.Rel.Target.ParsePK(raw)
+		if err != nil {
+			return nil, fmt.Errorf("orm: model %s field %s: %s: %w", m.name, f.Name, option, err)
+		}
+		return key, nil
+	}
+	if f.HasDefault && f.DefaultFunc == nil {
+		key, err := parse("default", f.defaultRaw)
+		if err != nil {
+			return err
+		}
+		f.Default = key
+	}
+	if f.Rel.hasSetValue {
+		key, err := parse("on_delete=set", f.Rel.setRaw)
+		if err != nil {
+			return err
+		}
+		f.Rel.setValue = key
+	}
+	return nil
 }
 
 // rootPrimaryKey returns the scalar primary key field that tm's primary key

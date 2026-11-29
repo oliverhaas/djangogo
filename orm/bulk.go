@@ -87,7 +87,9 @@ func (qs *QuerySet[T]) BulkCreate(ctx context.Context, objs []*T, opts ...BulkOp
 		if err := checkInsertDeferred(m, v); err != nil {
 			return err
 		}
-		applyDefaults(v, m.fields)
+		if err := applyDefaults(ctx, v, m.fields); err != nil {
+			return err
+		}
 		applyAutoNowOnCreate(v, m.fields, now)
 		if auto && v.FieldByIndex(pk.Index).IsZero() {
 			withoutPK = append(withoutPK, v)

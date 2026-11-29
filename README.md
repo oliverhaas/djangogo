@@ -180,7 +180,10 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
 
 - **Model fields:** no file, image or generated fields and no composite
   primary keys. A foreign key, one-to-one or many-to-many field has no
-  `to_field`. Use a pointer field
+  `to_field` and no `db_constraint`, and no field has a `db_default`. A
+  callable default and the value of `on_delete=SET(callable)` come from
+  `orm.Meta.DefaultFunc` and `orm.Meta.OnDeleteSet`, whose functions get a
+  context. Use a pointer field
   (`*int64`) for a nullable column: a plain field reads NULL as its zero value.
   A declared `default=` replaces an explicit Go zero value, where Django keeps
   the explicit value. A Go field name that ends in digits snake-cases without an

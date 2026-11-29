@@ -167,8 +167,9 @@ func applyWithChoices(modelName string, byName, byAttr, byColumn map[string]*Fie
 }
 
 // applyMetaFieldHooks applies Meta.Choices, Meta.ChoicesFunc, Meta.Validators,
-// Meta.ErrorMessages, Meta.LimitChoicesTo and Meta.LimitChoicesToFunc to the
-// model's fields during registration. A non-nil under limits them to the
+// Meta.ErrorMessages, Meta.LimitChoicesTo, Meta.LimitChoicesToFunc,
+// Meta.DefaultFunc and Meta.OnDeleteSet to the model's fields during
+// registration. A non-nil under limits them to the
 // fields under that index sequence, those of an embedded abstract base: a
 // key that names a field of the model that replaces a field of the base is
 // skipped.
@@ -250,6 +251,52 @@ func applyMetaFieldHooks(m *Model, meta Meta, under []int) error {
 			return fmt.Errorf("orm: model %s: field %q cannot set both LimitChoicesTo and LimitChoicesToFunc", m.name, f.Name)
 		}
 		f.Rel.limitChoicesTo = fn
+	}
+	for fieldName, fn := range meta.DefaultFunc {
+		f, ok, err := metaField(m, "DefaultFunc", fieldName, under)
+		if err != nil {
+			return err
+		}
+		if !ok || fn == nil {
+			continue
+		}
+		if f.HasDefault {
+			return fmt.Errorf("orm: model %s: field %q cannot have both a default= tag and Meta.DefaultFunc", m.name, f.Name)
+		}
+		f.HasDefault = true
+		f.DefaultFunc = fn
+	}
+	for fieldName, fn := range meta.OnDeleteSet {
+		f, ok, err := metaField(m, "OnDeleteSet", fieldName, under)
+		if err != nil {
+			return err
+		}
+		if !ok || fn == nil {
+			continue
+		}
+		if f.Rel == nil || f.Rel.OnDelete != OnDeleteSet || f.Rel.hasSetValue {
+			return fmt.Errorf("orm: model %s: Meta.OnDeleteSet names field %q, which is not tagged on_delete=set", m.name, f.Name)
+		}
+		f.Rel.setFunc = fn
+	}
+	return nil
+}
+
+// checkOnDeleteValues reports a foreign key of m tagged on_delete=set_default
+// without a default, as Django's check fields.E321, and one tagged
+// on_delete=set without a value.
+func checkOnDeleteValues(m *Model) error {
+	for _, f := range m.fields {
+		if f.Rel == nil || f.inheritedFrom != nil {
+			continue
+		}
+		switch {
+		case f.Rel.OnDelete == OnDeleteSetDefault && !f.HasDefault:
+			return fmt.Errorf("orm: model %s: field %s: on_delete=set_default requires a default", m.name, f.Name)
+		case f.Rel.OnDelete == OnDeleteSet && !f.Rel.hasSetValue && f.Rel.setFunc == nil:
+			return fmt.Errorf("orm: model %s: field %s: on_delete=set requires a value: on_delete=set(<value>) or Meta.OnDeleteSet",
+				m.name, f.Name)
+		}
 	}
 	return nil
 }
