@@ -1684,6 +1684,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - Admin: with `auth.AllowAllUsersModelBackend`, an inactive staff user who
   tried to log in to the admin got the error of a wrong password. The error
   now says that the account is inactive.
+- Admin: auth views rendered with the registration templates of the admin
+  showed an empty site name in the page title and header, because only the
+  admin views set it. The templates now fall back to "Django site admin" and
+  "Django administration", as Django's do.
 - Serializers: a foreign key to a model with a UUID primary key was written
   to JSON as a list of 16 numbers, which `loaddata` refused. It is now
   written as the text of the UUID, as Django does.
