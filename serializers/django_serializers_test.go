@@ -710,7 +710,35 @@ func TestSerializersDeterministicMappingOrdering(t *testing.T) {
 // Ported from Django: tests/serializers/tests.py::SerializersTestBase.test_serialize_proxy_model
 // Check that proxy models serialize using their concrete parent model.
 func TestSerializersSerializeProxyModel(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: proxy models, Django: test_serialize_proxy_model serializes proxy and proxy-of-proxy models using their concrete model")
+	djangotest.EachDB(t, serializerModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		mustCreate(t, db, &BaseModel{ParentData: 1})
+		serialize := func(objs any) string {
+			t.Helper()
+			out, err := serializers.Serialize(ctx, db, "json", objs)
+			if err != nil {
+				t.Fatalf("Serialize: %v", err)
+			}
+			return out
+		}
+		baseObjects, err := orm.Query[BaseModel](db).All(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		proxyObjects, err := orm.Query[ProxyBaseModel](db).All(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		proxyProxyObjects, err := orm.Query[ProxyProxyBaseModel](db).All(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		baseData := serialize(baseObjects)
+		proxyData := serialize(proxyObjects)
+		proxyProxyData := serialize(proxyProxyObjects)
+		djangotest.AssertEqual(t, baseData, strings.ReplaceAll(proxyData, "proxy", ""))
+		djangotest.AssertEqual(t, baseData, strings.ReplaceAll(proxyProxyData, "proxy", ""))
+	})
 }
 
 // Ported from Django: tests/serializers/tests.py::SerializersTestBase.test_serialize_inherited_fields

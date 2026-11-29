@@ -188,8 +188,7 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
 - **Model options:** `orm.Meta` has `ordering`, `unique_together`, `indexes`,
   verbose names, `db_table`, per-field choices, validators and error
   messages, `limit_choices_to`, `constraints`, managers and proxy models.
-  There is no abstract or multi-table inheritance, and the serializers,
-  `dumpdata` and `loaddata` do not handle proxy models.
+  There is no abstract or multi-table inheritance.
   `unique_for_date`, `unique_for_year` and `unique_for_month` read a datetime
   in UTC. A constraint has no `deferrable`, `include` or `opclasses`,
   cannot refer to a field across a relation, and its expressions cannot be

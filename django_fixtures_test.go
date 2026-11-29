@@ -129,6 +129,12 @@ var spyManager = orm.NewManager("objects", func(qs *orm.QuerySet[Spy]) *orm.Quer
 // Meta declares spyManager as the objects manager.
 func (Spy) Meta() orm.Meta { return orm.Meta{Managers: []orm.AnyManager{spyManager}} }
 
+// ProxySpy is tests/fixtures/models.py::ProxySpy.
+type ProxySpy struct{ Spy }
+
+// Meta makes ProxySpy a proxy.
+func (ProxySpy) Meta() orm.Meta { return orm.Meta{Proxy: true} }
+
 // NaturalKey returns the single-element natural key [name] of Person.
 func (p Person) NaturalKey() []any { return []any{p.Name} }
 
@@ -288,6 +294,7 @@ func (fixturesTestApp) Models() []any {
 		&Tag{},
 		&Person{},
 		&Spy{},
+		&ProxySpy{},
 		&Visa{},
 		&Book{},
 		&PrimaryKeyUUIDModel{},
@@ -1131,15 +1138,64 @@ func TestFixtureLoadingDumpdataProgressbar(t *testing.T) {
 }
 
 // Ported from Django: tests/fixtures/tests.py::FixtureLoadingTests.test_dumpdata_proxy_without_concrete
-// Check that dumpdata warns and skips a proxy model when its concrete parent is not dumped.
+//
+// A warning is displayed if a proxy model is dumped without its concrete
+// parent. The Go Spy has no name, so ProxySpy is created without one.
 func TestFixtureLoadingDumpdataProxyWithoutConcrete(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: proxy models and multi-table inheritance, Django: warns that fixtures.ProxySpy is a proxy model and skips it")
+	eachFixtureApp(t, func(t *testing.T, h *fixtureHarness) {
+		if err := orm.Query[ProxySpy](h.db).Create(context.Background(), &ProxySpy{}); err != nil {
+			t.Fatal(err)
+		}
+		warnings := &bytes.Buffer{}
+		h.app.Err = warnings
+		h.dumpdataAssert([]string{"fixtures.ProxySpy"}, "[]", dumpdataOpts{})
+		djangotest.AssertEqual(t, warnings.String(), "fixtures.ProxySpy is a proxy model and won't be serialized.\n")
+	})
+}
+
+// No Django test exists: loaddata writes the rows of a proxy model to the
+// table of its concrete model and resets the sequence of that table, so the
+// next row gets the key after the loaded one. Django resets no sequence for a
+// proxy model, whose local_fields are empty.
+func TestFixtureLoadingLoaddataProxy(t *testing.T) {
+	eachFixtureApp(t, func(t *testing.T, h *fixtureHarness) {
+		fixture := filepath.Join(t.TempDir(), "proxyspy.json")
+		data := `[{"pk": 100, "model": "fixtures.proxyspy", "fields": {"cover_blown": false}}]`
+		if err := os.WriteFile(fixture, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		h.loaddata(fixture, "-v", "0")
+		ctx := context.Background()
+		loaded, err := orm.Query[Spy](h.db).Get(ctx, "pk", 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, loaded.CoverBlown, false)
+		next := &Spy{}
+		if err := orm.Query[Spy](h.db).Create(ctx, next); err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, next.ID, int64(101))
+	})
 }
 
 // Ported from Django: tests/fixtures/tests.py::FixtureLoadingTests.test_dumpdata_proxy_with_concrete
-// Check that dumpdata emits no warning when a proxy model is dumped alongside its concrete parent.
+//
+// A warning isn't displayed if a proxy model is dumped with its concrete
+// parent.
 func TestFixtureLoadingDumpdataProxyWithConcrete(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: proxy models and multi-table inheritance, Django: dumps Spy without warning when both ProxySpy and Spy are requested")
+	eachFixtureApp(t, func(t *testing.T, h *fixtureHarness) {
+		spy := &ProxySpy{}
+		if err := orm.Query[ProxySpy](h.db).Create(context.Background(), spy); err != nil {
+			t.Fatal(err)
+		}
+		warnings := &bytes.Buffer{}
+		h.app.Err = warnings
+		h.dumpdataAssert([]string{"fixtures.ProxySpy", "fixtures.Spy"},
+			fmt.Sprintf(`[{"pk": %d, "model": "fixtures.spy", "fields": {"cover_blown": false}}]`, spy.ID),
+			dumpdataOpts{})
+		djangotest.AssertEqual(t, warnings.String(), "")
+	})
 }
 
 // Ported from Django: tests/fixtures/tests.py::FixtureLoadingTests.test_dumpdata_objects_with_prefetch_related

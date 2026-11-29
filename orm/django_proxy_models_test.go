@@ -11,6 +11,7 @@ import (
 	"github.com/oliverhaas/djangogo/contenttypes"
 	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/orm"
+	"github.com/oliverhaas/djangogo/serializers"
 )
 
 // A proxy model embeds the struct of the model it proxies and sets
@@ -590,9 +591,41 @@ func TestProxyBug(t *testing.T) {
 	t.Skip("FIXME-PORT: Go: multi-table inheritance, Django: queries proxies of Bug and Improvement, multi-table children of Issue")
 }
 
+// pmMyPeopleFixture is Django's tests/proxy_models/fixtures/mypeople.json.
+// The Go model names carry the prefix pm, so the model is
+// proxy_models.pmmyperson.
+const pmMyPeopleFixture = `[
+    {
+        "pk": 100,
+        "model": "proxy_models.pmmyperson",
+        "fields": {
+            "name": "Elvis Presley"
+        }
+    }
+]`
+
 // Ported from Django: tests/proxy_models/tests.py::ProxyModelTests.test_proxy_load_from_fixture
+//
+// The loaddata command lives in the djangogo package, which imports orm. The
+// test saves the objects of the fixture as loaddata does, through
+// serializers.Deserialize.
 func TestProxyLoadFromFixture(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: loaddata of a proxy model comes with the proxy support of the serializers, Django: loads mypeople.json into MyPerson")
+	djangotest.EachDB(t, pmModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		for obj, err := range serializers.Deserialize(ctx, db, "json", strings.NewReader(pmMyPeopleFixture)) {
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := obj.Save(ctx, db); err != nil {
+				t.Fatal(err)
+			}
+		}
+		p, err := orm.Query[pmMyPerson](db).Get(ctx, "pk", 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, p.Name, "Elvis Presley")
+	})
 }
 
 // Ported from Django: tests/proxy_models/tests.py::ProxyModelTests.test_select_related_only

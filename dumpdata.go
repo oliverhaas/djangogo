@@ -262,9 +262,19 @@ func (c *dumpdataCommand) collectModels(
 
 	kept := make([]*orm.Model, 0, len(models))
 	for _, m := range models {
-		if !excludedModels[m] {
-			kept = append(kept, m)
+		if excludedModels[m] {
+			continue
 		}
+		// The rows of a proxy model are the rows of its concrete model, so
+		// a proxy is never dumped. Without the model it stands for, warn
+		// as Django's ProxyModelWarning does.
+		if m.Proxy() {
+			if !slices.Contains(models, m.ProxyFor()) {
+				_, _ = fmt.Fprintf(c.app.errOut(), "%s is a proxy model and won't be serialized.\n", m.Label())
+			}
+			continue
+		}
+		kept = append(kept, m)
 	}
 	return kept, nil
 }

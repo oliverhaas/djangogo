@@ -1177,8 +1177,13 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   methods that Go promotes from the embedded model do not count. The admin
   registers proxy models, and an inline formset or admin inline finds a
   foreign key to a proxy model, or from a proxy parent to its concrete
-  model, as Django's `_get_foreign_key` does. The serializers, `dumpdata`
-  and `loaddata` do not handle proxy models yet.
+  model, as Django's `_get_foreign_key` does. The serializers write a proxy
+  instance with the label of the proxy model and the fields of its concrete
+  model, and loading such an object writes the table of the concrete model.
+  `dumpdata` skips proxy models, as their rows are the rows of the concrete
+  model, and warns "<label> is a proxy model and won't be serialized." when
+  the model the proxy stands for is not dumped as well. `loaddata` resets
+  the sequence of the concrete table after it loads rows of a proxy model.
 
 ### Changed
 

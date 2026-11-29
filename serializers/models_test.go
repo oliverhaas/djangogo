@@ -271,6 +271,24 @@ func (*NaturalPKWithDefault) GetByNaturalKey(ctx context.Context, db *orm.DB, ke
 	return &row, nil
 }
 
+// BaseModel is Django's serializers.BaseModel.
+type BaseModel struct {
+	ID         int64
+	ParentData int64
+}
+
+// ProxyBaseModel is Django's serializers.ProxyBaseModel.
+type ProxyBaseModel struct{ BaseModel }
+
+// Meta makes ProxyBaseModel a proxy.
+func (ProxyBaseModel) Meta() orm.Meta { return orm.Meta{Proxy: true} }
+
+// ProxyProxyBaseModel is Django's serializers.ProxyProxyBaseModel.
+type ProxyProxyBaseModel struct{ ProxyBaseModel }
+
+// Meta makes ProxyProxyBaseModel a proxy.
+func (ProxyProxyBaseModel) Meta() orm.Meta { return orm.Meta{Proxy: true} }
+
 // serializerModels returns the test models registered under the "serializers" app.
 func serializerModels() []any {
 	return []any{
@@ -294,6 +312,9 @@ func serializerModels() []any {
 				&FKDataNaturalKey{},
 				&NaturalKeyThing{},
 				&NaturalPKWithDefault{},
+				&BaseModel{},
+				&ProxyBaseModel{},
+				&ProxyProxyBaseModel{},
 			}, serializerDataModels()...)...,
 		),
 	}
