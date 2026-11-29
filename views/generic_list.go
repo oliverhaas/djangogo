@@ -132,7 +132,8 @@ func (v ListView[T]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // objectList returns the list of the request, Django's
-// MultipleObjectMixin.get_queryset.
+// MultipleObjectMixin.get_queryset: without a queryset, the rows of the
+// default manager of T.
 func (v ListView[T]) objectList(r *http.Request) (ObjectList[T], error) {
 	var qs *orm.QuerySet[T]
 	switch {
@@ -149,7 +150,7 @@ func (v ListView[T]) objectList(r *http.Request) (ObjectList[T], error) {
 	case v.ObjectList != nil:
 		return v.ObjectList, nil
 	case modelFor[T](v.DB) != nil:
-		qs = orm.Query[T](v.DB)
+		qs = orm.DefaultQuery[T](v.DB)
 	default:
 		return nil, improperlyConfigured(
 			"ListView is missing a QuerySet. Define ListView.DB with a registered model %s, "+

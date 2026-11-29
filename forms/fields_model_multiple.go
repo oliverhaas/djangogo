@@ -46,7 +46,7 @@ func rowValues(rows []modelRow) any {
 }
 
 // NewModelMultipleChoiceField returns a field that offers the rows of qs, or
-// every row of T when qs is nil. The cleaned value is a []*T of the selected
+// the rows of the default manager of T when qs is nil. The cleaned value is a []*T of the selected
 // rows. Beside the common options it reads ToFieldName and LabelFromInstance.
 //
 // Each render queries the rows, and cleaning queries the submitted ones, with

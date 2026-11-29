@@ -382,8 +382,8 @@ func newModelChoiceField(o *fieldOptions) *ModelChoiceField {
 	return f
 }
 
-// NewModelChoiceField returns a field that offers the rows of qs, or every row
-// of T when qs is nil. The cleaned value is the selected *T. Beside the common
+// NewModelChoiceField returns a field that offers the rows of qs, or the rows
+// of the default manager of T when qs is nil. The cleaned value is the selected *T. Beside the common
 // options it reads EmptyLabel, NoEmptyLabel, ToFieldName and
 // LabelFromInstance.
 //
@@ -414,8 +414,8 @@ func labelFunc[T any](o *fieldOptions) func(*T) string {
 }
 
 // queryRows returns the load and find functions of a field over the rows of
-// qs, or of every row of T when qs is nil, whose cleaned values are the
-// objects (*T). The key of a row is the value of key. Its label comes from
+// qs, or of the default manager of T when qs is nil, whose cleaned values are
+// the objects (*T). The key of a row is the value of key. Its label comes from
 // labelOf or, when it is nil, the model's String method; the rows of find
 // have no label.
 func queryRows[T any](db *orm.DB, qs *orm.QuerySet[T], model *orm.Model, key *orm.Field, labelOf func(*T) string) (
@@ -423,7 +423,7 @@ func queryRows[T any](db *orm.DB, qs *orm.QuerySet[T], model *orm.Model, key *or
 	find func(context.Context, string, []any) ([]modelRow, error),
 ) {
 	if qs == nil {
-		qs = orm.Query[T](db)
+		qs = orm.DefaultQuery[T](db)
 	}
 	rowsOf := func(ctx context.Context, qs *orm.QuerySet[T], labels bool) ([]modelRow, error) {
 		objs, err := qs.All(ctx)
@@ -471,7 +471,8 @@ func newRelatedChoiceField(db *orm.DB, rel *orm.Relation, o *fieldOptions) *Mode
 }
 
 // relatedRows returns the load and find functions of a relation field over
-// the rows of the target of rel that match its LimitChoicesTo, which is
+// the rows of the default manager of the target of rel, as Django's
+// ForeignKey.formfield reads, that match its LimitChoicesTo, which is
 // evaluated on each query. The key of a row is its primary key.
 func relatedRows(db *orm.DB, rel *orm.Relation) (
 	load func(context.Context) ([]modelRow, error),

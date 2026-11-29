@@ -28,17 +28,24 @@ type Category struct {
 // String returns the name, the __str__ of Django's Category.
 func (c Category) String() string { return c.Name }
 
-// Writer is the Writer model of Django's tests/model_forms/models.py. The Go
-// ORM has no custom managers, so the manager that hides archived writers is
-// not modelled.
+// Writer is the Writer model of Django's tests/model_forms/models.py.
 type Writer struct {
 	ID       int64
 	Name     string `orm:"max_length=50;help_text=Use both first and last names."`
 	Archived bool   `orm:"editable=false"`
 }
 
-// Meta orders the writers by name, as Django's Writer.Meta.ordering.
-func (Writer) Meta() orm.Meta { return orm.Meta{Ordering: []string{"name"}} }
+// writerManager is Django's WriterManager: the writers that are not
+// archived.
+var writerManager = orm.NewManager("objects", func(qs *orm.QuerySet[Writer]) *orm.QuerySet[Writer] {
+	return qs.Filter("archived", false)
+})
+
+// Meta orders the writers by name, as Django's Writer.Meta.ordering, and
+// declares writerManager as the objects manager.
+func (Writer) Meta() orm.Meta {
+	return orm.Meta{Ordering: []string{"name"}, Managers: []orm.AnyManager{writerManager}}
+}
 
 // String returns the name, the __str__ of Django's Writer.
 func (w Writer) String() string { return w.Name }

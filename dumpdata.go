@@ -270,9 +270,14 @@ func (c *dumpdataCommand) collectModels(
 }
 
 // buildModelQuerySet returns the primary-key-ordered ModelQuerySet for m,
-// filtered by primaryKeys when non-empty.
+// filtered by primaryKeys when non-empty: the rows of the default manager of
+// m, or of its base manager with --all.
 func (c *dumpdataCommand) buildModelQuerySet(m *orm.Model, primaryKeys []string) *orm.ModelQuerySet {
-	qs := orm.QueryModel(c.app.DB, m).OrderBy("pk")
+	qs := orm.DefaultQueryModel(c.app.DB, m)
+	if c.useBaseManager {
+		qs = orm.BaseQueryModel(c.app.DB, m)
+	}
+	qs = qs.OrderBy("pk")
 	if len(primaryKeys) > 0 {
 		qs = qs.Filter("pk__in", convertPKFilterValues(m.PrimaryKey(), primaryKeys))
 	}

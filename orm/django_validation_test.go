@@ -281,6 +281,47 @@ func TestBaseModelValidation(t *testing.T) {
 	})
 }
 
+// valAuthor is the Author model of Django's tests/validation/models.py.
+type valAuthor struct {
+	ID       int64
+	Name     string `orm:"max_length=100"`
+	Archived bool
+}
+
+// valAuthors is Django's AuthorManager: the authors that are not archived.
+var valAuthors = orm.NewManager("objects", func(qs *orm.QuerySet[valAuthor]) *orm.QuerySet[valAuthor] {
+	return qs.Filter("archived", false)
+})
+
+// Meta declares valAuthors as the objects manager.
+func (valAuthor) Meta() orm.Meta { return orm.Meta{Managers: []orm.AnyManager{valAuthors}} }
+
+// valArticle is the Article model of Django's tests/validation/models.py,
+// without the pub_date field that the test does not read.
+type valArticle struct {
+	ID     int64
+	Title  string            `orm:"max_length=100"`
+	Author orm.FK[valAuthor] `orm:"on_delete=cascade"`
+}
+
+// Ported from Django: tests/validation/tests.py::BaseModelValidationTests.test_FK_validates_using_base_manager
+func TestBaseModelValidationFKValidatesUsingBaseManager(t *testing.T) {
+	djangotest.EachDB(t, []any{
+		djangotest.App("validation", &valAuthor{}, &valArticle{}),
+	}, func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		// Archived articles are not available through the default manager,
+		// only the base manager.
+		author := &valAuthor{Name: "Randy", Archived: true}
+		if err := valAuthors.Query(db).Create(ctx, author); err != nil {
+			t.Fatalf("Author.objects.create: %v", err)
+		}
+		article := &valArticle{Title: "My Article"}
+		article.Author.SetKey(author.ID)
+		djangotest.AssertEqual(t, orm.FullClean(ctx, db, article), nil)
+	})
+}
+
 // Ported from Django: tests/validation/test_validators.py::TestModelsWithValidators.test_custom_validator_passes_for_correct_value
 // Ported from Django: tests/validation/test_validators.py::TestModelsWithValidators.test_custom_validator_raises_error_for_incorrect_value
 func TestModelsWithValidators(t *testing.T) {

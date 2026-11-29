@@ -67,7 +67,8 @@ func labelRows(ctx context.Context, db *DB, m *Model, objs []reflect.Value) ([][
 	return out, nil
 }
 
-// LabeledRowsOrdered returns (primary key, label) pairs for rows of m ordered
+// LabeledRowsOrdered returns (primary key, label) pairs for the rows of the
+// default manager of m, as Django's choices read _default_manager, ordered
 // by ordering, which holds terms as QuerySet.OrderBy takes them (or
 // m.Ordering() when ordering is empty, falling back to primary key). When pks is non-nil, only rows whose primary key is in pks are
 // returned.
@@ -79,7 +80,7 @@ func LabeledRowsOrdered(ctx context.Context, db *DB, m *Model, ordering []any, p
 // such as the LimitChoicesTo of a relation to m. A row that matches through
 // several related rows is returned once.
 func LabeledRowsWhere(ctx context.Context, db *DB, m *Model, where Cond, ordering []any, pks []any) ([][2]string, error) {
-	q := newQuery(db, m)
+	q := managerQuery(db, m, m.DefaultManager())
 	if len(ordering) > 0 {
 		q = q.orderByArgs(ordering)
 	}
@@ -160,24 +161,27 @@ func labeledRows(ctx context.Context, q *query, where Cond, pks []any) ([][2]str
 	return labelRows(ctx, db, m, objs)
 }
 
-// DistinctValues returns the distinct values of the field key over every row
-// of model m, ordered by key. It is
-// Query[T](db).ValuesList(key).Distinct().OrderBy(key).Flat(ctx) for code
-// that knows the model only at run time, such as the admin's
+// DistinctValues returns the distinct values of the field key over the rows
+// of the default manager of model m, ordered by key. It is
+// DefaultQuery[T](db).ValuesList(key).Distinct().OrderBy(key).Flat(ctx) for
+// code that knows the model only at run time, such as the admin's
 // AllValuesFieldListFilter on a field of a related model.
 func DistinctValues(ctx context.Context, db *DB, m *Model, key string) ([]any, error) {
-	vl := &ValuesListQuerySet{q: newQuery(db, m).withValues([]string{key})}
+	vl := &ValuesListQuerySet{q: managerQuery(db, m, m.DefaultManager()).withValues([]string{key})}
 	return vl.Distinct().OrderBy(key).Flat(ctx)
 }
 
-// GetByPK returns the row of model m whose primary key is pk, as a pointer to
-// a new instance of m, or ErrDoesNotExist. It is Query[T](db).Get(ctx, "pk",
-// pk) for code that knows the model only at run time, such as Django's
-// ContentType.get_object_for_this_type.
+// GetByPK returns the row of the base manager of model m whose primary key
+// is pk, as a pointer to a new instance of m, or ErrDoesNotExist. It is
+// BaseQuery[T](db).Get(ctx, "pk", pk) for code that knows the model only at
+// run time, such as Django's ContentType.get_object_for_this_type.
 func GetByPK(ctx context.Context, db *DB, m *Model, pk any) (any, error) {
 	pkf := m.PrimaryKey()
 	if pkf == nil {
 		return nil, fmt.Errorf("orm: model %s has no primary key", m.Name())
+	}
+	if mgr := m.BaseManager(); !mgr.plain() {
+		return getByPKManager(ctx, db, m, mgr, pk)
 	}
 	w := newSQLWriter(db.dialect)
 	w.write("SELECT ")
@@ -210,4 +214,17 @@ func GetByPK(ctx context.Context, db *DB, m *Model, pk any) (any, error) {
 		return nil, fmt.Errorf("orm: get %s: %w", m.Name(), err)
 	}
 	return elem.Addr().Interface(), nil
+}
+
+// getByPKManager is GetByPK for a base manager that is not plain: it reads
+// the row through the queryset of mgr.
+func getByPKManager(ctx context.Context, db *DB, m *Model, mgr AnyManager, pk any) (any, error) {
+	objs, err := (&ModelQuerySet{q: managerQuery(db, m, mgr)}).Filter("pk", pk).All(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("orm: get %s: %w", m.Name(), err)
+	}
+	if len(objs) == 0 {
+		return nil, fmt.Errorf("%s: %w", m.Name(), ErrDoesNotExist)
+	}
+	return objs[0], nil
 }

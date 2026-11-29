@@ -1128,6 +1128,13 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `FK.Fetch`, `O2O.Fetch`, `RelatedOne` and the prefetch of a forward
   relation read the rows of the base manager. `RemoveWith` and `ClearWith`
   with `orm.Bulk(false)` save or delete each row, as Django's `bulk=False`.
+  As in Django, the choices of model forms, model formsets, the generic list
+  and detail views, `dumpdata` and the label helpers of `orm` read the rows
+  of the default manager; `dumpdata --all`, the validation of a foreign key,
+  generic foreign keys and `orm.GetByPK` read those of the base manager.
+  Unique checks compare against every row, not only those of the default
+  manager as in Django, so a hidden row fails validation instead of the
+  insert.
 
 ### Changed
 

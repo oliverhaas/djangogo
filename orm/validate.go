@@ -426,7 +426,9 @@ func (m *Model) CleanFields(instance any, opts ...CleanOption) error {
 // (when adding), Meta.UniqueTogether sets and the unique_for_date,
 // unique_for_year and unique_for_month options against db, returning a
 // dictionary *ValidationError if any constraint is violated. It mirrors
-// Django's Model.validate_unique(exclude=...).
+// Django's Model.validate_unique(exclude=...), but it compares against every
+// row of the table: Django reads the rows of the default manager, so a row
+// that a filtering manager hides passes its check and fails in the database.
 func ValidateUnique(ctx context.Context, db *DB, instance any, opts ...CleanOption) error {
 	if db == nil {
 		return errors.New("orm: ValidateUnique requires a non-nil *DB")
@@ -680,16 +682,18 @@ func writeCleanedString(fv reflect.Value, norm string) {
 	}
 }
 
-// validateForeignKeyExists checks that a row with primary key pk that matches
-// the relation's LimitChoicesTo exists in f.Rel.Target, returning Django's
-// verbatim ForeignKey invalid error if not.
+// validateForeignKeyExists checks that a row of the base manager of
+// f.Rel.Target with primary key pk matches the relation's LimitChoicesTo, as
+// Django's ForeignKey.validate, returning Django's verbatim ForeignKey
+// invalid error if not.
 func validateForeignKeyExists(ctx context.Context, db *DB, f *Field, pk any) error {
 	target := f.Rel.Target
 	targetPK := target.PrimaryKey()
 	if targetPK == nil {
 		return nil
 	}
-	q := newQuery(db, target).filter([]any{targetPK.Column, pk, f.Rel.LimitChoicesTo()}, false)
+	q := managerQuery(db, target, target.BaseManager()).
+		filter([]any{targetPK.Column, pk, f.Rel.LimitChoicesTo()}, false)
 	exists, err := queryExists(ctx, q)
 	if err != nil {
 		return err

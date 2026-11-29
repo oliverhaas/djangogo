@@ -113,6 +113,22 @@ func (Person) Meta() orm.Meta {
 // String returns the person name.
 func (p Person) String() string { return p.Name }
 
+// Spy is tests/fixtures/models.py::Spy without its parent Person, which
+// needs multi-table inheritance. A dump of Django's Spy holds only the
+// fields of Spy, so the dumps are the same.
+type Spy struct {
+	ID         int64
+	CoverBlown bool
+}
+
+// spyManager is Django's SpyManager: the spies whose cover is not blown.
+var spyManager = orm.NewManager("objects", func(qs *orm.QuerySet[Spy]) *orm.QuerySet[Spy] {
+	return qs.Filter("cover_blown", false)
+})
+
+// Meta declares spyManager as the objects manager.
+func (Spy) Meta() orm.Meta { return orm.Meta{Managers: []orm.AnyManager{spyManager}} }
+
 // NaturalKey returns the single-element natural key [name] of Person.
 func (p Person) NaturalKey() []any { return []any{p.Name} }
 
@@ -271,6 +287,7 @@ func (fixturesTestApp) Models() []any {
 		&Blog{},
 		&Tag{},
 		&Person{},
+		&Spy{},
 		&Visa{},
 		&Book{},
 		&PrimaryKeyUUIDModel{},
@@ -891,9 +908,36 @@ func TestFixtureLoadingLoadFixtureWithSpecialCharacters(t *testing.T) {
 }
 
 // Ported from Django: tests/fixtures/tests.py::FixtureLoadingTests.test_dumpdata_with_filtering_manager
-// Check that dumpdata uses a model's default filtering manager unless --all is passed.
+//
+// Django orders the spies by person_ptr, a relation to Person, so by the
+// name of the person; the Go Spy has its own key, so its rows come in key
+// order.
 func TestFixtureLoadingDumpdataWithFilteringManager(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: multi-table inheritance and custom model managers, Django: Spy inherits from Person and uses SpyManager to filter cover_blown=False unless --all is passed")
+	eachFixtureApp(t, func(t *testing.T, h *fixtureHarness) {
+		ctx := context.Background()
+		spy1, spy2 := &Spy{}, &Spy{CoverBlown: true}
+		for _, spy := range []*Spy{spy1, spy2} {
+			if err := spyManager.Query(h.db).Create(ctx, spy); err != nil {
+				t.Fatalf("Spy.objects.create: %v", err)
+			}
+		}
+		djangotest.AssertQuerySetEqual(t, spyManager.Query(h.db), []int64{spy1.ID},
+			func(s Spy) int64 { return s.ID })
+		// Use the default manager
+		h.dumpdataAssert(
+			[]string{"fixtures.Spy"},
+			fmt.Sprintf(`[{"pk": %d, "model": "fixtures.spy", "fields": {"cover_blown": false}}]`, spy1.ID),
+			dumpdataOpts{},
+		)
+		// Dump using Django's base manager. Should return all objects,
+		// even those normally filtered by the manager
+		h.dumpdataAssert(
+			[]string{"fixtures.Spy"},
+			fmt.Sprintf(`[{"pk": %d, "model": "fixtures.spy", "fields": {"cover_blown": false}}, `+
+				`{"pk": %d, "model": "fixtures.spy", "fields": {"cover_blown": true}}]`, spy1.ID, spy2.ID),
+			dumpdataOpts{useBaseManager: true},
+		)
+	})
 }
 
 // Ported from Django: tests/fixtures/tests.py::FixtureLoadingTests.test_dumpdata_with_pks

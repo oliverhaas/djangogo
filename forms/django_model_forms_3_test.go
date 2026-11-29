@@ -573,15 +573,13 @@ func TestModelFormBasicValidateForeignKeyUsesDefaultManager(t *testing.T) {
 		if err := orm.Query[Writer](db).Create(context.Background(), w); err != nil {
 			t.Fatal(err)
 		}
-		form := forms.NewModelForm[Article](db, articleOptions(
-			forms.WithQuerySet("writer", orm.Query[Writer](db).Filter("archived", false)))...).
+		form := forms.NewModelForm[Article](db, articleOptions()...).
 			Bind(vals("headline", "My Article", "slug", "my-article", "pub_date", "2024-01-01",
 				"writer", fmt.Sprint(w.ID), "article", "lorem ipsum"))
 		djangotest.AssertEqual(t, form.IsValid(), false)
 		djangotest.AssertEqual(t, form.Errors().Messages(), map[string][]string{
 			"writer": {"Select a valid choice. That choice is not one of the available choices."},
 		})
-		t.Skip("FIXME-PORT: Go: the ORM has no custom managers, so the form restricts the writers with WithQuerySet, Django: the default manager of Writer hides the archived rows without any form option")
 	})
 }
 
@@ -589,12 +587,13 @@ func TestModelFormBasicValidateForeignKeyUsesDefaultManager(t *testing.T) {
 func TestModelFormBasicValidateForeignKeyToModelWithOverriddenManager(t *testing.T) {
 	eachMF(t, func(t *testing.T, db *orm.DB) {
 		ctx := context.Background()
-		// Allow archived authors.
 		w := &Writer{Name: "Randy", Archived: true}
 		if err := orm.Query[Writer](db).Create(ctx, w); err != nil {
 			t.Fatal(err)
 		}
-		form := forms.NewModelForm[Article](db, articleOptions()...).
+		// Allow archived authors.
+		form := forms.NewModelForm[Article](db, articleOptions(
+			forms.WithQuerySet("writer", orm.BaseQuery[Writer](db)))...).
 			Bind(vals("headline", "My Article", "slug", "my-article", "pub_date", "2024-01-01",
 				"writer", fmt.Sprint(w.ID), "article", "lorem ipsum"))
 		djangotest.AssertEqual(t, form.IsValid(), true)

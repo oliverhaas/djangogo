@@ -42,7 +42,8 @@ type ChangedObject[T any] struct {
 // model formset.
 type ModelFormSet[T any] struct {
 	*FormSet
-	// QuerySet selects the rows of the initial forms; nil selects every row.
+	// QuerySet selects the rows of the initial forms; nil selects the rows of
+	// the default manager.
 	// Rows that the queryset does not order completely are also ordered by
 	// primary key, so that a form stays with its row between requests.
 	QuerySet *orm.QuerySet[T]
@@ -141,12 +142,12 @@ func (s *ModelFormSet[T]) Bind(data url.Values) *ModelFormSet[T] {
 func (s *ModelFormSet[T]) Model() *orm.Model { return s.model }
 
 // GetQuerySet returns the rows of the initial forms as a queryset, Django's
-// get_queryset: QuerySet or every row, ordered by primary key after its own
+// get_queryset: QuerySet or the rows of the default manager, ordered by primary key after its own
 // ordering unless that ordering is total.
 func (s *ModelFormSet[T]) GetQuerySet() *orm.QuerySet[T] {
 	qs := s.QuerySet
 	if qs == nil {
-		qs = orm.Query[T](s.db)
+		qs = orm.DefaultQuery[T](s.db)
 	}
 	if in := s.inline; in != nil {
 		switch {
@@ -399,8 +400,8 @@ func (s *ModelFormSet[T]) findPKRows(ctx context.Context, _ string, pks []any) (
 
 // loadPKRows returns the rows the hidden primary key fields accept, loaded
 // once for all forms: the rows of the submitted keys for a bound formset, as
-// Django's field accepts any row of the model, and the rows of the queryset
-// for an unbound one.
+// Django's field accepts any row of the default manager of the model, and
+// the rows of the queryset for an unbound one.
 func (s *ModelFormSet[T]) loadPKRows(ctx context.Context) ([]modelRow, error) {
 	if s.st.pkRowsLoaded {
 		return s.st.pkRows, nil
@@ -416,7 +417,7 @@ func (s *ModelFormSet[T]) loadPKRows(ctx context.Context) ([]modelRow, error) {
 			}
 		}
 		if len(keys) > 0 {
-			rows, err := orm.Query[T](s.db).Filter("pk__in", keys).All(ctx)
+			rows, err := orm.DefaultQuery[T](s.db).Filter("pk__in", keys).All(ctx)
 			if err != nil {
 				return nil, err
 			}

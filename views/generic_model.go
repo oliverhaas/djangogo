@@ -180,7 +180,8 @@ func orDefault(value, fallback string) string {
 }
 
 // baseQueryset returns the queryset the object is looked up in, Django's
-// SingleObjectMixin.get_queryset.
+// SingleObjectMixin.get_queryset: without a queryset, the rows of the
+// default manager of T.
 func (o objectView[T]) baseQueryset(r *http.Request) (*orm.QuerySet[T], error) {
 	if o.getQueryset != nil {
 		qs, err := o.getQueryset(r)
@@ -195,7 +196,7 @@ func (o objectView[T]) baseQueryset(r *http.Request) (*orm.QuerySet[T], error) {
 	if o.queryset != nil {
 		return o.queryset, nil
 	}
-	return orm.Query[T](o.db), nil
+	return orm.DefaultQuery[T](o.db), nil
 }
 
 // object returns the object the request addresses, Django's
