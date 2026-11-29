@@ -243,6 +243,9 @@ func setAttr(ctx context.Context, db *DB, m *Model, elem reflect.Value, key stri
 				if zero {
 					return errors.New("orm: model instances passed to related filters must be saved")
 				}
+				if f.Rel.targetKey != nil {
+					pk, _ = fieldKey(f.Rel.Target.relatedKeyOf(f.Rel), rv.Elem())
+				}
 				setForwardObject(elem, f, rv, pk)
 				return nil
 			}
@@ -251,7 +254,7 @@ func setAttr(ctx context.Context, db *DB, m *Model, elem reflect.Value, key stri
 		if err != nil {
 			return err
 		}
-		key, err := scanKeyForField(targetRootPK(f), v)
+		key, err := scanKeyForField(targetRootKey(f), v)
 		if err != nil {
 			return err
 		}

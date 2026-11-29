@@ -19,6 +19,10 @@ type O2O[T any] struct {
 	key    any
 	obj    *T
 	loaded bool
+	// keyField is the attribute name of the field of T that key holds the
+	// value of under the tag to_field=, or "" for the primary key. The ORM
+	// sets it on each row it loads or saves.
+	keyField string
 }
 
 // PK returns the related integer primary key, or 0 when the key is unset or
@@ -60,6 +64,10 @@ func (o *O2O[T]) setLoadedObject(obj any, key any) {
 	o.loaded = true
 }
 
+// setKeyField records the attribute name of the field of T that the key
+// holds the value of, "" for the primary key.
+func (o *O2O[T]) setKeyField(attr string) { o.keyField = attr }
+
 // Object returns the loaded object and whether it has been loaded.
 func (o O2O[T]) Object() (*T, bool) { return o.obj, o.loaded }
 
@@ -93,7 +101,8 @@ func (O2O[T]) relTarget() reflect.Type { var z T; return reflect.TypeOf(z) }
 // Fetch loads the related object. If it is already loaded it is returned
 // directly without querying the database; otherwise it is fetched via
 // BaseQuery[T](db).Get on the stored primary key. An unset O2O returns
-// ErrDoesNotExist without querying the database.
+// ErrDoesNotExist without querying the database. The tag to_field= works as
+// for FK.Fetch.
 func (o *O2O[T]) Fetch(ctx context.Context, db *DB) (*T, error) {
 	if o.loaded {
 		if o.obj == nil {
@@ -112,7 +121,7 @@ func (o *O2O[T]) Fetch(ctx context.Context, db *DB) (*T, error) {
 		}
 		return nil, ErrDoesNotExist
 	}
-	v, err := BaseQuery[T](db).Get(ctx, "pk", o.key)
+	v, err := BaseQuery[T](db).Get(ctx, keyLookup(o.keyField), o.key)
 	if err != nil {
 		return nil, err
 	}
@@ -240,10 +249,12 @@ func shareParentRelations(m *Model, owner reflect.Value, child *Model, childVal 
 type relationLoader interface {
 	SetKey(key any)
 	setLoadedObject(obj any, key any)
+	setKeyField(attr string)
 }
 
 // setForwardObject records targetPtr and targetKey as the loaded object on the
-// relation field f of struct value elem.
+// relation field f of struct value elem, and the to_field= field the key is
+// the value of.
 func setForwardObject(elem reflect.Value, f *Field, targetPtr reflect.Value, targetKey any) {
 	if f.Rel != nil && f.Rel.ParentLink {
 		// The parent link is the primary key of the embedded parent
@@ -256,13 +267,25 @@ func setForwardObject(elem reflect.Value, f *Field, targetPtr reflect.Value, tar
 	}
 	if loader, ok := elem.FieldByIndex(f.Index).Addr().Interface().(relationLoader); ok {
 		loader.setLoadedObject(obj, targetKey)
+		loader.setKeyField(keyFieldAttr(f))
 	}
 }
 
-// setForwardKey sets the primary key on the relation field f of struct value
-// elem and clears any loaded object.
+// keyFieldAttr returns the attribute name of the to_field= field of the
+// relation field f, or "" when the relation refers to the primary key.
+func keyFieldAttr(f *Field) string {
+	if f.Rel == nil || f.Rel.targetKey == nil {
+		return ""
+	}
+	return f.Rel.targetKey.Attr
+}
+
+// setForwardKey sets the key on the relation field f of struct value elem,
+// with the to_field= field the key is the value of, and clears any loaded
+// object.
 func setForwardKey(elem reflect.Value, f *Field, key any) {
 	if loader, ok := elem.FieldByIndex(f.Index).Addr().Interface().(relationLoader); ok {
 		loader.SetKey(key)
+		loader.setKeyField(keyFieldAttr(f))
 	}
 }

@@ -74,11 +74,33 @@ func (m *Model) lookupInheritedReverseAccessor(name string) (rev *ReverseRelatio
 }
 
 // reverseOwnerKey reads the key of owner sv, a value of m, that the rows of
-// the reverse relation rev point to: the primary key of m, or for a relation
-// of an ancestor the primary key m inherits from it. It reports whether the
+// the reverse relation rev point to: the value of the target key of the
+// relation, the primary key of m or the field of the tag to_field=, or for a
+// relation of an ancestor the field m inherits it as. It reports whether the
 // key is unset.
 func reverseOwnerKey(m *Model, sv reflect.Value, rev *ReverseRelation) (any, bool) {
-	return fieldKey(m.keyOf(rev.Field.Rel.Target), sv)
+	return fieldKey(m.relatedKeyOf(rev.Field.Rel), sv)
+}
+
+// relatedKeyOf returns the field of m that holds the value the column of the
+// relation rel holds, for a target of rel that is m, a model m proxies or an
+// ancestor of m: the field of the tag to_field= of rel, or the primary key,
+// as a field of m.
+func (m *Model) relatedKeyOf(rel *Relation) *Field {
+	key := rel.targetKey
+	if key == nil {
+		return m.keyOf(rel.Target)
+	}
+	anc := rel.Target.ConcreteModel()
+	for _, f := range m.fields {
+		if f.Column != key.Column {
+			continue
+		}
+		if m.ConcreteModel() == anc || f.inheritedFrom == anc {
+			return f
+		}
+	}
+	return key
 }
 
 // lookupReverseQuery looks up a reverse relation by its query name (Django's
@@ -293,9 +315,14 @@ type RelatedManager[Child any] struct {
 	ownerModel *Model
 	ownerVal   reflect.Value
 	ownerPtr   reflect.Value
-	ownerPK    any
-	rev        *ReverseRelation
-	manager    AnyManager
+	// ownerPK is the key of the owner that the rows of the relation hold:
+	// its primary key, or the value of the field of the tag to_field=.
+	ownerPK any
+	// keyErr is the error of a write when the owner has no value for the
+	// field of the tag to_field=; reads then return no rows.
+	keyErr  error
+	rev     *ReverseRelation
+	manager AnyManager
 	// named reports a manager that WithManager picked, which never reads
 	// the result that PrefetchRelated cached through the default manager.
 	named bool
@@ -316,20 +343,27 @@ func RelatedSet[Child any](db *DB, owner any, name string) *RelatedManager[Child
 		mgr.err = err
 		return mgr
 	}
-	pk, zero := reverseOwnerKey(ownerModel, ownerVal, rev)
-	if zero {
+	// Django requires the primary key even of a relation with to_field=.
+	if _, zero := fieldKey(ownerModel.keyOf(rev.Field.Rel.Target), ownerVal); zero {
 		mgr.err = fmt.Errorf(
 			"orm: '%s' instance needs to have a primary key value before this relationship can be used",
 			ownerModel.Name(),
 		)
 		return mgr
 	}
+	key, zero := reverseOwnerKey(ownerModel, ownerVal, rev)
+	if zero {
+		mgr.keyErr = fmt.Errorf(
+			"orm: \"<%s: %s>\" needs to have a value for field \"%s\" before this relationship can be used",
+			ownerModel.Name(), Label(ownerModel, ownerVal.Interface()), rev.Field.Rel.TargetKey().Attr,
+		)
+	}
 	mgr.ownerModel = ownerModel
 	mgr.ownerVal = ownerVal
 	if ownerPtr.IsValid() {
 		mgr.ownerPtr = ownerAs(ownerModel, ownerPtr, rev.Field.Rel.Target)
 	}
-	mgr.ownerPK = pk
+	mgr.ownerPK = key
 	mgr.rev = rev
 	mgr.manager = rev.Source.DefaultManager()
 	return mgr
@@ -373,6 +407,9 @@ func (m *RelatedManager[Child]) QuerySet() *QuerySet[Child] {
 		q := newQuery(m.db, model)
 		q.setErr(m.err)
 		return &QuerySet[Child]{q: q}
+	}
+	if m.keyErr != nil {
+		return m.managerSet().None()
 	}
 	qs := m.managerSet().Filter(m.rev.Field.Column, m.ownerPK)
 	if m.named {
@@ -425,10 +462,20 @@ func (m *RelatedManager[Child]) Exists(ctx context.Context) (bool, error) {
 	return m.QuerySet().Exists(ctx)
 }
 
-// Create sets obj's foreign key to the owner and inserts obj.
-func (m *RelatedManager[Child]) Create(ctx context.Context, obj *Child) error {
+// writeErr returns the error of a write through m: the error of its
+// construction, or that the owner has no value for the field of the tag
+// to_field=.
+func (m *RelatedManager[Child]) writeErr() error {
 	if m.err != nil {
 		return m.err
+	}
+	return m.keyErr
+}
+
+// Create sets obj's foreign key to the owner and inserts obj.
+func (m *RelatedManager[Child]) Create(ctx context.Context, obj *Child) error {
+	if err := m.writeErr(); err != nil {
+		return err
 	}
 	if obj == nil {
 		return fmt.Errorf("orm: related Create requires a non-nil object")
@@ -450,9 +497,9 @@ func (m *RelatedManager[Child]) Create(ctx context.Context, obj *Child) error {
 // its foreign key set to the owner, like Django's get_or_create() on a
 // related manager. It works as QuerySet.GetOrCreate.
 func (m *RelatedManager[Child]) GetOrCreate(ctx context.Context, defaults Defaults, args ...any) (Child, bool, error) {
-	if m.err != nil {
+	if err := m.writeErr(); err != nil {
 		var zero Child
-		return zero, false, m.err
+		return zero, false, err
 	}
 	m.clearPrefetch()
 	return m.managerSet().GetOrCreate(ctx, defaults, m.ownerArgs(args)...)
@@ -463,9 +510,9 @@ func (m *RelatedManager[Child]) GetOrCreate(ctx context.Context, defaults Defaul
 // update_or_create() on a related manager. It works as
 // QuerySet.UpdateOrCreate, CreateDefaults included.
 func (m *RelatedManager[Child]) UpdateOrCreate(ctx context.Context, defaults Defaults, args ...any) (Child, bool, error) {
-	if m.err != nil {
+	if err := m.writeErr(); err != nil {
 		var zero Child
-		return zero, false, m.err
+		return zero, false, err
 	}
 	m.clearPrefetch()
 	return m.managerSet().UpdateOrCreate(ctx, defaults, m.ownerArgs(args)...)
@@ -482,8 +529,8 @@ func (m *RelatedManager[Child]) ownerArgs(args []any) []any {
 // Django's RelatedManager.add(bulk=True). Passing an unsaved object (zero
 // primary key) returns an error; use AddSave or save the object first.
 func (m *RelatedManager[Child]) Add(ctx context.Context, objs ...*Child) error {
-	if m.err != nil {
-		return m.err
+	if err := m.writeErr(); err != nil {
+		return err
 	}
 	if len(objs) == 0 {
 		return nil
@@ -511,8 +558,8 @@ func (m *RelatedManager[Child]) Add(ctx context.Context, objs ...*Child) error {
 // AddSave associates each Child object with the owner and saves it
 // individually, allowing unsaved objects (Django's add(..., bulk=False)).
 func (m *RelatedManager[Child]) AddSave(ctx context.Context, objs ...*Child) error {
-	if m.err != nil {
-		return m.err
+	if err := m.writeErr(); err != nil {
+		return err
 	}
 	for _, obj := range objs {
 		if obj == nil {
@@ -536,8 +583,10 @@ func (m *RelatedManager[Child]) AddSave(ctx context.Context, objs ...*Child) err
 
 // Remove disassociates the given Child objects from the owner by setting their
 // foreign key to NULL. It returns an error when the foreign key is not
-// nullable. Only the rows of the manager are removed: Remove through a
-// manager that filters rows leaves the other rows in place.
+// nullable, and an error matching ErrDoesNotExist when an object does not
+// hold the owner, as Django's remove() reads the key of each object. Only
+// the rows of the manager are removed: Remove through a manager that filters
+// rows leaves the other rows in place.
 func (m *RelatedManager[Child]) Remove(ctx context.Context, objs ...*Child) error {
 	return m.RemoveWith(ctx, objs)
 }
@@ -546,14 +595,17 @@ func (m *RelatedManager[Child]) Remove(ctx context.Context, objs ...*Child) erro
 // foreign key set to NULL instead of running one UPDATE, Django's
 // remove(..., bulk=False), so that the save signals fire for each row.
 func (m *RelatedManager[Child]) RemoveWith(ctx context.Context, objs []*Child, opts ...ManyOption) error {
-	if m.err != nil {
-		return m.err
+	if err := m.writeErr(); err != nil {
+		return err
 	}
 	if !m.rev.Field.Null {
 		return fmt.Errorf("orm: cannot remove from non-nullable foreign key %s.%s", m.rev.Source.Name(), m.rev.Field.Attr)
 	}
 	if len(objs) == 0 {
 		return nil
+	}
+	if err := m.checkRelated(objs); err != nil {
+		return err
 	}
 	pks, err := collectSavedPKs(m.rev.Source, objs)
 	if err != nil {
@@ -577,6 +629,29 @@ func (m *RelatedManager[Child]) RemoveWith(ctx context.Context, objs []*Child, o
 	return nil
 }
 
+// checkRelated returns an error matching ErrDoesNotExist for the first of
+// objs whose foreign key does not hold the owner (Django's "<obj> is not
+// related to <owner>.").
+func (m *RelatedManager[Child]) checkRelated(objs []*Child) error {
+	want := normalizeKeyValue(m.ownerPK)
+	for _, obj := range objs {
+		if obj == nil {
+			continue
+		}
+		elem := reflect.ValueOf(obj).Elem()
+		if rel, ok := elem.FieldByIndex(m.rev.Field.Index).Interface().(relationObject); ok && normalizeKeyValue(rel.Key()) == want {
+			continue
+		}
+		return &lookupError{
+			msg: fmt.Sprintf("orm: <%s: %s> is not related to <%s: %s>.",
+				m.rev.Source.Name(), Label(m.rev.Source, obj),
+				m.ownerModel.Name(), Label(m.ownerModel, m.ownerVal.Interface())),
+			sentinel: ErrDoesNotExist,
+		}
+	}
+	return nil
+}
+
 // Clear disassociates all Child rows belonging to the owner by setting their
 // foreign key to NULL. It returns an error when the foreign key is not
 // nullable. Only the rows of the manager are cleared.
@@ -588,8 +663,8 @@ func (m *RelatedManager[Child]) Clear(ctx context.Context) error {
 // foreign key set to NULL instead of running one UPDATE, Django's
 // clear(bulk=False).
 func (m *RelatedManager[Child]) ClearWith(ctx context.Context, opts ...ManyOption) error {
-	if m.err != nil {
-		return m.err
+	if err := m.writeErr(); err != nil {
+		return err
 	}
 	if !m.rev.Field.Null {
 		return fmt.Errorf("orm: cannot clear non-nullable foreign key %s.%s", m.rev.Source.Name(), m.rev.Field.Attr)
@@ -643,26 +718,39 @@ func (m *RelatedManager[Child]) detach(ctx context.Context, qs *QuerySet[Child],
 // not in objs have their foreign key set to NULL before objs are added. For a
 // non-nullable foreign key, existing members cannot be nulled and remain while
 // objs are moved to the owner.
-func (m *RelatedManager[Child]) Set(ctx context.Context, objs []*Child) error {
-	if m.err != nil {
-		return m.err
-	}
-	pks, err := collectSavedPKs(m.rev.Source, objs)
-	if err != nil {
+//
+// SetClear() first clears every member, as Django's set(..., clear=True).
+// Bulk(false) saves each row instead of running one UPDATE, as Django's
+// set(..., bulk=False): a cleared or removed row is saved with its foreign
+// key set to NULL, and an added object goes through AddSave.
+func (m *RelatedManager[Child]) Set(ctx context.Context, objs []*Child, opts ...ManyOption) error {
+	if err := m.writeErr(); err != nil {
 		return err
 	}
-	err = m.db.Atomic(ctx, func(txCtx context.Context) error {
+	cfg := parseManyConfig(opts)
+	add := m.Add
+	if cfg.noBulk {
+		add = m.AddSave
+	}
+	var pks []any
+	if !cfg.clear {
+		var err error
+		if pks, err = collectSavedPKs(m.rev.Source, objs); err != nil {
+			return err
+		}
+	}
+	err := m.db.Atomic(ctx, func(txCtx context.Context) error {
 		if m.rev.Field.Null {
 			qs := m.managerSet().Filter(m.rev.Field.Column, m.ownerPK)
 			if len(pks) > 0 {
 				qs = qs.Exclude("pk__in", pks)
 			}
-			if _, err := qs.Update(txCtx, m.rev.Field.Column, nil); err != nil {
+			if _, err := m.detach(txCtx, qs, cfg, nil); err != nil {
 				return err
 			}
 		}
 		if len(objs) > 0 {
-			return m.Add(txCtx, objs...)
+			return add(txCtx, objs...)
 		}
 		return nil
 	}, WithoutSavepoint())

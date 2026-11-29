@@ -40,14 +40,14 @@ type mvFood struct {
 
 type mvEaten struct {
 	ID   int64
-	Food orm.FK[mvFood] `orm:"null;on_delete=set_null;related_name=eaten"`
+	Food orm.FK[mvFood] `orm:"null;on_delete=set_null;to_field=name;related_name=eaten"`
 	Meal string         `orm:"max_length=20"`
 }
 
 type mvNode struct {
 	ID     int64
 	Num    int64          `orm:"unique"`
-	Parent orm.FK[mvNode] `orm:"null;on_delete=set_null;related_name=node"`
+	Parent orm.FK[mvNode] `orm:"null;on_delete=set_null;to_field=num;related_name=node"`
 }
 
 type mvTag struct {
@@ -246,13 +246,69 @@ func TestQueriesTicket15316One2OneExcludeTrue(t *testing.T) {
 	})
 }
 
+// Ported from Django: tests/queries/tests.py::ToFieldTests.test_in_query
+func TestQueriesToFieldInQuery(t *testing.T) {
+	djangotest.EachDB(t, mvModels(), func(t *testing.T, db *orm.DB) {
+		apple := create(t, db, &mvFood{Name: "apple"})
+		pear := create(t, db, &mvFood{Name: "pear"})
+		lunch := create(t, db, &mvEaten{Food: fkOf(apple), Meal: "lunch"})
+		dinner := create(t, db, &mvEaten{Food: fkOf(pear), Meal: "dinner"})
+
+		djangotest.AssertQuerySetEqual(t,
+			orm.Query[mvEaten](db).Filter("food__in", []any{apple, pear}),
+			[]int64{lunch.ID, dinner.ID},
+			func(e mvEaten) int64 { return e.ID },
+			djangotest.Unordered(),
+		)
+	})
+}
+
+// Ported from Django: tests/queries/tests.py::ToFieldTests.test_in_subquery
+func TestQueriesToFieldInSubquery(t *testing.T) {
+	djangotest.EachDB(t, mvModels(), func(t *testing.T, db *orm.DB) {
+		apple := create(t, db, &mvFood{Name: "apple"})
+		lunch := create(t, db, &mvEaten{Food: fkOf(apple), Meal: "lunch"})
+		eatenID := func(e mvEaten) int64 { return e.ID }
+
+		djangotest.AssertQuerySetEqual(t,
+			orm.Query[mvEaten](db).Filter("food__in", orm.Query[mvFood](db).Filter("name", "apple")),
+			[]int64{lunch.ID}, eatenID,
+		)
+		djangotest.AssertQuerySetEqual(t,
+			orm.Query[mvEaten](db).Filter("food__in",
+				orm.Query[mvFood](db).Filter("name", "apple").Values("eaten__meal")),
+			[]int64{}, eatenID,
+		)
+		djangotest.AssertQuerySetEqual(t,
+			orm.Query[mvFood](db).Filter("eaten__in", orm.Query[mvEaten](db).Filter("meal", "lunch")),
+			[]string{"apple"},
+			func(f mvFood) string { return f.Name },
+		)
+	})
+}
+
+// Ported from Django: tests/queries/tests.py::ToFieldTests.test_nested_in_subquery
+func TestQueriesToFieldNestedInSubquery(t *testing.T) {
+	djangotest.EachDB(t, qModels(), func(t *testing.T, db *orm.DB) {
+		extra := create(t, db, &qExtraInfo{})
+		author := create(t, db, &qAuthor{Num: 42, Extra: fkTo[qExtraInfo](extra.ID)})
+		report := create(t, db, &qReport{Creator: fkOf(author)})
+		comment := create(t, db, &qReportComment{Report: fkTo[qReport](report.ID)})
+
+		comments := orm.Query[qReportComment](db).Filter("report__in",
+			orm.Query[qReport](db).Filter("creator__in", orm.Related[qAuthor](db, extra, "qauthor_set")))
+		djangotest.AssertQuerySetEqual(t, comments, []int64{comment.ID},
+			func(c qReportComment) int64 { return c.ID })
+	})
+}
+
 // Ported from Django: tests/queries/tests.py::ToFieldTests.test_reverse_in
 func TestQueriesReverseIn(t *testing.T) {
 	djangotest.EachDB(t, mvModels(), func(t *testing.T, db *orm.DB) {
 		apple := create(t, db, &mvFood{Name: "apple"})
 		pear := create(t, db, &mvFood{Name: "pear"})
-		lunchApple := create(t, db, &mvEaten{Food: fkTo[mvFood](apple.ID), Meal: "lunch"})
-		lunchPear := create(t, db, &mvEaten{Food: fkTo[mvFood](pear.ID), Meal: "dinner"})
+		lunchApple := create(t, db, &mvEaten{Food: fkOf(apple), Meal: "lunch"})
+		lunchPear := create(t, db, &mvEaten{Food: fkOf(pear), Meal: "dinner"})
 
 		djangotest.AssertQuerySetEqual(t,
 			orm.Query[mvFood](db).Filter("eaten__in", []any{lunchApple, lunchPear}),
@@ -267,7 +323,7 @@ func TestQueriesReverseIn(t *testing.T) {
 func TestQueriesSingleObjectReverse(t *testing.T) {
 	djangotest.EachDB(t, mvModels(), func(t *testing.T, db *orm.DB) {
 		apple := create(t, db, &mvFood{Name: "apple"})
-		lunch := create(t, db, &mvEaten{Food: fkTo[mvFood](apple.ID), Meal: "lunch"})
+		lunch := create(t, db, &mvEaten{Food: fkOf(apple), Meal: "lunch"})
 
 		djangotest.AssertQuerySetEqual(t,
 			orm.Query[mvFood](db).Filter("eaten", lunch),
@@ -277,11 +333,41 @@ func TestQueriesSingleObjectReverse(t *testing.T) {
 	})
 }
 
+// Ported from Django: tests/queries/tests.py::ToFieldTests.test_single_object
+func TestQueriesToFieldSingleObject(t *testing.T) {
+	djangotest.EachDB(t, mvModels(), func(t *testing.T, db *orm.DB) {
+		apple := create(t, db, &mvFood{Name: "apple"})
+		lunch := create(t, db, &mvEaten{Food: fkOf(apple), Meal: "lunch"})
+		dinner := create(t, db, &mvEaten{Food: fkOf(apple), Meal: "dinner"})
+
+		djangotest.AssertQuerySetEqual(t,
+			orm.Query[mvEaten](db).Filter("food", apple),
+			[]int64{lunch.ID, dinner.ID},
+			func(e mvEaten) int64 { return e.ID },
+			djangotest.Unordered(),
+		)
+	})
+}
+
+// Ported from Django: tests/queries/tests.py::ToFieldTests.test_recursive_fk
+func TestQueriesToFieldRecursiveFK(t *testing.T) {
+	djangotest.EachDB(t, mvModels(), func(t *testing.T, db *orm.DB) {
+		node1 := create(t, db, &mvNode{Num: 42})
+		node2 := create(t, db, &mvNode{Num: 1, Parent: fkOf(node1)})
+
+		djangotest.AssertQuerySetEqual(t,
+			orm.Query[mvNode](db).Filter("parent", node1),
+			[]int64{node2.ID},
+			func(n mvNode) int64 { return n.ID },
+		)
+	})
+}
+
 // Ported from Django: tests/queries/tests.py::ToFieldTests.test_recursive_fk_reverse
 func TestQueriesRecursiveFKReverse(t *testing.T) {
 	djangotest.EachDB(t, mvModels(), func(t *testing.T, db *orm.DB) {
 		node1 := create(t, db, &mvNode{Num: 42})
-		node2 := create(t, db, &mvNode{Num: 1, Parent: fkTo[mvNode](node1.ID)})
+		node2 := create(t, db, &mvNode{Num: 1, Parent: fkOf(node1)})
 
 		djangotest.AssertQuerySetEqual(t,
 			orm.Query[mvNode](db).Filter("node", node2),
@@ -443,5 +529,40 @@ func TestQueriesInvertedQAcrossRelations(t *testing.T) {
 			orm.Q("school__classroom__name", "Main").And(orm.Q("school__classroom__has_blackboard", nil)),
 		))
 		djangotest.AssertQuerySetEqual(t, qs, []int64{hp.ID}, func(s mvStudent) int64 { return s.ID })
+	})
+}
+
+// Ported from Django: tests/queries/tests.py::IsNullTests.test_to_field
+func TestQueriesIsNullToField(t *testing.T) {
+	djangotest.EachDB(t, mvModels(), func(t *testing.T, db *orm.DB) {
+		apple := create(t, db, &mvFood{Name: "apple"})
+		e1 := create(t, db, &mvEaten{Food: fkOf(apple), Meal: "lunch"})
+		e2 := create(t, db, &mvEaten{Meal: "lunch"})
+		eatenID := func(e mvEaten) int64 { return e.ID }
+
+		djangotest.AssertQuerySetEqual(t, orm.Query[mvEaten](db).Filter("food__isnull", false), []int64{e1.ID}, eatenID)
+		djangotest.AssertQuerySetEqual(t, orm.Query[mvEaten](db).Filter("food__isnull", true), []int64{e2.ID}, eatenID)
+	})
+}
+
+// TestQueriesExcludeToField covers the foreign key part of Django's test.
+// The many-to-many part, Job and Responsibility through JobResponsibilities,
+// needs a through model whose foreign keys have to_field=.
+//
+// Ported from Django: tests/queries/tests.py::ExcludeTests.test_to_field
+func TestQueriesExcludeToField(t *testing.T) {
+	djangotest.EachDB(t, mvModels(), func(t *testing.T, db *orm.DB) {
+		f1 := create(t, db, &mvFood{Name: "apples"})
+		create(t, db, &mvFood{Name: "oranges"})
+		create(t, db, &mvEaten{Food: fkOf(f1), Meal: "dinner"})
+
+		djangotest.AssertQuerySetEqual(t,
+			orm.Query[mvFood](db).Exclude("eaten__meal", "dinner"),
+			[]string{"oranges"},
+			func(f mvFood) string { return f.Name },
+		)
+		// FIXME-PORT: Job.objects.exclude(responsibilities__description=...)
+		// and Responsibility.objects.exclude(jobs__name=...) need a
+		// many-to-many through model with to_field=.
 	})
 }

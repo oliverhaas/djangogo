@@ -320,7 +320,17 @@ func (r *Registry) Resolve() error {
 				)
 			}
 			f.Rel.Target = tm
-			applyFKTargetKind(f, r.rootPrimaryKey(tm))
+			if err := resolveToField(m, f); err != nil {
+				return err
+			}
+		}
+	}
+	for _, m := range r.models {
+		for _, f := range m.fields {
+			if f.Rel == nil {
+				continue
+			}
+			applyFKTargetKind(f, targetRootKey(f))
 			if err := parseRelationKeys(m, f); err != nil {
 				return err
 			}
@@ -333,15 +343,48 @@ func (r *Registry) Resolve() error {
 	return r.resolvePrivateFields()
 }
 
+// resolveToField sets the target key of the relation field f of m from its
+// tag to_field=, which names a field of the target by its Go name, attribute
+// name or column. A to_field that names the primary key leaves the relation
+// on the primary key. The target key must be a concrete field of the table
+// of the target: a field that the target inherits from a parent model is
+// refused.
+func resolveToField(m *Model, f *Field) error {
+	f.Rel.targetKey = nil
+	if f.Rel.ToField == "" {
+		return nil
+	}
+	tm := f.Rel.Target
+	key, ok := resolveMetaField(f.Rel.ToField, tm.byName, tm.byAttr, tm.byColumn)
+	if !ok {
+		//nolint:revive,staticcheck // Django's message
+		return fmt.Errorf("orm: model %s field %s: The to_field '%s' doesn't exist on the related model '%s'.",
+			m.name, f.Name, f.Rel.ToField, tm.Label())
+	}
+	if key.inheritedFrom != nil {
+		return fmt.Errorf("orm: model %s field %s: to_field %s is a field that %s inherits from %s; "+
+			"name a field of its own table", m.name, f.Name, f.Rel.ToField, tm.name, key.inheritedFrom.name)
+	}
+	if key != tm.PrimaryKey() {
+		f.Rel.targetKey = key
+	}
+	return nil
+}
+
 // parseRelationKeys parses the default= tag and the value of the tag
-// on_delete=set(<value>) of the relation field f of m as primary keys of
-// the target. An empty text stands for NULL.
+// on_delete=set(<value>) of the relation field f of m as keys of the
+// target, the values of its target key. An empty text stands for NULL.
 func parseRelationKeys(m *Model, f *Field) error {
 	parse := func(option, raw string) (any, error) {
 		if raw == "" {
 			return nil, nil
 		}
-		key, err := f.Rel.Target.ParsePK(raw)
+		root := targetRootKey(f)
+		if root == nil {
+			return nil, fmt.Errorf("orm: model %s field %s: %s: model %s has no primary key",
+				m.name, f.Name, option, f.Rel.Target.name)
+		}
+		key, err := parseKey(root, raw, "key of "+f.Rel.Target.name)
 		if err != nil {
 			return nil, fmt.Errorf("orm: model %s field %s: %s: %w", m.name, f.Name, option, err)
 		}
@@ -360,25 +403,6 @@ func parseRelationKeys(m *Model, f *Field) error {
 			return err
 		}
 		f.Rel.setValue = key
-	}
-	return nil
-}
-
-// rootPrimaryKey returns the scalar primary key field that tm's primary key
-// ultimately refers to, following any chain of O2O primary keys.
-func (r *Registry) rootPrimaryKey(tm *Model) *Field {
-	var seen []*Model
-	cur := tm
-	for cur != nil {
-		if slices.Contains(seen, cur) {
-			return cur.PrimaryKey()
-		}
-		seen = append(seen, cur)
-		pk := cur.PrimaryKey()
-		if pk == nil || pk.Rel == nil {
-			return pk
-		}
-		cur = r.byType[pk.Rel.targetType]
 	}
 	return nil
 }

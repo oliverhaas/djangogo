@@ -10,8 +10,7 @@ import (
 	"github.com/oliverhaas/djangogo/orm"
 )
 
-// Models ported from Django's tests/delete_regress/models.py. Eaten is left
-// out: it needs to_field, which the ORM does not have.
+// Models ported from Django's tests/delete_regress/models.py.
 
 // dlAward is tests/delete_regress/models.py::Award.
 type dlAward struct {
@@ -205,6 +204,19 @@ func (dlCollector) Meta() orm.Meta {
 	}
 }
 
+// dlFood is tests/delete_regress/models.py::Food.
+type dlFood struct {
+	ID   int64
+	Name string `orm:"max_length=20;unique"`
+}
+
+// dlEaten is tests/delete_regress/models.py::Eaten.
+type dlEaten struct {
+	ID   int64
+	Food orm.FK[dlFood] `orm:"on_delete=cascade;to_field=name"`
+	Meal string         `orm:"max_length=20"`
+}
+
 // deleteRegressDB is the database of the running delete_regress test.
 // dlBestToy and dlWorstToy query it, as Django's get_best_toy and
 // get_worst_toy query the default database.
@@ -229,7 +241,7 @@ func deleteRegressModels() []any {
 		&dlPlayedWith{}, &dlPlayedWithNote{}, &dlContact{}, &dlEmail{}, &dlResearcher{},
 		&dlPolicy{}, &dlVersion{}, &dlLocation{}, &dlItem{},
 		&dlFile{}, &dlImage{}, &dlPhoto{}, &dlFooImage{}, &dlFooFile{}, &dlFooPhoto{}, &dlFooFileProxy{},
-		&dlOrgUnit{}, &dlLogin{}, &dlHouse{}, &dlOrderedPerson{}, &dlCollector{})}
+		&dlOrgUnit{}, &dlLogin{}, &dlHouse{}, &dlOrderedPerson{}, &dlCollector{}, &dlFood{}, &dlEaten{})}
 }
 
 // dlCreate saves obj through the queryset of its model and returns it.
@@ -392,7 +404,14 @@ func TestDeleteRegressInheritance(t *testing.T) {
 
 // Ported from Django: tests/delete_regress/tests.py::DeleteCascadeTransactionTests.test_to_field
 func TestDeleteRegressToField(t *testing.T) {
-	t.Skip("FIXME-PORT: needs ForeignKey.to_field, which the ORM does not have")
+	djangotest.EachDB(t, deleteRegressModels(), func(t *testing.T, db *orm.DB) {
+		apple := dlCreate(t, db, &dlFood{Name: "apple"})
+		dlCreate(t, db, &dlEaten{Food: fkOf(apple), Meal: "lunch"})
+
+		dlDelete[dlFood](t, db, apple.ID)
+		djangotest.AssertEqual(t, dlCount[dlFood](t, db), int64(0))
+		djangotest.AssertEqual(t, dlCount[dlEaten](t, db), int64(0))
+	})
 }
 
 // Ported from Django: tests/delete_regress/tests.py::LargeDeleteTests.test_large_deletes

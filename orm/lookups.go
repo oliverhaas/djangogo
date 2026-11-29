@@ -449,7 +449,7 @@ func likePattern(lookup, s string) string {
 // or Subquery, which becomes a subquery.
 func (c *compiler) buildIn(p *predicate, field *Field, value any, expectedModel *Model) error {
 	if sq, ok := value.(AnyQuerySet); ok {
-		return c.setSubquery(p, sq.subquery(), "'in'")
+		return c.setSubquery(p, relatedInSubquery(field, sq.subquery()), "'in'")
 	}
 	if e, ok := value.(Expr); ok && e.kind == exprSubquery && !e.exists && e.sub != nil {
 		return c.setSubquery(p, e.sub, "'in'")
@@ -494,6 +494,21 @@ func (c *compiler) setSubquery(p *predicate, sub *query, lookup string) error {
 		p.sub = stmt
 	}
 	return nil
+}
+
+// relatedInSubquery returns the query that an in lookup on field compares
+// with, as Django's RelatedIn prepares a queryset: a model queryset of the
+// target of a relation with the tag to_field= selects that field instead of
+// the primary key. Any other query is returned as it is.
+func relatedInSubquery(field *Field, sub *query) *query {
+	if field == nil || field.Rel == nil || field.Rel.targetKey == nil || sub.values != nil {
+		return sub
+	}
+	key := sub.model.relatedKeyOf(field.Rel)
+	if !slices.Contains(sub.model.fields, key) {
+		return sub
+	}
+	return sub.withValues([]string{key.Attr})
 }
 
 // buildRange fills p for a "range" lookup. value is a slice or array of the
@@ -570,8 +585,9 @@ func (c *compiler) prepPatternValue(field *Field, value any, expectedModel *Mode
 
 // plainValue reduces a Go value to what the driver can bind: a nil pointer is
 // NULL, a driver.Valuer is replaced by its value, and an instance of a
-// registered model by its primary key. field is the field the value is meant
-// for, or nil; when it is a relation, an instance must be of its target model.
+// registered model by its primary key, or by the value of the to_field= field
+// of the relation field. field is the field the value is meant for, or nil;
+// when it is a relation, an instance must be of its target model.
 func plainValue(reg *Registry, field *Field, value any) (any, error) {
 	return plainValueForModel(reg, field, nil, value)
 }
@@ -616,6 +632,11 @@ func plainValueForModel(reg *Registry, field *Field, expectedModel *Model, value
 	}
 	if zero {
 		return nil, errors.New("orm: model instances passed to related filters must be saved")
+	}
+	if field != nil && field.Rel != nil && field.Rel.targetKey != nil && m == field.Rel.Target {
+		// The column of a relation with to_field= holds the value of
+		// that field.
+		key, _ = fieldKey(field.Rel.targetKey, rv)
 	}
 	return key, nil
 }

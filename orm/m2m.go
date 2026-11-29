@@ -177,7 +177,8 @@ func (r *Registry) lookupThroughModel(declaring *Model, throughName string) (*Mo
 }
 
 // resolveExplicitThrough validates and attaches an explicit through= model and
-// its source and target foreign keys to f.Rel.
+// its source and target foreign keys to f.Rel. It refuses a source or target
+// foreign key with to_field=, which the M2M managers do not support yet.
 func (r *Registry) resolveExplicitThrough(src *Model, f *Field, target *Model) error {
 	through, ok := r.lookupThroughModel(src, f.Rel.ThroughName)
 	if !ok {
@@ -235,6 +236,11 @@ func (r *Registry) resolveExplicitThrough(src *Model, f *Field, target *Model) e
 			return fmt.Errorf("orm: model %s field %s: through model %s has multiple foreign keys to %s; set through_fields=", src.name, f.Name, through.name, target.name)
 		}
 		srcField, dstField = srcMatches[0], dstMatches[0]
+	}
+	for _, tf := range []*Field{srcField, dstField} {
+		if tf.Rel.targetKey != nil {
+			return fmt.Errorf("orm: model %s field %s: through model %s: foreign key %s has to_field=, which a many-to-many relation does not support", src.name, f.Name, through.name, tf.Name)
+		}
 	}
 
 	f.Rel.AutoCreated = false
@@ -294,8 +300,8 @@ func (r *Registry) synthesizeThroughModel(src *Model, f *Field, target *Model, a
 		dstFieldName = target.name
 	}
 
-	srcPK := r.rootPrimaryKey(src)
-	dstPK := r.rootPrimaryKey(target)
+	srcPK := targetRootKey(src.PrimaryKey())
+	dstPK := targetRootKey(target.PrimaryKey())
 
 	idField := &Field{
 		Name:       "ID",
@@ -423,7 +429,7 @@ func normalizePKArg(reg *Registry, targetModel *Model, raw any) (any, error) {
 		}
 		return pk, nil
 	}
-	pkField := targetRootPK(targetModel.PrimaryKey())
+	pkField := targetRootKey(targetModel.PrimaryKey())
 	if pkField == nil {
 		return nil, fmt.Errorf("orm: model %s has no primary key", targetModel.Name())
 	}

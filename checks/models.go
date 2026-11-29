@@ -156,7 +156,8 @@ func checkMaxLength(f *orm.Field, obj Option) []Message {
 }
 
 // checkRelation reports a relation to a model that is not registered
-// (fields.E300), on_delete=set_null on a field that is not nullable
+// (fields.E300), a to_field= target whose values are not unique
+// (fields.E311), on_delete=set_null on a field that is not nullable
 // (fields.E320) and on_delete=set_default on a field without a default
 // (fields.E321).
 func checkRelation(reg *orm.Registry, m *orm.Model, f *orm.Field, obj Option) []Message {
@@ -167,6 +168,16 @@ func checkRelation(reg *orm.Registry, m *orm.Model, f *orm.Field, obj Option) []
 			obj,
 			ID("fields.E300"),
 		))
+	}
+	if target := f.Rel.Target; target != nil {
+		if key := f.Rel.TargetKey(); key != nil && !target.IsUniqueTarget(key) {
+			messages = append(messages, Error(
+				fmt.Sprintf("'%s.%s' must be unique because it is referenced by a foreign key.", target.Name(), key.Attr),
+				Hint("Add unique=True to this field or add a UniqueConstraint (without condition) in the model Meta.constraints."),
+				obj,
+				ID("fields.E311"),
+			))
+		}
 	}
 	if f.Rel.OnDelete == orm.OnDeleteSetNull && !f.Null {
 		messages = append(messages, Error(

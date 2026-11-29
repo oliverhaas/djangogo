@@ -362,3 +362,94 @@ func TestNullablePrimaryKey(t *testing.T) {
 		checks.ID("fields.E007"),
 	))
 }
+
+// TestForeignKeyToNonUniqueField reports a to_field= target whose values
+// are not unique.
+//
+// Ported from Django: tests/invalid_models_tests/test_relative_fields.py::RelativeFieldTests.test_foreign_key_to_non_unique_field
+func TestForeignKeyToNonUniqueField(t *testing.T) {
+	type Target struct {
+		ID  int64
+		Bad int64
+	}
+	type Model struct {
+		ID         int64
+		ForeignKey orm.FK[Target] `orm:"on_delete=cascade;to_field=bad"`
+	}
+	reg := modelRegistry(t, invalidModelsApp, &Target{}, &Model{})
+
+	assertMessages(t, modelMessages(reg), checks.Error(
+		"'Target.bad' must be unique because it is referenced by a foreign key.",
+		checks.Hint("Add unique=True to this field or add a UniqueConstraint (without condition) in the model Meta.constraints."),
+		checks.Obj("invalid_models_tests.Model.foreign_key"),
+		checks.ID("fields.E311"),
+	))
+}
+
+// No Go counterpart: tests/invalid_models_tests/test_relative_fields.py::RelativeFieldTests.test_foreign_key_to_non_unique_field_under_explicit_model
+// names the target by its class instead of a string; a Go field always names
+// it by its type, which TestForeignKeyToNonUniqueField covers.
+
+// tfktpufTarget is Django's Target of
+// test_foreign_key_to_partially_unique_field: a field that only a
+// conditional unique constraint covers.
+type tfktpufTarget struct {
+	ID     int64
+	Source int64
+}
+
+// Meta declares the conditional unique constraint of Django's Target.
+func (*tfktpufTarget) Meta() orm.Meta {
+	return orm.Meta{Constraints: []orm.Constraint{
+		orm.UniqueConstraint{Fields: []string{"source"}, Name: "tfktpuf_partial_unique", Condition: orm.Q("pk__gt", 2)},
+	}}
+}
+
+// TestForeignKeyToPartiallyUniqueField reports a to_field= target that only
+// a unique constraint with a condition covers. The target model is named
+// tfktpufTarget, since a Go method needs a package-level type.
+//
+// Ported from Django: tests/invalid_models_tests/test_relative_fields.py::RelativeFieldTests.test_foreign_key_to_partially_unique_field
+func TestForeignKeyToPartiallyUniqueField(t *testing.T) {
+	type Model struct {
+		ID    int64
+		Field orm.FK[tfktpufTarget] `orm:"on_delete=cascade;to_field=source"`
+	}
+	reg := modelRegistry(t, invalidModelsApp, &tfktpufTarget{}, &Model{})
+
+	assertMessages(t, modelMessages(reg), checks.Error(
+		"'tfktpufTarget.source' must be unique because it is referenced by a foreign key.",
+		checks.Hint("Add unique=True to this field or add a UniqueConstraint (without condition) in the model Meta.constraints."),
+		checks.Obj("invalid_models_tests.Model.field"),
+		checks.ID("fields.E311"),
+	))
+}
+
+// tfktufwmcTarget is Django's Target of
+// test_foreign_key_to_unique_field_with_meta_constraint: a field that a
+// unique constraint covers.
+type tfktufwmcTarget struct {
+	ID     int64
+	Source int64
+}
+
+// Meta declares the unique constraint of Django's Target.
+func (*tfktufwmcTarget) Meta() orm.Meta {
+	return orm.Meta{Constraints: []orm.Constraint{
+		orm.UniqueConstraint{Fields: []string{"source"}, Name: "tfktufwmc_unique"},
+	}}
+}
+
+// TestForeignKeyToUniqueFieldWithMetaConstraint accepts a to_field= target
+// that a unique constraint without a condition covers.
+//
+// Ported from Django: tests/invalid_models_tests/test_relative_fields.py::RelativeFieldTests.test_foreign_key_to_unique_field_with_meta_constraint
+func TestForeignKeyToUniqueFieldWithMetaConstraint(t *testing.T) {
+	type Model struct {
+		ID    int64
+		Field orm.FK[tfktufwmcTarget] `orm:"on_delete=cascade;to_field=source"`
+	}
+	reg := modelRegistry(t, invalidModelsApp, &tfktufwmcTarget{}, &Model{})
+
+	assertMessages(t, modelMessages(reg))
+}

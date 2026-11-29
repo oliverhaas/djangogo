@@ -167,11 +167,11 @@ func (d Dialect) createTableSQL(m *orm.Model, foreignKeys bool) string {
 }
 
 // foreignKey returns the FOREIGN KEY constraint of a field with a resolved
-// relation.
+// relation, which references the column of its target key.
 func (d Dialect) foreignKey(f *orm.Field) string {
 	target := f.Rel.Target
 	return "FOREIGN KEY (" + d.Quote(f.Column) + ") REFERENCES " +
-		d.Quote(target.Table()) + " (" + d.Quote(target.PrimaryKey().Column) + ")" +
+		d.Quote(target.Table()) + " (" + d.Quote(f.Rel.TargetKey().Column) + ")" +
 		f.Rel.OnDelete.Clause() + orm.DeferredClause
 }
 

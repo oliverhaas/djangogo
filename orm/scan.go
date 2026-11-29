@@ -365,7 +365,7 @@ func (p *rowPlan) attach(elem reflect.Value, holders [][]any) error {
 			}
 			continue
 		}
-		pkKey, err := scanKeyForField(targetRootPK(target.pk), pk)
+		pkKey, err := scanKeyForField(targetRootKey(target.pk), pk)
 		if err != nil {
 			return err
 		}
@@ -392,6 +392,10 @@ func (p *rowPlan) attach(elem reflect.Value, holders [][]any) error {
 			}
 			objs[i] = obj
 			continue
+		}
+		if r.field.Rel != nil && r.field.Rel.targetKey != nil {
+			// The foreign key holds the value of its to_field= field.
+			pkKey, _ = fieldKey(target.relatedKeyOf(r.field.Rel), obj.Elem())
 		}
 		setForwardObject(owner, r.field, obj, pkKey)
 		// For a forward O2O, also cache the owning object on target's reverse

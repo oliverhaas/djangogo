@@ -208,8 +208,9 @@ func (f *Field) DefaultValue(ctx context.Context) (any, error) {
 	return v, nil
 }
 
-// relationKey returns the primary key of v when v is a pointer to an object
-// of the target of rel, and v itself otherwise.
+// relationKey returns the key of v, the value of the target key of rel,
+// when v is a pointer to an object of the target of rel, and v itself
+// otherwise.
 func relationKey(rel *Relation, v any) any {
 	if rel.Target == nil || rel.Target.goType == nil {
 		return v
@@ -217,6 +218,10 @@ func relationKey(rel *Relation, v any) any {
 	rv := reflect.ValueOf(v)
 	if rv.Kind() != reflect.Pointer || rv.IsNil() || rv.Elem().Type() != rel.Target.goType {
 		return v
+	}
+	if rel.targetKey != nil {
+		key, _ := fieldKey(rel.targetKey, rv.Elem())
+		return key
 	}
 	return pkValue(rel.Target, v)
 }
@@ -454,9 +459,9 @@ func parseDefault(kind Kind, raw string) (any, error) {
 // applyRelationTagOption applies a single parsed tag token to a relation field.
 // A relation field accepts the common options (null, unique, blank, index,
 // editable=, verbose_name=, help_text=, unique_for_date=, unique_for_year=,
-// unique_for_month=, column=), on_delete=, db_constraint= and default= (a
-// primary key of the target, empty for NULL), but rejects scalar-only options
-// such as max_length, type=text, and pk.
+// unique_for_month=, column=), on_delete=, db_constraint=, to_field= and
+// default= (a key of the target, empty for NULL), but rejects scalar-only
+// options such as max_length, type=text, and pk.
 func applyRelationTagOption(f *Field, fieldName, token string) error {
 	if handled, err := applyCommonTagOption(f, fieldName, token); handled || err != nil {
 		return err
@@ -480,6 +485,12 @@ func applyRelationTagOption(f *Field, fieldName, token string) error {
 		f.defaultRaw = token[len("default="):]
 	case strings.HasPrefix(token, "db_constraint="):
 		return applyDBConstraintTag(f, fieldName, token)
+	case strings.HasPrefix(token, "to_field="):
+		name := token[len("to_field="):]
+		if name == "" {
+			return fmt.Errorf("orm: field %s: to_field must not be empty", fieldName)
+		}
+		f.Rel.ToField = name
 	case strings.HasPrefix(token, "related_name="):
 		rn := token[len("related_name="):]
 		if rn == "" {

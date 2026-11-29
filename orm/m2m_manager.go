@@ -40,9 +40,10 @@ func SetClear() ManyOption {
 	return func(c *manyConfig) { c.clear = true }
 }
 
-// Bulk selects how Set of a generic relation adds objects. Bulk(false) adds
-// them through AddSave, one Save per object, instead of one UPDATE, as
-// Django's set(..., bulk=False) does. The default is true.
+// Bulk selects how Set, Remove and Clear of a reverse foreign key or a
+// generic relation change the rows. Bulk(false) saves or deletes each
+// object instead of running one UPDATE or DELETE, as Django's bulk=False
+// does. The default is true.
 func Bulk(bulk bool) ManyOption {
 	return func(c *manyConfig) { c.noBulk = !bulk }
 }

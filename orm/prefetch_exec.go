@@ -235,6 +235,13 @@ func prefetchForwardToOne(
 		}
 	}
 
+	// The foreign key holds the value of the target key: the field of the
+	// tag to_field=, or the primary key.
+	targetKey := targetModel.relatedKeyOf(step.field.Rel)
+	keyLookup := "pk__in"
+	if step.field.Rel.targetKey != nil {
+		keyLookup = targetKey.Attr + "__in"
+	}
 	targetByPK := make(map[any]reflect.Value, len(pks))
 	var nextObjs []reflect.Value
 	if len(pks) > 0 {
@@ -245,10 +252,10 @@ func prefetchForwardToOne(
 		bs := prefetchBatchSize(db)
 		for start := 0; start < len(pks); start += bs {
 			chunk := pks[start:min(start+bs, len(pks))]
-			q := base.filter([]any{"pk__in", chunk}, false)
+			q := base.filter([]any{keyLookup, chunk}, false)
 			err := q.fetch(ctx, func(row reflect.Value, _ *rowPlan, _ []any) {
-				pk, zero, pkErr := extractModelPK(targetModel, row)
-				if pkErr != nil || zero {
+				pk, zero := fieldKey(targetKey, row)
+				if zero {
 					return
 				}
 				ptr := row.Addr()
@@ -316,10 +323,8 @@ func prefetchReverseO2O(
 	pks := make([]any, 0, len(parents))
 	parentPKs := make([]any, len(parents))
 	for i, sv := range parents {
-		pk, zero, err := extractModelPK(parentModel, sv)
-		if err != nil {
-			return nil, err
-		}
+		// The rows hold the value of the target key of the owner.
+		pk, zero := reverseOwnerKey(parentModel, sv, step.rev)
 		if zero {
 			continue
 		}
@@ -392,10 +397,8 @@ func prefetchReverseFK(
 	pks := make([]any, 0, len(parents))
 	parentPKs := make([]any, len(parents))
 	for i, sv := range parents {
-		pk, zero, err := extractModelPK(parentModel, sv)
-		if err != nil {
-			return nil, err
-		}
+		// The rows hold the value of the target key of the owner.
+		pk, zero := reverseOwnerKey(parentModel, sv, step.rev)
 		if zero {
 			continue
 		}
@@ -984,7 +987,7 @@ func convertPrefetchParentKey(parentPKField *Field, raw any) (any, error) {
 		return nil, nil
 	}
 	if parentPKField.Rel != nil {
-		return convertPrefetchParentKey(targetRootPK(parentPKField), raw)
+		return convertPrefetchParentKey(targetRootKey(parentPKField), raw)
 	}
 	switch parentPKField.Kind {
 	case KindAuto, KindInt, KindSmallInt, KindBigInt, KindPositiveSmallInt, KindPositiveInt, KindPositiveBigInt:

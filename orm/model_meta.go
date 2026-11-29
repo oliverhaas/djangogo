@@ -214,3 +214,26 @@ func applyModelMeta(m *Model, meta Meta, options []fieldOptions) error {
 
 	return applyManagers(m, meta)
 }
+
+// IsUniqueTarget reports whether the values of f, a field of m, are unique
+// on their own, as a foreign key to_field= target needs: f is the primary key
+// or unique, or a unique_together set or a UniqueConstraint without a
+// condition and without expressions holds f alone (Django's
+// _check_unique_target).
+func (m *Model) IsUniqueTarget(f *Field) bool {
+	if f.PrimaryKey || f.Unique {
+		return true
+	}
+	sets := slices.Clone(m.uniqueTogether)
+	for _, c := range m.constraints {
+		if u, ok := c.(UniqueConstraint); ok && len(u.Expressions) == 0 && u.Condition.empty() {
+			sets = append(sets, u.Fields)
+		}
+	}
+	for _, set := range sets {
+		if len(set) == 1 && set[0] == f.Name {
+			return true
+		}
+	}
+	return false
+}

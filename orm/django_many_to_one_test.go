@@ -72,6 +72,11 @@ type m2oChild struct {
 	Parent orm.FK[m2oParent] `orm:"on_delete=cascade"`
 }
 
+type m2oToFieldChild struct {
+	ID     int64
+	Parent orm.FK[m2oParent] `orm:"on_delete=cascade;to_field=name;related_name=to_field_children"`
+}
+
 type m2oChildNullableParent struct {
 	ID     int64
 	Parent orm.FK[m2oParent] `orm:"null;on_delete=cascade"`
@@ -104,7 +109,7 @@ func m2oModels() []any {
 		&m2oReporter{}, &m2oArticle{}, &m2oCountry{}, &m2oCity{}, &m2oDistrict{},
 		&m2oFirst{}, &m2oSecond{}, &m2oThird{}, &m2oParent{}, &m2oChild{},
 		&m2oChildNullableParent{}, &m2oCategory{}, &m2oRecord{}, &m2oRelation{},
-		&m2oHidden{},
+		&m2oHidden{}, &m2oToFieldChild{},
 	)}
 }
 
@@ -398,6 +403,31 @@ func TestManyToOneSaveNullableFKAfterParent(t *testing.T) {
 	})
 }
 
+// Ported from Django: tests/many_to_one/tests.py::ManyToOneTests.test_save_nullable_fk_after_parent_with_to_field
+func TestManyToOneSaveNullableFKAfterParentWithToField(t *testing.T) {
+	djangotest.EachDB(t, m2oModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		parent := &m2oParent{Name: "jeff"}
+		child := &m2oToFieldChild{Parent: fkOf(parent)}
+		if err := orm.Query[m2oParent](db).Save(ctx, parent); err != nil {
+			t.Fatalf("Save parent: %v", err)
+		}
+		if err := orm.Query[m2oToFieldChild](db).Save(ctx, child); err != nil {
+			t.Fatalf("Save child: %v", err)
+		}
+		loaded, err := orm.Query[m2oToFieldChild](db).Get(ctx, "pk", child.ID)
+		if err != nil {
+			t.Fatalf("Get child: %v", err)
+		}
+		got, err := loaded.Parent.Fetch(ctx, db)
+		if err != nil {
+			t.Fatalf("Fetch parent: %v", err)
+		}
+		djangotest.AssertEqual(t, got.ID, parent.ID)
+		djangotest.AssertEqual(t, loaded.Parent.Key(), any(parent.Name))
+	})
+}
+
 // Ported from Django: tests/many_to_one/tests.py::ManyToOneTests.test_multiple_foreignkeys
 func TestManyToOneMultipleForeignKeys(t *testing.T) {
 	djangotest.EachDB(t, m2oModels(), func(t *testing.T, db *orm.DB) {
@@ -446,6 +476,28 @@ func TestManyToOneRelationUnsaved(t *testing.T) {
 			djangotest.AssertEqual(t, mustCount(t, orm.Related[m2oThird](db, th, "child_set")), int64(0))
 		})
 	})
+}
+
+// Ported from Django: tests/many_to_one/tests.py::ManyToOneTests.test_cached_foreign_key_with_to_field_not_cleared_by_save
+func TestManyToOneCachedForeignKeyWithToFieldNotClearedBySave(t *testing.T) {
+	djangotest.EachDB(t, m2oModels(), func(t *testing.T, db *orm.DB) {
+		parent := create(t, db, &m2oParent{Name: "a"})
+		child := create(t, db, &m2oToFieldChild{Parent: fkOf(parent)})
+		djangotest.AssertNumQueries(t, db, 0, func() {
+			got, err := child.Parent.Fetch(context.Background(), db)
+			if err != nil {
+				t.Fatalf("Fetch: %v", err)
+			}
+			if got != parent {
+				t.Errorf("child.Parent holds %p, want the saved parent %p", got, parent)
+			}
+		})
+	})
+}
+
+// Ported from Django: tests/many_to_one/tests.py::ManyToOneTests.test_reverse_foreign_key_instance_to_field_caching
+func TestManyToOneReverseForeignKeyInstanceToFieldCaching(t *testing.T) {
+	t.Skip("FIXME-PORT: a reverse manager does not set the owner on the rows it loads (Django's known related objects)")
 }
 
 // TestManyToOneRemoveAndClear exercises Remove, Clear, Set, and custom

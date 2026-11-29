@@ -59,16 +59,19 @@ type relationPath struct {
 	// target is the model the relation leads to.
 	target *Model
 	// local is the field of the starting model whose column already holds the
-	// target's primary key, which is the case for a forward foreign key or O2O.
-	// A key that ends on the relation, or on the target's primary key, then
-	// needs no join. It is nil for a reverse or M2M relation.
+	// value of targetKey, which is the case for a forward foreign key or O2O.
+	// A key that ends on the relation, or on targetKey, then needs no join.
+	// It is nil for a reverse or M2M relation.
 	local *Field
 	// through and throughLocal are set for an M2M relation (forward or reverse),
 	// where the first hop reaches the through table and throughLocal already
-	// holds the target's primary key, so a key ending on the relation or its
-	// target's primary key trims the second hop.
+	// holds the value of targetKey, so a key ending on the relation or on
+	// targetKey trims the second hop.
 	through      *Model
 	throughLocal *Field
+	// targetKey is the field of target that local or throughLocal holds the
+	// value of: the field of the tag to_field=, or the primary key.
+	targetKey *Field
 	// m2m reports that this relation traverses a many-to-many relation.
 	m2m bool
 	// reverse is set when the relation traverses a reverse FK, O2O, or M2M.
@@ -96,7 +99,7 @@ func lookupName(m *Model, name string) (*Field, *relationPath, bool) {
 		hops := []hop{{
 			fromColumn: f.Column,
 			target:     f.Rel.Target,
-			toColumn:   f.Rel.Target.PrimaryKey().Column,
+			toColumn:   f.Rel.TargetKey().Column,
 			nullable:   f.Null,
 		}}
 		if f.inheritedFrom != nil {
@@ -104,9 +107,10 @@ func lookupName(m *Model, name string) (*Field, *relationPath, bool) {
 			hops = append(up, hops...)
 		}
 		return f, &relationPath{
-			hops:   hops,
-			target: f.Rel.Target,
-			local:  f,
+			hops:      hops,
+			target:    f.Rel.Target,
+			local:     f,
+			targetKey: f.Rel.TargetKey(),
 		}, true
 	}
 	if f, ok := m.byM2MAttr[name]; ok && f.inheritedFrom == nil && m.PrimaryKey() != nil &&
@@ -115,7 +119,7 @@ func lookupName(m *Model, name string) (*Field, *relationPath, bool) {
 		return nil, &relationPath{
 			hops: []hop{
 				{
-					fromColumn: m.PrimaryKey().Column,
+					fromColumn: f.Rel.SourceField.Rel.TargetKey().Column,
 					target:     f.Rel.Through,
 					toColumn:   f.Rel.SourceField.Column,
 					nullable:   true,
@@ -124,13 +128,14 @@ func lookupName(m *Model, name string) (*Field, *relationPath, bool) {
 				{
 					fromColumn: f.Rel.TargetField.Column,
 					target:     f.Rel.Target,
-					toColumn:   f.Rel.Target.PrimaryKey().Column,
+					toColumn:   f.Rel.TargetField.Rel.TargetKey().Column,
 					nullable:   f.Rel.TargetField.Null,
 				},
 			},
 			target:       f.Rel.Target,
 			through:      f.Rel.Through,
 			throughLocal: f.Rel.TargetField,
+			targetKey:    f.Rel.TargetField.Rel.TargetKey(),
 			m2m:          true,
 		}, true
 	}
@@ -141,7 +146,7 @@ func lookupName(m *Model, name string) (*Field, *relationPath, bool) {
 				return nil, &relationPath{
 					hops: []hop{
 						{
-							fromColumn: m.PrimaryKey().Column,
+							fromColumn: rel.TargetField.Rel.TargetKey().Column,
 							target:     rel.Through,
 							toColumn:   rel.TargetField.Column,
 							nullable:   true,
@@ -150,13 +155,14 @@ func lookupName(m *Model, name string) (*Field, *relationPath, bool) {
 						{
 							fromColumn: rel.SourceField.Column,
 							target:     rev.Source,
-							toColumn:   rev.Source.PrimaryKey().Column,
+							toColumn:   rel.SourceField.Rel.TargetKey().Column,
 							nullable:   rel.SourceField.Null,
 						},
 					},
 					target:       rev.Source,
 					through:      rel.Through,
 					throughLocal: rel.SourceField,
+					targetKey:    rel.SourceField.Rel.TargetKey(),
 					m2m:          true,
 					reverse:      rev,
 				}, true
@@ -165,7 +171,7 @@ func lookupName(m *Model, name string) (*Field, *relationPath, bool) {
 		}
 		return nil, &relationPath{
 			hops: []hop{{
-				fromColumn: m.PrimaryKey().Column,
+				fromColumn: rev.Field.Rel.TargetKey().Column,
 				target:     rev.Source,
 				toColumn:   rev.Field.Column,
 				nullable:   true,
@@ -368,14 +374,14 @@ func resolvePath(m *Model, parts []string, extra []string) (fieldPath, error) {
 			break
 		}
 		if pending != nil {
-			if pending.local != nil && rel == nil && f == pending.target.PrimaryKey() {
+			if pending.local != nil && rel == nil && f == pending.targetKey {
 				// "author__id" is the local "author_id" column.
 				p.field = pending.local
 				p.trimmed = pending.hops
 				p.rest = parts[i+1:]
 				return p, nil
 			}
-			if pending.throughLocal != nil && rel == nil && f == pending.target.PrimaryKey() {
+			if pending.throughLocal != nil && rel == nil && f == pending.targetKey {
 				// "publications__id" is the through table's "publication_id" column.
 				p.hops = append(p.hops, pending.hops[:len(pending.hops)-1]...)
 				p.field = pending.throughLocal

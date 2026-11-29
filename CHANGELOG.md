@@ -1264,6 +1264,26 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   such a many-to-many field, so a join row whose target is missing does not
   count. The new fields are `orm.Relation.NoDBConstraint` and
   `migrations.FieldState.RelNoDBConstraint`.
+- A foreign key or one-to-one field can now refer to a unique field of its
+  target other than the primary key: the tag `to_field=<field>` works as
+  Django's `to_field=`. The column holds the value of that field and has its
+  type, and the FOREIGN KEY constraint of `CreateTables` references it.
+  `FK.Key` and `O2O.Key` return that value; set it with `SetKey`, or with
+  `SetObject` and a saved row. Filters, `SelectRelated`, `PrefetchRelated`,
+  the reverse managers, `on_delete`, `Update`, the validation of the field
+  and a primary key that is such a one-to-one field use that field, and a
+  filter `<field>__in` with a queryset of the target selects it. A
+  `to_field` can name a foreign key with its own `to_field`. `checks` reports
+  `fields.E311` for a target field that is not unique. The registration
+  refuses a `to_field` that names no field of the target or a field that the
+  target inherits from a parent model, and a foreign key with `to_field` in
+  the through model of a many-to-many field, which the ORM does not support
+  yet. `makemigrations` and `migrate` do not handle `to_field` yet: create
+  such tables with `CreateTables`. The new API is `orm.Relation.ToField`,
+  `orm.Relation.TargetKey` and `orm.Model.IsUniqueTarget`.
+- `RelatedManager.Set` of a reverse foreign key takes the options
+  `orm.SetClear()` and `orm.Bulk(false)`, as Django's `set(clear=True)` and
+  `set(bulk=False)`.
 
 ### Changed
 
@@ -1579,6 +1599,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - Ordering by `pk` on a model whose primary key is a one-to-one field
   ordered by the `Meta.Ordering` of the related model. It now orders by the
   key column, as Django's `find_ordering_name` does for `pk`.
+- `RelatedManager.Remove` of a reverse foreign key skipped an object whose
+  foreign key held another owner without an error. It now returns an error
+  that matches `orm.ErrDoesNotExist`, "<object> is not related to <owner>.",
+  and changes no row, as Django's `remove()`.
 
 ### Security
 

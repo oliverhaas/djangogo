@@ -499,16 +499,34 @@ func (c *deleteCollector) collect(ctx context.Context, model *Model, pks []any, 
 // links, as Django's Options.get_fields leaves out the parent links of the
 // parents.
 func (c *deleteCollector) collectIncoming(ctx context.Context, tg relTarget, ancestor bool, addProtected func(key string, objs []any)) error {
+	keyValues := make(map[*Field][]any)
 	for _, inc := range incomingFKs(c.db.registry, tg.model) {
 		if ancestor && inc.field.Rel.ParentLink {
 			continue
 		}
-		key := fmt.Sprintf("'%s.%s'", inc.model.Name(), inc.field.Attr)
-		switch inc.field.Rel.OnDelete {
-		case OnDeleteDoNothing:
+		if inc.field.Rel.OnDelete == OnDeleteDoNothing {
 			continue
+		}
+		key := fmt.Sprintf("'%s.%s'", inc.model.Name(), inc.field.Attr)
+		// vals are the values of the column of the rows tg.pks: their
+		// primary keys, or the values of the to_field= field.
+		vals := tg.pks
+		if tk := inc.field.Rel.targetKey; tk != nil {
+			var ok bool
+			if vals, ok = keyValues[tk]; !ok {
+				var err error
+				if vals, err = c.targetKeyValues(ctx, tg, tk); err != nil {
+					return err
+				}
+				keyValues[tk] = vals
+			}
+			if len(vals) == 0 {
+				continue
+			}
+		}
+		switch inc.field.Rel.OnDelete {
 		case OnDeleteProtect:
-			objs, err := c.fetchObjectsByColumn(ctx, inc.model, inc.field.Column, tg.pks)
+			objs, err := c.fetchObjectsByColumn(ctx, inc.model, inc.field.Column, vals)
 			if err != nil {
 				return err
 			}
@@ -516,7 +534,7 @@ func (c *deleteCollector) collectIncoming(ctx context.Context, tg relTarget, anc
 				addProtected(key, objs)
 			}
 		case OnDeleteRestrict:
-			childPKs, err := c.fetchPKsByColumn(ctx, inc.model, inc.field.Column, tg.pks)
+			childPKs, err := c.fetchPKsByColumn(ctx, inc.model, inc.field.Column, vals)
 			if err != nil {
 				return err
 			}
@@ -530,14 +548,14 @@ func (c *deleteCollector) collectIncoming(ctx context.Context, tg relTarget, anc
 			}
 		case OnDeleteSetNull:
 			c.fieldUpdates = append(c.fieldUpdates, fieldUpdate{
-				model: inc.model, field: inc.field, byColumn: true, pks: tg.pks,
+				model: inc.model, field: inc.field, byColumn: true, pks: vals,
 			})
 		case OnDeleteSet, OnDeleteSetDefault:
-			if err := c.collectSet(ctx, inc, tg.pks); err != nil {
+			if err := c.collectSet(ctx, inc, vals); err != nil {
 				return err
 			}
 		case OnDeleteCascade:
-			childPKs, err := c.fetchPKsByColumn(ctx, inc.model, inc.field.Column, tg.pks)
+			childPKs, err := c.fetchPKsByColumn(ctx, inc.model, inc.field.Column, vals)
 			if err != nil {
 				return err
 			}
@@ -556,6 +574,28 @@ func (c *deleteCollector) collectIncoming(ctx context.Context, tg relTarget, anc
 		}
 	}
 	return nil
+}
+
+// targetKeyValues returns the values of the field key, the to_field= field
+// of a foreign key to tg.model, of the rows tg.pks that are not NULL, as
+// the column of the foreign key holds them.
+func (c *deleteCollector) targetKeyValues(ctx context.Context, tg relTarget, key *Field) ([]any, error) {
+	rows, err := c.fetchColumnsByColumn(ctx, tg.model, []string{key.Column}, tg.model.PrimaryKey().Column, tg.pks)
+	if err != nil {
+		return nil, err
+	}
+	root := targetRootKey(key)
+	vals := make([]any, 0, len(rows))
+	for _, row := range rows {
+		v, err := scanKeyForField(root, row[0])
+		if err != nil {
+			return nil, fmt.Errorf("orm: delete collect %s: %w", tg.model.Name(), err)
+		}
+		if v != nil {
+			vals = append(vals, v)
+		}
+	}
+	return vals, nil
 }
 
 // collectSet schedules the update of the foreign key inc.field of the rows

@@ -631,9 +631,9 @@ func TestPrefetchRelatedDetectIsFetched(t *testing.T) {
 		a11 := create(t, db, &prAuthor{Name: "Author11", FirstBook: fkTo[prBook](b1.ID)})
 		a12 := create(t, db, &prAuthor{Name: "Author12", FirstBook: fkTo[prBook](b1.ID)})
 		a21 := create(t, db, &prAuthor{Name: "Author21", FirstBook: fkTo[prBook](b2.ID)})
-		addr1 := create(t, db, &prAuthorAddress{Author: fkTo[prAuthor](a11.ID), Address: "Happy place"})
-		create(t, db, &prAuthorAddress{Author: fkTo[prAuthor](a12.ID), Address: "Haunted house"})
-		addr3 := create(t, db, &prAuthorAddress{Author: fkTo[prAuthor](a21.ID), Address: "Happy place"})
+		addr1 := create(t, db, &prAuthorAddress{Author: fkOf(a11), Address: "Happy place"})
+		create(t, db, &prAuthorAddress{Author: fkOf(a12), Address: "Haunted house"})
+		addr3 := create(t, db, &prAuthorAddress{Author: fkOf(a21), Address: "Happy place"})
 
 		var books []prBook
 		djangotest.AssertNumQueries(t, db, 3, func() {

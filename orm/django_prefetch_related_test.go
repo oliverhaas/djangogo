@@ -48,7 +48,7 @@ func (prFavoriteAuthors) Meta() orm.Meta { return orm.Meta{Ordering: []string{"i
 type prAuthorAddress struct {
 	orm.RelCache
 	ID      int64
-	Author  orm.FK[prAuthor] `orm:"on_delete=cascade;related_name=addresses"`
+	Author  orm.FK[prAuthor] `orm:"on_delete=cascade;to_field=name;related_name=addresses"`
 	Address string           `orm:"type=text"`
 }
 
@@ -65,7 +65,7 @@ func (b prBook) String() string { return b.Title }
 
 type prBio struct {
 	orm.RelCache
-	Author orm.O2O[prAuthor] `orm:"pk;on_delete=cascade;related_name=bio"`
+	Author orm.O2O[prAuthor] `orm:"pk;on_delete=cascade;to_field=name;related_name=bio"`
 	Books  orm.M2M[prBook]   `orm:"blank"`
 }
 
@@ -382,6 +382,41 @@ func TestPrefetchRelatedO2OReverseNoMatch(t *testing.T) {
 	})
 }
 
+// Ported from Django: tests/prefetch_related/tests.py::PrefetchRelatedTests.test_onetoone_reverse_with_to_field_pk
+func TestPrefetchRelatedO2OReverseWithToFieldPK(t *testing.T) {
+	djangotest.EachDB(t, prModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		fx := prSetUp(t, db)
+
+		bios := []*prBio{
+			{Author: o2oOf(fx.author1)},
+			{Author: o2oOf(fx.author2)},
+			{Author: o2oOf(fx.author3)},
+		}
+		if err := orm.Query[prBio](db).BulkCreate(ctx, bios); err != nil {
+			t.Fatalf("BulkCreate: %v", err)
+		}
+		qs := orm.Query[prAuthor](db).
+			Filter("name__in", []string{fx.author1.Name, fx.author2.Name, fx.author3.Name}).
+			PrefetchRelated("bio")
+		djangotest.AssertNumQueries(t, db, 2, func() {
+			authors := mustAll(t, qs)
+			djangotest.AssertEqual(t, len(authors), 3)
+			for i := range authors {
+				bio, err := orm.RelatedOne[prBio](ctx, db, &authors[i], "bio")
+				if err != nil {
+					t.Fatalf("RelatedOne bio: %v", err)
+				}
+				author, ok := bio.Author.Object()
+				if !ok {
+					t.Fatalf("bio.author of %s is not cached", authors[i].Name)
+				}
+				djangotest.AssertEqual(t, author.Name, authors[i].Name)
+			}
+		})
+	})
+}
+
 // Ported from Django: tests/prefetch_related/tests.py::PrefetchRelatedTests.test_survives_clone
 func TestPrefetchRelatedSurvivesClone(t *testing.T) {
 	djangotest.EachDB(t, prModels(), func(t *testing.T, db *orm.DB) {
@@ -634,7 +669,7 @@ func TestPrefetchRelatedReverseO2OThenM2M(t *testing.T) {
 			mustAll(t, qs)
 		})
 
-		bio := create(t, db, &prBio{Author: o2oTo[prAuthor](fx.author1.ID)})
+		bio := create(t, db, &prBio{Author: o2oOf(fx.author1)})
 		if err := orm.Many[prBook](db, bio, "books").Add(ctx, fx.book1); err != nil {
 			t.Fatalf("bio.books.Add: %v", err)
 		}
@@ -1156,9 +1191,9 @@ func TestPrefetchRelatedChainedPathsAndUUIDPK(t *testing.T) {
 	djangotest.EachDB(t, prModels(), func(t *testing.T, db *orm.DB) {
 		ctx := context.Background()
 		fx := prSetUp(t, db)
-		create(t, db, &prBio{Author: o2oTo[prAuthor](fx.author1.ID)})
+		create(t, db, &prBio{Author: o2oOf(fx.author1)})
 		create(t, db, &prBookProfile{Book: o2oTo[prBook](fx.book1.ID), Note: "classic"})
-		create(t, db, &prAuthorAddress{Author: fkTo[prAuthor](fx.author1.ID), Address: "Haworth"})
+		create(t, db, &prAuthorAddress{Author: fkOf(fx.author1), Address: "Haworth"})
 
 		// Chained forward FK -> reverse O2O ("first_book__bookprofile")
 		djangotest.AssertNumQueries(t, db, 3, func() {
@@ -1186,7 +1221,7 @@ func TestPrefetchRelatedChainedPathsAndUUIDPK(t *testing.T) {
 			if err != nil {
 				t.Fatalf("RelatedOne bio: %v", err)
 			}
-			djangotest.AssertEqual(t, bio.Author.PK(), fx.author1.ID)
+			djangotest.AssertEqual(t, bio.Author.Key(), any(fx.author1.Name))
 			_, err = orm.RelatedOne[prBio](ctx, db, &authors[1], "bio")
 			djangotest.AssertErrorIs(t, err, orm.ErrDoesNotExist)
 		})

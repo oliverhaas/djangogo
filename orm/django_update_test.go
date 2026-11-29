@@ -55,11 +55,10 @@ type updFoo struct {
 	Target string `orm:"max_length=10;unique"`
 }
 
-// updBar is Django's update.Bar. Its foreign key targets the primary key of
-// Foo, where Django's targets the target column through to_field.
+// updBar is Django's update.Bar.
 type updBar struct {
 	ID     int64
-	Foo    orm.FK[updFoo]
+	Foo    orm.FK[updFoo]  `orm:"to_field=target"`
 	O2oFoo orm.O2O[updFoo] `orm:"related_name=o2o_bar;null"`
 	M2mFoo orm.M2M[updFoo] `orm:"related_name=m2m_foo"`
 	X      int64
@@ -309,7 +308,25 @@ func TestUpdateUpdateWithJoinedFieldAnnotation(t *testing.T) {
 
 // Ported from Django: tests/update/tests.py::AdvancedTests.test_update_respects_to_field
 func TestUpdateUpdateRespectsToField(t *testing.T) {
-	t.Skip("needs to_field, which the ORM does not have")
+	djangotest.EachDB(t, updModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		aFoo := create(t, db, &updFoo{Target: "aaa"})
+		bFoo := create(t, db, &updFoo{Target: "bbb"})
+		bar := create(t, db, &updBar{Foo: fkOf(aFoo)})
+		djangotest.AssertEqual(t, bar.Foo.Key(), any("aaa"))
+		barQS := orm.Query[updBar](db).Filter("pk", bar.ID)
+		first := func() any {
+			t.Helper()
+			row, err := barQS.First(ctx)
+			if err != nil {
+				t.Fatalf("First: %v", err)
+			}
+			return row.Foo.Key()
+		}
+		djangotest.AssertEqual(t, first(), any("aaa"))
+		updUpdate(t, 1, barQS, "foo", bFoo)
+		djangotest.AssertEqual(t, first(), any("bbb"))
+	})
 }
 
 // Django names the field by its Python class path,
@@ -425,7 +442,7 @@ func TestUpdateUpdateTransformedField(t *testing.T) {
 func TestUpdateUpdateOrderedByInlineM2MAnnotation(t *testing.T) {
 	djangotest.EachDB(t, updModels(), func(t *testing.T, db *orm.DB) {
 		foo := create(t, db, &updFoo{Target: "test"})
-		create(t, db, &updBar{Foo: fkTo[updFoo](foo.ID)})
+		create(t, db, &updBar{Foo: fkOf(foo)})
 		updUpdate(t, 1, orm.Query[updBar](db).OrderBy(orm.Abs("m2m_foo")), "x", 2)
 		assertFlat(t, orm.Query[updBar](db).ValuesList("x"), []any{int64(2)})
 	})
@@ -435,7 +452,7 @@ func TestUpdateUpdateOrderedByInlineM2MAnnotation(t *testing.T) {
 func TestUpdateUpdateOrderedByM2MAnnotation(t *testing.T) {
 	djangotest.EachDB(t, updModels(), func(t *testing.T, db *orm.DB) {
 		foo := create(t, db, &updFoo{Target: "test"})
-		create(t, db, &updBar{Foo: fkTo[updFoo](foo.ID)})
+		create(t, db, &updBar{Foo: fkOf(foo)})
 		updUpdate(t, 1, orm.Query[updBar](db).Annotate("abs_id", orm.Abs("m2m_foo")).OrderBy("abs_id"), "x", 3)
 		assertFlat(t, orm.Query[updBar](db).ValuesList("x"), []any{int64(3)})
 	})
@@ -445,7 +462,7 @@ func TestUpdateUpdateOrderedByM2MAnnotation(t *testing.T) {
 func TestUpdateUpdateOrderedByM2MAnnotationDesc(t *testing.T) {
 	djangotest.EachDB(t, updModels(), func(t *testing.T, db *orm.DB) {
 		foo := create(t, db, &updFoo{Target: "test"})
-		create(t, db, &updBar{Foo: fkTo[updFoo](foo.ID)})
+		create(t, db, &updBar{Foo: fkOf(foo)})
 		updUpdate(t, 1, orm.Query[updBar](db).Annotate("abs_id", orm.Abs("m2m_foo")).OrderBy("-abs_id"), "x", 4)
 		assertFlat(t, orm.Query[updBar](db).ValuesList("x"), []any{int64(4)})
 	})

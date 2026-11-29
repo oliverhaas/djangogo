@@ -36,14 +36,15 @@ func validateAnswerToUniverse(v any) error {
 // modelToValidate mirrors Django's tests/validation/models.py::ModelToValidate.
 type modelToValidate struct {
 	ID                   int64
-	Name                 string                  `orm:"max_length=100"`
-	Created              time.Time               `orm:"blank"`
-	Number               *int                    `orm:"column=number_val"`
-	Parent               orm.FK[modelToValidate] `orm:"null;blank;on_delete=set_null"`
-	Email                string                  `orm:"type=email;blank"`
-	URL                  string                  `orm:"type=url;blank"`
-	FWithCustomValidator *int                    `orm:"null;blank"`
-	Slug                 string                  `orm:"type=slug;blank"`
+	Name                 string                    `orm:"max_length=100"`
+	Created              time.Time                 `orm:"blank"`
+	Number               *int                      `orm:"column=number_val"`
+	Parent               orm.FK[modelToValidate]   `orm:"null;blank;on_delete=set_null"`
+	Ufm                  orm.FK[uniqueFieldsModel] `orm:"null;blank;on_delete=set_null;to_field=unique_charfield"`
+	Email                string                    `orm:"type=email;blank"`
+	URL                  string                    `orm:"type=url;blank"`
+	FWithCustomValidator *int                      `orm:"null;blank"`
+	Slug                 string                    `orm:"type=slug;blank"`
 }
 
 // Meta attaches the custom validator, verbose name and limit_choices_to
@@ -211,7 +212,7 @@ func assertFieldFailsWithMessage(t *testing.T, err error, field string, wantMsgs
 // Ported from Django: tests/validation/tests.py::BaseModelValidationTests.test_full_clean_does_not_mutate_exclude
 func TestBaseModelValidation(t *testing.T) {
 	djangotest.EachDB(t, []any{
-		djangotest.App("validation", &modelToValidate{}),
+		djangotest.App("validation", &modelToValidate{}, &uniqueFieldsModel{}),
 	}, func(t *testing.T, db *orm.DB) {
 		ctx := context.Background()
 
@@ -233,6 +234,10 @@ func TestBaseModelValidation(t *testing.T) {
 		mtv.Parent.SetPK(3)
 		assertFieldFailsWithMessage(t, orm.FullClean(ctx, db, mtv), "parent",
 			[]string{"model to validate instance with id 3 is not a valid choice."})
+		mtv = &modelToValidate{Number: valIntPtr(10), Name: "Some Name"}
+		mtv.Ufm.SetKey("Some Name")
+		assertFieldFailsWithMessage(t, orm.FullClean(ctx, db, mtv), "ufm",
+			[]string{"unique fields model instance with unique_charfield 'Some Name' is not a valid choice."})
 
 		// Existing FK value passes.
 		parent := &modelToValidate{Number: valIntPtr(10), Name: "Some Name"}
@@ -325,7 +330,7 @@ func TestBaseModelValidationFKValidatesUsingBaseManager(t *testing.T) {
 // Ported from Django: tests/validation/test_validators.py::TestModelsWithValidators.test_custom_validator_passes_for_correct_value
 // Ported from Django: tests/validation/test_validators.py::TestModelsWithValidators.test_custom_validator_raises_error_for_incorrect_value
 func TestModelsWithValidators(t *testing.T) {
-	reg := djangotest.NewRegistry(t, djangotest.App("validation", &modelToValidate{}))
+	reg := djangotest.NewRegistry(t, djangotest.App("validation", &modelToValidate{}, &uniqueFieldsModel{}))
 	m, _ := reg.ModelOf(&modelToValidate{})
 	ctx := context.Background()
 

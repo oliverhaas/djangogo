@@ -546,7 +546,8 @@ func (db *DB) rowExists(ctx context.Context, m *Model, part tablePart, v reflect
 // that holds a loaded object with pk == 0. If the referenced object has since
 // been saved (non-zero PK), its PK is copied back into the relation field; if
 // it is still unsaved, the operation is rejected with Django's
-// unsaved-related-object error. A private field that holds an unsaved object
+// unsaved-related-object error. A relation with to_field= checks its loaded
+// object whatever its key, and takes the value of that field of the object. A private field that holds an unsaved object
 // is rejected too. operation names the operation in the error, e.g. "save".
 func syncLoadedRelations(reg *Registry, m *Model, v reflect.Value, operation string) error {
 	for _, f := range m.fields {
@@ -554,8 +555,12 @@ func syncLoadedRelations(reg *Registry, m *Model, v reflect.Value, operation str
 			continue
 		}
 		fv := v.FieldByIndex(f.Index)
+		if loader, ok := fv.Addr().Interface().(relationLoader); ok && f.Rel.targetKey != nil {
+			// Let Fetch of the saved row look the key up by its field.
+			loader.setKeyField(f.Rel.targetKey.Attr)
+		}
 		keyed, ok := fv.Interface().(interface{ Key() any })
-		if !ok || keyed.Key() != nil {
+		if !ok || (keyed.Key() != nil && f.Rel.targetKey == nil) {
 			continue
 		}
 		objMeth := fv.MethodByName("Object")
@@ -573,7 +578,21 @@ func syncLoadedRelations(reg *Registry, m *Model, v reflect.Value, operation str
 		if zero {
 			return unsavedRelatedError(operation, f.Attr)
 		}
-		setForwardObject(v, f, res[0], targetPK)
+		if f.Rel.targetKey == nil {
+			setForwardObject(v, f, res[0], targetPK)
+			continue
+		}
+		// Under to_field=, the key is the value of that field of the
+		// object, which the object can hold before its save; a key that
+		// no longer matches the object drops it, as Django clears the
+		// cached object.
+		key, _ := fieldKey(f.Rel.Target.relatedKeyOf(f.Rel), res[0].Elem())
+		switch cur := keyed.Key(); {
+		case cur == nil:
+			setForwardObject(v, f, res[0], key)
+		case cur != normalizeKeyValue(key):
+			setForwardKey(v, f, cur)
+		}
 	}
 	for _, pf := range m.privateFields {
 		holder, ok := v.FieldByIndex(pf.Index).Interface().(ObjectHolder)

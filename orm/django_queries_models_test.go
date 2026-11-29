@@ -15,8 +15,6 @@ import (
 //   - A model has no default ordering here, so a port adds the OrderBy that
 //     the Meta.ordering of the Django model implies.
 //   - The many-to-many relations (Item.tags, Annotation.notes) are left out.
-//   - Report.creator points at the primary key of Author; Django points it at
-//     Author.num with to_field, which the ORM does not have.
 //   - NamedCategory is a plain model; in Django it inherits DumbCategory.
 //   - DateTimePK has an integer primary key and a separate date field: a
 //     foreign key here points at an integer key, and Django's key is the
@@ -81,7 +79,12 @@ type qItem struct {
 type qReport struct {
 	ID      int64
 	Name    string          `orm:"max_length=10"`
-	Creator orm.FK[qAuthor] `orm:"null;on_delete=set_null"`
+	Creator orm.FK[qAuthor] `orm:"null;on_delete=set_null;to_field=num"`
+}
+
+type qReportComment struct {
+	ID     int64
+	Report orm.FK[qReport] `orm:"on_delete=cascade"`
 }
 
 type qRanking struct {
@@ -128,7 +131,7 @@ type qJoin struct {
 func qModels() []any {
 	return []any{djangotest.App("queries",
 		&qNamedCategory{}, &qTag{}, &qNote{}, &qAnnotation{}, &qDateTimePK{}, &qExtraInfo{}, &qAuthor{}, &qItem{},
-		&qReport{}, &qRanking{}, &qNumber{}, &qNullableName{}, &qArticle{}, &qLeafA{}, &qLeafB{}, &qJoin{},
+		&qReport{}, &qReportComment{}, &qRanking{}, &qNumber{}, &qNullableName{}, &qArticle{}, &qLeafA{}, &qLeafB{}, &qJoin{},
 		&qFK1{}, &qFK2{}, &qFK3{}, &qBaseA{}, &qModelA{}, &qModelB{}, &qModelC{}, &qModelD{},
 		&qNode{}, &qObjectA{}, &qObjectB{}, &qObjectC{},
 	)}
@@ -196,8 +199,8 @@ func qSetUp(t *testing.T, db *orm.DB) *qFixture {
 		lkSetNull[qItem](t, db, it.ID, "modified")
 	}
 
-	f.r1 = create(t, db, &qReport{Name: "r1", Creator: fkTo[qAuthor](f.a1.ID)})
-	f.r2 = create(t, db, &qReport{Name: "r2", Creator: fkTo[qAuthor](f.a3.ID)})
+	f.r1 = create(t, db, &qReport{Name: "r1", Creator: fkOf(f.a1)})
+	f.r2 = create(t, db, &qReport{Name: "r2", Creator: fkOf(f.a3)})
 	f.r3 = create(t, db, &qReport{Name: "r3"})
 	return f
 }

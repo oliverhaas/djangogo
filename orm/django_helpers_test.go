@@ -28,6 +28,15 @@ func fkTo[T any](pk int64) orm.FK[T] {
 	return f
 }
 
+// fkOf returns a foreign key that holds obj, a saved row, as Django's
+// assignment of an instance does. The save takes the key from obj, which
+// under to_field= is the value of that field.
+func fkOf[T any](obj *T) orm.FK[T] {
+	var f orm.FK[T]
+	f.SetObject(obj, nil)
+	return f
+}
+
 // day returns midnight UTC of the given date, the Go form of a naive Python
 // datetime(year, month, day).
 func day(year int, month time.Month, d int) time.Time {

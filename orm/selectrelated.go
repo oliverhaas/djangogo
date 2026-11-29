@@ -110,7 +110,7 @@ func selectRelatedStep(m *Model, name string) (*Field, *ReverseRelation, *relati
 		m.PrimaryKey() != nil && rev.Source.PrimaryKey() != nil {
 		return nil, rev, &relationPath{
 			hops: []hop{{
-				fromColumn: m.PrimaryKey().Column,
+				fromColumn: rev.Field.Rel.TargetKey().Column,
 				target:     rev.Source,
 				toColumn:   rev.Field.Column,
 				nullable:   true,

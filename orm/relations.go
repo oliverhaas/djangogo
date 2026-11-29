@@ -35,6 +35,14 @@ type Relation struct {
 	// db_constraint=False): the column gets no FOREIGN KEY constraint, and on
 	// an M2M field neither column of the auto-created join table does.
 	NoDBConstraint bool
+	// ToField is the tag to_field=<name> (Django's to_field): the field of
+	// Target that the column holds the value of, by its Go name, attribute
+	// name or column. It is "" for the primary key of Target.
+	ToField string
+	// targetKey is the field of Target that ToField names, set by
+	// Registry.Resolve. It is nil when the relation refers to the primary
+	// key of Target.
+	targetKey *Field
 	// RelatedName is the explicit related_name= tag option, or "" for default.
 	RelatedName string
 	// RelatedQueryName is the explicit related_query_name= tag option, or "" for default.
@@ -198,6 +206,19 @@ func ParseOnDelete(raw string) (OnDelete, error) {
 	}
 }
 
+// TargetKey returns the field of Target that the column of the relation
+// holds the value of: the field of the tag to_field=, or else the primary
+// key of Target. It is nil before Registry.Resolve.
+func (r *Relation) TargetKey() *Field {
+	if r.targetKey != nil {
+		return r.targetKey
+	}
+	if r.Target == nil {
+		return nil
+	}
+	return r.Target.PrimaryKey()
+}
+
 // FK is a forward foreign key to T. It stores the related primary key and an
 // optional loaded object. It implements sql.Scanner and driver.Valuer so the FK
 // column is read and written by database/sql directly.
@@ -205,6 +226,10 @@ type FK[T any] struct {
 	key    any
 	obj    *T
 	loaded bool
+	// keyField is the attribute name of the field of T that key holds the
+	// value of under the tag to_field=, or "" for the primary key. The ORM
+	// sets it on each row it loads or saves.
+	keyField string
 }
 
 // PK returns the related integer primary key, or 0 when the key is unset or
@@ -245,6 +270,10 @@ func (f *FK[T]) setLoadedObject(obj any, key any) {
 	f.key = normalizeKeyValue(key)
 	f.loaded = true
 }
+
+// setKeyField records the attribute name of the field of T that the key
+// holds the value of, "" for the primary key.
+func (f *FK[T]) setKeyField(attr string) { f.keyField = attr }
 
 // Object returns the loaded object and whether it has been loaded.
 func (f FK[T]) Object() (*T, bool) { return f.obj, f.loaded }
@@ -294,6 +323,11 @@ func RelatedObjects[Child any](db *DB, fkColumn string, parentPK int64) *QuerySe
 // Fetch loads the related object. If it is already loaded it is returned
 // directly; otherwise it is fetched via BaseQuery[T](db).Get on the stored key. Any
 // error (including ErrDoesNotExist) is propagated.
+//
+// Under the tag to_field=, the key is the value of that field of T. Fetch
+// knows this only for an FK of a row that the ORM loaded or saved; on an FK
+// that the code built and never saved, it looks the key up as a primary
+// key.
 func (f *FK[T]) Fetch(ctx context.Context, db *DB) (*T, error) {
 	if f.loaded {
 		if f.obj == nil {
@@ -312,13 +346,22 @@ func (f *FK[T]) Fetch(ctx context.Context, db *DB) (*T, error) {
 		}
 		return nil, ErrDoesNotExist
 	}
-	v, err := BaseQuery[T](db).Get(ctx, "pk", f.key)
+	v, err := BaseQuery[T](db).Get(ctx, keyLookup(f.keyField), f.key)
 	if err != nil {
 		return nil, err
 	}
 	f.obj = &v
 	f.loaded = true
 	return &v, nil
+}
+
+// keyLookup returns the lookup of the field of attribute name attr, the
+// key field of a relation, "pk" for "".
+func keyLookup(attr string) string {
+	if attr == "" {
+		return "pk"
+	}
+	return attr
 }
 
 // PKsOf returns the integer primary-key values of parents, read by reflection

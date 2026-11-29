@@ -70,6 +70,10 @@ type o2oPointer2 struct {
 	Other orm.O2O[o2oTarget] `orm:"on_delete=cascade;related_name=second_pointer"`
 }
 
+type o2oToFieldPointer struct {
+	Target orm.O2O[o2oTarget] `orm:"pk;on_delete=cascade;to_field=name"`
+}
+
 type o2oHiddenPointer struct {
 	ID     int64
 	Target orm.O2O[o2oTarget] `orm:"on_delete=cascade;related_name=hidden+"`
@@ -82,12 +86,21 @@ func o2oTo[T any](pk int64) orm.O2O[T] {
 	return o
 }
 
+// o2oOf returns a one-to-one key that holds obj, a saved row, as Django's
+// assignment of an instance does. The save takes the key from obj, which
+// under to_field= is the value of that field.
+func o2oOf[T any](obj *T) orm.O2O[T] {
+	var o orm.O2O[T]
+	o.SetObject(obj, nil)
+	return o
+}
+
 // o2oModels returns the model list for the one_to_one test app.
 func o2oModels() []any {
 	return []any{djangotest.App("one_to_one",
 		&o2oPlace{}, &o2oRestaurant{}, &o2oBar{}, &o2oUndergroundBar{},
 		&o2oWaiter{}, &o2oOtherPlace{}, &o2oMultiModel{}, &o2oTarget{},
-		&o2oPointer{}, &o2oPointer2{}, &o2oHiddenPointer{},
+		&o2oPointer{}, &o2oPointer2{}, &o2oHiddenPointer{}, &o2oToFieldPointer{},
 	)}
 }
 
@@ -585,5 +598,20 @@ func TestOneToOneRelPKExact(t *testing.T) {
 			t.Fatalf("Filter pk__exact r: %v", err)
 		}
 		djangotest.AssertEqual(t, r2.Place.PK(), r.Place.PK())
+	})
+}
+
+// Ported from Django: tests/one_to_one/tests.py::OneToOneTests.test_primary_key_to_field_filter
+func TestOneToOnePrimaryKeyToFieldFilter(t *testing.T) {
+	djangotest.EachDB(t, o2oModels(), func(t *testing.T, db *orm.DB) {
+		target := create(t, db, &o2oTarget{Name: "foo"})
+		pointer := &o2oToFieldPointer{}
+		pointer.Target.SetObject(target, nil)
+		create(t, db, pointer)
+		djangotest.AssertEqual(t, pointer.Target.Key(), any("foo"))
+		key := func(p o2oToFieldPointer) any { return p.Target.Key() }
+
+		djangotest.AssertQuerySetEqual(t, orm.Query[o2oToFieldPointer](db).Filter("target", target), []any{"foo"}, key)
+		djangotest.AssertQuerySetEqual(t, orm.Query[o2oToFieldPointer](db).Filter("pk__exact", pointer), []any{"foo"}, key)
 	})
 }

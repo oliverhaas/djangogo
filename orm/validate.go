@@ -725,12 +725,12 @@ func writeCleanedString(fv reflect.Value, norm string) {
 }
 
 // validateForeignKeyExists checks that a row of the base manager of
-// f.Rel.Target with primary key pk matches the relation's LimitChoicesTo, as
-// Django's ForeignKey.validate, returning Django's verbatim ForeignKey
-// invalid error if not.
+// f.Rel.Target with key pk, the value of its target key, matches the
+// relation's LimitChoicesTo, as Django's ForeignKey.validate, returning
+// Django's verbatim ForeignKey invalid error if not.
 func validateForeignKeyExists(ctx context.Context, db *DB, f *Field, pk any) error {
 	target := f.Rel.Target
-	targetPK := target.PrimaryKey()
+	targetPK := f.Rel.TargetKey()
 	if targetPK == nil {
 		return nil
 	}

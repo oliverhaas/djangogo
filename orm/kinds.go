@@ -1071,13 +1071,14 @@ func assignFieldScanned(d Dialect, f *Field, dst reflect.Value, v any) error {
 		return assignScanned(dst, v)
 	}
 	if f.Rel != nil {
-		key, err := scanKeyForField(targetRootPK(f), v)
+		key, err := scanKeyForField(targetRootKey(f), v)
 		if err != nil {
 			return err
 		}
 		if dst.CanAddr() {
 			if loader, ok := dst.Addr().Interface().(relationLoader); ok {
 				loader.SetKey(key)
+				loader.setKeyField(keyFieldAttr(f))
 				return nil
 			}
 		}
@@ -1154,14 +1155,15 @@ func assignFieldScanned(d Dialect, f *Field, dst reflect.Value, v any) error {
 	return assignScanned(dst, v)
 }
 
-// targetRootPK follows any O2O primary-key chain from f to the concrete root
-// primary key field.
-func targetRootPK(f *Field) *Field {
+// targetRootKey follows the target keys from f, through any relation that
+// a target key is itself, to the scalar field whose kind the values of f
+// have.
+func targetRootKey(f *Field) *Field {
 	seen := make(map[*Field]bool)
 	cur := f
 	for cur != nil && cur.Rel != nil && cur.Rel.Target != nil && !seen[cur] {
 		seen[cur] = true
-		cur = cur.Rel.Target.PrimaryKey()
+		cur = cur.Rel.TargetKey()
 	}
 	return cur
 }
@@ -1172,16 +1174,23 @@ func targetRootPK(f *Field) *Field {
 // relation converts as the key of its target. Text that is not a valid key
 // returns an error.
 func (m *Model) ParsePK(s string) (any, error) {
-	pk := targetRootPK(m.PrimaryKey())
+	pk := targetRootKey(m.PrimaryKey())
 	if pk == nil {
 		return nil, fmt.Errorf("orm: model %s has no primary key", m.Name())
 	}
-	switch pk.Kind {
+	return parseKey(pk, s, "primary key of "+m.Name())
+}
+
+// parseKey converts s to a value of the scalar key field key: an int64 for
+// an integer key, a UUID for a UUID key and s itself for a text key. what
+// names the key in the error for text that is not a valid key.
+func parseKey(key *Field, s, what string) (any, error) {
+	switch key.Kind {
 	case KindAuto, KindInt, KindSmallInt, KindBigInt,
 		KindPositiveSmallInt, KindPositiveInt, KindPositiveBigInt:
 		n, err := strconv.ParseInt(s, 10, 64)
 		if err != nil {
-			return nil, fmt.Errorf("orm: %q is not an integer primary key of %s", s, m.Name())
+			return nil, fmt.Errorf("orm: %q is not an integer %s", s, what)
 		}
 		return n, nil
 	case KindUUID:
