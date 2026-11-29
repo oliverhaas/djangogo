@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -108,18 +107,18 @@ func SyncPermissions(ctx context.Context, db *orm.DB) ([]Permission, error) {
 	return created, nil
 }
 
-// modelPermissionsOf returns the default permissions of m followed by the
-// ones it declares. The names use the verbose name of m, Django's
-// verbose_name_raw. A proxy model and a multi-table child read only the
-// methods that their struct declares, since Go promotes those of the
-// embedded model, whose Meta Django does not inherit.
+// modelPermissionsOf returns the builtin permissions of m followed by the
+// ones it declares.
 func modelPermissionsOf(m *orm.Model) []ModelPermission {
-	instance := reflect.New(m.GoType()).Interface()
-	own := func(method string) bool {
-		return !m.Proxy() && m.ParentLink() == nil || reflectutil.Declares(m.GoType(), method)
-	}
+	return append(builtinPermissionsOf(m), customPermissionsOf(m)...)
+}
+
+// builtinPermissionsOf returns the permissions of m for its default actions
+// (Django's _get_builtin_permissions). The names use the verbose name of m,
+// Django's verbose_name_raw.
+func builtinPermissionsOf(m *orm.Model) []ModelPermission {
 	actions := defaultActions
-	if dp, ok := instance.(DefaultPermissionsProvider); ok && own("DefaultPermissions") {
+	if dp, ok := modelValue(m).(DefaultPermissionsProvider); ok && ownsMethod(m, "DefaultPermissions") {
 		actions = dp.DefaultPermissions()
 	}
 	modelName := strings.ToLower(m.Name())
@@ -130,10 +129,24 @@ func modelPermissionsOf(m *orm.Model) []ModelPermission {
 			Name:     "Can " + action + " " + m.VerboseName(),
 		})
 	}
-	if pp, ok := instance.(PermissionsProvider); ok && own("Permissions") {
-		perms = append(perms, pp.Permissions()...)
-	}
 	return perms
+}
+
+// customPermissionsOf returns the permissions m declares (Django's
+// Meta.permissions).
+func customPermissionsOf(m *orm.Model) []ModelPermission {
+	if pp, ok := modelValue(m).(PermissionsProvider); ok && ownsMethod(m, "Permissions") {
+		return pp.Permissions()
+	}
+	return nil
+}
+
+// ownsMethod reports whether m takes method as its own. A proxy model and a
+// multi-table child take only the methods that their struct declares, since
+// Go promotes those of the embedded model, whose Meta Django does not
+// inherit.
+func ownsMethod(m *orm.Model, method string) bool {
+	return !m.Proxy() && m.ParentLink() == nil || reflectutil.Declares(m.GoType(), method)
 }
 
 // Label returns "<content type> | <name>", such as "auth | group | Can view

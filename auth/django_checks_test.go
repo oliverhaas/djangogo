@@ -2,6 +2,7 @@ package auth_test
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/oliverhaas/djangogo/auth"
@@ -15,6 +16,11 @@ import (
 // Django runs the checks with override_system_checks([check_user_model]); a
 // port calls auth.CheckUserModel on a registry whose AUTH_USER_MODEL names a
 // model of the app auth_tests.
+
+// No Go counterpart: tests/auth_tests/test_checks.py::MiddlewareChecksTests
+// (auth.E013). Go has no MIDDLEWARE setting to check: Application builds the
+// default stack in Django's order, and Use adds the project middleware, such
+// as auth.LoginRequiredMiddleware, after AuthenticationMiddleware.
 
 // No Go counterpart: tests/auth_tests/test_checks.py::UserModelChecksTests.test_required_fields_is_list.
 // RequiredFields returns a []string, so it cannot be another type.
@@ -173,4 +179,170 @@ func TestUsernameUniqueWithModelConstraint(t *testing.T) {
 	djangotest.AssertEqual(t, len(userModelChecks(t, &CustomUserUniqueConstraint{})), 0)
 	useBackends(t, otherBackend{})
 	djangotest.AssertEqual(t, len(userModelChecks(t, &CustomUserUniqueConstraint{})), 0)
+}
+
+// permissionChecks returns the messages of auth.CheckModelsPermissions for
+// the app auth_tests that holds model. Django runs the check on the apps of
+// isolate_apps("auth_tests"); each of its tests names the model Checked,
+// while a port names it after the test.
+func permissionChecks(t *testing.T, model any) []checks.Message {
+	t.Helper()
+	reg := djangotest.NewRegistry(t, djangotest.App("auth_tests", model))
+	return auth.CheckModelsPermissions(&checks.Context{Models: reg, Apps: []string{"auth_tests"}})
+}
+
+// ClashingDefaultPermissions declares a permission with the codename of a
+// builtin one.
+type ClashingDefaultPermissions struct {
+	ID int64
+}
+
+// Permissions declares change_clashingdefaultpermissions.
+func (ClashingDefaultPermissions) Permissions() []auth.ModelPermission {
+	return []auth.ModelPermission{{Codename: "change_clashingdefaultpermissions", Name: "Can edit permission (duplicate)"}}
+}
+
+// Ported from Django: tests/auth_tests/test_checks.py::ModelsPermissionsChecksTests.test_clashing_default_permissions
+func TestClashingDefaultPermissions(t *testing.T) {
+	assertMessages(t, permissionChecks(t, &ClashingDefaultPermissions{}), "ClashingDefaultPermissions",
+		checks.Error(
+			"The permission codenamed 'change_clashingdefaultpermissions' clashes with a builtin permission for model 'auth_tests.ClashingDefaultPermissions'.",
+			checks.ID("auth.E005"),
+		))
+}
+
+// NonClashingCustomPermissions declares two permissions of its own.
+type NonClashingCustomPermissions struct {
+	ID int64
+}
+
+// Permissions declares two permissions with distinct codenames.
+func (NonClashingCustomPermissions) Permissions() []auth.ModelPermission {
+	return []auth.ModelPermission{
+		{Codename: "my_custom_permission", Name: "Some permission"},
+		{Codename: "other_one", Name: "Some other permission"},
+	}
+}
+
+// Ported from Django: tests/auth_tests/test_checks.py::ModelsPermissionsChecksTests.test_non_clashing_custom_permissions
+func TestNonClashingCustomPermissions(t *testing.T) {
+	assertMessages(t, permissionChecks(t, &NonClashingCustomPermissions{}), "NonClashingCustomPermissions")
+}
+
+// ClashingCustomPermissions declares one codename twice.
+type ClashingCustomPermissions struct {
+	ID int64
+}
+
+// Permissions declares my_custom_permission twice.
+func (ClashingCustomPermissions) Permissions() []auth.ModelPermission {
+	return []auth.ModelPermission{
+		{Codename: "my_custom_permission", Name: "Some permission"},
+		{Codename: "other_one", Name: "Some other permission"},
+		{Codename: "my_custom_permission", Name: "Some permission with duplicate permission code"},
+	}
+}
+
+// Ported from Django: tests/auth_tests/test_checks.py::ModelsPermissionsChecksTests.test_clashing_custom_permissions
+func TestClashingCustomPermissions(t *testing.T) {
+	assertMessages(t, permissionChecks(t, &ClashingCustomPermissions{}), "ClashingCustomPermissions",
+		checks.Error(
+			"The permission codenamed 'my_custom_permission' is duplicated for model 'auth_tests.ClashingCustomPermissions'.",
+			checks.ID("auth.E006"),
+		))
+}
+
+// longName is 290 characters long, longer than a permission name can be.
+var longName = strings.Repeat("some ridiculously long verbose name that is out of control", 5)
+
+// LongVerboseName has a verbose name too long for its builtin permission
+// names.
+type LongVerboseName struct {
+	ID int64
+}
+
+// Meta sets the verbose name to longName.
+func (LongVerboseName) Meta() orm.Meta {
+	return orm.Meta{VerboseName: longName}
+}
+
+// Ported from Django: tests/auth_tests/test_checks.py::ModelsPermissionsChecksTests.test_verbose_name_max_length
+func TestVerboseNameMaxLength(t *testing.T) {
+	assertMessages(t, permissionChecks(t, &LongVerboseName{}), "LongVerboseName",
+		checks.Error(
+			"The verbose_name of model 'auth_tests.LongVerboseName' must be at most 244 characters for its builtin permission names to be at most 255 characters.",
+			checks.ID("auth.E007"),
+		))
+}
+
+// XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX has a name of 94 characters, too long for its builtin
+// permission codenames.
+type XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX struct {
+	ID int64
+}
+
+// Ported from Django: tests/auth_tests/test_checks.py::ModelsPermissionsChecksTests.test_model_name_max_length
+func TestModelNameMaxLength(t *testing.T) {
+	name := strings.Repeat("X", 94)
+	assertMessages(t, permissionChecks(t, &XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX{}), name,
+		checks.Error(
+			"The name of model 'auth_tests."+name+"' must be at most 93 characters for its builtin permission codenames to be at most 100 characters.",
+			checks.ID("auth.E011"),
+		))
+}
+
+// LongCustomPermissionName declares a permission with a name of longName.
+type LongCustomPermissionName struct {
+	ID int64
+}
+
+// Permissions declares one permission named longName.
+func (LongCustomPermissionName) Permissions() []auth.ModelPermission {
+	return []auth.ModelPermission{{Codename: "my_custom_permission", Name: longName}}
+}
+
+// Ported from Django: tests/auth_tests/test_checks.py::ModelsPermissionsChecksTests.test_custom_permission_name_max_length
+func TestCustomPermissionNameMaxLength(t *testing.T) {
+	assertMessages(t, permissionChecks(t, &LongCustomPermissionName{}), "LongCustomPermissionName",
+		checks.Error(
+			"The permission named '"+longName+"' of model 'auth_tests.LongCustomPermissionName' is longer than 255 characters.",
+			checks.ID("auth.E008"),
+		))
+}
+
+// longCodename is 101 characters long, longer than a permission codename can
+// be.
+var longCodename = strings.Repeat("x", 101)
+
+// LongCustomPermissionCodename declares a permission with the codename
+// longCodename.
+type LongCustomPermissionCodename struct {
+	ID int64
+}
+
+// Permissions declares one permission codenamed longCodename.
+func (LongCustomPermissionCodename) Permissions() []auth.ModelPermission {
+	return []auth.ModelPermission{{Codename: longCodename, Name: "Custom permission"}}
+}
+
+// Ported from Django: tests/auth_tests/test_checks.py::ModelsPermissionsChecksTests.test_custom_permission_codename_max_length
+func TestCustomPermissionCodenameMaxLength(t *testing.T) {
+	assertMessages(t, permissionChecks(t, &LongCustomPermissionCodename{}), "LongCustomPermissionCodename",
+		checks.Error(
+			"The permission codenamed '"+longCodename+"' of model 'auth_tests.LongCustomPermissionCodename' is longer than 100 characters.",
+			checks.ID("auth.E012"),
+		))
+}
+
+// EmptyDefaultPermissions has no builtin permissions.
+type EmptyDefaultPermissions struct {
+	ID int64
+}
+
+// DefaultPermissions returns no actions.
+func (EmptyDefaultPermissions) DefaultPermissions() []string { return []string{} }
+
+// Ported from Django: tests/auth_tests/test_checks.py::ModelsPermissionsChecksTests.test_empty_default_permissions
+func TestEmptyDefaultPermissions(t *testing.T) {
+	assertMessages(t, permissionChecks(t, &EmptyDefaultPermissions{}), "EmptyDefaultPermissions")
 }

@@ -1391,6 +1391,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   last_login unchanged on login, disconnect the receiver under
   `auth.UpdateLastLoginUID`. The signals are of type `dispatch.Signal`,
   Django's `Signal`.
+- The `check` command reports model permissions with a name or codename too
+  long for the permission table, and declared codenames that repeat a builtin
+  or another declared one (`auth.E005` to `auth.E008`, `auth.E011`,
+  `auth.E012`).
 
 ### Changed
 
