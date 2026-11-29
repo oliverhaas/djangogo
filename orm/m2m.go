@@ -289,14 +289,12 @@ func (r *Registry) synthesizeThroughModel(src *Model, f *Field, target *Model, a
 		Column:     "id",
 		Kind:       KindAuto,
 		PrimaryKey: true,
-		Index:      -1,
 	}
 	srcCol := srcAttr + "_id"
 	srcField := &Field{
 		Name:   srcFieldName,
 		Attr:   srcAttr,
 		Column: srcCol,
-		Index:  -1,
 		Rel: &Relation{
 			Kind:       RelFK,
 			Column:     srcCol,
@@ -311,7 +309,6 @@ func (r *Registry) synthesizeThroughModel(src *Model, f *Field, target *Model, a
 		Name:   dstFieldName,
 		Attr:   dstAttr,
 		Column: dstCol,
-		Index:  -1,
 		Rel: &Relation{
 			Kind:       RelFK,
 			Column:     dstCol,
@@ -337,7 +334,6 @@ func (r *Registry) synthesizeThroughModel(src *Model, f *Field, target *Model, a
 		byName:         byName,
 		byAttr:         byAttr,
 		byColumn:       byColumn,
-		cacheIndex:     -1,
 		autoCreated:    true,
 		uniqueTogether: [][]string{{srcField.Name, dstField.Name}},
 		verboseName:    src.name + "-" + target.name + " relationship",
@@ -355,7 +351,7 @@ func extractModelPK(m *Model, sv reflect.Value) (val any, zero bool, err error) 
 	if pk == nil {
 		return nil, true, fmt.Errorf("orm: model %s has no primary key", m.Name())
 	}
-	fv := sv.Field(pk.Index)
+	fv := sv.FieldByIndex(pk.Index)
 	if pk.Rel != nil {
 		if keyed, ok := fv.Interface().(interface{ Key() any }); ok {
 			key := keyed.Key()

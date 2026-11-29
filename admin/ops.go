@@ -282,7 +282,7 @@ func buildOps[T any](db *orm.DB, m *orm.Model) modelOps {
 			// changed saves as a new row, as in Django.
 			if pkField := m.PrimaryKey(); pkField != nil && pkField.Kind == orm.KindAuto {
 				if id, ok := pk.(int64); ok {
-					if f := reflect.ValueOf(obj).Elem().Field(pkField.Index); f.CanInt() {
+					if f := reflect.ValueOf(obj).Elem().FieldByIndex(pkField.Index); f.CanInt() {
 						f.SetInt(id)
 					}
 				}

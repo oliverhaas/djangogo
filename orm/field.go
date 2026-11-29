@@ -103,8 +103,10 @@ type Field struct {
 	Unique bool
 	// MaxLength is the maximum character length for KindChar fields; default 255.
 	MaxLength int
-	// Index is the index of this field within the parent struct (for reflect).
-	Index int
+	// Index is the index sequence of the struct field of this field, for
+	// reflect.Value.FieldByIndex. It is nil for a field without a struct
+	// field, such as a field of an automatic many-to-many through model.
+	Index []int
 	// Rel describes the relation when this field is a relation field (e.g. FK[T]);
 	// it is nil for scalar fields.
 	Rel *Relation
@@ -179,7 +181,7 @@ var timeType = reflect.TypeOf(time.Time{})
 // parseStructField derives a *Field from a reflected struct field and its orm tag.
 // It returns (field, true, nil) for included fields, (nil, false, nil) for skipped
 // fields, and (nil, false, err) on a tag or type error.
-func parseStructField(sf reflect.StructField, index int) (*Field, bool, error) {
+func parseStructField(sf reflect.StructField, index []int) (*Field, bool, error) {
 	// Step 1: skip unexported fields, embedded RelCache, and fields tagged orm:"-".
 	if sf.PkgPath != "" || sf.Type == relCacheType {
 		return nil, false, nil

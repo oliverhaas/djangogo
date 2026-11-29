@@ -216,7 +216,7 @@ func serializeOneObject(
 // primary key or, when NaturalForeignKeys is active and the target implements
 // NaturalKeyer or ContextNaturalKeyer, the target's natural key slice.
 func handleFKField(ctx context.Context, db *orm.DB, sv reflect.Value, f *orm.Field, o *Options) (any, error) {
-	fv := sv.Field(f.Index)
+	fv := sv.FieldByIndex(f.Index)
 	pk, loadedObj := extractRelationState(f.Rel.Target, fv)
 	if pk == nil && loadedObj == nil {
 		return nil, nil
@@ -359,7 +359,7 @@ func instancePKForDisplay(m *orm.Model, sv reflect.Value) any {
 // sv: protected values pass through, and other types convert via Django's
 // value_to_string rules.
 func valueFromField(_ *orm.Model, sv reflect.Value, f *orm.Field) (any, error) {
-	fv := sv.Field(f.Index)
+	fv := sv.FieldByIndex(f.Index)
 	if f.Rel != nil {
 		pk, _ := extractRelationState(f.Rel.Target, fv)
 		return pk, nil
@@ -666,13 +666,13 @@ func buildInstance(
 		if !present {
 			continue
 		}
-		if err := setModelField(f, elem.Field(f.Index), val); err != nil {
+		if err := setModelField(f, elem.FieldByIndex(f.Index), val); err != nil {
 			return nil, NewDeserializationError("Error deserializing object: " + err.Error())
 		}
 	}
 
 	if hasExplicitPK && pkField != nil {
-		if err := setModelField(pkField, elem.Field(pkField.Index), pkVal); err != nil {
+		if err := setModelField(pkField, elem.FieldByIndex(pkField.Index), pkVal); err != nil {
 			return nil, NewDeserializationError("Error deserializing object: " + err.Error())
 		}
 		return ptr.Interface(), nil
@@ -689,13 +689,13 @@ func buildInstance(
 			case err == nil && found != nil:
 				foundSV := reflect.Indirect(reflect.ValueOf(found))
 				foundPK := instancePKForDisplay(m, foundSV)
-				if err := setModelField(pkField, elem.Field(pkField.Index), foundPK); err != nil {
+				if err := setModelField(pkField, elem.FieldByIndex(pkField.Index), foundPK); err != nil {
 					return nil, NewDeserializationError("Error deserializing object: " + err.Error())
 				}
 			case err != nil && !errors.Is(err, orm.ErrDoesNotExist):
 				return nil, NewDeserializationError("Error deserializing object: " + err.Error())
 			case errors.Is(err, orm.ErrDoesNotExist) && !pkField.HasDefault:
-				elem.Field(pkField.Index).SetZero()
+				elem.FieldByIndex(pkField.Index).SetZero()
 			}
 		}
 	}

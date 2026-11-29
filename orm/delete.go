@@ -980,7 +980,7 @@ func CollectDelete(ctx context.Context, db *DB, m *Model, pks []any) (*DeletePla
 		objs := make([]any, len(vals))
 		for i := range vals {
 			objs[i] = vals[i].Addr().Interface()
-			loaded[deleteKey{gm, treeKey(gpk, vals[i].Field(gpk.Index).Interface())}] = objs[i]
+			loaded[deleteKey{gm, treeKey(gpk, vals[i].FieldByIndex(gpk.Index).Interface())}] = objs[i]
 		}
 		plan.Groups = append(plan.Groups, DeleteModelGroup{
 			Model:   gm,

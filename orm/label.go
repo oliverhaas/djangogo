@@ -101,5 +101,5 @@ func pkValue(m *Model, instance any) any {
 	if v.Kind() != reflect.Struct {
 		return ""
 	}
-	return v.Field(pk.Index).Interface()
+	return v.FieldByIndex(pk.Index).Interface()
 }

@@ -378,7 +378,7 @@ func (d *DeserializedObject) SaveDeferredFields(ctx context.Context, db *orm.DB)
 			if err != nil {
 				return DeserializationErrorWithData(err, label, pkVal, fieldValue)
 			}
-			if err := setModelField(field, sv.Field(field.Index), value); err != nil {
+			if err := setModelField(field, sv.FieldByIndex(field.Index), value); err != nil {
 				return DeserializationErrorWithData(err, label, pkVal, fieldValue)
 			}
 		}

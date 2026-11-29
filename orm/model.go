@@ -16,7 +16,7 @@ type Model struct {
 	byAttr                map[string]*Field
 	byColumn              map[string]*Field
 	goType                reflect.Type
-	cacheIndex            int
+	cacheIndex            []int
 	autoCreated           bool
 	m2mFields             []*Field
 	byM2MName             map[string]*Field

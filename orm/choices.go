@@ -140,7 +140,7 @@ func GetDisplay(m *Model, instance any, fieldName string) any {
 	if elem.Kind() != reflect.Struct || elem.Type() != m.goType {
 		return nil
 	}
-	return f.DisplayValue(elem.Field(f.Index).Interface())
+	return f.DisplayValue(elem.FieldByIndex(f.Index).Interface())
 }
 
 // applyWithChoices applies choices from the legacy Choices() hook during model

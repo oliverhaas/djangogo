@@ -85,14 +85,14 @@ func (r *Registry) RegisterApp(app string, model any) (*Model, error) {
 	var m2mFields []*Field
 	var privateFields []*PrivateField
 	var genericRels []*GenericRelation
-	cacheIndex := -1
+	var cacheIndex []int
 	for i := range st.NumField() {
 		sf := st.Field(i)
 		if sf.Type == relCacheType {
-			cacheIndex = i
+			cacheIndex = []int{i}
 			continue
 		}
-		pf, gr, private, err := parsePrivateField(sf, i)
+		pf, gr, private, err := parsePrivateField(sf, []int{i})
 		if err != nil {
 			return nil, fmt.Errorf("orm: model %s: %w", name, err)
 		}
@@ -103,7 +103,7 @@ func (r *Registry) RegisterApp(app string, model any) (*Model, error) {
 			}
 			continue
 		}
-		f, keep, err := parseStructField(sf, i)
+		f, keep, err := parseStructField(sf, []int{i})
 		if err != nil {
 			return nil, fmt.Errorf("orm: model %s: %w", name, err)
 		}

@@ -28,7 +28,7 @@ func isStepFetched(parentModel *Model, sv reflect.Value, step prefetchStep, cach
 	}
 	switch step.kind {
 	case stepForwardFK, stepForwardO2O:
-		fv := sv.Field(step.field.Index)
+		fv := sv.FieldByIndex(step.field.Index)
 		if keyed, ok := fv.Interface().(interface{ Key() any }); ok && keyed.Key() == nil {
 			return true
 		}
@@ -96,7 +96,7 @@ func collectStepObjects(parentModel *Model, objs []reflect.Value, step prefetchS
 		}
 		switch step.kind {
 		case stepForwardFK, stepForwardO2O:
-			objFn := sv.Field(step.field.Index).MethodByName("Object")
+			objFn := sv.FieldByIndex(step.field.Index).MethodByName("Object")
 			if objFn.IsValid() {
 				res := objFn.Call(nil)
 				if res[1].Bool() {
@@ -223,7 +223,7 @@ func prefetchForwardToOne(
 	pks := make([]any, 0, len(parents))
 	parentFKPKs := make([]any, len(parents))
 	for i, sv := range parents {
-		keyed, ok := sv.Field(step.field.Index).Interface().(interface{ Key() any })
+		keyed, ok := sv.FieldByIndex(step.field.Index).Interface().(interface{ Key() any })
 		if !ok {
 			continue
 		}
@@ -554,7 +554,7 @@ func prefetchGenericRows(ctx context.Context, db *DB, jobs []genericJob, customQ
 	collect := func(row reflect.Value, _ *rowPlan, _ []any) {
 		job := 0
 		if multi {
-			ct, ok := row.Field(gr.ContentType.Index).Interface().(interface{ Key() any })
+			ct, ok := row.FieldByIndex(gr.ContentType.Index).Interface().(interface{ Key() any })
 			if !ok {
 				return
 			}
@@ -563,7 +563,7 @@ func prefetchGenericRows(ctx context.Context, db *DB, jobs []genericJob, customQ
 				return
 			}
 		}
-		fv := row.Field(gr.ObjectID.Index)
+		fv := row.FieldByIndex(gr.ObjectID.Index)
 		if fv.Kind() == reflect.Pointer {
 			if fv.IsNil() {
 				return
@@ -665,14 +665,14 @@ func prefetchGenericOwners(
 	var pks []any
 	seen := make(map[any]bool, len(parents))
 	for i, sv := range parents {
-		ct, ok := sv.Field(gr.ContentType.Index).Interface().(interface{ Key() any })
+		ct, ok := sv.FieldByIndex(gr.ContentType.Index).Interface().(interface{ Key() any })
 		if !ok {
 			continue
 		}
 		if ctKey, _ := ct.Key().(int64); ctKey != ctID {
 			continue
 		}
-		fv := sv.Field(gr.ObjectID.Index)
+		fv := sv.FieldByIndex(gr.ObjectID.Index)
 		if fv.Kind() == reflect.Pointer {
 			if fv.IsNil() {
 				continue
@@ -955,7 +955,7 @@ func prefetchM2M(
 // extractForwardFKKey returns the non-zero primary key stored in forward FK/O2O
 // field f of struct value sv.
 func extractForwardFKKey(sv reflect.Value, f *Field) (any, bool) {
-	if keyed, ok := sv.Field(f.Index).Interface().(interface{ Key() any }); ok {
+	if keyed, ok := sv.FieldByIndex(f.Index).Interface().(interface{ Key() any }); ok {
 		pk := keyed.Key()
 		if pk == nil {
 			return nil, false
@@ -968,7 +968,7 @@ func extractForwardFKKey(sv reflect.Value, f *Field) (any, bool) {
 // isForwardLoaded reports whether forward FK/O2O field f on sv already holds a
 // loaded object.
 func isForwardLoaded(sv reflect.Value, f *Field) bool {
-	objFn := sv.Field(f.Index).MethodByName("Object")
+	objFn := sv.FieldByIndex(f.Index).MethodByName("Object")
 	if !objFn.IsValid() {
 		return false
 	}

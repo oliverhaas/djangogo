@@ -790,7 +790,7 @@ func (s *AdminSite) protectedDeleteError(r *http.Request, ifs *inlineFormSet, fs
 		if !instanceHasPK(ie.model, obj) {
 			continue
 		}
-		pk := reflect.ValueOf(obj).Elem().Field(ie.model.PrimaryKey().Index).Interface()
+		pk := reflect.ValueOf(obj).Elem().FieldByIndex(ie.model.PrimaryKey().Index).Interface()
 		plan, err := orm.CollectDelete(r.Context(), s.db, ie.model, []any{pk})
 		if err != nil {
 			return err
@@ -856,7 +856,7 @@ func instanceHasPK(m *orm.Model, obj any) bool {
 	if pk == nil || rv.Kind() != reflect.Pointer || rv.IsNil() {
 		return false
 	}
-	return !rv.Elem().Field(pk.Index).IsZero()
+	return !rv.Elem().FieldByIndex(pk.Index).IsZero()
 }
 
 // inlinesValid validates every formset and reports whether all are valid,

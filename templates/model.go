@@ -445,7 +445,7 @@ func (c converter) instance(m *orm.Model, rv reflect.Value, depth int) map[strin
 	// Resolve primary key first so ancestor cycle detection knows this
 	// instance before expanding nested relations.
 	if pkField := m.PrimaryKey(); pkField != nil {
-		pfv := sv.Field(pkField.Index)
+		pfv := sv.FieldByIndex(pkField.Index)
 		if pkField.Rel != nil {
 			if pfv.CanInterface() {
 				if keyed, ok := pfv.Interface().(interface{ Key() any }); ok {
@@ -482,7 +482,7 @@ func (c converter) instance(m *orm.Model, rv reflect.Value, depth int) map[strin
 	}
 
 	for _, f := range fields {
-		fv := sv.Field(f.Index)
+		fv := sv.FieldByIndex(f.Index)
 		if f.Rel != nil {
 			c.relation(out, f, fv, childDepth)
 			if f.PrimaryKey {

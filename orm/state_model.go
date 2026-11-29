@@ -14,14 +14,14 @@ import (
 // The model cannot load or save rows.
 func NewStateModel(app, name, table string, fields []*Field) *Model {
 	m := &Model{
-		app: app, name: name, table: table, cacheIndex: -1,
+		app: app, name: name, table: table,
 		byName:   make(map[string]*Field, len(fields)),
 		byAttr:   make(map[string]*Field, len(fields)),
 		byColumn: make(map[string]*Field, len(fields)),
 	}
 	for _, f := range fields {
 		cp := *f
-		cp.Index = -1
+		cp.Index = nil
 		if cp.Attr == "" {
 			cp.Attr = naming.SnakeCase(cp.Name)
 		}

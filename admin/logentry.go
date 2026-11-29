@@ -274,7 +274,7 @@ func LogActions(ctx context.Context, db *orm.DB, userID int64, objs []any, flag 
 // str(obj.pk).
 func objectID(m *orm.Model, obj any) string {
 	pk := m.PrimaryKey()
-	v := reflect.ValueOf(obj).Elem().Field(pk.Index).Interface()
+	v := reflect.ValueOf(obj).Elem().FieldByIndex(pk.Index).Interface()
 	return fmt.Sprint(v)
 }
 

@@ -281,7 +281,7 @@ func instanceAdding(m *Model, rv reflect.Value, cfg cleanConfig) bool {
 		return cfg.adding
 	}
 	pk := m.PrimaryKey()
-	return pk == nil || pkFieldIsZero(pk, rv.Field(pk.Index))
+	return pk == nil || pkFieldIsZero(pk, rv.FieldByIndex(pk.Index))
 }
 
 // validate checks the condition against the values of the instance.
@@ -311,7 +311,7 @@ func (c UniqueConstraint) validate(ctx context.Context, db *DB, m *Model, rv ref
 			if exclude[f.Attr] {
 				return nil
 			}
-			fv := rv.Field(f.Index)
+			fv := rv.FieldByIndex(f.Index)
 			value, isNull, _ := fieldValueState(f, fv.Interface())
 			if f.Kind == KindAuto && fv.IsZero() {
 				isNull = true
@@ -358,8 +358,8 @@ func (c UniqueConstraint) validate(ctx context.Context, db *DB, m *Model, rv ref
 		}
 		q = q.filter(conds, false)
 	}
-	if pk := m.PrimaryKey(); !adding && pk != nil && !pkFieldIsZero(pk, rv.Field(pk.Index)) {
-		q = q.filter([]any{pk.Column, rv.Field(pk.Index).Interface()}, true)
+	if pk := m.PrimaryKey(); !adding && pk != nil && !pkFieldIsZero(pk, rv.FieldByIndex(pk.Index)) {
+		q = q.filter([]any{pk.Column, rv.FieldByIndex(pk.Index).Interface()}, true)
 	}
 	if c.Condition.empty() {
 		exists, err := queryExists(ctx, q)
@@ -548,7 +548,7 @@ func (v *instanceValue) render(w *sqlWriter) {
 func instanceValues(d Dialect, m *Model, rv reflect.Value) (map[*Field]*instanceValue, error) {
 	out := make(map[*Field]*instanceValue, len(m.fields))
 	for _, f := range m.fields {
-		fv := rv.Field(f.Index)
+		fv := rv.FieldByIndex(f.Index)
 		var value any
 		switch {
 		case f.Kind == KindAuto && fv.IsZero():

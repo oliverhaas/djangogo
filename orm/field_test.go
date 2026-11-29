@@ -2,6 +2,7 @@ package orm
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -37,7 +38,7 @@ func TestParseStructField_ID(t *testing.T) {
 	i := fieldIndex(typ, "ID")
 	sf := typ.Field(i)
 
-	f, keep, err := parseStructField(sf, i)
+	f, keep, err := parseStructField(sf, []int{i})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -56,8 +57,8 @@ func TestParseStructField_ID(t *testing.T) {
 	if f.PrimaryKey {
 		t.Error("PrimaryKey should be false (not promoted here)")
 	}
-	if f.Index != i {
-		t.Errorf("Index: got %d, want %d", f.Index, i)
+	if !slices.Equal(f.Index, []int{i}) {
+		t.Errorf("Index: got %v, want [%d]", f.Index, i)
 	}
 }
 
@@ -67,7 +68,7 @@ func TestParseStructField_Title(t *testing.T) {
 	i := fieldIndex(typ, "Title")
 	sf := typ.Field(i)
 
-	f, keep, err := parseStructField(sf, i)
+	f, keep, err := parseStructField(sf, []int{i})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -91,7 +92,7 @@ func TestParseStructField_Body(t *testing.T) {
 	i := fieldIndex(typ, "Body")
 	sf := typ.Field(i)
 
-	f, keep, err := parseStructField(sf, i)
+	f, keep, err := parseStructField(sf, []int{i})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -112,7 +113,7 @@ func TestParseStructField_Slug(t *testing.T) {
 	i := fieldIndex(typ, "Slug")
 	sf := typ.Field(i)
 
-	f, keep, err := parseStructField(sf, i)
+	f, keep, err := parseStructField(sf, []int{i})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -139,7 +140,7 @@ func TestParseStructField_Active(t *testing.T) {
 	i := fieldIndex(typ, "Active")
 	sf := typ.Field(i)
 
-	f, keep, err := parseStructField(sf, i)
+	f, keep, err := parseStructField(sf, []int{i})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -157,7 +158,7 @@ func TestParseStructField_Created(t *testing.T) {
 	i := fieldIndex(typ, "Created")
 	sf := typ.Field(i)
 
-	f, keep, err := parseStructField(sf, i)
+	f, keep, err := parseStructField(sf, []int{i})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -175,7 +176,7 @@ func TestParseStructField_Note(t *testing.T) {
 	i := fieldIndex(typ, "Note")
 	sf := typ.Field(i)
 
-	f, keep, err := parseStructField(sf, i)
+	f, keep, err := parseStructField(sf, []int{i})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -196,7 +197,7 @@ func TestParseStructField_Code(t *testing.T) {
 	i := fieldIndex(typ, "Code")
 	sf := typ.Field(i)
 
-	f, keep, err := parseStructField(sf, i)
+	f, keep, err := parseStructField(sf, []int{i})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -217,7 +218,7 @@ func TestParseStructField_Ignored(t *testing.T) {
 	i := fieldIndex(typ, "Ignored")
 	sf := typ.Field(i)
 
-	f, keep, err := parseStructField(sf, i)
+	f, keep, err := parseStructField(sf, []int{i})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -232,7 +233,7 @@ func TestParseStructField_Secret(t *testing.T) {
 	i := fieldIndex(typ, "secret")
 	sf := typ.Field(i)
 
-	f, keep, err := parseStructField(sf, i)
+	f, keep, err := parseStructField(sf, []int{i})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -270,7 +271,7 @@ func TestParseStructField_SnakeCase(t *testing.T) {
 	for _, c := range cases {
 		i := fieldIndex(typ, c.field)
 		sf := typ.Field(i)
-		f, keep, err := parseStructField(sf, i)
+		f, keep, err := parseStructField(sf, []int{i})
 		if err != nil {
 			t.Fatalf("field %s: unexpected error: %v", c.field, err)
 		}
@@ -290,7 +291,7 @@ func TestParseStructField_ColumnOverrideWins(t *testing.T) {
 		CreatedAt string `orm:"column=ts_created"`
 	}{})
 	sf := typ.Field(0)
-	f, keep, err := parseStructField(sf, 0)
+	f, keep, err := parseStructField(sf, []int{0})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -311,7 +312,7 @@ func TestParseStructField_UnknownTag(t *testing.T) {
 	}{})
 	sf := typ.Field(0)
 
-	_, _, err := parseStructField(sf, 0)
+	_, _, err := parseStructField(sf, []int{0})
 	if err == nil {
 		t.Fatal("expected error for unknown tag option")
 	}
@@ -327,7 +328,7 @@ func TestParseStructField_MaxLengthNonNumeric(t *testing.T) {
 	}{})
 	sf := typ.Field(0)
 
-	_, _, err := parseStructField(sf, 0)
+	_, _, err := parseStructField(sf, []int{0})
 	if err == nil {
 		t.Fatal("expected error for non-numeric max_length")
 	}
@@ -340,7 +341,7 @@ func TestParseStructField_MaxLengthZero(t *testing.T) {
 	}{})
 	sf := typ.Field(0)
 
-	_, _, err := parseStructField(sf, 0)
+	_, _, err := parseStructField(sf, []int{0})
 	if err == nil {
 		t.Fatal("expected error for max_length=0")
 	}
@@ -353,7 +354,7 @@ func TestParseStructField_EmptyColumn(t *testing.T) {
 	}{})
 	sf := typ.Field(0)
 
-	_, _, err := parseStructField(sf, 0)
+	_, _, err := parseStructField(sf, []int{0})
 	if err == nil {
 		t.Fatal("expected error for empty column name")
 	}
@@ -366,7 +367,7 @@ func TestParseStructField_TypeTextOnInt(t *testing.T) {
 	}{})
 	sf := typ.Field(0)
 
-	_, _, err := parseStructField(sf, 0)
+	_, _, err := parseStructField(sf, []int{0})
 	if err == nil {
 		t.Fatal("expected error for type=text on non-string field")
 	}
@@ -382,7 +383,7 @@ func TestParseStructField_UnsupportedType(t *testing.T) {
 	}{})
 	sf := typ.Field(0)
 
-	_, _, err := parseStructField(sf, 0)
+	_, _, err := parseStructField(sf, []int{0})
 	if err == nil {
 		t.Fatal("expected error for unsupported type chan int")
 	}
@@ -399,7 +400,7 @@ func TestParseStructField_UnsupportedStruct(t *testing.T) {
 	}{})
 	sf := typ.Field(0)
 
-	_, _, err := parseStructField(sf, 0)
+	_, _, err := parseStructField(sf, []int{0})
 	if err == nil {
 		t.Fatal("expected error for unsupported struct type")
 	}

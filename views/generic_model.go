@@ -136,7 +136,7 @@ func fieldValue[T any](m *orm.Model, obj T, column string) (any, bool) {
 	if v.Kind() != reflect.Struct {
 		return nil, false
 	}
-	return v.Field(f.Index).Interface(), true
+	return v.FieldByIndex(f.Index).Interface(), true
 }
 
 // objectView is the machinery shared by the views that work on one model

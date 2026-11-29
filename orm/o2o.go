@@ -187,7 +187,7 @@ func setForwardObject(elem reflect.Value, f *Field, targetPtr reflect.Value, tar
 	if targetPtr.IsValid() {
 		obj = targetPtr.Interface()
 	}
-	if loader, ok := elem.Field(f.Index).Addr().Interface().(relationLoader); ok {
+	if loader, ok := elem.FieldByIndex(f.Index).Addr().Interface().(relationLoader); ok {
 		loader.setLoadedObject(obj, targetKey)
 	}
 }
@@ -195,7 +195,7 @@ func setForwardObject(elem reflect.Value, f *Field, targetPtr reflect.Value, tar
 // setForwardKey sets the primary key on the relation field f of struct value
 // elem and clears any loaded object.
 func setForwardKey(elem reflect.Value, f *Field, key any) {
-	if loader, ok := elem.Field(f.Index).Addr().Interface().(relationLoader); ok {
+	if loader, ok := elem.FieldByIndex(f.Index).Addr().Interface().(relationLoader); ok {
 		loader.SetKey(key)
 	}
 }

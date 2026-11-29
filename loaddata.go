@@ -320,7 +320,7 @@ func formatDeserializedPK(obj *serializers.DeserializedObject) string {
 	if !sv.IsValid() || sv.Kind() != reflect.Struct {
 		return "None"
 	}
-	fv := sv.Field(pkField.Index)
+	fv := sv.FieldByIndex(pkField.Index)
 	if pkField.Kind == orm.KindAuto && fv.IsZero() {
 		return "None"
 	}

@@ -223,7 +223,7 @@ func setAttr(ctx context.Context, db *DB, m *Model, elem reflect.Value, key stri
 	if fn, ok := value.(func() any); ok {
 		value = fn()
 	}
-	fv := elem.Field(f.Index)
+	fv := elem.FieldByIndex(f.Index)
 	if value != nil && reflect.TypeOf(value) == fv.Type() {
 		fv.Set(reflect.ValueOf(value))
 		return nil

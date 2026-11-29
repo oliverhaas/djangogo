@@ -375,7 +375,7 @@ func renderColumnCell(col resolvedColumn, obj any, m *orm.Model, emptyVal string
 	}
 	if col.field != nil {
 		elem := reflect.ValueOf(obj).Elem()
-		out, classes := formatFieldHTML(m, obj, col.field, elem.Field(col.field.Index), emptyVal, avoidLink)
+		out, classes := formatFieldHTML(m, obj, col.field, elem.FieldByIndex(col.field.Index), emptyVal, avoidLink)
 		return out, classes, nil
 	}
 	if len(col.pathSteps) > 0 {
@@ -388,7 +388,7 @@ func renderColumnCell(col resolvedColumn, obj any, m *orm.Model, emptyVal string
 			if rv.Kind() == reflect.Pointer {
 				rv = rv.Elem()
 			}
-			fv := rv.Field(step.Index)
+			fv := rv.FieldByIndex(step.Index)
 			if i == len(col.pathSteps)-1 {
 				out, classes := formatFieldHTML(col.pathModels[i], curObj, step, fv, emptyVal, avoidLink)
 				return out, classes, nil
@@ -590,7 +590,7 @@ func pkOf(elem reflect.Value, e *entry) any {
 	if pk == nil {
 		return nil
 	}
-	fv := elem.Field(pk.Index)
+	fv := elem.FieldByIndex(pk.Index)
 	if key, ok := fkKey(fv); ok {
 		return key
 	}

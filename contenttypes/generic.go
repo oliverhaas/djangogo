@@ -66,8 +66,8 @@ func (GenericForeignKey) PrefetchTarget(ctx context.Context, db *orm.DB, pf *orm
 	if err != nil {
 		return nil, nil, err
 	}
-	ctID := t.elem.Field(t.ct.Index).Interface().(interface{ PK() int64 }).PK()
-	objectID := plainKey(t.elem.Field(t.fk.Index).Interface())
+	ctID := t.elem.FieldByIndex(t.ct.Index).Interface().(interface{ PK() int64 }).PK()
+	objectID := plainKey(t.elem.FieldByIndex(t.fk.Index).Interface())
 	if ctID == 0 || objectID == nil {
 		return nil, nil, nil
 	}
@@ -88,14 +88,14 @@ func (GenericForeignKey) PrefetchTarget(ctx context.Context, db *orm.DB, pf *orm
 // CachedObject returns the object cached on the generic foreign key pf of
 // instance and reports whether one is cached.
 func (GenericForeignKey) CachedObject(pf *orm.PrivateField, instance any) (any, bool) {
-	g := reflect.ValueOf(instance).Elem().Field(pf.Index).Interface().(GenericForeignKey)
+	g := reflect.ValueOf(instance).Elem().FieldByIndex(pf.Index).Interface().(GenericForeignKey)
 	return g.obj, g.cached
 }
 
 // CacheObject caches obj, which PrefetchRelated loaded, on the generic foreign
 // key pf of instance.
 func (GenericForeignKey) CacheObject(pf *orm.PrivateField, instance, obj any) {
-	reflect.ValueOf(instance).Elem().Field(pf.Index).Set(reflect.ValueOf(GenericForeignKey{obj: obj, cached: true}))
+	reflect.ValueOf(instance).Elem().FieldByIndex(pf.Index).Set(reflect.ValueOf(GenericForeignKey{obj: obj, cached: true}))
 }
 
 // GenericForeignKeyFields returns the content type field and the object id
@@ -207,7 +207,7 @@ func lookupGFK(db *orm.DB, instance any, name string) (gfkTarget, error) {
 		return gfkTarget{}, fmt.Errorf("contenttypes: model %s field %s: %w", m.Name(), pf.Name, err)
 	}
 	elem := rv.Elem()
-	return gfkTarget{elem: elem, gfk: elem.Field(pf.Index), ct: ct, fk: fk}, nil
+	return gfkTarget{elem: elem, gfk: elem.FieldByIndex(pf.Index), ct: ct, fk: fk}, nil
 }
 
 // GetObject returns the object the generic foreign key name of instance
@@ -220,8 +220,8 @@ func GetObject(ctx context.Context, db *orm.DB, instance any, name string) (any,
 	if err != nil {
 		return nil, err
 	}
-	ctID := t.elem.Field(t.ct.Index).Interface().(interface{ PK() int64 }).PK()
-	objectID := plainKey(t.elem.Field(t.fk.Index).Interface())
+	ctID := t.elem.FieldByIndex(t.ct.Index).Interface().(interface{ PK() int64 }).PK()
+	objectID := plainKey(t.elem.FieldByIndex(t.fk.Index).Interface())
 	cached := t.gfk.Interface().(GenericForeignKey)
 	if cached.cached {
 		if cached.obj == nil {
@@ -292,7 +292,7 @@ func matches(ctx context.Context, db *orm.DB, obj any, ctID int64, objectID any)
 
 // pkOf returns the primary key field value of obj, an instance of m.
 func pkOf(m *orm.Model, obj any) any {
-	return reflect.Indirect(reflect.ValueOf(obj)).Field(m.PrimaryKey().Index).Interface()
+	return reflect.Indirect(reflect.ValueOf(obj)).FieldByIndex(m.PrimaryKey().Index).Interface()
 }
 
 // plainKey returns v as int64 or string so that keys of different Go types
@@ -333,8 +333,8 @@ func SetObject(ctx context.Context, db *orm.DB, instance any, name string, obj a
 	if err != nil {
 		return err
 	}
-	ctField := t.elem.Field(t.ct.Index)
-	fkField := t.elem.Field(t.fk.Index)
+	ctField := t.elem.FieldByIndex(t.ct.Index)
+	fkField := t.elem.FieldByIndex(t.fk.Index)
 	if obj == nil || (reflect.ValueOf(obj).Kind() == reflect.Pointer && reflect.ValueOf(obj).IsNil()) {
 		ctField.Addr().Interface().(interface{ SetPK(int64) }).SetPK(0)
 		fkField.SetZero()

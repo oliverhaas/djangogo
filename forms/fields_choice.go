@@ -528,7 +528,7 @@ func instanceKey(m *orm.Model, key *orm.Field, value any) (string, bool) {
 	if rv.Type() != m.GoType() {
 		return "", false
 	}
-	v := rv.Field(key.Index).Interface()
+	v := rv.FieldByIndex(key.Index).Interface()
 	// A key that is a relation, such as a one-to-one primary key, is the
 	// primary key of its row.
 	if rel, ok := v.(interface{ Key() any }); ok && key.Rel != nil {

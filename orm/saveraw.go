@@ -42,7 +42,7 @@ func SaveRaw(ctx context.Context, db *DB, obj any) error {
 	}
 	pk := m.PrimaryKey()
 	updated := false
-	if pk != nil && (!pkFieldIsZero(pk, v.Field(pk.Index)) || rawPKAlwaysSet(pk)) {
+	if pk != nil && (!pkFieldIsZero(pk, v.FieldByIndex(pk.Index)) || rawPKAlwaysSet(pk)) {
 		fields, err := saveFields(m, nil)
 		if err != nil {
 			return err

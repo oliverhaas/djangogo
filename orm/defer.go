@@ -302,7 +302,7 @@ func loadedFields(m *Model, mask selectMask, keep ...*Field) ([]*Field, []string
 // checkDeferrable refuses deferred fields of m when m does not embed
 // orm.RelCache, where an object records them.
 func checkDeferrable(m *Model, deferred []string) error {
-	if len(deferred) > 0 && m.cacheIndex < 0 {
+	if len(deferred) > 0 && m.cacheIndex == nil {
 		return fmt.Errorf("orm: %s must embed orm.RelCache to defer fields: "+
 			"an object records its deferred fields there", m.Name())
 	}
@@ -365,7 +365,7 @@ func markLoaded(m *Model, sv reflect.Value, fields []*Field) {
 // field from an unsaved model": the value of the field is not known.
 func checkInsertDeferred(m *Model, sv reflect.Value) error {
 	for _, name := range deferredOf(m, sv) {
-		if f, ok := lookupField(m, name); ok && sv.Field(f.Index).IsZero() {
+		if f, ok := lookupField(m, name); ok && sv.FieldByIndex(f.Index).IsZero() {
 			return fmt.Errorf("orm: cannot retrieve deferred field '%s' from an unsaved model", name)
 		}
 	}
@@ -417,7 +417,7 @@ func (qs *QuerySet[T]) RefreshFromDB(ctx context.Context, obj *T, keys ...string
 	if m.pk == nil {
 		return fmt.Errorf("orm: refresh %s: the model has no primary key", m.Name())
 	}
-	q = q.filter([]any{"pk", v.Field(m.pk.Index).Interface()}, false)
+	q = q.filter([]any{"pk", v.FieldByIndex(m.pk.Index).Interface()}, false)
 	deferred := deferredOf(m, v)
 	switch {
 	case len(keys) > 0:
@@ -446,7 +446,7 @@ func (qs *QuerySet[T]) RefreshFromDB(ctx context.Context, obj *T, keys ...string
 	}
 	fv := reflect.ValueOf(&fresh).Elem()
 	for _, f := range fields {
-		v.Field(f.Index).Set(fv.Field(f.Index))
+		v.FieldByIndex(f.Index).Set(fv.FieldByIndex(f.Index))
 	}
 	markLoaded(m, v, fields)
 	refreshCaches(m, v, keys)
@@ -468,7 +468,7 @@ func refreshCaches(m *Model, sv reflect.Value, keys []string) {
 		}
 	}
 	for _, pf := range m.privateFields {
-		fv := sv.Field(pf.Index)
+		fv := sv.FieldByIndex(pf.Index)
 		if _, ok := fv.Interface().(ObjectHolder); ok && named(pf.Attr) {
 			fv.SetZero()
 		}

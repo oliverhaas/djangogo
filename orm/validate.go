@@ -625,7 +625,7 @@ func cleanFieldsInternal(ctx context.Context, db *DB, m *Model, instance any, ex
 		if exclude[f.Attr] {
 			continue
 		}
-		fv := rv.Field(f.Index)
+		fv := rv.FieldByIndex(f.Index)
 		// Auto-generated primary keys have blank=True in Django and are
 		// populated by the database on insert.
 		if f.Kind == KindAuto && fv.IsZero() {
@@ -735,7 +735,7 @@ func validateUniqueInternal(ctx context.Context, db *DB, m *Model, instance any,
 				skipped = true
 				break
 			}
-			fv := rv.Field(f.Index)
+			fv := rv.FieldByIndex(f.Index)
 			if f.PrimaryKey && !adding {
 				skipped = true
 				break
@@ -762,8 +762,8 @@ func validateUniqueInternal(ctx context.Context, db *DB, m *Model, instance any,
 		}
 
 		q := newQuery(db, m).filter(filterArgs, false)
-		if !adding && pk != nil && !pkFieldIsZero(pk, rv.Field(pk.Index)) {
-			q = q.filter([]any{pk.Column, rv.Field(pk.Index).Interface()}, true)
+		if !adding && pk != nil && !pkFieldIsZero(pk, rv.FieldByIndex(pk.Index)) {
+			q = q.filter([]any{pk.Column, rv.FieldByIndex(pk.Index).Interface()}, true)
 		}
 		exists, err := queryExists(ctx, q)
 		if err != nil {

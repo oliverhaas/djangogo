@@ -136,7 +136,7 @@ func performDateChecks(ctx context.Context, db *DB, m *Model, rv reflect.Value, 
 	for _, check := range m.dateChecks(exclude) {
 		f := m.byAttr[check.Field]
 		df := m.byAttr[check.DateField]
-		period, ok := m.DatePeriod(check, rv.Field(df.Index).Interface())
+		period, ok := m.DatePeriod(check, rv.FieldByIndex(df.Index).Interface())
 		if !ok {
 			continue
 		}
@@ -154,15 +154,15 @@ func performDateChecks(ctx context.Context, db *DB, m *Model, rv reflect.Value, 
 			filterArgs = append(filterArgs, df.Attr+"__month", int(period.Month))
 		}
 		// A null value matches the rows whose value is null, as in Django.
-		value, isNull, _ := fieldValueState(f, rv.Field(f.Index).Interface())
+		value, isNull, _ := fieldValueState(f, rv.FieldByIndex(f.Index).Interface())
 		if isNull {
 			value = nil
 		}
 		filterArgs = append(filterArgs, f.Attr, value)
 
 		q := newQuery(db, m).filter(filterArgs, false)
-		if !adding && pk != nil && !pkFieldIsZero(pk, rv.Field(pk.Index)) {
-			q = q.filter([]any{pk.Column, rv.Field(pk.Index).Interface()}, true)
+		if !adding && pk != nil && !pkFieldIsZero(pk, rv.FieldByIndex(pk.Index)) {
+			q = q.filter([]any{pk.Column, rv.FieldByIndex(pk.Index).Interface()}, true)
 		}
 		exists, err := queryExists(ctx, q)
 		if err != nil {

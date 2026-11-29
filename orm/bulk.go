@@ -86,7 +86,7 @@ func (qs *QuerySet[T]) BulkCreate(ctx context.Context, objs []*T, opts ...BulkOp
 		}
 		applyDefaults(v, m.fields)
 		applyAutoNowOnCreate(v, m.fields, now)
-		if auto && v.Field(pk.Index).IsZero() {
+		if auto && v.FieldByIndex(pk.Index).IsZero() {
 			withoutPK = append(withoutPK, v)
 		} else {
 			withPK = append(withPK, v)
@@ -168,7 +168,7 @@ func InBulk[K comparable, T any](ctx context.Context, qs *QuerySet[T], pks []K) 
 			return nil, err
 		}
 		for _, row := range rows {
-			key, err := convertTo[K](reflect.ValueOf(row).Field(pk.Index).Interface())
+			key, err := convertTo[K](reflect.ValueOf(row).FieldByIndex(pk.Index).Interface())
 			if err != nil {
 				return nil, fmt.Errorf("orm: InBulk %s: %w", qs.q.model.Name(), err)
 			}

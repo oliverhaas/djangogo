@@ -110,7 +110,7 @@ func (s *AdminSite) autocompleteView(w http.ResponseWriter, r *http.Request) {
 	body := autocompleteResponse{Results: make([]autocompleteResult, 0, len(page.ObjectList))}
 	for _, obj := range page.ObjectList {
 		body.Results = append(body.Results, autocompleteResult{
-			ID:   fmt.Sprint(reflect.ValueOf(obj).Elem().Field(target.model.PrimaryKey().Index).Interface()),
+			ID:   fmt.Sprint(reflect.ValueOf(obj).Elem().FieldByIndex(target.model.PrimaryKey().Index).Interface()),
 			Text: orm.Label(target.model, obj),
 		})
 	}

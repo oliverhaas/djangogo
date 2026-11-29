@@ -195,10 +195,10 @@ func missingTarget(reg *orm.Registry, m *orm.Model, f *orm.Field) (name string, 
 // result of the Object method of the struct field, which returns a *T.
 func relationTarget(m *orm.Model, f *orm.Field) (reflect.Type, bool) {
 	t := m.GoType()
-	if t.Kind() != reflect.Struct || f.Index < 0 || f.Index >= t.NumField() {
+	if t.Kind() != reflect.Struct || f.Index == nil {
 		return nil, false
 	}
-	object, ok := t.Field(f.Index).Type.MethodByName("Object")
+	object, ok := t.FieldByIndex(f.Index).Type.MethodByName("Object")
 	if !ok || object.Type.NumOut() == 0 || object.Type.Out(0).Kind() != reflect.Pointer {
 		return nil, false
 	}

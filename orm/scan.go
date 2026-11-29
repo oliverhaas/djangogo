@@ -214,7 +214,7 @@ func assignScanned(dst reflect.Value, v any) error {
 
 // fieldTarget returns the Scan destination for field f of the struct elem.
 func fieldTarget(d Dialect, elem reflect.Value, f *Field) any {
-	return fieldScanner{dialect: d, field: f, dst: elem.Field(f.Index)}
+	return fieldScanner{dialect: d, field: f, dst: elem.FieldByIndex(f.Index)}
 }
 
 // relPlan describes one relation loaded by SelectRelated: either a forward
@@ -363,7 +363,7 @@ func (p *rowPlan) attach(elem reflect.Value, holders [][]any) error {
 		}
 		obj := reflect.New(target.goType)
 		for k, f := range fields {
-			if err := assignFieldScanned(p.dialect, f, obj.Elem().Field(f.Index), holders[i][k]); err != nil {
+			if err := assignFieldScanned(p.dialect, f, obj.Elem().FieldByIndex(f.Index), holders[i][k]); err != nil {
 				return fmt.Errorf("field %s.%s: %w", target.Name(), f.Name, err)
 			}
 		}

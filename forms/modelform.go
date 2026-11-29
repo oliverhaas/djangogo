@@ -1,7 +1,6 @@
 package forms
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -127,7 +126,7 @@ func isAutoPK(mf *orm.Field) bool { return mf.Kind == orm.KindAuto && !isM2M(mf)
 // Django's fields_for_model sorts them.
 func formModelFields(m *orm.Model) []*orm.Field {
 	fields := slices.Concat(m.Fields(), m.ManyToMany())
-	slices.SortStableFunc(fields, func(a, b *orm.Field) int { return cmp.Compare(a.Index, b.Index) })
+	slices.SortStableFunc(fields, func(a, b *orm.Field) int { return slices.Compare(a.Index, b.Index) })
 	return fields
 }
 
@@ -219,7 +218,7 @@ func InitialFromStruct(m *orm.Model, obj any, names ...string) map[string]any {
 		if len(wanted) > 0 && !wanted[mf.Attr] {
 			continue
 		}
-		out[mf.Attr] = fieldInitial(mf, rv.Field(mf.Index))
+		out[mf.Attr] = fieldInitial(mf, rv.FieldByIndex(mf.Index))
 	}
 	return out
 }
@@ -253,7 +252,7 @@ func PopulateStruct(m *orm.Model, cleaned map[string]any, dest any) error {
 		if !ok {
 			continue
 		}
-		fv := elem.Field(mf.Index)
+		fv := elem.FieldByIndex(mf.Index)
 		if mf.Rel != nil {
 			key, err := relatedKey(mf, val)
 			if err != nil {
@@ -327,7 +326,7 @@ func instanceKeyValue(m *orm.Model, value any) (any, bool) {
 	if pk == nil || rv.Type() != m.GoType() {
 		return nil, false
 	}
-	key := rv.Field(pk.Index).Interface()
+	key := rv.FieldByIndex(pk.Index).Interface()
 	if rel, ok := key.(interface{ Key() any }); ok && pk.Rel != nil {
 		return rel.Key(), true
 	}
@@ -413,7 +412,7 @@ func (mf *ModelForm[T]) newInstance() *T {
 	for _, field := range mf.model.Fields() {
 		if field.HasDefault {
 			// A default that does not fit the Go field is left to the ORM.
-			_ = setScalar(field, rv.Field(field.Index), field.Default)
+			_ = setScalar(field, rv.FieldByIndex(field.Index), field.Default)
 		}
 	}
 	return obj
@@ -504,7 +503,7 @@ func keyedInitial(ctx context.Context, f *Form, field *orm.Field, pks []any) err
 func hasPK(m *orm.Model, obj any) bool {
 	pk := m.PrimaryKey()
 	rv, ok := structValue(obj)
-	return ok && pk != nil && !rv.Field(pk.Index).IsZero()
+	return ok && pk != nil && !rv.FieldByIndex(pk.Index).IsZero()
 }
 
 // Bind returns a copy of the form bound to data. Without WithInstance the
@@ -748,12 +747,12 @@ func (mf *ModelForm[T]) saveInstance(ctx context.Context, adding bool) error {
 		if field.PrimaryKey || field.AutoNow || field.AutoNowAdd {
 			continue
 		}
-		assignments = append(assignments, field.Column, rv.Field(field.Index).Interface())
+		assignments = append(assignments, field.Column, rv.FieldByIndex(field.Index).Interface())
 	}
 	if len(assignments) == 0 {
 		return nil
 	}
-	n, err := orm.Query[T](mf.db).Filter(pk.Column, rv.Field(pk.Index).Interface()).Update(ctx, assignments...)
+	n, err := orm.Query[T](mf.db).Filter(pk.Column, rv.FieldByIndex(pk.Index).Interface()).Update(ctx, assignments...)
 	if err != nil {
 		return err
 	}

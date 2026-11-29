@@ -368,7 +368,7 @@ func (s *ModelFormSet[T]) pkField(mf *ModelForm[T], required bool) Field {
 	opts := []FieldOption{Required(required), UseWidget(widget)}
 	if !mf.Adding() {
 		rv := reflect.ValueOf(mf.instance).Elem()
-		opts = append(opts, Initial(rv.Field(s.model.PrimaryKey().Index).Interface()))
+		opts = append(opts, Initial(rv.FieldByIndex(s.model.PrimaryKey().Index).Interface()))
 	}
 	field := newModelChoiceField(collectOptions(opts))
 	model := s.model
@@ -744,7 +744,7 @@ func (s *ModelFormSet[T]) deleteExisting(ctx context.Context, obj *T, commit boo
 		return nil
 	}
 	pk := s.model.PrimaryKey()
-	value := reflect.ValueOf(obj).Elem().Field(pk.Index).Interface()
+	value := reflect.ValueOf(obj).Elem().FieldByIndex(pk.Index).Interface()
 	_, err := orm.Query[T](s.db).Filter("pk", value).Delete(ctx)
 	return err
 }
@@ -815,7 +815,7 @@ func (in *inlineSpec) parentPKValue() any {
 	if !ok {
 		return nil
 	}
-	return rv.Field(in.parentModel.PrimaryKey().Index).Interface()
+	return rv.FieldByIndex(in.parentModel.PrimaryKey().Index).Interface()
 }
 
 // addField puts the hidden foreign key field on a form, Django's add_fields

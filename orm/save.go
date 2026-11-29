@@ -101,7 +101,7 @@ func (qs *QuerySet[T]) Save(ctx context.Context, obj *T, opts ...SaveOption) err
 	if err := syncLoadedRelations(db.Registry(), m, v, "save"); err != nil {
 		return err
 	}
-	if pk == nil || pkFieldIsZero(pk, v.Field(pk.Index)) {
+	if pk == nil || pkFieldIsZero(pk, v.FieldByIndex(pk.Index)) {
 		if len(cfg.updateFields) > 0 {
 			return fmt.Errorf("orm: save %s: cannot force an update in save() with no primary key", m.Name())
 		}
@@ -114,7 +114,7 @@ func (qs *QuerySet[T]) Save(ctx context.Context, obj *T, opts ...SaveOption) err
 	forced := len(cfg.updateFields) > 0
 	if deferred := deferredOf(m, v); !forced && len(deferred) > 0 {
 		fields = slices.DeleteFunc(fields, func(f *Field) bool {
-			return slices.Contains(deferred, attname(f)) && v.Field(f.Index).IsZero()
+			return slices.Contains(deferred, attname(f)) && v.FieldByIndex(f.Index).IsZero()
 		})
 		forced = true
 	}
@@ -124,7 +124,7 @@ func (qs *QuerySet[T]) Save(ctx context.Context, obj *T, opts ...SaveOption) err
 	now := db.now()
 	for _, f := range fields {
 		if f.AutoNow && isTemporalAutoKind(f.Kind) {
-			stampTemporalAuto(v.Field(f.Index), f.Kind, now)
+			stampTemporalAuto(v.FieldByIndex(f.Index), f.Kind, now)
 		}
 	}
 	var updated bool
@@ -190,7 +190,7 @@ func (db *DB) updateRow(ctx context.Context, m *Model, v reflect.Value, fields [
 		}
 		w.ident(f.Column)
 		w.write(" = ")
-		arg, err := bindField(db.dialect, f, v.Field(f.Index).Interface())
+		arg, err := bindField(db.dialect, f, v.FieldByIndex(f.Index).Interface())
 		if err != nil {
 			return false, fmt.Errorf("orm: update %s: %w", m.Name(), err)
 		}
@@ -199,7 +199,7 @@ func (db *DB) updateRow(ctx context.Context, m *Model, v reflect.Value, fields [
 	w.write(" WHERE ")
 	w.ident(m.pk.Column)
 	w.write(" = ")
-	pkArg, err := bindField(db.dialect, m.pk, v.Field(m.pk.Index).Interface())
+	pkArg, err := bindField(db.dialect, m.pk, v.FieldByIndex(m.pk.Index).Interface())
 	if err != nil {
 		return false, fmt.Errorf("orm: update %s: %w", m.Name(), err)
 	}
@@ -226,7 +226,7 @@ func (db *DB) insert(ctx context.Context, m *Model, objs []reflect.Value, ignore
 	}
 	d := db.dialect
 	pk := m.PrimaryKey()
-	generated := pk != nil && pk.Kind == KindAuto && objs[0].Field(pk.Index).IsZero()
+	generated := pk != nil && pk.Kind == KindAuto && objs[0].FieldByIndex(pk.Index).IsZero()
 
 	fields := make([]*Field, 0, len(m.fields))
 	for _, f := range m.fields {
@@ -262,7 +262,7 @@ func (db *DB) insert(ctx context.Context, m *Model, objs []reflect.Value, ignore
 				if i > 0 {
 					w.write(", ")
 				}
-				arg, err := bindField(d, f, obj.Field(f.Index).Interface())
+				arg, err := bindField(d, f, obj.FieldByIndex(f.Index).Interface())
 				if err != nil {
 					return fmt.Errorf("orm: insert %s: %w", m.Name(), err)
 				}
@@ -291,7 +291,7 @@ func (db *DB) insert(ctx context.Context, m *Model, objs []reflect.Value, ignore
 		if err != nil {
 			return fmt.Errorf("orm: insert %s: last insert id: %w", m.Name(), err)
 		}
-		return writeBackAutoPK(objs[0].Field(pk.Index), id, m.Name())
+		return writeBackAutoPK(objs[0].FieldByIndex(pk.Index), id, m.Name())
 	}
 	return nil
 }
@@ -311,7 +311,7 @@ func (db *DB) insertReturning(ctx context.Context, m *Model, objs []reflect.Valu
 			return fmt.Errorf("orm: insert %s: %w", m.Name(), err)
 		}
 		if i < len(objs) {
-			if err := writeBackAutoPK(objs[i].Field(m.pk.Index), id, m.Name()); err != nil {
+			if err := writeBackAutoPK(objs[i].FieldByIndex(m.pk.Index), id, m.Name()); err != nil {
 				return err
 			}
 		}
@@ -337,7 +337,7 @@ func applyDefaults(v reflect.Value, fields []*Field) {
 		if !f.HasDefault {
 			continue
 		}
-		fv := v.Field(f.Index)
+		fv := v.FieldByIndex(f.Index)
 		if fv.IsZero() {
 			setDefaultValue(fv, f.Default)
 		}
@@ -387,7 +387,7 @@ func applyAutoNowOnCreate(v reflect.Value, fields []*Field, now time.Time) {
 		if !isTemporalAutoKind(f.Kind) || (!f.AutoNow && !f.AutoNowAdd) {
 			continue
 		}
-		stampTemporalAuto(v.Field(f.Index), f.Kind, now)
+		stampTemporalAuto(v.FieldByIndex(f.Index), f.Kind, now)
 	}
 }
 
@@ -427,7 +427,7 @@ func (db *DB) rowExists(ctx context.Context, m *Model, v reflect.Value) (bool, e
 	w.write(" WHERE ")
 	w.ident(m.pk.Column)
 	w.write(" = ")
-	pkArg, err := bindField(db.dialect, m.pk, v.Field(m.pk.Index).Interface())
+	pkArg, err := bindField(db.dialect, m.pk, v.FieldByIndex(m.pk.Index).Interface())
 	if err != nil {
 		return false, fmt.Errorf("orm: save %s: %w", m.Name(), err)
 	}
@@ -456,7 +456,7 @@ func syncLoadedRelations(reg *Registry, m *Model, v reflect.Value, operation str
 		if f.Rel == nil || f.Rel.Target == nil {
 			continue
 		}
-		fv := v.Field(f.Index)
+		fv := v.FieldByIndex(f.Index)
 		keyed, ok := fv.Interface().(interface{ Key() any })
 		if !ok || keyed.Key() != nil {
 			continue
@@ -479,7 +479,7 @@ func syncLoadedRelations(reg *Registry, m *Model, v reflect.Value, operation str
 		setForwardObject(v, f, res[0], targetPK)
 	}
 	for _, pf := range m.privateFields {
-		holder, ok := v.Field(pf.Index).Interface().(ObjectHolder)
+		holder, ok := v.FieldByIndex(pf.Index).Interface().(ObjectHolder)
 		if !ok {
 			continue
 		}

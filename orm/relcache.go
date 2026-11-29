@@ -80,10 +80,10 @@ func (r *RelCache) ClearRelation(name string) {
 // getRelCache returns the relCache of struct value sv for model m. When create
 // is true and sv is settable, a nil cache is allocated and stored into sv.
 func getRelCache(m *Model, sv reflect.Value, create bool) *relCache {
-	if m == nil || m.cacheIndex < 0 {
+	if m == nil || m.cacheIndex == nil {
 		return nil
 	}
-	fv := sv.Field(m.cacheIndex)
+	fv := sv.FieldByIndex(m.cacheIndex)
 	rc, ok := fv.Interface().(RelCache)
 	if !ok {
 		return nil

@@ -1330,6 +1330,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - The admin changelist sorted by a column (`?o=`) ordered rows with equal
   values by the primary key. It now orders them by the ordering of the
   admin first, as Django does.
+- **BREAKING**: `orm.Field.Index` and `orm.PrivateField.Index` are index
+  sequences for `reflect.Value.FieldByIndex`, so that a field can come from
+  an embedded struct. Code that reads a field with `Field(f.Index)` must
+  call `FieldByIndex(f.Index)`.
 
 ### Fixed
 

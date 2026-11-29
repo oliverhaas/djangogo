@@ -37,7 +37,7 @@ func LabeledRows(ctx context.Context, db *DB, m *Model) ([][2]string, error) {
 		elem := dest.Elem()
 		targets := make([]any, len(fields))
 		for i, f := range fields {
-			targets[i] = elem.Field(f.Index).Addr().Interface()
+			targets[i] = elem.FieldByIndex(f.Index).Addr().Interface()
 		}
 		if err := rows.Scan(targets...); err != nil {
 			return nil, fmt.Errorf("orm: labeled rows %s: %w", m.Name(), err)
@@ -62,7 +62,7 @@ func labelRows(ctx context.Context, db *DB, m *Model, objs []reflect.Value) ([][
 		if err != nil {
 			return nil, fmt.Errorf("orm: labeled rows %s: %w", m.Name(), err)
 		}
-		out = append(out, [2]string{fmt.Sprint(obj.Elem().Field(pk.Index).Interface()), label})
+		out = append(out, [2]string{fmt.Sprint(obj.Elem().FieldByIndex(pk.Index).Interface()), label})
 	}
 	return out, nil
 }

@@ -91,8 +91,9 @@ type PrivateField struct {
 	Name string
 	// Attr is the snake_case name, e.g. "content_object".
 	Attr string
-	// Index is the position of the field in the struct.
-	Index int
+	// Index is the index sequence of the field in the struct, for
+	// reflect.Value.FieldByIndex.
+	Index []int
 	// Tag is the field's orm tag, for the package that defines the type.
 	Tag string
 	// Type is the field's Go type.
@@ -139,7 +140,7 @@ var privateFieldIface = reflect.TypeFor[PrivateFieldType]()
 // parsePrivateField returns the private field that sf declares and, for a
 // generic relation, its description. It reports false when the type of sf is
 // not a PrivateFieldType.
-func parsePrivateField(sf reflect.StructField, index int) (*PrivateField, *GenericRelation, bool, error) {
+func parsePrivateField(sf reflect.StructField, index []int) (*PrivateField, *GenericRelation, bool, error) {
 	if sf.PkgPath != "" || !sf.Type.Implements(privateFieldIface) {
 		return nil, nil, false, nil
 	}

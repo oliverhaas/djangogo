@@ -374,9 +374,9 @@ func (s *AdminSite) readonlyContents(ctx context.Context, e *entry, obj any, f *
 		}
 		return linebreaksbr(forms.Escape(s.manyLabels(ctx, obj, f)))
 	case f != nil && f.Rel != nil:
-		return s.readonlyRelated(ctx, reflect.ValueOf(obj).Elem().Field(f.Index), f, empty)
+		return s.readonlyRelated(ctx, reflect.ValueOf(obj).Elem().FieldByIndex(f.Index), f, empty)
 	case f != nil:
-		out, _ := formatFieldHTML(e.model, obj, f, reflect.ValueOf(obj).Elem().Field(f.Index), empty, false)
+		out, _ := formatFieldHTML(e.model, obj, f, reflect.ValueOf(obj).Elem().FieldByIndex(f.Index), empty, false)
 		return linebreaksbr(out)
 	}
 	col, ok := e.admin.DisplayColumns[name]

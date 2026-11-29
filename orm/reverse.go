@@ -576,7 +576,7 @@ func (m *RelatedManager[Child]) detach(ctx context.Context, qs *QuerySet[Child],
 				if err := Query[Child](m.db).Save(txCtx, &rows[i], UpdateFields(m.rev.Field.Attr)); err != nil {
 					return err
 				}
-				keys = append(keys, elem.Field(m.rev.Source.PrimaryKey().Index).Interface())
+				keys = append(keys, elem.FieldByIndex(m.rev.Source.PrimaryKey().Index).Interface())
 			}
 			return nil
 		}, WithoutSavepoint())
