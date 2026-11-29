@@ -133,16 +133,25 @@ func (c *compiler) column(p fieldPath) colNode {
 		j = joins[len(joins)-1]
 	}
 	c.used = append(c.used, c.joins.reserve(j, p.trimmed, c.reuse)...)
-	col := colNode{join: j, field: p.field}
 	if j == c.joins.base {
-		col.value = c.q.against[p.field]
+		if v := c.q.against[p.field]; v != nil {
+			return colNode{join: j, field: p.field, value: v}
+		}
 	}
-	return col
+	return c.fieldColumn(j, p.field)
 }
 
 // baseColumn returns field f of the query's own table.
 func (c *compiler) baseColumn(f *Field) colNode {
-	return colNode{join: c.joins.base, field: f}
+	return c.fieldColumn(c.joins.base, f)
+}
+
+// fieldColumn returns the column of f read from the table of j, joining
+// the tables of joinSet.fieldColumn.
+func (c *compiler) fieldColumn(j *join, f *Field) colNode {
+	col, joins := c.joins.fieldColumn(j, f, c.reuse)
+	c.used = append(c.used, joins...)
+	return col
 }
 
 // resolveExpr binds an expression to the query: field references become
@@ -794,8 +803,11 @@ func (c *compiler) appendOrderExpr(out []orderItem, t orderTerm, selected map[st
 // relatedOrderingTarget returns the related target model whose Meta.Ordering
 // should be inherited for ordering key, or nil when key addresses a plain
 // field, a relation's "_id" attname/column, or a target without Meta.Ordering.
+// The key "pk" orders by the primary key even where it is a relation, the
+// parent link of a model with a parent model, as in Django's
+// find_ordering_name.
 func relatedOrderingTarget(key string, p fieldPath) *Model {
-	if !p.relation {
+	if !p.relation || key == "pk" {
 		return nil
 	}
 	if p.targetModel != nil {

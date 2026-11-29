@@ -398,14 +398,18 @@ func StateFromRegistry(r *orm.Registry) *ProjectState {
 			// relation to its concrete model.
 			continue
 		}
-		raw := m.Fields()
+		// The table of a model with a parent model holds its local fields:
+		// the inherited ones are columns of the table of the parent.
+		raw := m.LocalFields()
 		m2m := m.ManyToMany()
 		fields := make([]FieldState, 0, len(raw)+len(m2m))
 		for _, f := range raw {
 			fields = append(fields, fieldStateFromField(f))
 		}
 		for _, f := range m2m {
-			fields = append(fields, fieldStateFromField(f))
+			if f.InheritedFrom() == nil {
+				fields = append(fields, fieldStateFromField(f))
+			}
 		}
 		rawIndexes := m.Indexes()
 		var indexes []Index

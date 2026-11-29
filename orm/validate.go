@@ -9,7 +9,6 @@ import (
 	"math"
 	"net/netip"
 	"reflect"
-	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -536,24 +535,60 @@ func (m *Model) UniqueChecksWithConstraints(exclude ...string) [][]string {
 	return m.uniqueChecks(excl, true)
 }
 
-// uniqueChecks collects unique_together checks, the total unique constraints
-// when withConstraints is set, and the single-field primary-key and unique
-// checks, matching Django's _get_unique_checks order.
+// uniqueCheck is a uniqueness check of ValidateUnique: the attribute names
+// of fields whose values must be unique together among the rows of model.
+type uniqueCheck struct {
+	// model is the model of the table the check reads: the model itself, or
+	// for a check on fields it inherits under multi-table inheritance, the
+	// parent model that declares them.
+	model *Model
+	attrs []string
+}
+
+// uniqueChecks returns the attribute names of the checks of
+// uniqueChecksByModel.
 func (m *Model) uniqueChecks(exclude map[string]bool, withConstraints bool) [][]string {
-	sets := m.uniqueTogether
+	checks := m.uniqueChecksByModel(exclude, withConstraints)
+	out := make([][]string, len(checks))
+	for i, c := range checks {
+		out[i] = c.attrs
+	}
+	return out
+}
+
+// uniqueChecksByModel collects unique_together checks, the total unique
+// constraints when withConstraints is set, and the single-field primary-key
+// and unique checks, matching Django's _get_unique_checks order: those of m
+// first, then those of each of its parent models.
+func (m *Model) uniqueChecksByModel(exclude map[string]bool, withConstraints bool) []uniqueCheck {
+	parts := m.tableParts()
+	models := make([]*Model, len(parts))
+	for i := range parts {
+		// The own table is last; it is read through m itself, which can be
+		// a proxy model.
+		models[i] = parts[len(parts)-1-i].model
+	}
+	models[0] = m
+	var sets []uniqueCheck
+	for _, mc := range models {
+		for _, set := range mc.uniqueTogether {
+			sets = append(sets, uniqueCheck{model: mc, attrs: set})
+		}
+	}
 	if withConstraints {
-		sets = slices.Clone(sets)
-		for _, c := range m.constraints {
-			if u, ok := c.(UniqueConstraint); ok && len(u.Fields) > 0 && u.Condition.empty() {
-				sets = append(sets, u.Fields)
+		for _, mc := range models {
+			for _, c := range mc.constraints {
+				if u, ok := c.(UniqueConstraint); ok && len(u.Fields) > 0 && u.Condition.empty() {
+					sets = append(sets, uniqueCheck{model: mc, attrs: u.Fields})
+				}
 			}
 		}
 	}
-	var checks [][]string
+	var checks []uniqueCheck
 	for _, set := range sets {
-		attrs := make([]string, 0, len(set))
+		attrs := make([]string, 0, len(set.attrs))
 		skip := false
-		for _, name := range set {
+		for _, name := range set.attrs {
 			f, ok := m.byName[name]
 			if !ok {
 				skip = true
@@ -566,15 +601,17 @@ func (m *Model) uniqueChecks(exclude map[string]bool, withConstraints bool) [][]
 			attrs = append(attrs, f.Attr)
 		}
 		if !skip && len(attrs) > 0 {
-			checks = append(checks, attrs)
+			checks = append(checks, uniqueCheck{model: set.model, attrs: attrs})
 		}
 	}
-	for _, f := range m.fields {
-		if exclude[f.Attr] {
-			continue
-		}
-		if f.PrimaryKey || f.Unique {
-			checks = append(checks, []string{f.Attr})
+	for i, mc := range models {
+		for _, f := range parts[len(parts)-1-i].fields {
+			if exclude[f.Attr] {
+				continue
+			}
+			if f.PrimaryKey || f.Unique {
+				checks = append(checks, uniqueCheck{model: mc, attrs: []string{f.Attr}})
+			}
 		}
 	}
 	return checks
@@ -629,6 +666,11 @@ func cleanFieldsInternal(ctx context.Context, db *DB, m *Model, instance any, ex
 		// Auto-generated primary keys have blank=True in Django and are
 		// populated by the database on insert.
 		if f.Kind == KindAuto && fv.IsZero() {
+			continue
+		}
+		// Django's ForeignKey.validate does not validate a parent link,
+		// which save sets.
+		if f.Rel != nil && f.Rel.ParentLink {
 			continue
 		}
 		raw := fv.Interface()
@@ -720,13 +762,13 @@ func validateUniqueInternal(ctx context.Context, db *DB, m *Model, instance any,
 	if err != nil {
 		return err
 	}
-	pk := m.PrimaryKey()
 	adding := instanceAdding(m, rv, cfg)
 
-	checks := m.uniqueChecks(exclude, false)
+	checks := m.uniqueChecksByModel(exclude, false)
 	errs := map[string][]*ValidationError{}
 
-	for _, check := range checks {
+	for _, uc := range checks {
+		check := uc.attrs
 		var filterArgs []any
 		skipped := false
 		for _, attr := range check {
@@ -740,7 +782,8 @@ func validateUniqueInternal(ctx context.Context, db *DB, m *Model, instance any,
 				skipped = true
 				break
 			}
-			if f.Kind == KindAuto && fv.IsZero() {
+			// An unsaved parent link is unset, as an auto primary key is.
+			if (f.Kind == KindAuto || f.Rel != nil && f.Rel.ParentLink) && fv.IsZero() {
 				skipped = true
 				break
 			}
@@ -761,9 +804,11 @@ func validateUniqueInternal(ctx context.Context, db *DB, m *Model, instance any,
 			continue
 		}
 
-		q := newQuery(db, m).filter(filterArgs, false)
-		if !adding && pk != nil && !pkFieldIsZero(pk, rv.FieldByIndex(pk.Index)) {
-			q = q.filter([]any{pk.Column, rv.FieldByIndex(pk.Index).Interface()}, true)
+		// The columns of a check are the ones of uc.model, which declares
+		// the fields; its primary key is the field of m that holds it.
+		q := newQuery(db, uc.model).filter(filterArgs, false)
+		if key := m.keyOf(uc.model); !adding && key != nil && !pkFieldIsZero(key, rv.FieldByIndex(key.Index)) {
+			q = q.filter([]any{uc.model.pk.Column, rv.FieldByIndex(key.Index).Interface()}, true)
 		}
 		exists, err := queryExists(ctx, q)
 		if err != nil {
@@ -774,7 +819,7 @@ func validateUniqueInternal(ctx context.Context, db *DB, m *Model, instance any,
 			if len(check) == 1 {
 				key = check[0]
 			}
-			errs[key] = append(errs[key], uniqueErrorMessage(m, check))
+			errs[key] = append(errs[key], uniqueErrorMessage(uc.model, check))
 		}
 	}
 	if err := performDateChecks(ctx, db, m, rv, exclude, adding, errs); err != nil {

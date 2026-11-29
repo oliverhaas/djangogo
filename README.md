@@ -188,10 +188,14 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
 - **Model options:** `orm.Meta` has `ordering`, `unique_together`, `indexes`,
   verbose names, `db_table`, per-field choices, validators and error
   messages, `limit_choices_to`, `constraints`, managers, proxy models and
-  abstract base models. There is no multi-table inheritance. Of two fields
+  abstract base models and multi-table inheritance. Of two fields
   of the same name in a diamond of abstract bases, the one nearest to the
   model struct wins, as Go's selector rules decide, where Django resolves
-  the bases depth-first.
+  the bases depth-first. A model has one concrete parent at most and always
+  the automatic parent link `<parent>_ptr`: there is no `parent_link=True`
+  field. Deleting a child, `QuerySet.Update` on the fields of a parent, the
+  reverse one-to-one relation from a parent to its child, the serializers,
+  model forms and the admin do not handle multi-table inheritance yet.
   `unique_for_date`, `unique_for_year` and `unique_for_month` read a datetime
   in UTC. A constraint has no `deferrable`, `include` or `opclasses`,
   cannot refer to a field across a relation, and its expressions cannot be

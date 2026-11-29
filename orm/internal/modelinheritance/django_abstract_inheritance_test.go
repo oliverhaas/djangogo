@@ -343,16 +343,154 @@ func TestAbstractReverseForeignKey(t *testing.T) {
 	t.Skip("FIXME-PORT: the checks have no reverse accessor clash checks (fields.E302, fields.E303)")
 }
 
-// The remaining tests of test_abstract_inheritance.py:
-//
-// FIXME-PORT: there is no multi-table inheritance for
-// test_multiple_inheritance_cannot_shadow_concrete_inherited_field,
-// test_cannot_override_indirect_abstract_field,
-// test_overriding_field_removed_by_concrete_model,
-// test_multi_inheritance_field_clashes and
+// csConcreteParent is the ConcreteParent of
+// test_multiple_inheritance_cannot_shadow_concrete_inherited_field and
 // test_override_one2one_relation_auto_field_clashes.
+type csConcreteParent struct {
+	ID   int64
+	Name string `orm:"max_length=255"`
+}
+
+// csAbstractParent is the AbstractParent of the same tests.
+type csAbstractParent struct {
+	Name int
+}
+
+// Meta makes csAbstractParent abstract.
+func (csAbstractParent) Meta() orm.Meta { return orm.Meta{Abstract: true} }
+
+// Ported from Django: tests/model_inheritance/test_abstract_inheritance.py::AbstractInheritanceTests.test_multiple_inheritance_cannot_shadow_concrete_inherited_field
 //
-// No Go counterpart: test_abstract_model_with_regular_python_mixin_mro
+// Of two fields at the same depth the first one wins, as the first base in
+// Django. Go reports the clash of the second order at registration, where
+// Django's check reports it.
+func TestAbstractMultipleInheritanceCannotShadowConcreteInheritedField(t *testing.T) {
+	type FirstChild struct {
+		csConcreteParent
+		csAbstractParent
+	}
+	type AnotherChild struct {
+		csAbstractParent
+		csConcreteParent
+	}
+	reg := orm.NewRegistry()
+	if _, err := reg.RegisterApp("model_inheritance", &csConcreteParent{}); err != nil {
+		t.Fatal(err)
+	}
+	first, err := reg.RegisterApp("model_inheritance", &FirstChild{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, _ := first.FieldByAttr("name")
+	djangotest.AssertEqual(t, f.Kind, orm.KindChar)
+	_, err = reg.RegisterApp("model_inheritance", &AnotherChild{})
+	const msg = "the field 'name' clashes with the field 'name' from model 'model_inheritance.csconcreteparent'"
+	if err == nil || !strings.Contains(err.Error(), msg) {
+		t.Fatalf("Register(&AnotherChild{}): %v, want an error containing %q", err, msg)
+	}
+}
+
+// ciAbstractBase is the AbstractBase of
+// test_cannot_override_indirect_abstract_field.
+type ciAbstractBase struct {
+	Name string `orm:"max_length=30"`
+}
+
+// Meta makes ciAbstractBase abstract.
+func (ciAbstractBase) Meta() orm.Meta { return orm.Meta{Abstract: true} }
+
+// ciConcreteDescendant is the ConcreteDescendant of
+// test_cannot_override_indirect_abstract_field.
+type ciConcreteDescendant struct {
+	ID int64
+	ciAbstractBase
+}
+
+// Ported from Django: tests/model_inheritance/test_abstract_inheritance.py::AbstractInheritanceTests.test_cannot_override_indirect_abstract_field
+func TestAbstractCannotOverrideIndirectAbstractField(t *testing.T) {
+	type Descendant struct {
+		ciConcreteDescendant
+		Name int
+	}
+	reg := orm.NewRegistry()
+	if _, err := reg.RegisterApp("model_inheritance", &ciConcreteDescendant{}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := reg.RegisterApp("model_inheritance", &Descendant{})
+	const msg = "local field 'name' in class 'Descendant' clashes with field of the same name " +
+		"from base class 'ciConcreteDescendant'"
+	if err == nil || !strings.Contains(err.Error(), msg) {
+		t.Fatalf("Register(&Descendant{}): %v, want an error containing %q", err, msg)
+	}
+}
+
+// No Go counterpart: tests/model_inheritance/test_abstract_inheritance.py::AbstractInheritanceTests.test_overriding_field_removed_by_concrete_model
+// removes a field of an abstract base with "foo = None"; a Go struct cannot
+// remove a field of a struct it embeds.
+
+// mfAbstractBase is the AbstractBase of test_multi_inheritance_field_clashes.
+type mfAbstractBase struct {
+	Name string `orm:"max_length=30"`
+}
+
+// Meta makes mfAbstractBase abstract.
+func (mfAbstractBase) Meta() orm.Meta { return orm.Meta{Abstract: true} }
+
+// mfConcreteBase is the ConcreteBase of test_multi_inheritance_field_clashes.
+type mfConcreteBase struct {
+	ID int64
+	mfAbstractBase
+}
+
+// mfAbstractDescendant is the AbstractDescendant of
+// test_multi_inheritance_field_clashes, an abstract child of a concrete
+// model.
+type mfAbstractDescendant struct {
+	mfConcreteBase
+}
+
+// Meta makes mfAbstractDescendant abstract.
+func (mfAbstractDescendant) Meta() orm.Meta { return orm.Meta{Abstract: true} }
+
+// Ported from Django: tests/model_inheritance/test_abstract_inheritance.py::AbstractInheritanceTests.test_multi_inheritance_field_clashes
+//
+// Go reports the clash at registration, where Django's check reports it.
+func TestAbstractMultiInheritanceFieldClashes(t *testing.T) {
+	type ConcreteDescendant struct {
+		mfAbstractDescendant
+		Name string `orm:"max_length=100"`
+	}
+	reg := orm.NewRegistry()
+	if _, err := reg.RegisterApp("model_inheritance", &mfConcreteBase{}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := reg.RegisterApp("model_inheritance", &ConcreteDescendant{})
+	const msg = "the field 'name' clashes with the field 'name' from model 'model_inheritance.mfconcretebase'"
+	if err == nil || !strings.Contains(err.Error(), msg) {
+		t.Fatalf("Register(&ConcreteDescendant{}): %v, want an error containing %q", err, msg)
+	}
+}
+
+// Ported from Django: tests/model_inheritance/test_abstract_inheritance.py::AbstractInheritanceTests.test_override_one2one_relation_auto_field_clashes
+func TestAbstractOverrideOne2OneRelationAutoFieldClashes(t *testing.T) {
+	type Descendant struct {
+		csConcreteParent
+		csAbstractParent
+		CsconcreteparentPtr string `orm:"max_length=30"`
+	}
+	reg := orm.NewRegistry()
+	if _, err := reg.RegisterApp("model_inheritance", &csConcreteParent{}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := reg.RegisterApp("model_inheritance", &Descendant{})
+	const msg = "auto-generated field 'csconcreteparent_ptr' in class 'Descendant' for parent_link " +
+		"to base class 'csConcreteParent' clashes with declared field of the same name"
+	if err == nil || !strings.Contains(err.Error(), msg) {
+		t.Fatalf("Register(&Descendant{}): %v, want an error containing %q", err, msg)
+	}
+}
+
+// No Go counterpart: tests/model_inheritance/test_abstract_inheritance.py::AbstractInheritanceTests.test_abstract_model_with_regular_python_mixin_mro
 // checks how Python's method resolution order treats the attributes of
 // plain mixin classes.
 

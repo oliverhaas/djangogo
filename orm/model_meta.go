@@ -78,6 +78,13 @@ func camelCaseToSpaces(s string) string {
 	return strings.TrimSpace(b.String())
 }
 
+// notLocalError is Django's models.E016 for the Meta option named option of
+// m that refers to f, a field m inherits from a parent model.
+func notLocalError(m *Model, option string, f *Field) error {
+	return fmt.Errorf("orm: model %s: '%s' refers to field '%s' which is not local to model '%s'; "+
+		"the field belongs to the parent model %s", m.name, option, f.Attr, m.name, f.inheritedFrom.Name())
+}
+
 // resolveMetaField resolves a field reference from Meta.UniqueTogether or
 // Meta.Indexes by Go struct name, attribute name, column name, or "<attr>_id".
 func resolveMetaField(name string, byName, byAttr, byColumn map[string]*Field) (*Field, bool) {
@@ -144,6 +151,9 @@ func applyModelMeta(m *Model, meta Meta, options []fieldOptions) error {
 				if !ok {
 					return fmt.Errorf("orm: model %s: unique_together names unknown field %q", m.name, ref)
 				}
+				if f.inheritedFrom != nil {
+					return notLocalError(m, "unique_together", f)
+				}
 				norm[j] = f.Name
 			}
 			m.uniqueTogether[i] = norm
@@ -165,6 +175,9 @@ func applyModelMeta(m *Model, meta Meta, options []fieldOptions) error {
 				f, ok := resolveMetaField(bare, m.byName, m.byAttr, m.byColumn)
 				if !ok {
 					return fmt.Errorf("orm: model %s: index names unknown field %q", m.name, raw)
+				}
+				if f.inheritedFrom != nil {
+					return notLocalError(m, "indexes", f)
 				}
 				if desc {
 					normFields[j] = "-" + f.Name

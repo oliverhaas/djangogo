@@ -1,0 +1,488 @@
+package modelinheritance_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/oliverhaas/djangogo/djangotest"
+	"github.com/oliverhaas/djangogo/orm"
+)
+
+// modelOf returns the registered model of obj.
+func modelOf(t *testing.T, db *orm.DB, obj any) *orm.Model {
+	t.Helper()
+	m, ok := db.Registry().ModelOf(obj)
+	if !ok {
+		t.Fatalf("%T is not registered", obj)
+	}
+	return m
+}
+
+// fieldNames returns the attribute names of the fields of m, Django's
+// [f.name for f in Model._meta.fields].
+func fieldNames(m *orm.Model) []string {
+	out := make([]string, 0, len(m.Fields()))
+	for _, f := range m.Fields() {
+		out = append(out, f.Attr)
+	}
+	return out
+}
+
+// Ported from Django: tests/model_inheritance/tests.py::ModelInheritanceTests.test_reverse_relation_for_different_hierarchy_tree
+func TestReverseRelationForDifferentHierarchyTree(t *testing.T) {
+	djangotest.EachDB(t, inheritanceModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		// A Place has the reverse relation supplier of its child Supplier,
+		// but a Restaurant, another child of Place, has not.
+		places, err := orm.Query[Place](db).Filter("supplier__name", "foo").All(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, len(places), 0)
+		// Django lists lot as well, the reverse relation of ParkingLot,
+		// which has an explicit parent link and is not ported.
+		const msg = "cannot resolve keyword 'supplier' into field. Choices are: " +
+			"address, chef, chef_id, id, italianrestaurant, name, " +
+			"place_ptr, place_ptr_id, provider, rating, serves_hot_dogs, serves_pizza"
+		_, err = orm.Query[Restaurant](db).Filter("supplier__name", "foo").All(ctx)
+		if err == nil || !strings.Contains(err.Error(), msg) {
+			t.Fatalf("filter on supplier: %v, want an error containing %q", err, msg)
+		}
+	})
+}
+
+// Ported from Django: tests/model_inheritance/tests.py::ModelInheritanceTests.test_meta_fields_and_ordering
+func TestMetaFieldsAndOrdering(t *testing.T) {
+	db := djangotest.NewDB(t, inheritanceModels()...)
+	restaurant := modelOf(t, db, &Restaurant{})
+	djangotest.AssertEqual(t, fmt.Sprint(fieldNames(restaurant)),
+		"[id name address place_ptr rating serves_hot_dogs serves_pizza chef]")
+	djangotest.AssertEqual(t, fmt.Sprint(fieldNames(modelOf(t, db, &ItalianRestaurant{}))),
+		"[id name address place_ptr rating serves_hot_dogs serves_pizza chef restaurant_ptr serves_gnocchi]")
+	djangotest.AssertEqual(t, fmt.Sprint(restaurant.Ordering()), "[-rating]")
+}
+
+// Ported from Django: tests/model_inheritance/tests.py::ModelInheritanceTests.test_custompk_m2m
+func TestCustomPKM2M(t *testing.T) {
+	djangotest.EachDB(t, inheritanceModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		b := mustCreate(t, db, &Base{})
+		title := mustCreate(t, db, &Title{Title: "foof"})
+		if err := orm.Many[Title](db, b, "titles").Add(ctx, title); err != nil {
+			t.Fatal(err)
+		}
+		s := mustCreate(t, db, &SubBase{SubID: b.ID})
+		b2, err := orm.Query[Base](db).Get(ctx, "pk", s.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b2.ID == s.SubID {
+			t.Fatalf("the pk of the Base %d equals the pk of the SubBase", b2.ID)
+		}
+		// The titles of s are the ones of its own Base row, not of the Base
+		// whose id equals the pk of s.
+		titles, err := orm.Many[Title](db, s, "titles").All(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, len(titles), 0)
+	})
+}
+
+// Ported from Django: tests/model_inheritance/tests.py::ModelInheritanceTests.test_create_diamond_mti_default_pk
+func TestCreateDiamondMTIDefaultPK(t *testing.T) {
+	t.Skip("FIXME-PORT: a model with two concrete parents is not supported")
+}
+
+// Ported from Django: tests/model_inheritance/tests.py::ModelInheritanceTests.test_create_diamond_mti_common_parent
+func TestCreateDiamondMTICommonParent(t *testing.T) {
+	t.Skip("FIXME-PORT: a model with two concrete parents is not supported")
+}
+
+// Ported from Django: tests/model_inheritance/tests.py::ModelInheritanceTests.test_update_parent_filtering
+func TestUpdateParentFiltering(t *testing.T) {
+	djangotest.EachDB(t, inheritanceModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		supplier := mustCreate(t, db, &Supplier{Place: Place{Name: "Central market", Address: "610 some street"}})
+		capture := djangotest.CaptureQueries(db)
+		if _, err := orm.Query[Place](db).Filter("pk", supplier.ID).Update(ctx, "name", supplier.Name); err != nil {
+			t.Fatal(err)
+		}
+		capture.Stop()
+		want := capture.Queries()[0].SQL
+		// Saving a field of the parent issues the same UPDATE, without a
+		// subquery.
+		capture = djangotest.CaptureQueries(db)
+		if err := orm.Query[Supplier](db).Save(ctx, supplier, orm.UpdateFields("name")); err != nil {
+			t.Fatal(err)
+		}
+		capture.Stop()
+		for _, q := range capture.Queries() {
+			if strings.Contains(q.SQL, "UPDATE") {
+				djangotest.AssertEqual(t, q.SQL, want)
+			}
+		}
+	})
+}
+
+// Ported from Django: tests/model_inheritance/tests.py::ModelInheritanceTests.test_create_child_no_update
+func TestCreateChildNoUpdate(t *testing.T) {
+	djangotest.EachDB(t, inheritanceModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		tests := []func() error{
+			func() error {
+				return orm.Query[GrandChild](db).Create(ctx, &GrandChild{Child: Child{Parent: Parent{GrandParent: GrandParent{
+					Email: "grand_parent@example.com", FirstName: "grand", LastName: "parent",
+				}}}})
+			},
+			func() error { return orm.Query[GrandChild](db).Save(ctx, &GrandChild{}) },
+		}
+		for i, test := range tests {
+			capture := djangotest.CaptureQueries(db)
+			if err := test(); err != nil {
+				t.Fatalf("test %d: %v", i, err)
+			}
+			capture.Stop()
+			if capture.Len() != 4 {
+				t.Fatalf("test %d: %d queries, want 4: %v", i, capture.Len(), capture.Queries())
+			}
+			for _, q := range capture.Queries() {
+				if !strings.Contains(q.SQL, "INSERT INTO") {
+					t.Errorf("test %d: %s is no INSERT", i, q.SQL)
+				}
+			}
+		}
+	})
+}
+
+// Ported from Django: tests/model_inheritance/tests.py::ModelInheritanceTests.test_create_copy_with_inherited_m2m
+func TestCreateCopyWithInheritedM2M(t *testing.T) {
+	djangotest.EachDB(t, inheritanceModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		restaurant := mustCreate(t, db, &Restaurant{})
+		supplier := mustCreate(t, db, &CustomSupplier{Supplier: Supplier{Place: Place{
+			Name: "Central market", Address: "944 W. Fullerton",
+		}}})
+		if err := orm.Many[Restaurant](db, supplier, "customers").Set(ctx, []*Restaurant{restaurant}); err != nil {
+			t.Fatal(err)
+		}
+		old, err := orm.Many[Restaurant](db, supplier, "customers").All(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		supplier.ID = 0
+		if err := orm.Query[CustomSupplier](db).Save(ctx, supplier); err != nil {
+			t.Fatal(err)
+		}
+		oldPtrs := make([]*Restaurant, len(old))
+		for i := range old {
+			oldPtrs[i] = &old[i]
+		}
+		if err := orm.Many[Restaurant](db, supplier, "customers").Set(ctx, oldPtrs); err != nil {
+			t.Fatal(err)
+		}
+		copied, err := orm.Query[Supplier](db).Get(ctx, "pk", supplier.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		customers, err := orm.Many[Restaurant](db, &copied, "customers").All(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, len(customers), 1)
+		djangotest.AssertEqual(t, customers[0].ID, restaurant.ID)
+	})
+}
+
+// No Go counterpart: tests/model_inheritance/tests.py::ModelInheritanceTests.test_eq
+// compares a Place and a Restaurant with ==, which Go does not allow for
+// values of two struct types.
+
+// No Go counterpart: tests/model_inheritance/tests.py::ModelInheritanceTests.test_mixin_init,
+// test_init_subclass, test_set_name, test_queryset_class_getitem and the
+// test_shadow_parent_* tests test Python class creation.
+
+// Ported from Django: tests/model_inheritance/tests.py::ModelInheritanceTests.test_abstract_parent_link
+func TestAbstractParentLink(t *testing.T) {
+	t.Skip("FIXME-PORT: an explicit parent link (parent_link=True) is not supported")
+}
+
+// Ported from Django: tests/model_inheritance/tests.py::ModelInheritanceTests.test_inherited_ordering_pk_desc
+func TestInheritedOrderingPKDesc(t *testing.T) {
+	djangotest.EachDB(t, inheritanceModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		p1 := mustCreate(t, db, &Parent{GrandParent{FirstName: "Joe", Email: "joe@email.com"}})
+		p2 := mustCreate(t, db, &Parent{GrandParent{FirstName: "Jon", Email: "jon@email.com"}})
+		capture := djangotest.CaptureQueries(db)
+		got, err := orm.Query[Parent](db).All(ctx)
+		capture.Stop()
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, fmt.Sprint(got[0].ID, got[1].ID), fmt.Sprint(p2.ID, p1.ID))
+		const want = `ORDER BY "model_inheritance_parent"."grandparent_ptr_id" DESC`
+		if sql := capture.Queries()[0].SQL; !strings.Contains(sql, want) {
+			t.Errorf("%s does not contain %s", sql, want)
+		}
+	})
+}
+
+// Ported from Django: tests/model_inheritance/tests.py::ModelInheritanceTests.test_full_clean
+func TestFullClean(t *testing.T) {
+	djangotest.EachDB(t, inheritanceModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		restaurant := mustCreate(t, db, &Restaurant{})
+		var err error
+		djangotest.AssertNumQueries(t, db, 0, func() {
+			err = orm.FullClean(ctx, db, restaurant)
+		})
+		var verr *orm.ValidationError
+		if !errors.As(err, &verr) {
+			t.Fatalf("FullClean: %v, want a ValidationError", err)
+		}
+	})
+}
+
+// inheritanceData is the data of ModelInheritanceDataTests.setUpTestData.
+type inheritanceData struct {
+	restaurant        *Restaurant
+	italianRestaurant *ItalianRestaurant
+}
+
+// rating returns a pointer to n.
+func rating(n int) *int { return &n }
+
+// setUpInheritanceData creates the objects of
+// ModelInheritanceDataTests.setUpTestData.
+func setUpInheritanceData(t *testing.T, db *orm.DB) inheritanceData {
+	t.Helper()
+	restaurant := mustCreate(t, db, &Restaurant{
+		Place:         Place{Name: "Demon Dogs", Address: "944 W. Fullerton"},
+		ServesHotDogs: true, Rated: Rated{Rating: rating(2)},
+	})
+	chef := mustCreate(t, db, &Chef{Name: "Albert"})
+	italian := &ItalianRestaurant{Restaurant: Restaurant{
+		Place: Place{Name: "Ristorante Miron", Address: "1234 W. Ash"},
+		Rated: Rated{Rating: rating(4)},
+	}, ServesGnocchi: true}
+	italian.Chef.SetPK(chef.ID)
+	mustCreate(t, db, italian)
+	return inheritanceData{restaurant: restaurant, italianRestaurant: italian}
+}
+
+// placeName is the attrgetter("name") of a model with Place as its parent.
+func placeName[T interface{ placeName() string }](obj T) string { return obj.placeName() }
+
+func (p Place) placeName() string { return p.Name }
+
+// Ported from Django: tests/model_inheritance/tests.py::ModelInheritanceDataTests.test_filter_inherited_model
+func TestFilterInheritedModel(t *testing.T) {
+	djangotest.EachDB(t, inheritanceModels(), func(t *testing.T, db *orm.DB) {
+		setUpInheritanceData(t, db)
+		djangotest.AssertQuerySetEqual(t, orm.Query[ItalianRestaurant](db).Filter("address", "1234 W. Ash"),
+			[]string{"Ristorante Miron"}, placeName[ItalianRestaurant])
+	})
+}
+
+// Ported from Django: tests/model_inheritance/tests.py::ModelInheritanceDataTests.test_update_inherited_model
+func TestUpdateInheritedModel(t *testing.T) {
+	djangotest.EachDB(t, inheritanceModels(), func(t *testing.T, db *orm.DB) {
+		data := setUpInheritanceData(t, db)
+		data.italianRestaurant.Address = "1234 W. Elm"
+		if err := orm.Query[ItalianRestaurant](db).Save(context.Background(), data.italianRestaurant); err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertQuerySetEqual(t, orm.Query[ItalianRestaurant](db).Filter("address", "1234 W. Elm"),
+			[]string{"Ristorante Miron"}, placeName[ItalianRestaurant])
+	})
+}
+
+// Ported from Django: tests/model_inheritance/tests.py::ModelInheritanceDataTests.test_parent_fields_available_for_filtering_in_child_model
+func TestParentFieldsAvailableForFilteringInChildModel(t *testing.T) {
+	djangotest.EachDB(t, inheritanceModels(), func(t *testing.T, db *orm.DB) {
+		setUpInheritanceData(t, db)
+		djangotest.AssertQuerySetEqual(t, orm.Query[Restaurant](db).Filter("name", "Demon Dogs"),
+			[]string{"Demon Dogs"}, placeName[Restaurant])
+		djangotest.AssertQuerySetEqual(t, orm.Query[ItalianRestaurant](db).Filter("address", "1234 W. Ash"),
+			[]string{"Ristorante Miron"}, placeName[ItalianRestaurant])
+	})
+}
+
+// Ported from Django: tests/model_inheritance/tests.py::ModelInheritanceDataTests.test_filter_on_parent_returns_object_of_parent_type
+func TestFilterOnParentReturnsObjectOfParentType(t *testing.T) {
+	djangotest.EachDB(t, inheritanceModels(), func(t *testing.T, db *orm.DB) {
+		setUpInheritanceData(t, db)
+		// The type of the result is Place by construction in Go: check that
+		// the row of the parent table is found.
+		p, err := orm.Query[Place](db).Get(context.Background(), "name", "Demon Dogs")
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, p.Address, "944 W. Fullerton")
+	})
+}
+
+// Ported from Django: tests/model_inheritance/tests.py::ModelInheritanceDataTests.test_parent_child_one_to_one_link
+func TestParentChildOneToOneLink(t *testing.T) {
+	t.Skip("FIXME-PORT: MTI-3, the reverse one-to-one relation from a parent to its child")
+}
+
+// Ported from Django: tests/model_inheritance/tests.py::ModelInheritanceDataTests.test_parent_child_one_to_one_link_on_nonrelated_objects
+func TestParentChildOneToOneLinkOnNonrelatedObjects(t *testing.T) {
+	t.Skip("FIXME-PORT: MTI-3, the reverse one-to-one relation from a parent to its child")
+}
+
+// Ported from Django: tests/model_inheritance/tests.py::ModelInheritanceDataTests.test_inherited_does_not_exist_exception
+func TestInheritedDoesNotExistException(t *testing.T) {
+	djangotest.EachDB(t, inheritanceModels(), func(t *testing.T, db *orm.DB) {
+		setUpInheritanceData(t, db)
+		_, err := orm.Query[ItalianRestaurant](db).Get(context.Background(), "name", "The Noodle Void")
+		if !errors.Is(err, orm.ErrDoesNotExist) {
+			t.Fatalf("Get: %v, want ErrDoesNotExist", err)
+		}
+	})
+}
+
+// Ported from Django: tests/model_inheritance/tests.py::ModelInheritanceDataTests.test_inherited_multiple_objects_returned_exception
+func TestInheritedMultipleObjectsReturnedException(t *testing.T) {
+	djangotest.EachDB(t, inheritanceModels(), func(t *testing.T, db *orm.DB) {
+		setUpInheritanceData(t, db)
+		_, err := orm.Query[Restaurant](db).Get(context.Background())
+		if !errors.Is(err, orm.ErrMultipleObjectsReturned) {
+			t.Fatalf("Get: %v, want ErrMultipleObjectsReturned", err)
+		}
+	})
+}
+
+// Ported from Django: tests/model_inheritance/tests.py::ModelInheritanceDataTests.test_related_objects_for_inherited_models
+func TestRelatedObjectsForInheritedModels(t *testing.T) {
+	t.Skip("FIXME-PORT: MTI-3, the reverse one-to-one relation from a parent to its child")
+}
+
+// Ported from Django: tests/model_inheritance/tests.py::ModelInheritanceDataTests.test_update_works_on_parent_and_child_models_at_once
+func TestUpdateWorksOnParentAndChildModelsAtOnce(t *testing.T) {
+	t.Skip("FIXME-PORT: MTI-2, QuerySet.Update of the fields of parent models")
+}
+
+// Ported from Django: tests/model_inheritance/tests.py::ModelInheritanceDataTests.test_values_works_on_parent_model_fields
+func TestValuesWorksOnParentModelFields(t *testing.T) {
+	djangotest.EachDB(t, inheritanceModels(), func(t *testing.T, db *orm.DB) {
+		setUpInheritanceData(t, db)
+		got, err := orm.Query[ItalianRestaurant](db).Values("name", "rating").All(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, fmt.Sprint(got), "[map[name:Ristorante Miron rating:4]]")
+	})
+}
+
+// Ported from Django: tests/model_inheritance/tests.py::ModelInheritanceDataTests.test_select_related_works_on_parent_model_fields
+func TestSelectRelatedWorksOnParentModelFields(t *testing.T) {
+	djangotest.EachDB(t, inheritanceModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		setUpInheritanceData(t, db)
+		djangotest.AssertNumQueries(t, db, 2, func() {
+			r, err := orm.Query[ItalianRestaurant](db).First(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.Chef.Fetch(ctx, db); err != nil {
+				t.Fatal(err)
+			}
+		})
+		djangotest.AssertNumQueries(t, db, 1, func() {
+			r, err := orm.Query[ItalianRestaurant](db).SelectRelated("chef").First(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			chef, err := r.Chef.Fetch(ctx, db)
+			if err != nil {
+				t.Fatal(err)
+			}
+			djangotest.AssertEqual(t, chef.Name, "Albert")
+		})
+	})
+}
+
+// Ported from Django: tests/model_inheritance/tests.py::ModelInheritanceDataTests.test_select_related_defer
+func TestSelectRelatedDefer(t *testing.T) {
+	t.Skip("FIXME-PORT: MTI-3, the reverse one-to-one relation from a parent to its child")
+}
+
+// Ported from Django: tests/model_inheritance/tests.py::ModelInheritanceDataTests.test_parent_cache_reuse
+func TestParentCacheReuse(t *testing.T) {
+	t.Skip("FIXME-PORT: MTI-3, the reverse one-to-one relation from a parent to its child")
+}
+
+// Ported from Django: tests/model_inheritance/tests.py::ModelInheritanceDataTests.test_update_query_counts
+func TestUpdateQueryCounts(t *testing.T) {
+	djangotest.EachDB(t, inheritanceModels(), func(t *testing.T, db *orm.DB) {
+		data := setUpInheritanceData(t, db)
+		djangotest.AssertNumQueries(t, db, 3, func() {
+			if err := orm.Query[ItalianRestaurant](db).Save(context.Background(), data.italianRestaurant); err != nil {
+				t.Fatal(err)
+			}
+		})
+	})
+}
+
+// Ported from Django: tests/model_inheritance/tests.py::ModelInheritanceDataTests.test_filter_inherited_on_null
+func TestFilterInheritedOnNull(t *testing.T) {
+	djangotest.EachDB(t, inheritanceModels(), func(t *testing.T, db *orm.DB) {
+		setUpInheritanceData(t, db)
+		mustCreate(t, db, &Supplier{Place: Place{Name: "Central market", Address: "610 some street"}})
+		djangotest.AssertQuerySetEqual(t, orm.Query[Place](db).Filter("supplier__isnull", false),
+			[]string{"Central market"}, placeName[Place])
+		djangotest.AssertQuerySetEqual(t, orm.Query[Place](db).Filter("supplier__isnull", true).OrderBy("name"),
+			[]string{"Demon Dogs", "Ristorante Miron"}, placeName[Place])
+	})
+}
+
+// Ported from Django: tests/model_inheritance/tests.py::ModelInheritanceDataTests.test_exclude_inherited_on_null
+func TestExcludeInheritedOnNull(t *testing.T) {
+	djangotest.EachDB(t, inheritanceModels(), func(t *testing.T, db *orm.DB) {
+		setUpInheritanceData(t, db)
+		mustCreate(t, db, &Supplier{Place: Place{Name: "Central market", Address: "610 some street"}})
+		djangotest.AssertQuerySetEqual(t, orm.Query[Place](db).Exclude("supplier__isnull", false).OrderBy("name"),
+			[]string{"Demon Dogs", "Ristorante Miron"}, placeName[Place])
+		djangotest.AssertQuerySetEqual(t, orm.Query[Place](db).Exclude("supplier__isnull", true),
+			[]string{"Central market"}, placeName[Place])
+	})
+}
+
+// setUpGrandParent creates the object of InheritanceUniqueTests.setUpTestData.
+func setUpGrandParent(t *testing.T, db *orm.DB) *GrandParent {
+	t.Helper()
+	return mustCreate(t, db, &GrandParent{Email: "grand_parent@example.com", FirstName: "grand", LastName: "parent"})
+}
+
+// Ported from Django: tests/model_inheritance/tests.py::InheritanceUniqueTests.test_unique
+func TestInheritanceUnique(t *testing.T) {
+	djangotest.EachDB(t, inheritanceModels(), func(t *testing.T, db *orm.DB) {
+		gp := setUpGrandParent(t, db)
+		gc := &GrandChild{Child{Parent{GrandParent{Email: gp.Email, FirstName: "grand", LastName: "child"}}}}
+		err := orm.ValidateUnique(context.Background(), db, gc)
+		const msg = "Grand parent with this Email already exists."
+		if err == nil || !strings.Contains(err.Error(), msg) {
+			t.Fatalf("ValidateUnique: %v, want an error containing %q", err, msg)
+		}
+	})
+}
+
+// Ported from Django: tests/model_inheritance/tests.py::InheritanceUniqueTests.test_unique_together
+func TestInheritanceUniqueTogether(t *testing.T) {
+	djangotest.EachDB(t, inheritanceModels(), func(t *testing.T, db *orm.DB) {
+		gp := setUpGrandParent(t, db)
+		gc := &GrandChild{Child{Parent{GrandParent{
+			Email: "grand_child@example.com", FirstName: gp.FirstName, LastName: gp.LastName,
+		}}}}
+		err := orm.ValidateUnique(context.Background(), db, gc)
+		const msg = "Grand parent with this First name and Last name already exists."
+		if err == nil || !strings.Contains(err.Error(), msg) {
+			t.Fatalf("ValidateUnique: %v, want an error containing %q", err, msg)
+		}
+	})
+}

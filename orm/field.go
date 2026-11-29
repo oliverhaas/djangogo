@@ -173,7 +173,17 @@ type Field struct {
 	ErrorMessages map[string]string
 	// explicitType reports whether a type= tag option was explicitly specified.
 	explicitType bool
+	// inheritedFrom is the ancestor model whose table holds the column of a
+	// field that the model inherits through multi-table inheritance, or nil
+	// for a field of the table of the model itself.
+	inheritedFrom *Model
 }
+
+// InheritedFrom returns the ancestor model whose table holds the column of f
+// when the model of f inherits it through multi-table inheritance, Django's
+// field.model of an inherited field, or nil for a field of the table of the
+// model itself.
+func (f *Field) InheritedFrom() *Model { return f.inheritedFrom }
 
 // timeType is the reflect.Type for time.Time, used for KindDateTime inference.
 var timeType = reflect.TypeOf(time.Time{})

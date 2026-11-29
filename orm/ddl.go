@@ -14,7 +14,7 @@ func (db *DB) createTableExtras(ctx context.Context, m *Model) error {
 	maxLen := maxNameLength(d)
 	table := m.Table()
 
-	for _, f := range m.fields {
+	for _, f := range m.LocalFields() {
 		if (f.DBIndex || f.Rel != nil) && !f.Unique && !f.PrimaryKey {
 			name := CreateIndexName(table, []string{f.Column}, "", maxLen)
 			stmt := "CREATE INDEX " + d.Quote(name) + " ON " + d.Quote(table) + " (" + d.Quote(f.Column) + ")"

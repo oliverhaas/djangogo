@@ -88,40 +88,52 @@ func metaProvider(st reflect.Type) reflect.Type {
 	return nil
 }
 
-// structFields returns the fields of the model struct st named name, the
-// options of fields of the abstract bases it embeds, inner bases first, and
-// the index sequence of its orm.RelCache. It descends into the embedded
-// abstract bases, as Django's ModelBase.__new__ copies the fields of an
-// abstract parent into the child. A field nearer to st hides a field of the
-// same Go name further down, of two at the same depth the first one wins,
-// and a method that st declares hides a field of a base.
-func (r *Registry) structFields(name string, st reflect.Type) ([]structField, []fieldOptions, []int, error) {
+// structLayout is what the struct of a model declares: its fields, those of
+// the embedded abstract bases included, the options of fields of the bases,
+// inner bases first, the index sequence of its orm.RelCache, and the parent
+// model it embeds for multi-table inheritance with the index of the
+// embedded struct.
+type structLayout struct {
+	fields      []structField
+	bases       []fieldOptions
+	cacheIndex  []int
+	parent      *Model
+	parentIndex []int
+}
+
+// structFields returns the layout of the model struct st named name. It
+// descends into the embedded abstract bases, as Django's ModelBase.__new__
+// copies the fields of an abstract parent into the child. A field nearer to
+// st hides a field of the same Go name further down, of two at the same
+// depth the first one wins, and a method that st declares hides a field of a
+// base. An embedded registered model is the parent of st.
+func (r *Registry) structFields(name string, st reflect.Type) (structLayout, error) {
+	var lay structLayout
 	var all []structField
-	var bases []fieldOptions
-	var cacheIndex []int
 	var walk func(t reflect.Type, prefix []int, depth int) error
 	walk = func(t reflect.Type, prefix []int, depth int) error {
 		for i := range t.NumField() {
 			sf := t.Field(i)
 			index := append(slices.Clone(prefix), i)
 			if sf.Type == relCacheType {
-				if cacheIndex == nil {
-					cacheIndex = index
+				if lay.cacheIndex == nil {
+					lay.cacheIndex = index
 				}
 				continue
 			}
 			if sf.Anonymous {
 				if bm, ok := r.byType[sf.Type]; ok {
-					return fmt.Errorf(
-						"orm: model %s embeds the model %s: multi-table inheritance is not supported; "+
-							"for a proxy model declare a Meta method of %s that sets Proxy",
-						name, bm.Label(), name)
+					if err := checkParent(name, bm, lay.parent); err != nil {
+						return err
+					}
+					lay.parent, lay.parentIndex = bm, index
+					continue
 				}
 				if meta, ok := abstractMeta(sf.Type); ok {
 					if err := walk(sf.Type, index, depth+1); err != nil {
 						return err
 					}
-					bases = append(bases, fieldOptions{meta: meta, under: index})
+					lay.bases = append(lay.bases, fieldOptions{meta: meta, under: index})
 					continue
 				}
 				if embedsPlainStruct(sf) {
@@ -136,7 +148,7 @@ func (r *Registry) structFields(name string, st reflect.Type) ([]structField, []
 		return nil
 	}
 	if err := walk(st, nil, 0); err != nil {
-		return nil, nil, nil, err
+		return structLayout{}, err
 	}
 	winner := make(map[string]int, len(all))
 	for i, f := range all {
@@ -144,14 +156,121 @@ func (r *Registry) structFields(name string, st reflect.Type) ([]structField, []
 			winner[f.sf.Name] = i
 		}
 	}
-	var out []structField
 	for i, f := range all {
 		if winner[f.sf.Name] != i || (f.depth > 0 && reflectutil.Declares(st, f.sf.Name)) {
 			continue
 		}
-		out = append(out, f)
+		lay.fields = append(lay.fields, f)
 	}
-	return out, bases, cacheIndex, nil
+	return lay, nil
+}
+
+// checkParent returns the error for parent, a registered model that the
+// struct of the model named name embeds, itself or through an abstract base,
+// when it cannot be the parent of the model: when it is a proxy model, or
+// when the model has a parent already.
+func checkParent(name string, parent, earlier *Model) error {
+	switch {
+	case parent.Proxy():
+		return fmt.Errorf("orm: model %s embeds the proxy model %s: for multi-table inheritance embed its concrete model %s",
+			name, parent.Label(), parent.ConcreteModel().Label())
+	case earlier != nil:
+		return fmt.Errorf("orm: model %s embeds the models %s and %s: multi-table inheritance from more than one parent is not supported",
+			name, earlier.Label(), parent.Label())
+	}
+	return nil
+}
+
+// inheritParent returns the fields that the model named name inherits from
+// parent, the model it embeds at index, and the fields of its parent link.
+// The inherited fields are copies of the fields of parent with the index
+// sequences that lead through the embedded struct. The parent link is
+// Django's automatic OneToOneField "<parent>_ptr" with parent_link=True;
+// it reads and writes the primary key of the embedded parent.
+func inheritParent(parent *Model, index []int) (fields, m2m []*Field, link *Field) {
+	prefix := func(fi []int) []int {
+		if fi == nil {
+			return nil
+		}
+		return slices.Concat(index, fi)
+	}
+	inherit := func(f *Field) *Field {
+		cp := *f
+		cp.Index = prefix(f.Index)
+		if cp.inheritedFrom == nil {
+			cp.inheritedFrom = parent
+		}
+		return &cp
+	}
+	for _, f := range parent.fields {
+		fields = append(fields, inherit(f))
+	}
+	for _, f := range parent.m2mFields {
+		m2m = append(m2m, inherit(f))
+	}
+	attr := strings.ToLower(parent.Name()) + "_ptr"
+	link = &Field{
+		Name:     parent.Name(),
+		Attr:     attr,
+		Column:   attr + "_id",
+		Kind:     KindInt,
+		Unique:   true,
+		Index:    prefix(parent.pk.Index),
+		Editable: false,
+		Rel: &Relation{
+			Kind:       RelO2O,
+			Column:     attr + "_id",
+			OnDelete:   OnDeleteCascade,
+			targetType: parent.goType,
+			Target:     parent,
+			ParentLink: true,
+		},
+	}
+	applyFKTargetKind(link, parent.pk)
+	return fields, m2m, link
+}
+
+// clashesWithParent checks the fields local of the model named name against
+// the fields inherited from parent, the model it embeds at parentIndex, and
+// against link, its parent link. Of a local field of an embedded abstract
+// base and an inherited field of the same name, the one nearer to the model
+// struct wins and of two at the same depth the first one, as of two bases
+// in Django the first one; it returns the local fields that lose. Any
+// other clash is an error: Django's FieldError for a field the struct
+// declares itself and its parent declares too, where parent is embedded
+// directly, or its check models.E006, which registration reports as well.
+func clashesWithParent(name string, parent *Model, parentIndex []int, local, inherited []*Field, link *Field) (map[*Field]bool, error) {
+	attrs := make(map[string]*Field, len(inherited))
+	for _, f := range inherited {
+		attrs[f.Attr] = f
+	}
+	var lost map[*Field]bool
+	for _, f := range local {
+		pf, ok := attrs[f.Attr]
+		if !ok {
+			continue
+		}
+		if len(pf.Index) < len(f.Index) || len(pf.Index) == len(f.Index) && slices.Compare(pf.Index, f.Index) < 0 {
+			if lost == nil {
+				lost = make(map[*Field]bool)
+			}
+			lost[f] = true
+			continue
+		}
+		if len(f.Index) == 1 && len(parentIndex) == 1 && pf.inheritedFrom == parent {
+			return nil, fmt.Errorf("orm: local field '%s' in class '%s' clashes with field of the same name from base class '%s'", //nolint:revive,staticcheck // Django's message
+				f.Attr, name, parent.Name())
+		}
+		return nil, fmt.Errorf("orm: model %s: the field '%s' clashes with the field '%s' from model '%s'", //nolint:revive,staticcheck // Django's message
+			name, f.Attr, pf.Attr, pf.inheritedFrom.LabelLower())
+	}
+	for _, f := range local {
+		if f.Attr == link.Attr && !lost[f] {
+			return nil, fmt.Errorf("orm: auto-generated field '%s' in class '%s' for parent_link to base class '%s' clashes with declared field of the same name", //nolint:revive,staticcheck // Django's message
+				link.Attr, name, parent.Name())
+		}
+	}
+	return lost, nil
 }
 
 // embedsPlainStruct reports whether sf, an embedded field, is a struct that

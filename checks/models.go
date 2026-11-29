@@ -70,7 +70,9 @@ func checkModels(ctx *Context) []Message {
 // of names hides the clashes of columns that follow from it.
 func checkModel(reg *orm.Registry, m *orm.Model) []Message {
 	var messages []Message
-	for _, f := range m.Fields() {
+	// Django checks the local fields: the parent model checks the fields a
+	// model inherits from it.
+	for _, f := range m.LocalFields() {
 		messages = append(messages, checkField(reg, m, f)...)
 	}
 	clashes := checkModelName(m)
@@ -239,7 +241,7 @@ func checkModelName(m *orm.Model) []Message {
 func checkColumnClashes(m *orm.Model) []Message {
 	var messages []Message
 	used := make(map[string]bool)
-	for _, f := range m.Fields() {
+	for _, f := range m.LocalFields() {
 		if f.Column == "" || !used[f.Column] {
 			used[f.Column] = true
 			continue

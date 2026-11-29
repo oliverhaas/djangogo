@@ -262,7 +262,22 @@ func metaField(m *Model, option, name string, under []int) (*Field, bool, error)
 	if !found {
 		return nil, false, fmt.Errorf("orm: model %s: Meta.%s names unknown field %q", m.name, option, name)
 	}
-	return f, under == nil || hasIndexPrefix(f.Index, under), nil
+	return metaFieldUnder(m, option, name, f, under)
+}
+
+// metaFieldUnder returns f, the field that the Meta option named option keys
+// with name, and reports whether it lies under the index sequence under. A
+// Meta of the model itself (under is nil) cannot set the options of a field
+// that the model inherits from a parent model.
+func metaFieldUnder(m *Model, option, name string, f *Field, under []int) (*Field, bool, error) {
+	if under != nil {
+		return f, hasIndexPrefix(f.Index, under), nil
+	}
+	if f.inheritedFrom != nil {
+		return nil, false, fmt.Errorf("orm: model %s: Meta.%s names the field %q of the parent model %s; set the option there",
+			m.name, option, name, f.inheritedFrom.Name())
+	}
+	return f, true, nil
 }
 
 // hasIndexPrefix reports whether the index sequence index starts with
@@ -285,7 +300,7 @@ func metaRelationField(m *Model, option, name string, under []int) (*Field, bool
 	if f.Rel == nil {
 		return nil, false, fmt.Errorf("orm: model %s: Meta.%s names field %q, which is not a relation", m.name, option, name)
 	}
-	return f, under == nil || hasIndexPrefix(f.Index, under), nil
+	return metaFieldUnder(m, option, name, f, under)
 }
 
 // cloneChoices returns a deep copy of choices so mutating caller slices cannot

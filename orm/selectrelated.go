@@ -183,7 +183,7 @@ func (q *query) rowsStmt() (*selectStmt, *rowPlan, error) {
 	}
 	for _, r := range plan.rels {
 		for _, f := range r.loaded() {
-			items = append(items, selectItem{node: colNode{join: r.join, field: f}})
+			items = append(items, selectItem{node: c.fieldColumn(r.join, f)})
 		}
 	}
 	for _, name := range c.annotNames {

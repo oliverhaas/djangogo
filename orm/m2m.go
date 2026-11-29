@@ -113,6 +113,10 @@ func (r *Registry) resolveM2MRelations() error {
 			continue
 		}
 		for _, f := range m.m2mFields {
+			if f.inheritedFrom != nil {
+				// The field shares the relation of the parent field.
+				continue
+			}
 			tm, ok := r.byType[f.Rel.targetType]
 			if !ok {
 				return fmt.Errorf(
@@ -356,26 +360,32 @@ func extractModelPK(m *Model, sv reflect.Value) (val any, zero bool, err error) 
 	if pk == nil {
 		return nil, true, fmt.Errorf("orm: model %s has no primary key", m.Name())
 	}
+	val, zero = fieldKey(pk, sv)
+	return val, zero, nil
+}
+
+// fieldKey reads the value of the key field pk of struct value sv as
+// extractModelPK does, reporting whether it is unset (zero).
+func fieldKey(pk *Field, sv reflect.Value) (val any, zero bool) {
 	fv := sv.FieldByIndex(pk.Index)
-	if pk.Rel != nil {
-		if keyed, ok := fv.Interface().(interface{ Key() any }); ok {
-			key := keyed.Key()
-			return key, key == nil, nil
-		}
-		return nil, true, fmt.Errorf("orm: model %s primary key %s has no Key() method", m.Name(), pk.Name)
+	// The parent link of a model with a parent model holds the primary key
+	// of the parent, a plain value without a Key method.
+	if keyed, ok := fv.Interface().(interface{ Key() any }); ok && pk.Rel != nil {
+		key := keyed.Key()
+		return key, key == nil
 	}
 	switch fv.Kind() {
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
 		n := fv.Int()
-		return n, n == 0, nil
+		return n, n == 0
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
 		n := int64(fv.Uint())
-		return n, n == 0, nil
+		return n, n == 0
 	case reflect.String:
 		s := fv.String()
-		return s, s == "", nil
+		return s, s == ""
 	default:
-		return fv.Interface(), fv.IsZero(), nil
+		return fv.Interface(), fv.IsZero()
 	}
 }
 

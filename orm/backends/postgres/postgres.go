@@ -150,7 +150,7 @@ func (d Dialect) AddForeignKeySQL(m *orm.Model, f *orm.Field) string {
 // createTableSQL returns the CREATE TABLE statement of m, with the FOREIGN
 // KEY constraints when foreignKeys is true.
 func (d Dialect) createTableSQL(m *orm.Model, foreignKeys bool) string {
-	fields := m.Fields()
+	fields := m.LocalFields()
 	defs := make([]string, 0, len(fields))
 
 	for _, f := range fields {

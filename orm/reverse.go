@@ -158,11 +158,17 @@ func (r *Registry) resolveReverseRelations() {
 				}
 			}
 		}
+		// An inherited field is a reverse relation of the parent that
+		// declares it.
 		for _, f := range src.fields {
-			registerReverse(f)
+			if f.inheritedFrom == nil {
+				registerReverse(f)
+			}
 		}
 		for _, f := range src.m2mFields {
-			registerReverse(f)
+			if f.inheritedFrom == nil {
+				registerReverse(f)
+			}
 		}
 	}
 	for _, m := range r.models {

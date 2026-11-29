@@ -1,7 +1,10 @@
 // Package orm provides metadata primitives and query primitives for the Djan-Go-Go ORM.
 package orm
 
-import "reflect"
+import (
+	"reflect"
+	"slices"
+)
 
 // Model is an immutable descriptor for a registered Go struct type.
 // All mutation happens during Register; after Freeze the registry and its
@@ -40,6 +43,156 @@ type Model struct {
 	baseManager           AnyManager
 	proxyFor              *Model
 	concrete              *Model
+	// parentLink is the field that links the model to its parent model
+	// under multi-table inheritance, or nil.
+	parentLink *Field
+	// parts are the tables that hold the fields of a model with parents,
+	// the tables of the ancestors first; it is nil for a model of one table.
+	parts []tablePart
+}
+
+// tablePart is the part of a model that one table holds: the table of the
+// model itself or of one of its ancestors under multi-table inheritance.
+type tablePart struct {
+	// model is the model whose table it is.
+	model *Model
+	// pk is the field of the model whose column is the primary key of the
+	// table.
+	pk *Field
+	// fields are the fields of the model whose columns the table holds, pk
+	// included.
+	fields []*Field
+}
+
+// tableParts returns the tables that hold the fields of m, the tables of
+// its ancestors first and its own last.
+func (m *Model) tableParts() []tablePart {
+	if m.parts != nil {
+		return m.parts
+	}
+	return []tablePart{{model: m.ConcreteModel(), pk: m.pk, fields: m.fields}}
+}
+
+// only returns the fields of fields that are columns of the table of p, in
+// their order.
+func (p tablePart) only(fields []*Field) []*Field {
+	var out []*Field
+	for _, f := range fields {
+		if slices.Contains(p.fields, f) {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// nonKey returns the columns of the table of p but its primary key.
+func (p tablePart) nonKey() []*Field {
+	var out []*Field
+	for _, f := range p.fields {
+		if f != p.pk && !f.PrimaryKey {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// ownPart returns the part of m that its own table holds.
+func (m *Model) ownPart() tablePart {
+	parts := m.tableParts()
+	return parts[len(parts)-1]
+}
+
+// buildParts sets the table parts of m, a model with a parent link.
+func (m *Model) buildParts() {
+	var chain []*Model
+	for cur := m.ConcreteModel(); cur != nil; {
+		chain = append(chain, cur)
+		if cur.parentLink == nil {
+			break
+		}
+		cur = cur.parentLink.Rel.Target
+	}
+	slices.Reverse(chain)
+	m.parts = make([]tablePart, len(chain))
+	for i, owner := range chain {
+		part := tablePart{model: owner}
+		for _, f := range m.fields {
+			from := f.inheritedFrom
+			if from == nil {
+				from = m.ConcreteModel()
+			}
+			if from != owner {
+				continue
+			}
+			part.fields = append(part.fields, f)
+			if f.Column == owner.pk.Column {
+				part.pk = f
+			}
+		}
+		m.parts[i] = part
+	}
+}
+
+// ParentLink returns the field that links m to its parent model under
+// multi-table inheritance, Django's OneToOneField with parent_link=True, or
+// nil when m has no parent model. Its Rel.Target is the parent model. The
+// field reads and writes the primary key of the parent, so it has no struct
+// field of its own: its Name is the one of the embedded struct of the
+// parent.
+func (m *Model) ParentLink() *Field { return m.parentLink }
+
+// Parents returns the ancestors of m under multi-table inheritance, the
+// parent first, Django's Options.get_parent_list.
+func (m *Model) Parents() []*Model {
+	var out []*Model
+	for link := m.parentLink; link != nil; link = link.Rel.Target.parentLink {
+		out = append(out, link.Rel.Target)
+	}
+	return out
+}
+
+// LocalFields returns the fields whose columns the table of m holds,
+// Django's Options.local_concrete_fields: the fields of m without the ones
+// it inherits from its ancestors under multi-table inheritance. It returns a
+// copy.
+func (m *Model) LocalFields() []*Field { return slices.Clone(m.ownPart().fields) }
+
+// ancestorHops returns the joins from the table of m to the table of its
+// ancestor anc along the parent links, as Django's
+// Options.get_path_to_parent does. keyed reports that the parent link of m
+// holds the primary key of anc, as every model on the way has its parent
+// link as its primary key.
+func ancestorHops(m, anc *Model) (hops []hop, keyed bool) {
+	keyed = true
+	for cur := m; cur.ConcreteModel() != anc; {
+		link := cur.parentLink
+		if link == nil {
+			return hops, false
+		}
+		if len(hops) > 0 && cur.pk != link {
+			keyed = false
+		}
+		parent := link.Rel.Target
+		hops = append(hops, hop{fromColumn: link.Column, target: parent, toColumn: parent.pk.Column})
+		cur = parent
+	}
+	return hops, keyed
+}
+
+// keyOf returns the field of m that holds the primary key of anc: the
+// primary key of m, or for an ancestor of m under multi-table inheritance the
+// primary key field m inherits from it.
+func (m *Model) keyOf(anc *Model) *Field {
+	anc = anc.ConcreteModel()
+	if m.ConcreteModel() == anc {
+		return m.pk
+	}
+	for _, f := range m.fields {
+		if f.inheritedFrom == anc && f.Column == anc.pk.Column {
+			return f
+		}
+	}
+	return m.pk
 }
 
 // Proxy reports whether m is a proxy model, Django's Options.proxy.

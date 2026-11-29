@@ -1196,6 +1196,27 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   lowercase name and app label of the model. Registering an abstract base
   is an error, and so is a model struct that embeds a plain struct, which
   names the fix.
+- Multi-table inheritance. A model struct that embeds a registered model,
+  itself or through an abstract base, is a child of that model: it gets the
+  fields of the parent, which stay in the table of the parent, and the
+  one-to-one parent link `<parent>_ptr` as its primary key, Django's
+  automatic `OneToOneField` with `parent_link=True`. `Model.ParentLink`,
+  `Model.Parents`, `Model.LocalFields` and `Field.InheritedFrom` describe
+  it. Filters, ordering, `Values` and `SelectRelated` read the fields of
+  the parents through joins, a child gets the ordering of its parent when it
+  declares none, and a parent gets the reverse relation of its child for
+  filters, such as `Filter("supplier__isnull", false)` on `Place`. `Create`
+  and `Save` write the table of each ancestor first, as Django's
+  `_save_parents` does, `ValidateUnique` checks the fields of a parent
+  against the table of the parent with its verbose name in the message, and
+  an inherited many-to-many relation uses the key of the parent. A field
+  that clashes with a field of the parent, or with the parent link, is an
+  error with Django's message. `BulkCreate` of a child is an error, as in
+  Django. A model has one concrete parent at most, there is no explicit
+  `parent_link=True` field, and deleting a child, `QuerySet.Update` on the
+  fields of a parent, the reverse one-to-one relation from a parent to its
+  child, the serializers, model forms and the admin do not handle
+  multi-table inheritance yet.
 
 ### Changed
 
@@ -1508,6 +1529,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   for `NamedReport`. The names now use the verbose name, as Django's
   `verbose_name_raw`. `SyncPermissions` creates missing permissions only,
   so permissions that exist keep their old names.
+- Ordering by `pk` on a model whose primary key is a one-to-one field
+  ordered by the `Meta.Ordering` of the related model. It now orders by the
+  key column, as Django's `find_ordering_name` does for `pk`.
 
 ### Security
 

@@ -43,7 +43,8 @@ func (c *compiler) splitExclude(path fieldPath, transforms []string, lookup stri
 			j.outer = true
 		}
 		targetJoin := subJoins[len(subJoins)-1]
-		pred.lhs = withColumn(pred.lhs, colNode{join: targetJoin, field: path.field})
+		col, _ := subJS.fieldColumn(targetJoin, path.field, nil)
+		pred.lhs = withColumn(pred.lhs, col)
 		corrPred := &predicate{
 			lookup: lookupExact,
 			lhs:    colNode{join: subJS.base, field: basePK},
@@ -82,7 +83,8 @@ func (c *compiler) splitExclude(path fieldPath, transforms []string, lookup stri
 		subJS.demote(restJoins)
 		targetJoin = restJoins[len(restJoins)-1]
 	}
-	pred.lhs = withColumn(pred.lhs, colNode{join: targetJoin, field: path.field})
+	col, _ := subJS.fieldColumn(targetJoin, path.field, nil)
+	pred.lhs = withColumn(pred.lhs, col)
 	var inner sqlNode = colNode{join: subJS.base, field: &Field{Column: firstHop.toColumn}}
 	if typ := genericCastType(c.d, firstHop.generic, firstHop.genericOnParent); typ != "" {
 		inner = castNode{node: inner, typ: typ}

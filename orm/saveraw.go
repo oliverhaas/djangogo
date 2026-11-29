@@ -40,25 +40,22 @@ func SaveRaw(ctx context.Context, db *DB, obj any) error {
 	if err := fireModelSignal(ctx, m.goType, preSave, []reflect.Value{v}); err != nil {
 		return err
 	}
+	// A raw save writes the table of the model only, as in Django: the rows
+	// of the parents of a multi-table inherited model are objects of their
+	// own in a fixture.
 	pk := m.PrimaryKey()
+	own := m.ownPart()
 	updated := false
 	if pk != nil && (!pkFieldIsZero(pk, v.FieldByIndex(pk.Index)) || rawPKAlwaysSet(pk)) {
-		fields, err := saveFields(m, nil)
-		if err != nil {
-			return err
-		}
-		if len(fields) > 0 {
-			updated, err = db.updateRow(ctx, m, v, fields)
-		} else {
-			updated, err = db.rowExists(ctx, m, v)
-		}
+		var err error
+		updated, err = db.updatePart(ctx, m, own, v, own.nonKey())
 		if err != nil {
 			markForRollbackOnError(ctx, err)
 			return err
 		}
 	}
 	if !updated {
-		if err := db.insert(ctx, m, []reflect.Value{v}, false); err != nil {
+		if err := db.insert(ctx, m, own, []reflect.Value{v}, false); err != nil {
 			markForRollbackOnError(ctx, err)
 			return err
 		}

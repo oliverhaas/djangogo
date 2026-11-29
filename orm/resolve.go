@@ -91,18 +91,25 @@ func lookupName(m *Model, name string) (*Field, *relationPath, bool) {
 		if f.Rel == nil || !isForwardToOne(f.Rel.Kind) || f.Rel.Target == nil || f.Rel.Target.PrimaryKey() == nil {
 			return f, nil, true
 		}
+		// The column of an inherited relation is in the table of the
+		// ancestor that declares it.
+		hops := []hop{{
+			fromColumn: f.Column,
+			target:     f.Rel.Target,
+			toColumn:   f.Rel.Target.PrimaryKey().Column,
+			nullable:   f.Null,
+		}}
+		if f.inheritedFrom != nil {
+			up, _ := ancestorHops(m, f.inheritedFrom)
+			hops = append(up, hops...)
+		}
 		return f, &relationPath{
-			hops: []hop{{
-				fromColumn: f.Column,
-				target:     f.Rel.Target,
-				toColumn:   f.Rel.Target.PrimaryKey().Column,
-				nullable:   f.Null,
-			}},
+			hops:   hops,
 			target: f.Rel.Target,
 			local:  f,
 		}, true
 	}
-	if f, ok := m.byM2MAttr[name]; ok && m.PrimaryKey() != nil &&
+	if f, ok := m.byM2MAttr[name]; ok && f.inheritedFrom == nil && m.PrimaryKey() != nil &&
 		f.Rel != nil && f.Rel.Target != nil && f.Rel.Target.PrimaryKey() != nil &&
 		f.Rel.Through != nil && f.Rel.SourceField != nil && f.Rel.TargetField != nil {
 		return nil, &relationPath{
@@ -174,7 +181,32 @@ func lookupName(m *Model, name string) (*Field, *relationPath, bool) {
 	if gr, ok := m.byGenericQuery[name]; ok {
 		return nil, genericQueryPath(gr), true
 	}
-	return nil, nil, false
+	return lookupParent(m, name)
+}
+
+// lookupParent resolves name against the parent of m under multi-table
+// inheritance, for the relations of the parent that m holds no field of:
+// the reverse and generic relations and the many-to-many fields of the
+// parent. The relation then starts with the join to the parent. The reverse
+// relation of a parent link of the parent is no relation of m, as in
+// Django's Options._get_fields.
+func lookupParent(m *Model, name string) (*Field, *relationPath, bool) {
+	link := m.parentLink
+	if link == nil {
+		return nil, nil, false
+	}
+	parent := link.Rel.Target
+	f, rel, ok := lookupName(parent, name)
+	if !ok || rel == nil || rel.local != nil {
+		return nil, nil, false
+	}
+	if rel.reverse != nil && rel.reverse.Field.Rel != nil && rel.reverse.Field.Rel.ParentLink {
+		return nil, nil, false
+	}
+	up := hop{fromColumn: link.Column, target: parent, toColumn: parent.pk.Column}
+	out := *rel
+	out.hops = append([]hop{up}, rel.hops...)
+	return f, &out, true
 }
 
 // lookupField finds the field of m addressed by name: "pk", an attribute
@@ -228,6 +260,17 @@ func fieldChoices(m *Model, extra []string) string {
 	}
 	for name := range m.byGenericQuery {
 		seen[name] = true
+	}
+	for link := m.parentLink; link != nil; link = link.Rel.Target.parentLink {
+		parent := link.Rel.Target
+		for _, rev := range parent.reverseRels {
+			if !rev.Hidden && (rev.Field.Rel == nil || !rev.Field.Rel.ParentLink) {
+				seen[rev.QueryName] = true
+			}
+		}
+		for name := range parent.byGenericQuery {
+			seen[name] = true
+		}
 	}
 	for _, name := range extra {
 		seen[name] = true

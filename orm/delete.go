@@ -68,7 +68,8 @@ type incomingFK struct {
 // through tables) that points to the table of target, in registration and
 // field-declaration order. A FK to a proxy model points to the table of its
 // concrete model, and the fields of a proxy model are left out: they are
-// those of the concrete model.
+// those of the concrete model. So are the fields a model inherits from a
+// parent under multi-table inheritance.
 func incomingFKs(r *Registry, target *Model) []incomingFK {
 	var out []incomingFK
 	target = target.ConcreteModel()
@@ -77,7 +78,7 @@ func incomingFKs(r *Registry, target *Model) []incomingFK {
 			continue
 		}
 		for _, f := range m.fields {
-			if f.Rel != nil && f.Rel.Target != nil && f.Rel.Target.ConcreteModel() == target {
+			if f.inheritedFrom == nil && f.Rel != nil && f.Rel.Target != nil && f.Rel.Target.ConcreteModel() == target {
 				out = append(out, incomingFK{model: m, field: f})
 			}
 		}

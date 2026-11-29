@@ -57,6 +57,9 @@ func (r *Registry) registerProxy(app, label string, st reflect.Type, meta Meta) 
 		if f == base.pk {
 			m.pk = &cp
 		}
+		if f == base.parentLink {
+			m.parentLink = &cp
+		}
 	}
 	for _, f := range base.m2mFields {
 		cp := *f
@@ -84,6 +87,9 @@ func (r *Registry) registerProxy(app, label string, st reflect.Type, meta Meta) 
 	m.uniqueTogether = base.uniqueTogether
 	m.indexes = base.indexes
 	m.constraints = base.constraints
+	if m.parentLink != nil {
+		m.buildParts()
+	}
 
 	r.models = append(r.models, m)
 	r.byType[st] = m

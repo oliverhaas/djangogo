@@ -38,6 +38,13 @@ func (qs *QuerySet[T]) Create(ctx context.Context, obj *T) error {
 
 // insertOne inserts obj and fires PostSave with Created set.
 func (qs *QuerySet[T]) insertOne(ctx context.Context, obj *T) error {
+	return qs.insertFrom(ctx, obj, 0, true)
+}
+
+// insertFrom inserts obj into the tables of its model from the one at index
+// from of Model.tableParts on, with insertParts, and fires PostSave with
+// Created set.
+func (qs *QuerySet[T]) insertFrom(ctx context.Context, obj *T, from int, update bool) error {
 	db, m := qs.q.db, qs.q.model
 	v := reflect.ValueOf(obj).Elem()
 	if err := syncLoadedRelations(db.Registry(), m, v, "save"); err != nil {
@@ -46,9 +53,11 @@ func (qs *QuerySet[T]) insertOne(ctx context.Context, obj *T) error {
 	if err := checkInsertDeferred(m, v); err != nil {
 		return err
 	}
-	applyDefaults(v, m.fields)
-	applyAutoNowOnCreate(v, m.fields, db.now())
-	if err := db.insert(ctx, m, []reflect.Value{v}, false); err != nil {
+	for _, part := range m.tableParts()[from:] {
+		applyDefaults(v, part.fields)
+		applyAutoNowOnCreate(v, part.fields, db.now())
+	}
+	if err := db.insertParts(ctx, m, v, from, update); err != nil {
 		markForRollbackOnError(ctx, err)
 		return err
 	}
@@ -127,36 +136,44 @@ func (qs *QuerySet[T]) Save(ctx context.Context, obj *T, opts ...SaveOption) err
 			stampTemporalAuto(v.FieldByIndex(f.Index), f.Kind, now)
 		}
 	}
-	var updated bool
-	if len(fields) > 0 {
-		updated, err = db.updateRow(ctx, m, v, fields)
-	} else {
-		updated, err = db.rowExists(ctx, m, v)
-	}
-	if err != nil {
-		markForRollbackOnError(ctx, err)
-		return err
-	}
-	if !updated {
+	// Each table is updated, the ones of the ancestors first, as Django's
+	// _save_parents and _save_table do. The first table without a row of
+	// the key gets an INSERT, and so do the tables after it.
+	for i, part := range m.tableParts() {
+		own := part.only(fields)
+		var updated bool
+		if len(own) > 0 || len(cfg.updateFields) == 0 {
+			updated, err = db.updatePart(ctx, m, part, v, own)
+			if err != nil {
+				markForRollbackOnError(ctx, err)
+				return err
+			}
+		} else {
+			// UpdateFields names no field of this table.
+			updated = true
+		}
+		if updated {
+			continue
+		}
 		if forced {
 			err := fmt.Errorf("orm: save %s: save with update_fields did not affect any rows: %w",
 				m.Name(), ErrDoesNotExist)
 			markForRollbackOnError(ctx, err)
 			return err
 		}
-		return qs.insertOne(ctx, obj)
+		return qs.insertFrom(ctx, obj, i, false)
 	}
 	markLoaded(m, v, fields)
 	return firePostSave(context.WithValue(ctx, createdKey{}, false), db, obj)
 }
 
-// saveFields returns the fields Save writes: every field but the primary key,
-// or the ones named by UpdateFields.
+// saveFields returns the fields Save writes: every field but the primary
+// keys of the tables of m, or the ones named by UpdateFields.
 func saveFields(m *Model, keys []string) ([]*Field, error) {
 	if len(keys) == 0 {
 		fields := make([]*Field, 0, len(m.fields))
 		for _, f := range m.fields {
-			if f != m.pk {
+			if !f.PrimaryKey {
 				fields = append(fields, f)
 			}
 		}
@@ -165,7 +182,7 @@ func saveFields(m *Model, keys []string) ([]*Field, error) {
 	fields := make([]*Field, 0, len(keys))
 	for _, key := range keys {
 		f, ok := lookupField(m, key)
-		if !ok || f == m.pk {
+		if !ok || f.PrimaryKey {
 			return nil, &FieldError{
 				Model: m.Name(),
 				Message: "the following fields do not exist in this model, are m2m fields, " +
@@ -177,12 +194,48 @@ func saveFields(m *Model, keys []string) ([]*Field, error) {
 	return fields, nil
 }
 
-// updateRow writes the given fields of the struct v to the row with v's
-// primary key. It reports whether such a row exists.
-func (db *DB) updateRow(ctx context.Context, m *Model, v reflect.Value, fields []*Field) (bool, error) {
+// updatePart writes fields of the struct v, the fields of part, to the row
+// of the table of part with v's key, or checks that the row exists when
+// there are no fields. It reports whether the row exists.
+func (db *DB) updatePart(ctx context.Context, m *Model, part tablePart, v reflect.Value, fields []*Field) (bool, error) {
+	if len(fields) > 0 {
+		return db.updateRow(ctx, m, part, v, fields)
+	}
+	return db.rowExists(ctx, m, part, v)
+}
+
+// insertParts inserts v into the tables of m from the one at index from of
+// Model.tableParts on. With update, the table of an ancestor whose key v
+// sets is updated instead when it has a row of that key, as Django's
+// _save_parents does for an object created with its key. The tables after
+// an INSERT get an INSERT as well.
+func (db *DB) insertParts(ctx context.Context, m *Model, v reflect.Value, from int, update bool) error {
+	parts := m.tableParts()
+	for i := from; i < len(parts); i++ {
+		part := parts[i]
+		if update && i < len(parts)-1 && !pkFieldIsZero(part.pk, v.FieldByIndex(part.pk.Index)) {
+			updated, err := db.updatePart(ctx, m, part, v, part.nonKey())
+			if err != nil {
+				return err
+			}
+			if updated {
+				continue
+			}
+		}
+		update = false
+		if err := db.insert(ctx, m, part, []reflect.Value{v}, false); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// updateRow writes the given fields of the struct v to the row of the table
+// of part with v's key. It reports whether such a row exists.
+func (db *DB) updateRow(ctx context.Context, m *Model, part tablePart, v reflect.Value, fields []*Field) (bool, error) {
 	w := newSQLWriter(db.dialect)
 	w.write("UPDATE ")
-	w.ident(m.Table())
+	w.ident(part.model.Table())
 	w.write(" SET ")
 	for i, f := range fields {
 		if i > 0 {
@@ -196,10 +249,14 @@ func (db *DB) updateRow(ctx context.Context, m *Model, v reflect.Value, fields [
 		}
 		w.param(arg)
 	}
+	// Qualify the key, as the UPDATE of QuerySet.Update does; Django's save
+	// runs that UPDATE.
 	w.write(" WHERE ")
-	w.ident(m.pk.Column)
+	w.ident(part.model.Table())
+	w.write(".")
+	w.ident(part.pk.Column)
 	w.write(" = ")
-	pkArg, err := bindField(db.dialect, m.pk, v.FieldByIndex(m.pk.Index).Interface())
+	pkArg, err := bindField(db.dialect, part.pk, v.FieldByIndex(part.pk.Index).Interface())
 	if err != nil {
 		return false, fmt.Errorf("orm: update %s: %w", m.Name(), err)
 	}
@@ -215,21 +272,22 @@ func (db *DB) updateRow(ctx context.Context, m *Model, v reflect.Value, fields [
 	return affected > 0, nil
 }
 
-// insert writes the structs in objs as one INSERT statement. All objects must
-// agree on whether their auto primary key is set: when it is zero the column
-// is left to the database and the generated keys are written back into the
-// structs, where the dialect can return them. With ignoreConflicts a row that
-// violates a constraint is skipped and no key is written back.
-func (db *DB) insert(ctx context.Context, m *Model, objs []reflect.Value, ignoreConflicts bool) error {
+// insert writes the structs in objs, instances of m, as one INSERT
+// statement into the table of part. All objects must agree on whether their
+// auto key is set: when it is zero the column is left to the database and
+// the generated keys are written back into the structs, where the dialect
+// can return them. With ignoreConflicts a row that violates a constraint is
+// skipped and no key is written back.
+func (db *DB) insert(ctx context.Context, m *Model, part tablePart, objs []reflect.Value, ignoreConflicts bool) error {
 	if len(objs) == 0 {
 		return nil
 	}
 	d := db.dialect
-	pk := m.PrimaryKey()
+	pk := part.pk
 	generated := pk != nil && pk.Kind == KindAuto && objs[0].FieldByIndex(pk.Index).IsZero()
 
-	fields := make([]*Field, 0, len(m.fields))
-	for _, f := range m.fields {
+	fields := make([]*Field, 0, len(part.fields))
+	for _, f := range part.fields {
 		if generated && f == pk {
 			continue
 		}
@@ -238,7 +296,7 @@ func (db *DB) insert(ctx context.Context, m *Model, objs []reflect.Value, ignore
 
 	w := newSQLWriter(d)
 	w.write("INSERT INTO ")
-	w.ident(m.Table())
+	w.ident(part.model.Table())
 	if len(fields) == 0 {
 		if len(objs) != 1 {
 			return fmt.Errorf("orm: insert %s: a model without columns to insert is created one row at a time", m.Name())
@@ -279,7 +337,7 @@ func (db *DB) insert(ctx context.Context, m *Model, objs []reflect.Value, ignore
 	if generated && !ignoreConflicts && d.SupportsReturning() {
 		w.write(" RETURNING ")
 		w.ident(pk.Column)
-		return db.insertReturning(ctx, m, objs, w)
+		return db.insertReturning(ctx, m, pk, objs, w)
 	}
 	result, err := db.conn(ctx).ExecContext(ctx, w.String(), w.args...)
 	if err != nil {
@@ -297,8 +355,8 @@ func (db *DB) insert(ctx context.Context, m *Model, objs []reflect.Value, ignore
 }
 
 // insertReturning runs an INSERT ... RETURNING pk and writes the keys back
-// into objs, which the database returns in insertion order.
-func (db *DB) insertReturning(ctx context.Context, m *Model, objs []reflect.Value, w *sqlWriter) error {
+// into the field pk of objs, which the database returns in insertion order.
+func (db *DB) insertReturning(ctx context.Context, m *Model, pk *Field, objs []reflect.Value, w *sqlWriter) error {
 	rows, err := db.conn(ctx).QueryContext(ctx, w.String(), w.args...)
 	if err != nil {
 		return fmt.Errorf("orm: insert %s: %w", m.Name(), err)
@@ -311,7 +369,7 @@ func (db *DB) insertReturning(ctx context.Context, m *Model, objs []reflect.Valu
 			return fmt.Errorf("orm: insert %s: %w", m.Name(), err)
 		}
 		if i < len(objs) {
-			if err := writeBackAutoPK(objs[i].FieldByIndex(m.pk.Index), id, m.Name()); err != nil {
+			if err := writeBackAutoPK(objs[i].FieldByIndex(pk.Index), id, m.Name()); err != nil {
 				return err
 			}
 		}
@@ -417,17 +475,17 @@ func pkFieldIsZero(pk *Field, fv reflect.Value) bool {
 	return fv.IsZero()
 }
 
-// rowExists reports whether a row with v's primary key exists in m's table.
-// Used by Save on models whose only column is the primary key (such as a
-// primary-key O2O model).
-func (db *DB) rowExists(ctx context.Context, m *Model, v reflect.Value) (bool, error) {
+// rowExists reports whether a row with v's key exists in the table of part.
+// Save uses it for a table whose only column is the key, such as the one of
+// a model with a one-to-one primary key.
+func (db *DB) rowExists(ctx context.Context, m *Model, part tablePart, v reflect.Value) (bool, error) {
 	w := newSQLWriter(db.dialect)
 	w.write("SELECT 1 FROM ")
-	w.ident(m.Table())
+	w.ident(part.model.Table())
 	w.write(" WHERE ")
-	w.ident(m.pk.Column)
+	w.ident(part.pk.Column)
 	w.write(" = ")
-	pkArg, err := bindField(db.dialect, m.pk, v.FieldByIndex(m.pk.Index).Interface())
+	pkArg, err := bindField(db.dialect, part.pk, v.FieldByIndex(part.pk.Index).Interface())
 	if err != nil {
 		return false, fmt.Errorf("orm: save %s: %w", m.Name(), err)
 	}

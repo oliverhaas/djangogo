@@ -192,11 +192,10 @@ func newManyCore(db *DB, owner any, name string, wantTarget reflect.Type) manyCo
 		return core
 	}
 
-	ownerPK, zero, err := extractModelPK(ownerModel, ownerVal)
-	if err != nil {
-		core.err = err
-		return core
-	}
+	// The through table refers to the primary key of the model that
+	// declares the relation, which for an owner with parent models is the
+	// key of a parent, Django's related_val.
+	ownerPK, zero := fieldKey(ownerModel.keyOf(sourceFK.Rel.Target), ownerVal)
 	if zero {
 		core.err = fmt.Errorf(
 			"orm: '%s' instance needs to have a primary key value before this many-to-many relationship can be used",

@@ -66,6 +66,9 @@ func (qs *QuerySet[T]) BulkCreate(ctx context.Context, objs []*T, opts ...BulkOp
 		return nil
 	}
 	db, m := qs.q.db, qs.q.model
+	if m.parentLink != nil {
+		return fmt.Errorf("orm: bulk create %s: can't bulk create a multi-table inherited model", m.Name())
+	}
 	pk := m.PrimaryKey()
 	auto := pk != nil && pk.Kind == KindAuto
 	now := db.now()
@@ -108,7 +111,7 @@ func (qs *QuerySet[T]) BulkCreate(ctx context.Context, objs []*T, opts ...BulkOp
 	}
 	run := func(ctx context.Context) error {
 		for _, batch := range batches {
-			if err := db.insert(ctx, m, batch, cfg.ignoreConflicts); err != nil {
+			if err := db.insert(ctx, m, m.ownPart(), batch, cfg.ignoreConflicts); err != nil {
 				return err
 			}
 		}

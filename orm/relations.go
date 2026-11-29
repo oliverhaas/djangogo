@@ -60,6 +60,11 @@ type Relation struct {
 	// TargetField is the FK field on Through pointing to Target.
 	TargetField *Field
 
+	// ParentLink reports that the relation is the one-to-one link of a model
+	// to its parent model under multi-table inheritance (Django's
+	// parent_link=True).
+	ParentLink bool
+
 	// limitChoicesTo returns the condition of Meta.LimitChoicesTo or
 	// Meta.LimitChoicesToFunc; it is nil without one.
 	limitChoicesTo func() Cond

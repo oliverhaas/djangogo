@@ -130,7 +130,7 @@ func (d Dialect) ColumnType(f *orm.Field) string {
 // order. Each resolved foreign-key field also emits a table-level FOREIGN KEY
 // constraint after the column definitions.
 func (d Dialect) CreateTableSQL(m *orm.Model) string {
-	fields := m.Fields()
+	fields := m.LocalFields()
 	defs := make([]string, 0, len(fields))
 
 	for _, f := range fields {

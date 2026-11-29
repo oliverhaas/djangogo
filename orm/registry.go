@@ -89,7 +89,7 @@ func (r *Registry) RegisterApp(app string, model any) (*Model, error) {
 
 	// Step 4: collect concrete fields and many-to-many fields, those of the
 	// embedded abstract bases included.
-	sfs, bases, cacheIndex, err := r.structFields(name, st)
+	lay, err := r.structFields(name, st)
 	if err != nil {
 		return nil, err
 	}
@@ -97,7 +97,7 @@ func (r *Registry) RegisterApp(app string, model any) (*Model, error) {
 	var m2mFields []*Field
 	var privateFields []*PrivateField
 	var genericRels []*GenericRelation
-	for _, s := range sfs {
+	for _, s := range lay.fields {
 		pf, gr, private, err := parsePrivateField(s.sf, s.index)
 		if err != nil {
 			return nil, fmt.Errorf("orm: model %s: %w", name, err)
@@ -122,6 +122,26 @@ func (r *Registry) RegisterApp(app string, model any) (*Model, error) {
 		}
 	}
 	expandRelatedNames(app, name, slices.Concat(fields, m2mFields), genericRels)
+	declared := fields
+
+	// Under multi-table inheritance the model gets the fields of its parent
+	// first, then the parent link, as Django's Options.fields lists them.
+	var parentLink *Field
+	if lay.parent != nil {
+		parentFields, parentM2M, link := inheritParent(lay.parent, lay.parentIndex)
+		lost, err := clashesWithParent(name, lay.parent, lay.parentIndex,
+			slices.Concat(fields, m2mFields), slices.Concat(parentFields, parentM2M), link)
+		if err != nil {
+			return nil, err
+		}
+		hidden := func(f *Field) bool { return lost[f] }
+		declared = slices.DeleteFunc(declared, hidden)
+		fields = declared
+		m2mFields = slices.DeleteFunc(m2mFields, hidden)
+		parentLink = link
+		fields = slices.Concat(parentFields, []*Field{link}, fields)
+		m2mFields = slices.Concat(parentM2M, m2mFields)
+	}
 
 	// Step 5: resolve table name. The default is Django's "<app>_<model>" for a
 	// model registered under an app, and the bare lowercased type name otherwise.
@@ -136,10 +156,11 @@ func (r *Registry) RegisterApp(app string, model any) (*Model, error) {
 		return nil, fmt.Errorf("orm: model %s: table %q is already used by model %s", label, table, other.Label())
 	}
 
-	// Step 6: primary key resolution.
+	// Step 6: primary key resolution. A model with a parent has the parent
+	// link as its primary key unless it declares one.
 	var pkField *Field
 	var pkCount int
-	for _, f := range fields {
+	for _, f := range declared {
 		if f.PrimaryKey {
 			pkCount++
 			pkField = f
@@ -148,9 +169,12 @@ func (r *Registry) RegisterApp(app string, model any) (*Model, error) {
 	if pkCount > 1 {
 		return nil, fmt.Errorf("orm: model %s has multiple primary keys", name)
 	}
-	if pkCount == 0 {
+	if pkCount == 0 && parentLink != nil {
+		pkField = parentLink
+	}
+	if pkField == nil {
 		// Auto-promote an integer field named exactly "ID".
-		for _, f := range fields {
+		for _, f := range declared {
 			if f.Name == "ID" && f.Kind == KindInt {
 				pkField = f
 				break
@@ -230,17 +254,26 @@ func (r *Registry) RegisterApp(app string, model any) (*Model, error) {
 		byM2MName:  byM2MName,
 		byM2MAttr:  byM2MAttr,
 		goType:     st,
-		cacheIndex: cacheIndex,
+		cacheIndex: lay.cacheIndex,
+		parentLink: parentLink,
 
 		privateFields: privateFields,
 		genericRels:   genericRels,
 	}
-	options := bases
+	options := lay.bases
 	if !inherited {
 		options = append(options, fieldOptions{meta: meta})
 	}
 	if err := applyModelMeta(m, meta, options); err != nil {
 		return nil, err
+	}
+	if parentLink != nil {
+		// A child takes the ordering of its parent unless it declares one,
+		// as Django's ModelBase.__new__ does.
+		if m.ordering == nil {
+			m.ordering = lay.parent.ordering
+		}
+		m.buildParts()
 	}
 	if err := resolveUniqueFor(m); err != nil {
 		return nil, err

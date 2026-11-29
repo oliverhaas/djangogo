@@ -59,7 +59,7 @@ func (db *DB) createTable(ctx context.Context, m *Model, created map[*Model]bool
 	ddl := db.dialect.CreateTableSQL(m)
 	if fk, ok := db.dialect.(ForeignKeyDialect); ok && created != nil && refersAhead(m, created) {
 		ddl = fk.CreateTableNoForeignKeysSQL(m)
-		for _, f := range m.Fields() {
+		for _, f := range m.LocalFields() {
 			if f.Rel != nil && f.Rel.Target != nil {
 				*later = append(*later, deferredFK{model: m, field: f})
 			}
@@ -84,7 +84,9 @@ func (db *DB) createTable(ctx context.Context, m *Model, created map[*Model]bool
 		created[m] = true
 	}
 	for _, f := range m.m2mFields {
-		if f.Rel != nil && f.Rel.AutoCreated && f.Rel.Through != nil {
+		// The table of the parent model creates the through table of an
+		// inherited field.
+		if f.inheritedFrom == nil && f.Rel != nil && f.Rel.AutoCreated && f.Rel.Through != nil {
 			if err := db.createTable(ctx, f.Rel.Through, created, later); err != nil {
 				return err
 			}
@@ -96,7 +98,7 @@ func (db *DB) createTable(ctx context.Context, m *Model, created map[*Model]bool
 // refersAhead reports whether a foreign key of m refers to another model
 // whose table is not in created.
 func refersAhead(m *Model, created map[*Model]bool) bool {
-	for _, f := range m.Fields() {
+	for _, f := range m.LocalFields() {
 		if f.Rel == nil || f.Rel.Target == nil {
 			continue
 		}
@@ -121,7 +123,7 @@ func creationOrder(models []*Model) []*Model {
 			return
 		}
 		state[m] = 1
-		for _, f := range m.Fields() {
+		for _, f := range m.LocalFields() {
 			if f.Rel != nil && f.Rel.Target != nil {
 				visit(f.Rel.Target)
 			}
