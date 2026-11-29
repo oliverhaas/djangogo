@@ -179,8 +179,7 @@ it. The known gaps are below. The template engine's divergences from Django are
 listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
 
 - **Model fields:** no file, image or generated fields and no composite
-  primary keys. The through model of a many-to-many field has no foreign key
-  with `to_field`, and no field has a `db_default`. A callable default and the
+  primary keys. No field has a `db_default`. A callable default and the
   value of `on_delete=SET(callable)` come from `orm.Meta.DefaultFunc` and
   `orm.Meta.OnDeleteSet`, whose functions get a context. Use a pointer field
   (`*int64`) for a nullable column: a plain field reads NULL as its zero value.

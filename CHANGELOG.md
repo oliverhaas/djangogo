@@ -1276,9 +1276,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `to_field` can name a foreign key with its own `to_field`. `checks` reports
   `fields.E311` for a target field that is not unique. The registration
   refuses a `to_field` that names no field of the target or a field that the
-  target inherits from a parent model, and a foreign key with `to_field` in
-  the through model of a many-to-many field, which the ORM does not support
-  yet. `makemigrations` writes the `to_field` of a foreign key, and `migrate`
+  target inherits from a parent model. The through model of a many-to-many
+  field can have foreign keys with `to_field`: the managers, filters and
+  `PrefetchRelated` use those fields, and `AddPKs`, `RemovePKs`, `SetPKs`
+  and the `m2m_changed` signal take their values, as Django's `add()` does.
+  `ManyValues` and `SetManyPKs` keep primary keys. `makemigrations` writes the `to_field` of a foreign key, and `migrate`
   creates its FOREIGN KEY constraint on the target column. A renamed target
   field gives one `RenameField`, which repoints the `to_field`. A new type of
   the target field gives one `AlterField` of that field, which also changes

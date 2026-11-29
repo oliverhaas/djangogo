@@ -38,8 +38,8 @@ func (prPlainAuthor) Meta() orm.Meta { return orm.Meta{Ordering: []string{"id"}}
 
 type prFavoriteAuthors struct {
 	ID          int64
-	Author      orm.FK[prAuthor] `orm:"on_delete=cascade;related_name=i_like"`
-	LikesAuthor orm.FK[prAuthor] `orm:"on_delete=cascade;related_name=likes_me"`
+	Author      orm.FK[prAuthor] `orm:"on_delete=cascade;to_field=name;related_name=i_like"`
+	LikesAuthor orm.FK[prAuthor] `orm:"on_delete=cascade;to_field=name;related_name=likes_me"`
 	IsActive    bool
 }
 
@@ -756,10 +756,10 @@ func TestPrefetchRelatedReverseM2MToAttrConflict(t *testing.T) {
 func TestPrefetchRelatedM2MJoinReuse(t *testing.T) {
 	djangotest.EachDB(t, prModels(), func(t *testing.T, db *orm.DB) {
 		fx := prSetUp(t, db)
-		create(t, db, &prFavoriteAuthors{Author: fkTo[prAuthor](fx.author1.ID), LikesAuthor: fkTo[prAuthor](fx.author3.ID), IsActive: true})
-		create(t, db, &prFavoriteAuthors{Author: fkTo[prAuthor](fx.author1.ID), LikesAuthor: fkTo[prAuthor](fx.author4.ID), IsActive: false})
-		create(t, db, &prFavoriteAuthors{Author: fkTo[prAuthor](fx.author2.ID), LikesAuthor: fkTo[prAuthor](fx.author3.ID), IsActive: true})
-		create(t, db, &prFavoriteAuthors{Author: fkTo[prAuthor](fx.author2.ID), LikesAuthor: fkTo[prAuthor](fx.author4.ID), IsActive: true})
+		create(t, db, &prFavoriteAuthors{Author: fkOf(fx.author1), LikesAuthor: fkOf(fx.author3), IsActive: true})
+		create(t, db, &prFavoriteAuthors{Author: fkOf(fx.author1), LikesAuthor: fkOf(fx.author4), IsActive: false})
+		create(t, db, &prFavoriteAuthors{Author: fkOf(fx.author2), LikesAuthor: fkOf(fx.author3), IsActive: true})
+		create(t, db, &prFavoriteAuthors{Author: fkOf(fx.author2), LikesAuthor: fkOf(fx.author4), IsActive: true})
 
 		var authors []prAuthor
 		djangotest.AssertNumQueries(t, db, 2, func() {

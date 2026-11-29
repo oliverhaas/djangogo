@@ -26,10 +26,12 @@ type m2mTag struct {
 }
 
 type m2mArticle struct {
+	orm.RelCache
 	ID           int64
 	Headline     string `orm:"max_length=100"`
 	Publications orm.M2M[m2mPublication]
-	Tags         orm.M2M[m2mTag] `orm:"related_name=tags"`
+	Tags         orm.M2M[m2mTag]  `orm:"related_name=tags"`
+	Authors      orm.M2M[m2mUser] `orm:"through=m2mUserArticle"`
 }
 
 // Meta sets default headline ordering as in Django's many_to_many.Article.
@@ -57,13 +59,48 @@ type m2mNullablePublicationThrough struct {
 	Publication orm.FK[m2mPublication]           `orm:"null;on_delete=cascade"`
 }
 
+type m2mUser struct {
+	orm.RelCache
+	ID       int64
+	Username string `orm:"max_length=20;unique"`
+}
+
+func (u m2mUser) String() string { return u.Username }
+
+type m2mUserArticle struct {
+	ID      int64
+	User    orm.FK[m2mUser]    `orm:"on_delete=cascade;to_field=username"`
+	Article orm.FK[m2mArticle] `orm:"on_delete=cascade"`
+}
+
 // m2mModels returns the model list for the many_to_many test app.
 func m2mModels() []any {
 	return []any{djangotest.App("many_to_many",
 		&m2mPublication{}, &m2mTag{}, &m2mArticle{},
 		&m2mHiddenArticleA{}, &m2mHiddenArticleB{},
 		&m2mNullableTargetArticle{}, &m2mNullablePublicationThrough{},
+		&m2mUser{}, &m2mUserArticle{},
 	)}
+}
+
+// usernames returns the usernames of users.
+func usernames(users []m2mUser) []string {
+	out := make([]string, len(users))
+	for i, u := range users {
+		out[i] = u.Username
+	}
+	return out
+}
+
+// allOf returns every row of the related manager mgr and fails the test on
+// an error.
+func allOf[T any](t *testing.T, mgr *orm.ManyManager[T]) []T {
+	t.Helper()
+	rows, err := mgr.All(context.Background())
+	if err != nil {
+		t.Fatalf("All: %v", err)
+	}
+	return rows
 }
 
 // m2mFixture holds the shared setUpTestData rows for ManyToManyTests.
@@ -217,6 +254,148 @@ func TestManyToManyAddRemoveSetByPK(t *testing.T) {
 			t.Fatalf("All after RemovePKs: %v", err)
 		}
 		djangotest.AssertEqual(t, len(pubs), 0)
+	})
+}
+
+// Ported from Django: tests/many_to_many/tests.py::ManyToManyTests.test_add_remove_set_by_to_field
+func TestManyToManyAddRemoveSetByToField(t *testing.T) {
+	djangotest.EachDB(t, m2mModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		m2mSetUp(t, db)
+		user1 := create(t, db, &m2mUser{Username: "Jean"})
+		user2 := create(t, db, &m2mUser{Username: "Joe"})
+		a5 := create(t, db, &m2mArticle{Headline: "Django lets you create web apps easily"})
+		mgr := orm.Many[m2mUser](db, a5, "authors")
+		if err := mgr.AddPKs(ctx, user1.Username); err != nil {
+			t.Fatalf("AddPKs: %v", err)
+		}
+		djangotest.AssertSequenceEqual(t, usernames(allOf(t, mgr)), []string{"Jean"})
+		if err := mgr.SetPKs(ctx, []any{user2.Username}); err != nil {
+			t.Fatalf("SetPKs: %v", err)
+		}
+		djangotest.AssertSequenceEqual(t, usernames(allOf(t, mgr)), []string{"Joe"})
+		if err := mgr.RemovePKs(ctx, user2.Username); err != nil {
+			t.Fatalf("RemovePKs: %v", err)
+		}
+		djangotest.AssertEqual(t, len(allOf(t, mgr)), 0)
+	})
+}
+
+// Ported from Django: tests/many_to_many/tests.py::ManyToManyTests.test_related_manager_refresh
+//
+// A Go related manager reads the key of its owner when Many builds it, so
+// each step builds a new one, as each Django access of user.article_set does.
+func TestManyToManyRelatedManagerRefresh(t *testing.T) {
+	djangotest.EachDB(t, m2mModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		f := m2mSetUp(t, db)
+		user1 := create(t, db, &m2mUser{Username: "Jean"})
+		user2 := create(t, db, &m2mUser{Username: "Joe"})
+		if err := orm.Many[m2mUser](db, f.a3, "authors").AddPKs(ctx, user1.Username); err != nil {
+			t.Fatalf("AddPKs: %v", err)
+		}
+		articles := func(u *m2mUser) []string {
+			return articleHeadlines(allOf(t, orm.Many[m2mArticle](db, u, "m2marticle_set")))
+		}
+		djangotest.AssertSequenceEqual(t, articles(user1), []string{f.a3.Headline})
+		// Change the username on a different instance of the same user.
+		user1FromDB, err := orm.Query[m2mUser](db).Get(ctx, "pk", user1.ID)
+		if err != nil {
+			t.Fatalf("Get: %v", err)
+		}
+		djangotest.AssertSequenceEqual(t, articles(&user1FromDB), []string{f.a3.Headline})
+		user1FromDB.Username = "Paul"
+		if err := orm.Many[m2mUser](db, f.a3, "authors").SetPKs(ctx, []any{user2.Username}); err != nil {
+			t.Fatalf("SetPKs: %v", err)
+		}
+		if err := orm.Query[m2mUser](db).Save(ctx, &user1FromDB); err != nil {
+			t.Fatalf("Save: %v", err)
+		}
+		// Assign a different article.
+		if err := orm.Many[m2mUser](db, f.a4, "authors").AddPKs(ctx, user1FromDB.Username); err != nil {
+			t.Fatalf("AddPKs: %v", err)
+		}
+		djangotest.AssertSequenceEqual(t, articles(&user1FromDB), []string{f.a4.Headline})
+		// Refresh the instance with an evaluated related manager.
+		if err := orm.Query[m2mUser](db).RefreshFromDB(ctx, user1); err != nil {
+			t.Fatalf("RefreshFromDB: %v", err)
+		}
+		djangotest.AssertEqual(t, user1.Username, "Paul")
+		djangotest.AssertSequenceEqual(t, articles(user1), []string{f.a4.Headline})
+	})
+}
+
+// No Django test exists: the objects that Add, Set and Remove take, the
+// filters across the relation, PrefetchRelated in both directions, Count and
+// the primary keys of ManyValues and SetManyPKs go through the username
+// that the through model refers to.
+func TestManyToManyToFieldObjects(t *testing.T) {
+	djangotest.EachDB(t, m2mModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		f := m2mSetUp(t, db)
+		jean := create(t, db, &m2mUser{Username: "Jean"})
+		joe := create(t, db, &m2mUser{Username: "Joe"})
+		mgr := orm.Many[m2mUser](db, f.a1, "authors")
+		if err := mgr.Add(ctx, jean, joe); err != nil {
+			t.Fatalf("Add: %v", err)
+		}
+		rows, err := orm.Query[m2mUserArticle](db).OrderBy("id").All(ctx)
+		if err != nil {
+			t.Fatalf("through rows: %v", err)
+		}
+		djangotest.AssertEqual(t, len(rows), 2)
+		djangotest.AssertEqual(t, rows[0].User.Key(), any("Jean"))
+		count, err := mgr.Count(ctx)
+		if err != nil {
+			t.Fatalf("Count: %v", err)
+		}
+		djangotest.AssertEqual(t, count, int64(2))
+		if err := mgr.Remove(ctx, jean); err != nil {
+			t.Fatalf("Remove: %v", err)
+		}
+		djangotest.AssertSequenceEqual(t, usernames(allOf(t, mgr)), []string{"Joe"})
+		if err := orm.Many[m2mArticle](db, jean, "m2marticle_set").Set(ctx, []*m2mArticle{f.a2}); err != nil {
+			t.Fatalf("reverse Set: %v", err)
+		}
+
+		djangotest.AssertQuerySetEqual(t,
+			orm.Query[m2mArticle](db).Filter("authors__username", "Jean"),
+			[]string{f.a2.Headline}, func(a m2mArticle) string { return a.Headline })
+		djangotest.AssertQuerySetEqual(t,
+			orm.Query[m2mUser](db).Filter("m2marticle__headline", f.a1.Headline),
+			[]string{"Joe"}, func(u m2mUser) string { return u.Username })
+
+		articles, err := orm.Query[m2mArticle](db).Filter("pk__in", []any{f.a1.ID, f.a2.ID}).
+			PrefetchRelated("authors").OrderBy("id").All(ctx)
+		if err != nil {
+			t.Fatalf("prefetch authors: %v", err)
+		}
+		for i, want := range [][]string{{"Joe"}, {"Jean"}} {
+			got, ok := orm.Prefetched[m2mUser](&articles[i], "authors")
+			djangotest.AssertEqual(t, ok, true)
+			djangotest.AssertSequenceEqual(t, usernames(got), want)
+		}
+		users, err := orm.Query[m2mUser](db).PrefetchRelated("m2marticle_set").OrderBy("id").All(ctx)
+		if err != nil {
+			t.Fatalf("prefetch articles: %v", err)
+		}
+		for i, want := range [][]string{{f.a2.Headline}, {f.a1.Headline}} {
+			got, ok := orm.Prefetched[m2mArticle](&users[i], "m2marticle_set")
+			djangotest.AssertEqual(t, ok, true)
+			djangotest.AssertSequenceEqual(t, articleHeadlines(got), want)
+		}
+
+		model, _ := db.Registry().ModelOf(&m2mArticle{})
+		field, _ := model.ManyToManyField("authors")
+		pks, err := orm.ManyValues(ctx, db, f.a1, field)
+		if err != nil {
+			t.Fatalf("ManyValues: %v", err)
+		}
+		djangotest.AssertSequenceEqual(t, pks, []any{joe.ID})
+		if err := orm.SetManyPKs(ctx, db, f.a1, field, []any{jean.ID}); err != nil {
+			t.Fatalf("SetManyPKs: %v", err)
+		}
+		djangotest.AssertSequenceEqual(t, usernames(allOf(t, mgr)), []string{"Jean"})
 	})
 }
 

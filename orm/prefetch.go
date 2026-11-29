@@ -42,13 +42,17 @@ type Prefetch struct {
 }
 
 // m2mPrefetchFilter joins the M2M intermediate table onto the target model's
-// query, filters by parent PKs IN (...), and selects the parent PK column so
-// one batched query populates every parent instance.
+// query, filters by parent keys IN (...), and selects the parent key column so
+// one batched query populates every parent instance. A parent key is the
+// value of the field of the parent that sourceFK refers to, its primary key
+// unless sourceFK has a to_field.
 type m2mPrefetchFilter struct {
-	through       *Model
-	targetFK      *Field // FK on through pointing to target model
-	sourceFK      *Field // FK on through pointing to parent model
-	parentPKField *Field // PK field of parent model (for normalizing scanned parent PK)
+	through  *Model
+	targetFK *Field // FK on through pointing to target model
+	sourceFK *Field // FK on through pointing to parent model
+	// targetKey is the field of the target model that targetFK refers to.
+	targetKey     *Field
+	parentPKField *Field // key field of parent model (for normalizing scanned parent key)
 	parentPKs     []any
 }
 

@@ -44,6 +44,23 @@ type mvEaten struct {
 	Meal string         `orm:"max_length=20"`
 }
 
+type mvJob struct {
+	ID   int64
+	Name string `orm:"max_length=20;unique"`
+}
+
+type mvJobResponsibilities struct {
+	ID             int64
+	Job            orm.FK[mvJob]            `orm:"on_delete=cascade;to_field=name"`
+	Responsibility orm.FK[mvResponsibility] `orm:"on_delete=cascade;to_field=description"`
+}
+
+type mvResponsibility struct {
+	ID          int64
+	Description string         `orm:"max_length=20;unique"`
+	Jobs        orm.M2M[mvJob] `orm:"through=mvJobResponsibilities;related_name=responsibilities"`
+}
+
 type mvNode struct {
 	ID     int64
 	Num    int64          `orm:"unique"`
@@ -134,7 +151,8 @@ type mvClassroom struct {
 func mvModels() []any {
 	return []any{djangotest.App("queries_mv",
 		&mvSimpleCategory{}, &mvCategoryItem{}, &mvOneToOneCategory{}, &mvCategoryRelationship{},
-		&mvFood{}, &mvEaten{}, &mvNode{}, &mvTag{}, &mvNote{}, &mvAnnotation{},
+		&mvFood{}, &mvEaten{}, &mvJob{}, &mvJobResponsibilities{}, &mvResponsibility{},
+		&mvNode{}, &mvTag{}, &mvNote{}, &mvAnnotation{},
 		&mvObjectA{}, &mvObjectB{}, &mvOrder{}, &mvOrderItem{},
 		&mvDetail{}, &mvMember{}, &mvAuthor{}, &mvReport{},
 		&mvSchool{}, &mvStudent{}, &mvClassroom{},
@@ -545,24 +563,33 @@ func TestQueriesIsNullToField(t *testing.T) {
 	})
 }
 
-// TestQueriesExcludeToField covers the foreign key part of Django's test.
-// The many-to-many part, Job and Responsibility through JobResponsibilities,
-// needs a through model whose foreign keys have to_field=.
-//
 // Ported from Django: tests/queries/tests.py::ExcludeTests.test_to_field
 func TestQueriesExcludeToField(t *testing.T) {
 	djangotest.EachDB(t, mvModels(), func(t *testing.T, db *orm.DB) {
 		f1 := create(t, db, &mvFood{Name: "apples"})
 		create(t, db, &mvFood{Name: "oranges"})
 		create(t, db, &mvEaten{Food: fkOf(f1), Meal: "dinner"})
+		j1 := create(t, db, &mvJob{Name: "Manager"})
+		r1 := create(t, db, &mvResponsibility{Description: "Playing golf"})
+		j2 := create(t, db, &mvJob{Name: "Programmer"})
+		r2 := create(t, db, &mvResponsibility{Description: "Programming"})
+		create(t, db, &mvJobResponsibilities{Job: fkOf(j1), Responsibility: fkOf(r1)})
+		create(t, db, &mvJobResponsibilities{Job: fkOf(j2), Responsibility: fkOf(r2)})
 
 		djangotest.AssertQuerySetEqual(t,
 			orm.Query[mvFood](db).Exclude("eaten__meal", "dinner"),
 			[]string{"oranges"},
 			func(f mvFood) string { return f.Name },
 		)
-		// FIXME-PORT: Job.objects.exclude(responsibilities__description=...)
-		// and Responsibility.objects.exclude(jobs__name=...) need a
-		// many-to-many through model with to_field=.
+		djangotest.AssertQuerySetEqual(t,
+			orm.Query[mvJob](db).Exclude("responsibilities__description", "Playing golf"),
+			[]string{"Programmer"},
+			func(j mvJob) string { return j.Name },
+		)
+		djangotest.AssertQuerySetEqual(t,
+			orm.Query[mvResponsibility](db).Exclude("jobs__name", "Manager"),
+			[]string{"Programming"},
+			func(r mvResponsibility) string { return r.Description },
+		)
 	})
 }

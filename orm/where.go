@@ -259,9 +259,9 @@ func (n *whereNode) split(negated, mustGroupBy bool) (where, having, qualify *wh
 // in Django's Query.add_q.
 func (c *compiler) addFilters() error {
 	root := &whereNode{conn: connAnd}
-	if mf := c.q.m2mFilter; mf != nil && c.q.model != nil && c.q.model.PrimaryKey() != nil {
+	if mf := c.q.m2mFilter; mf != nil && c.q.model != nil && mf.targetKey != nil {
 		h := hop{
-			fromColumn: c.q.model.PrimaryKey().Column,
+			fromColumn: mf.targetKey.Column,
 			target:     mf.through,
 			toColumn:   mf.targetFKCol,
 			nullable:   false,
@@ -279,9 +279,9 @@ func (c *compiler) addFilters() error {
 		}
 		root.children = append(root.children, whereChild{pred: pred})
 	}
-	if mp := c.q.m2mPrefetch; mp != nil && c.q.model != nil && c.q.model.PrimaryKey() != nil {
+	if mp := c.q.m2mPrefetch; mp != nil && c.q.model != nil && mp.targetKey != nil {
 		h := hop{
-			fromColumn: c.q.model.PrimaryKey().Column,
+			fromColumn: mp.targetKey.Column,
 			target:     mp.through,
 			toColumn:   mp.targetFK.Column,
 			nullable:   false,

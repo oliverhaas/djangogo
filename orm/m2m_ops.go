@@ -18,13 +18,13 @@ func runInTx(ctx context.Context, db *DB, fn func(context.Context) error) error 
 	return db.Atomic(ctx, fn)
 }
 
-// normalizeAndDedupePKs normalizes raw PK values against targetModel and
+// normalizeAndDedupePKs normalizes raw target keys against targetModel and
 // removes duplicates while preserving first-seen order.
 func (c *manyCore) normalizeAndDedupePKs(raw []any) ([]any, error) {
 	seen := make(map[any]bool, len(raw))
 	out := make([]any, 0, len(raw))
 	for _, r := range raw {
-		pk, err := normalizePKArg(c.db.Registry(), c.targetModel, r)
+		pk, err := normalizeKeyArg(c.db.Registry(), c.targetModel, c.targetKey, r)
 		if err != nil {
 			return nil, err
 		}
@@ -300,7 +300,7 @@ func temporalAutoValue(k Kind, now time.Time) any {
 	}
 }
 
-// existingTargetPKSet returns the subset of candidate target PKs already linked
+// existingTargetPKSet returns the subset of candidate target keys already linked
 // to c.ownerPK in c.through for the given (srcFK, dstFK) direction.
 func (c *manyCore) existingTargetPKSet(ctx context.Context, srcFK, dstFK *Field, candidates []any) (map[any]bool, error) {
 	out := make(map[any]bool)
@@ -308,7 +308,7 @@ func (c *manyCore) existingTargetPKSet(ctx context.Context, srcFK, dstFK *Field,
 		return out, nil
 	}
 	d := c.db.dialect
-	pkField := c.targetModel.PrimaryKey()
+	keyField := dstFK.Rel.TargetKey()
 	bs := 1000
 	if limit := dialectFeatures(d).MaxQueryParams; limit > 1 {
 		bs = limit - 1
@@ -353,7 +353,7 @@ func (c *manyCore) existingTargetPKSet(ctx context.Context, srcFK, dstFK *Field,
 				return nil, fmt.Errorf("orm: M2M existing %s: %w", c.through.Table(), err)
 			}
 			if raw != nil {
-				out[normalizePK(pkField, raw)] = true
+				out[normalizePK(keyField, raw)] = true
 			}
 		}
 		if err := rows.Err(); err != nil {
@@ -365,11 +365,10 @@ func (c *manyCore) existingTargetPKSet(ctx context.Context, srcFK, dstFK *Field,
 	return out, nil
 }
 
-// fetchAllTargetPKs returns all deduplicated non-null target PKs currently
+// fetchAllTargetPKs returns all deduplicated non-null target keys currently
 // linked to c.ownerPK in c.through.
 func (c *manyCore) fetchAllTargetPKs(ctx context.Context) ([]any, error) {
 	d := c.db.dialect
-	pkField := c.targetModel.PrimaryKey()
 	ownerArg, err := bindField(d, c.sourceFK, c.ownerPK)
 	if err != nil {
 		return nil, err
@@ -404,7 +403,7 @@ func (c *manyCore) fetchAllTargetPKs(ctx context.Context) ([]any, error) {
 		if raw == nil {
 			continue
 		}
-		pk := normalizePK(pkField, raw)
+		pk := normalizePK(c.targetKey, raw)
 		if !seen[pk] {
 			seen[pk] = true
 			out = append(out, pk)
@@ -442,7 +441,7 @@ func (c *manyCore) removePKs(ctx context.Context, raw []any) error {
 		}
 		gone := pks
 		if q := c.managerRows(); q.hasFilters() {
-			keys, err := c.managerKeys(txCtx, q.filter([]any{"pk__in", pks}, false))
+			keys, err := c.managerKeys(txCtx, q.filter(c.keyLookup(pks), false))
 			if err != nil {
 				return err
 			}

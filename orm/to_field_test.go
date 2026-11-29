@@ -29,20 +29,6 @@ type tfChild struct {
 	Extra string `orm:"max_length=20;unique"`
 }
 
-// tfMembership is a through model whose foreign key to tfTarget names a
-// to_field.
-type tfMembership struct {
-	ID     int64
-	Group  orm.FK[tfGroup]  `orm:"on_delete=cascade"`
-	Target orm.FK[tfTarget] `orm:"on_delete=cascade;to_field=name"`
-}
-
-// tfGroup has an M2M field through tfMembership.
-type tfGroup struct {
-	ID      int64
-	Members orm.M2M[tfTarget] `orm:"through=tfMembership"`
-}
-
 // No Django test exists: CreateTables gives a foreign key and a one-to-one
 // field with to_field= a column of the type of the target field and a
 // FOREIGN KEY constraint that references that field.
@@ -63,10 +49,8 @@ func TestToFieldCreateTables(t *testing.T) {
 // to_field that names no field of the target with the message of Django's
 // check fields.E312, which
 // tests/invalid_models_tests/test_relative_fields.py::RelativeFieldTests.test_to_fields_exist
-// covers for a ForeignObject. It also refuses an empty to_field, a to_field
-// that names a field the target inherits from a parent model, and a foreign
-// key with to_field in the through model of an M2M field, which the ORM does
-// not support yet.
+// covers for a ForeignObject. It also refuses an empty to_field and a
+// to_field that names a field the target inherits from a parent model.
 func TestToFieldRegistrationErrors(t *testing.T) {
 	t.Parallel()
 	type missing struct {
@@ -89,7 +73,6 @@ func TestToFieldRegistrationErrors(t *testing.T) {
 		{"missing", []any{&missing{}}, "The to_field 'bad' doesn't exist on the related model"},
 		{"empty", []any{&empty{}}, "to_field must not be empty"},
 		{"inherited", []any{&tfChild{}, &inherited{}}, "to_field name is a field that tfChild inherits from tfTarget"},
-		{"through", []any{&tfGroup{}, &tfMembership{}}, "which a many-to-many relation does not support"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

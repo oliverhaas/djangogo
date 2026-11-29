@@ -14,7 +14,10 @@ type m2mCoreFilter struct {
 	targetFKCol string
 	sourceFKCol string
 	sourceField *Field
-	ownerPK     any
+	// targetKey is the field of the queried model that the column
+	// targetFKCol refers to.
+	targetKey *Field
+	ownerPK   any
 }
 
 // manyConfig holds resolved options for M2M mutations.
@@ -62,10 +65,12 @@ func parseManyConfig(opts []ManyOption) manyConfig {
 // manyCore holds the non-generic state shared by ManyManager[T] and the
 // reflection helpers ManyValues / SetManyPKs.
 type manyCore struct {
-	db             *DB
-	ownerModel     *Model
-	ownerVal       reflect.Value
-	ownerInstance  any // pointer to owner struct
+	db            *DB
+	ownerModel    *Model
+	ownerVal      reflect.Value
+	ownerInstance any // pointer to owner struct
+	// ownerPK is the value of the field of the owner that sourceFK refers
+	// to: the primary key, or the field of its to_field.
 	ownerPK        any
 	cacheName      string
 	declaringModel *Model
@@ -74,8 +79,12 @@ type manyCore struct {
 	through        *Model
 	sourceFK       *Field // FK on through pointing to ownerModel
 	targetFK       *Field // FK on through pointing to targetModel
-	reverse        bool
-	symmetrical    bool
+	// targetKey is the field of targetModel that targetFK refers to. The
+	// target keys that the operations of c take and pass to the signals
+	// are values of it, Django's target_field.get_foreign_related_value.
+	targetKey   *Field
+	reverse     bool
+	symmetrical bool
 	// manager is the manager of the target model that the relation reads
 	// and removes rows through, the default manager unless WithManager
 	// named another.
@@ -101,23 +110,28 @@ func (c *manyCore) ownerRows() *query {
 		targetFKCol: c.targetFK.Column,
 		sourceFKCol: c.sourceFK.Column,
 		sourceField: c.sourceFK,
+		targetKey:   c.targetKey,
 		ownerPK:     c.ownerPK,
 	}
 	return q
 }
 
-// managerKeys returns the primary keys of the rows of q, normalized and
+// keyLookup returns the filter of the target keys in keys.
+func (c *manyCore) keyLookup(keys []any) []any {
+	return []any{c.targetKey.Attr + "__in", keys}
+}
+
+// managerKeys returns the target keys of the rows of q, normalized and
 // without duplicates, for a manager that filters rows.
 func (c *manyCore) managerKeys(ctx context.Context, q *query) ([]any, error) {
-	raw, err := q.pks(ctx)
+	raw, err := (&ValuesListQuerySet{q: q.withValues([]string{c.targetKey.Attr})}).Flat(ctx)
 	if err != nil {
 		return nil, err
 	}
-	pkField := c.targetModel.PrimaryKey()
 	seen := make(map[any]bool, len(raw))
 	out := make([]any, 0, len(raw))
 	for _, pk := range raw {
-		pk = normalizePK(pkField, pk)
+		pk = normalizePK(c.targetKey, pk)
 		if !seen[pk] {
 			seen[pk] = true
 			out = append(out, pk)
@@ -195,8 +209,9 @@ func newManyCore(db *DB, owner any, name string, wantTarget reflect.Type) manyCo
 
 	// The through table refers to the primary key of the model that
 	// declares the relation, which for an owner with parent models is the
-	// key of a parent, Django's related_val.
-	ownerPK, zero := fieldKey(ownerModel.keyOf(sourceFK.Rel.Target), ownerVal)
+	// key of a parent, or to the field of the to_field of sourceFK, Django's
+	// related_val.
+	ownerPK, zero := fieldKey(ownerModel.relatedKeyOf(sourceFK.Rel), ownerVal)
 	if zero {
 		core.err = fmt.Errorf(
 			"orm: '%s' instance needs to have a primary key value before this many-to-many relationship can be used",
@@ -216,6 +231,7 @@ func newManyCore(db *DB, owner any, name string, wantTarget reflect.Type) manyCo
 	core.through = field.Rel.Through
 	core.sourceFK = sourceFK
 	core.targetFK = targetFK
+	core.targetKey = target.relatedKeyOf(targetFK.Rel)
 	core.reverse = reverse
 	core.symmetrical = field.Rel.Symmetrical
 	core.manager = target.DefaultManager()
@@ -407,7 +423,7 @@ func (m *ManyManager[T]) AddWith(ctx context.Context, objs []*T, opts ...ManyOpt
 	if m.core.err != nil {
 		return m.core.err
 	}
-	pks, err := extractObjPKs(m.core.targetModel, objs)
+	pks, err := extractObjKeys(m.core.targetModel, m.core.targetKey, objs)
 	if err != nil {
 		return err
 	}
@@ -430,7 +446,7 @@ func (m *ManyManager[T]) Remove(ctx context.Context, objs ...*T) error {
 	if m.core.err != nil {
 		return m.core.err
 	}
-	pks, err := extractObjPKs(m.core.targetModel, objs)
+	pks, err := extractObjKeys(m.core.targetModel, m.core.targetKey, objs)
 	if err != nil {
 		return err
 	}
@@ -454,7 +470,7 @@ func (m *ManyManager[T]) Set(ctx context.Context, objs []*T, opts ...ManyOption)
 	if m.core.err != nil {
 		return m.core.err
 	}
-	pks, err := extractObjPKs(m.core.targetModel, objs)
+	pks, err := extractObjKeys(m.core.targetModel, m.core.targetKey, objs)
 	if err != nil {
 		return err
 	}
@@ -583,21 +599,22 @@ func toAnyOptions(opts []ManyOption) []any {
 	return out
 }
 
-// extractObjPKs extracts primary keys from saved *T pointers.
-func extractObjPKs[T any](model *Model, objs []*T) ([]any, error) {
-	pks := make([]any, len(objs))
+// extractObjKeys extracts the values of the field key, the target key of an
+// M2M relation, from saved *T pointers.
+func extractObjKeys[T any](model *Model, key *Field, objs []*T) ([]any, error) {
+	keys := make([]any, len(objs))
 	for i, obj := range objs {
 		if obj == nil {
 			return nil, fmt.Errorf("orm: M2M operation requires non-nil %s instances", model.Name())
 		}
-		pk, zero, err := extractModelPK(model, reflect.ValueOf(obj).Elem())
-		if err != nil {
-			return nil, err
-		}
-		if zero {
+		val, zero := fieldKey(key, reflect.ValueOf(obj).Elem())
+		switch {
+		case key.PrimaryKey && zero:
 			return nil, fmt.Errorf("orm: %s instance isn't saved; save it before adding to an M2M relation", model.Name())
+		case val == nil:
+			return nil, fmt.Errorf("orm: Cannot add \"%v\": the value for field \"%s\" is None", obj, key.Attr) //nolint:revive,staticcheck // Django's message
 		}
-		pks[i] = pk
+		keys[i] = val
 	}
-	return pks, nil
+	return keys, nil
 }

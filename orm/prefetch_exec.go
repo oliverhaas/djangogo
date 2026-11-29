@@ -890,14 +890,12 @@ func prefetchM2M(
 	cacheKey string,
 ) ([]reflect.Value, error) {
 	targetModel := step.targetModel
+	parentPKField := parentModel.relatedKeyOf(step.sourceFK.Rel)
 	seenPK := make(map[any]bool, len(parents))
 	pks := make([]any, 0, len(parents))
 	parentPKs := make([]any, len(parents))
 	for i, sv := range parents {
-		pk, zero, err := extractModelPK(parentModel, sv)
-		if err != nil {
-			return nil, err
-		}
+		pk, zero := fieldKey(parentPKField, sv)
 		if zero {
 			continue
 		}
@@ -915,7 +913,7 @@ func prefetchM2M(
 			base = managerQuery(db, targetModel, targetModel.DefaultManager())
 		}
 		bs := prefetchBatchSize(db)
-		parentPKField := parentModel.PrimaryKey()
+		targetKey := targetModel.relatedKeyOf(step.targetFK.Rel)
 		for start := 0; start < len(pks); start += bs {
 			chunk := pks[start:min(start+bs, len(pks))]
 			q := base.clone()
@@ -923,6 +921,7 @@ func prefetchM2M(
 				through:       step.through,
 				targetFK:      step.targetFK,
 				sourceFK:      step.sourceFK,
+				targetKey:     targetKey,
 				parentPKField: parentPKField,
 				parentPKs:     chunk,
 			}

@@ -177,8 +177,7 @@ func (r *Registry) lookupThroughModel(declaring *Model, throughName string) (*Mo
 }
 
 // resolveExplicitThrough validates and attaches an explicit through= model and
-// its source and target foreign keys to f.Rel. It refuses a source or target
-// foreign key with to_field=, which the M2M managers do not support yet.
+// its source and target foreign keys to f.Rel.
 func (r *Registry) resolveExplicitThrough(src *Model, f *Field, target *Model) error {
 	through, ok := r.lookupThroughModel(src, f.Rel.ThroughName)
 	if !ok {
@@ -237,12 +236,6 @@ func (r *Registry) resolveExplicitThrough(src *Model, f *Field, target *Model) e
 		}
 		srcField, dstField = srcMatches[0], dstMatches[0]
 	}
-	for _, tf := range []*Field{srcField, dstField} {
-		if tf.Rel.targetKey != nil {
-			return fmt.Errorf("orm: model %s field %s: through model %s: foreign key %s has to_field=, which a many-to-many relation does not support", src.name, f.Name, through.name, tf.Name)
-		}
-	}
-
 	f.Rel.AutoCreated = false
 	f.Rel.Through = through
 	f.Rel.SourceField = srcField
@@ -402,10 +395,12 @@ func fieldKey(pk *Field, sv reflect.Value) (val any, zero bool) {
 	}
 }
 
-// normalizePKArg converts a caller-supplied primary key value (int, int64,
-// numeric string, string, UUID, or model instance) into a canonical Go key
-// matching targetModel's primary key field.
-func normalizePKArg(reg *Registry, targetModel *Model, raw any) (any, error) {
+// normalizeKeyArg converts a caller-supplied value of the field key of
+// targetModel (int, int64, numeric string, string, UUID, or model instance)
+// into a canonical Go key. The key is the target key of an M2M relation: the
+// primary key, or the field of the to_field of the foreign key of the
+// through model.
+func normalizeKeyArg(reg *Registry, targetModel *Model, key *Field, raw any) (any, error) {
 	if raw == nil {
 		return nil, fmt.Errorf("orm: M2M primary key must not be nil")
 	}
@@ -420,19 +415,16 @@ func normalizePKArg(reg *Registry, targetModel *Model, raw any) (any, error) {
 			}
 			rv = rv.Elem()
 		}
-		pk, zero, err := extractModelPK(targetModel, rv)
-		if err != nil {
-			return nil, err
-		}
-		if zero {
+		val, zero := fieldKey(key, rv)
+		switch {
+		case key.PrimaryKey && zero:
 			return nil, fmt.Errorf("orm: cannot add unsaved %s instance; save it first", targetModel.Name())
+		case val == nil:
+			return nil, fmt.Errorf("orm: Cannot add \"%v\": the value for field \"%s\" is None", raw, key.Attr) //nolint:revive,staticcheck // Django's message
 		}
-		return pk, nil
+		return val, nil
 	}
-	pkField := targetRootKey(targetModel.PrimaryKey())
-	if pkField == nil {
-		return nil, fmt.Errorf("orm: model %s has no primary key", targetModel.Name())
-	}
+	pkField := targetRootKey(key)
 	if keyed, ok := raw.(interface{ Key() any }); ok {
 		raw = keyed.Key()
 		if raw == nil {
@@ -502,13 +494,29 @@ func ManyValues(ctx context.Context, db *DB, owner any, f *Field) ([]any, error)
 	if err != nil {
 		return nil, err
 	}
-	return m.fetchAllTargetPKs(ctx)
+	keys, err := m.fetchAllTargetPKs(ctx)
+	if err != nil || m.targetFK.Rel.targetKey == nil || len(keys) == 0 {
+		return keys, err
+	}
+	return newQuery(db, m.targetModel).filter(m.keyLookup(keys), false).pks(ctx)
+}
+
+// keysOfPKs returns the target keys of the target rows whose primary keys
+// are pks, for a target foreign key with to_field.
+func (c *manyCore) keysOfPKs(ctx context.Context, pks []any) ([]any, error) {
+	if c.targetFK.Rel.targetKey == nil || len(pks) == 0 {
+		return pks, nil
+	}
+	q := newQuery(c.db, c.targetModel).filter([]any{"pk__in", pks}, false)
+	return (&ValuesListQuerySet{q: q.withValues([]string{c.targetKey.Attr})}).Flat(ctx)
 }
 
 // SetManyPKs replaces the related target primary keys for owner on the forward
 // many-to-many field f, firing m2m_changed signals and honoring ManyOptions
 // such as SetClear and ThroughDefaults. It is the reflection-friendly entry
-// point used by ModelForm and admin widgets.
+// point used by ModelForm and admin widgets. For a through model whose
+// foreign key to the target has a to_field, the signals get the values of
+// that field, as in Django.
 func SetManyPKs(ctx context.Context, db *DB, owner any, f *Field, pks []any, opts ...ManyOption) error {
 	if f == nil || f.Rel == nil || f.Rel.Kind != RelM2M {
 		return fmt.Errorf("orm: SetManyPKs requires an M2M field")
@@ -517,5 +525,9 @@ func SetManyPKs(ctx context.Context, db *DB, owner any, f *Field, pks []any, opt
 	if err != nil {
 		return err
 	}
-	return m.setPKs(ctx, pks, opts...)
+	keys, err := m.keysOfPKs(ctx, pks)
+	if err != nil {
+		return err
+	}
+	return m.setPKs(ctx, keys, opts...)
 }
