@@ -95,8 +95,18 @@ func AuthenticateRequest(r *http.Request, db *orm.DB, username, password string)
 
 // authenticate is Authenticate with the request r, nil for none.
 func authenticate(ctx context.Context, r *http.Request, db *orm.DB, username, password string) (BaseUser, error) {
+	return firstUser(ctx, r, db, map[string]string{"username": username, "password": password},
+		func(b Backend) (BaseUser, error) { return b.Authenticate(ctx, db, username, password) })
+}
+
+// firstUser returns the user that the first of the configured backends
+// accepts, asking each with try in order, and sets the backend on the user
+// (the loop of Django's authenticate). When no backend accepts, firstUser
+// sends UserLoginFailed with credentials and the request r, nil for none, and
+// returns ErrInvalidCredentials, or the error of a receiver.
+func firstUser(ctx context.Context, r *http.Request, db *orm.DB, credentials map[string]string, try func(b Backend) (BaseUser, error)) (BaseUser, error) {
 	for _, b := range backends() {
-		u, err := b.Authenticate(ctx, db, username, password)
+		u, err := try(b)
 		if errors.Is(err, ErrPermissionDenied) {
 			// The backend ends the search: the user must not be let in
 			// at all.
@@ -111,9 +121,7 @@ func authenticate(ctx context.Context, r *http.Request, db *orm.DB, username, pa
 		u.SetBackend(b.Name())
 		return u, nil
 	}
-	ev := LoginFailedEvent{Request: r, DB: db, Credentials: cleanCredentials(map[string]string{
-		"username": username, "password": password,
-	})}
+	ev := LoginFailedEvent{Request: r, DB: db, Credentials: cleanCredentials(credentials)}
 	if err := UserLoginFailed.Send(ctx, ev); err != nil {
 		return nil, err
 	}

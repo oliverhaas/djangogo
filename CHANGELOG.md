@@ -1395,6 +1395,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   long for the permission table, and declared codenames that repeat a builtin
   or another declared one (`auth.E005` to `auth.E008`, `auth.E011`,
   `auth.E012`).
+- Login through the web server: `auth.RemoteUserMiddleware` and
+  `auth.PersistentRemoteUserMiddleware` log in the user that a request header
+  names, through `auth.RemoteUserBackend` or
+  `auth.AllowAllUsersRemoteUserBackend`, Django's remote user middleware and
+  backends. The web server must remove that header from client requests.
 
 ### Changed
 

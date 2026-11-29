@@ -255,9 +255,12 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
   host of the request as domain and site name. A password reset view without
   `SuccessURL` redirects to `done/` below its own path, not to a named URL.
   `LoginRequiredMiddleware` sees `LoginNotRequired` and the guards only on the
-  handler of the route or through `Unwrap` methods. In templates, `perms` does
-  not grant an active superuser the permissions that are missing from the
-  database, and `user` has no related objects such as groups.
+  handler of the route or through `Unwrap` methods. `RemoteUserMiddleware`
+  reads the username from a request header that the caller names, not from the
+  variable REMOTE_USER of the web server, so the web server must remove that
+  header from the requests of clients. In templates, `perms` does not grant an
+  active superuser the permissions that are missing from the database, and
+  `user` has no related objects such as groups.
 - **Sessions and messages:** no cache or cache_db session stores. The
   database store needs a database and the installed `sessions` app; without
   them, sessions use signed cookies. A message added after the response
