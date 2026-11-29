@@ -99,13 +99,9 @@ func resolveMetaField(name string, byName, byAttr, byColumn map[string]*Field) (
 }
 
 // applyModelMeta validates and populates the Meta options on m during
-// registration.
-func applyModelMeta(m *Model, model any) error {
-	var meta Meta
-	if wm, ok := model.(withMeta); ok {
-		meta = wm.Meta()
-	}
-
+// registration. The options of fields come from options instead of meta, in
+// order, so that those of the embedded abstract bases apply as well.
+func applyModelMeta(m *Model, meta Meta, options []fieldOptions) error {
 	m.verboseName = meta.VerboseName
 	if m.verboseName == "" {
 		m.verboseName = camelCaseToSpaces(m.name)
@@ -194,8 +190,10 @@ func applyModelMeta(m *Model, model any) error {
 		return err
 	}
 
-	if err := applyMetaFieldHooks(m, meta); err != nil {
-		return err
+	for _, o := range options {
+		if err := applyMetaFieldHooks(m, o.meta, o.under); err != nil {
+			return err
+		}
 	}
 
 	return applyManagers(m, meta)

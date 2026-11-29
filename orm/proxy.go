@@ -10,7 +10,7 @@ import (
 // struct st embeds, with the index sequences that lead through the embedded
 // struct, and reads and writes the table of the concrete model. It is
 // Django's ModelBase.__new__ for a class with Meta.proxy.
-func (r *Registry) registerProxy(app, label string, st reflect.Type, model any, meta Meta) (*Model, error) {
+func (r *Registry) registerProxy(app, label string, st reflect.Type, meta Meta) (*Model, error) {
 	name := st.Name()
 	base, at, err := r.proxyBase(st)
 	if err != nil {
@@ -75,7 +75,7 @@ func (r *Registry) registerProxy(app, label string, st reflect.Type, model any, 
 		m.genericRels = append(m.genericRels, &cp)
 	}
 
-	if err := applyModelMeta(m, model); err != nil {
+	if err := applyModelMeta(m, meta, []fieldOptions{{meta: meta}}); err != nil {
 		return nil, err
 	}
 	if m.ordering == nil {

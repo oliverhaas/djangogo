@@ -168,12 +168,18 @@ func applyWithChoices(modelName string, byName, byAttr, byColumn map[string]*Fie
 
 // applyMetaFieldHooks applies Meta.Choices, Meta.ChoicesFunc, Meta.Validators,
 // Meta.ErrorMessages, Meta.LimitChoicesTo and Meta.LimitChoicesToFunc to the
-// model's fields during registration.
-func applyMetaFieldHooks(m *Model, meta Meta) error {
+// model's fields during registration. A non-nil under limits them to the
+// fields under that index sequence, those of an embedded abstract base: a
+// key that names a field of the model that replaces a field of the base is
+// skipped.
+func applyMetaFieldHooks(m *Model, meta Meta, under []int) error {
 	for fieldName, choices := range meta.Choices {
-		f, found := resolveMetaField(fieldName, m.byName, m.byAttr, m.byColumn)
-		if !found {
-			return fmt.Errorf("orm: model %s: Meta.Choices names unknown field %q", m.name, fieldName)
+		f, ok, err := metaField(m, "Choices", fieldName, under)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			continue
 		}
 		if f.Rel != nil {
 			return fmt.Errorf("orm: model %s: Meta.Choices on relation field %q is not supported", m.name, fieldName)
@@ -184,9 +190,12 @@ func applyMetaFieldHooks(m *Model, meta Meta) error {
 		}
 	}
 	for fieldName, fn := range meta.ChoicesFunc {
-		f, found := resolveMetaField(fieldName, m.byName, m.byAttr, m.byColumn)
-		if !found {
-			return fmt.Errorf("orm: model %s: Meta.ChoicesFunc names unknown field %q", m.name, fieldName)
+		f, ok, err := metaField(m, "ChoicesFunc", fieldName, under)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			continue
 		}
 		if f.Rel != nil {
 			return fmt.Errorf("orm: model %s: Meta.ChoicesFunc on relation field %q is not supported", m.name, fieldName)
@@ -200,18 +209,20 @@ func applyMetaFieldHooks(m *Model, meta Meta) error {
 		}
 	}
 	for fieldName, vs := range meta.Validators {
-		f, found := resolveMetaField(fieldName, m.byName, m.byAttr, m.byColumn)
-		if !found {
-			return fmt.Errorf("orm: model %s: Meta.Validators names unknown field %q", m.name, fieldName)
+		f, ok, err := metaField(m, "Validators", fieldName, under)
+		if err != nil {
+			return err
 		}
-		f.Validators = append(f.Validators, vs...)
+		if ok {
+			f.Validators = append(f.Validators, vs...)
+		}
 	}
 	for fieldName, msgs := range meta.ErrorMessages {
-		f, found := resolveMetaField(fieldName, m.byName, m.byAttr, m.byColumn)
-		if !found {
-			return fmt.Errorf("orm: model %s: Meta.ErrorMessages names unknown field %q", m.name, fieldName)
+		f, ok, err := metaField(m, "ErrorMessages", fieldName, under)
+		if err != nil {
+			return err
 		}
-		if len(msgs) > 0 {
+		if ok && len(msgs) > 0 {
 			if f.ErrorMessages == nil {
 				f.ErrorMessages = make(map[string]string, len(msgs))
 			}
@@ -219,18 +230,20 @@ func applyMetaFieldHooks(m *Model, meta Meta) error {
 		}
 	}
 	for fieldName, cond := range meta.LimitChoicesTo {
-		f, err := metaRelationField(m, "LimitChoicesTo", fieldName)
+		f, ok, err := metaRelationField(m, "LimitChoicesTo", fieldName, under)
 		if err != nil {
 			return err
 		}
-		f.Rel.limitChoicesTo = func() Cond { return cond }
+		if ok {
+			f.Rel.limitChoicesTo = func() Cond { return cond }
+		}
 	}
 	for fieldName, fn := range meta.LimitChoicesToFunc {
-		f, err := metaRelationField(m, "LimitChoicesToFunc", fieldName)
+		f, ok, err := metaRelationField(m, "LimitChoicesToFunc", fieldName, under)
 		if err != nil {
 			return err
 		}
-		if fn == nil {
+		if !ok || fn == nil {
 			continue
 		}
 		if f.Rel.limitChoicesTo != nil {
@@ -241,20 +254,38 @@ func applyMetaFieldHooks(m *Model, meta Meta) error {
 	return nil
 }
 
+// metaField returns the field of m that the Meta option named option keys
+// with name. It reports false for a field outside the index sequence under,
+// when under is not nil.
+func metaField(m *Model, option, name string, under []int) (*Field, bool, error) {
+	f, found := resolveMetaField(name, m.byName, m.byAttr, m.byColumn)
+	if !found {
+		return nil, false, fmt.Errorf("orm: model %s: Meta.%s names unknown field %q", m.name, option, name)
+	}
+	return f, under == nil || hasIndexPrefix(f.Index, under), nil
+}
+
+// hasIndexPrefix reports whether the index sequence index starts with
+// prefix.
+func hasIndexPrefix(index, prefix []int) bool {
+	return len(index) >= len(prefix) && slices.Equal(index[:len(prefix)], prefix)
+}
+
 // metaRelationField returns the relation field, a many-to-many one included,
-// that the Meta option named option keys with name.
-func metaRelationField(m *Model, option, name string) (*Field, error) {
+// that the Meta option named option keys with name. It reports false for a
+// field outside the index sequence under, as metaField does.
+func metaRelationField(m *Model, option, name string, under []int) (*Field, bool, error) {
 	f, found := resolveMetaField(name, m.byName, m.byAttr, m.byColumn)
 	if !found {
 		f, found = m.ManyToManyField(name)
 	}
 	if !found {
-		return nil, fmt.Errorf("orm: model %s: Meta.%s names unknown field %q", m.name, option, name)
+		return nil, false, fmt.Errorf("orm: model %s: Meta.%s names unknown field %q", m.name, option, name)
 	}
 	if f.Rel == nil {
-		return nil, fmt.Errorf("orm: model %s: Meta.%s names field %q, which is not a relation", m.name, option, name)
+		return nil, false, fmt.Errorf("orm: model %s: Meta.%s names field %q, which is not a relation", m.name, option, name)
 	}
-	return f, nil
+	return f, under == nil || hasIndexPrefix(f.Index, under), nil
 }
 
 // cloneChoices returns a deep copy of choices so mutating caller slices cannot

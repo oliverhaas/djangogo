@@ -82,6 +82,39 @@ type Meta struct {
 	// OrderingExprs are empty. Table, UniqueTogether, Indexes, Constraints
 	// and the options of fields belong to the concrete model.
 	Proxy bool
+	// Abstract makes the struct an abstract base model (Django's
+	// Meta.abstract): it is not a model of its own, and a model struct that
+	// embeds it gets its fields:
+	//	type CommonInfo struct {
+	//		Name string `orm:"max_length=50"`
+	//		Age  int    `orm:"type=positive_int"`
+	//	}
+	//	func (CommonInfo) Meta() orm.Meta {
+	//		return orm.Meta{Abstract: true, Ordering: []string{"name"}}
+	//	}
+	//	type Worker struct {
+	//		ID int64
+	//		CommonInfo
+	//		Job string `orm:"max_length=50"`
+	//	}
+	// The struct must declare the Meta method itself, so an abstract base
+	// that embeds another one declares Abstract again. A model that declares
+	// no Meta method gets the Meta of its abstract base through Go's method
+	// promotion, without Abstract. A model that declares one gets only the
+	// options of the fields of the base (Choices, ChoicesFunc, Validators,
+	// ErrorMessages, LimitChoicesTo and LimitChoicesToFunc); to extend the
+	// Meta of the base, start from it and clear Abstract:
+	//	m := CommonInfo{}.Meta()
+	//	m.Abstract = false
+	// A field of the model replaces the field of the same Go name of an
+	// embedded base, by Go's rules: the field nearest to the model struct
+	// wins, and of two at the same depth the first one wins. A field tagged
+	// orm:"-" or a method of the model struct removes the field of a base.
+	// "%(class)s", "%(model_name)s" and "%(app_label)s" in the related_name
+	// and related_query_name of a relation are replaced by the lowercase
+	// name and app label of the model, so that each model of a base gets
+	// reverse relations of its own.
+	Abstract bool
 }
 
 // withMeta is implemented by models that customize their Meta.

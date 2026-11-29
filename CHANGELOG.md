@@ -1184,6 +1184,18 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   model, and warns "<label> is a proxy model and won't be serialized." when
   the model the proxy stands for is not dumped as well. `loaddata` resets
   the sequence of the concrete table after it loads rows of a proxy model.
+- Abstract base models, Django's `Meta.abstract`. A struct whose own `Meta`
+  method sets `orm.Meta.Abstract` is no model of its own, and a model struct
+  that embeds it gets its fields. A model without a `Meta` method gets the
+  `Meta` of its base through Go's method promotion; a model with one gets
+  only the options of the fields of the base (`Choices`, `Validators` and
+  the others). A field of the model replaces the field of the same name of
+  a base, and a field tagged `orm:"-"` or a method of the same name removes
+  it. "%(class)s", "%(model_name)s" and "%(app_label)s" in `related_name`,
+  and "%(class)s" and "%(app_label)s" in `related_query_name`, become the
+  lowercase name and app label of the model. Registering an abstract base
+  is an error, and so is a model struct that embeds a plain struct, which
+  names the fix.
 
 ### Changed
 

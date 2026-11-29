@@ -79,31 +79,26 @@ func (r *Registry) RegisterApp(app string, model any) (*Model, error) {
 	if _, exists := r.byLabel[label]; exists {
 		return nil, fmt.Errorf("orm: model %s already registered", label)
 	}
-	if wm, ok := model.(withMeta); ok {
-		if meta := wm.Meta(); meta.Proxy {
-			return r.registerProxy(app, label, st, model, meta)
-		}
+	meta, inherited, err := r.modelMeta(name, st, model)
+	if err != nil {
+		return nil, err
+	}
+	if meta.Proxy {
+		return r.registerProxy(app, label, st, meta)
 	}
 
-	// Step 4: collect concrete fields and many-to-many fields.
+	// Step 4: collect concrete fields and many-to-many fields, those of the
+	// embedded abstract bases included.
+	sfs, bases, cacheIndex, err := r.structFields(name, st)
+	if err != nil {
+		return nil, err
+	}
 	var fields []*Field
 	var m2mFields []*Field
 	var privateFields []*PrivateField
 	var genericRels []*GenericRelation
-	var cacheIndex []int
-	for i := range st.NumField() {
-		sf := st.Field(i)
-		if sf.Type == relCacheType {
-			cacheIndex = []int{i}
-			continue
-		}
-		if bm, ok := r.byType[sf.Type]; ok && sf.Anonymous {
-			return nil, fmt.Errorf(
-				"orm: model %s embeds the model %s: multi-table inheritance is not supported; "+
-					"for a proxy model declare a Meta method of %s that sets Proxy",
-				name, bm.Label(), name)
-		}
-		pf, gr, private, err := parsePrivateField(sf, []int{i})
+	for _, s := range sfs {
+		pf, gr, private, err := parsePrivateField(s.sf, s.index)
 		if err != nil {
 			return nil, fmt.Errorf("orm: model %s: %w", name, err)
 		}
@@ -114,7 +109,7 @@ func (r *Registry) RegisterApp(app string, model any) (*Model, error) {
 			}
 			continue
 		}
-		f, keep, err := parseStructField(sf, []int{i})
+		f, keep, err := parseStructField(s.sf, s.index)
 		if err != nil {
 			return nil, fmt.Errorf("orm: model %s: %w", name, err)
 		}
@@ -126,6 +121,7 @@ func (r *Registry) RegisterApp(app string, model any) (*Model, error) {
 			}
 		}
 	}
+	expandRelatedNames(app, name, slices.Concat(fields, m2mFields), genericRels)
 
 	// Step 5: resolve table name. The default is Django's "<app>_<model>" for a
 	// model registered under an app, and the bare lowercased type name otherwise.
@@ -133,10 +129,8 @@ func (r *Registry) RegisterApp(app string, model any) (*Model, error) {
 	if app != "" {
 		table = app + "_" + table
 	}
-	if wm, ok := model.(withMeta); ok {
-		if t := wm.Meta().Table; t != "" {
-			table = t
-		}
+	if meta.Table != "" {
+		table = meta.Table
 	}
 	if other, exists := r.byTable[table]; exists {
 		return nil, fmt.Errorf("orm: model %s: table %q is already used by model %s", label, table, other.Label())
@@ -241,7 +235,11 @@ func (r *Registry) RegisterApp(app string, model any) (*Model, error) {
 		privateFields: privateFields,
 		genericRels:   genericRels,
 	}
-	if err := applyModelMeta(m, model); err != nil {
+	options := bases
+	if !inherited {
+		options = append(options, fieldOptions{meta: meta})
+	}
+	if err := applyModelMeta(m, meta, options); err != nil {
 		return nil, err
 	}
 	if err := resolveUniqueFor(m); err != nil {
