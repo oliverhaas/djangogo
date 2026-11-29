@@ -33,7 +33,8 @@ const defaultUsernameMaxLength = 254
 //
 // The form is valid when a backend accepts the credentials and
 // ConfirmLoginAllowed accepts the user. A database failure makes it invalid,
-// and Err returns it.
+// and Err returns it. admin.NewAdminAuthenticationForm sets ErrorMessages
+// and ConfirmLoginAllowed for the admin login.
 type AuthenticationForm struct {
 	*forms.Form
 	// Request is passed to the backends and to UserLoginFailed. Nil
@@ -43,8 +44,13 @@ type AuthenticationForm struct {
 	DB *orm.DB
 	// ConfirmLoginAllowed returns an error, normally a
 	// *forms.ValidationError, when the user of valid credentials must not
-	// log in (Django's confirm_login_allowed). Nil rejects inactive users.
-	ConfirmLoginAllowed func(u BaseUser) error
+	// log in (Django's confirm_login_allowed). f is the bound form. Nil is
+	// ConfirmActive, which rejects inactive users.
+	ConfirmLoginAllowed func(f *AuthenticationForm, u BaseUser) error
+	// ErrorMessages replaces messages of the form by code (Django's
+	// error_messages): "invalid_login", where %(username)s is the verbose
+	// name of the username field, and "inactive".
+	ErrorMessages map[string]string
 
 	// unbound is the form without data that Bind copies.
 	unbound *forms.Form
@@ -103,7 +109,25 @@ func (f *AuthenticationForm) User() BaseUser { return f.user }
 // InvalidLoginError returns the error of credentials that no backend accepts
 // (Django's get_invalid_login_error).
 func (f *AuthenticationForm) InvalidLoginError() *forms.ValidationError {
-	return forms.NewValidationError(msgInvalidLogin, "invalid_login", map[string]any{"username": f.usernameName})
+	return forms.NewValidationError(f.message("invalid_login", msgInvalidLogin), "invalid_login", map[string]any{"username": f.usernameName})
+}
+
+// ConfirmActive returns the "inactive" error for an inactive user (Django's
+// AuthenticationForm.confirm_login_allowed). A ConfirmLoginAllowed that adds
+// a check calls it first.
+func (f *AuthenticationForm) ConfirmActive(u BaseUser) error {
+	if !IsActive(u) {
+		return forms.NewValidationError(f.message("inactive", msgInactive), "inactive")
+	}
+	return nil
+}
+
+// message returns the message of code from ErrorMessages, or def.
+func (f *AuthenticationForm) message(code, def string) string {
+	if m, ok := f.ErrorMessages[code]; ok {
+		return m
+	}
+	return def
 }
 
 // clean authenticates the cleaned username and password and asks
@@ -136,10 +160,7 @@ func (f *AuthenticationForm) clean(form *forms.Form) error {
 	}
 	f.user = u
 	if f.ConfirmLoginAllowed != nil {
-		return f.ConfirmLoginAllowed(u)
+		return f.ConfirmLoginAllowed(f, u)
 	}
-	if !IsActive(u) {
-		return forms.NewValidationError(msgInactive, "inactive")
-	}
-	return nil
+	return f.ConfirmActive(u)
 }

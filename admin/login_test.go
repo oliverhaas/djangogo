@@ -103,6 +103,11 @@ func TestLoginGETRendersForm(t *testing.T) {
 	if !strings.Contains(body, `name="csrfmiddlewaretoken"`) {
 		t.Errorf("login GET body missing csrf hidden input:\n%s", body)
 	}
+	// The admin login form marks required fields, as Django's
+	// AdminAuthenticationForm.required_css_class does.
+	if !strings.Contains(body, `<label class="required" for="id_username">Username:</label>`) {
+		t.Errorf("login GET body missing required username label:\n%s", body)
+	}
 	if !strings.Contains(body, `name="next" value="/admin/product/"`) {
 		t.Errorf("login GET body missing safe next hidden input:\n%s", body)
 	}

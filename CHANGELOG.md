@@ -1407,8 +1407,15 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - `forms.Fail` lets a clean function report a failure that is not a
   validation error, such as a database error: the form is not valid, shows
   no message, and `Form.Err` returns the failure.
+- `admin.NewAdminAuthenticationForm` is the admin login form, Django's
+  `AdminAuthenticationForm`. `AdminSite.LoginForm` logs in to a site with
+  another form, such as one with its own checks or media.
 
 ### Changed
+
+- **BREAKING**: `AdminSite.LoginConfirmAllowed` is removed. Set
+  `AdminSite.LoginForm` to a form whose `ConfirmLoginAllowed` checks the
+  user instead.
 
 - **BREAKING**: `auth.LogoutRequest` returns the error of a receiver of
   `auth.UserLoggedOut`, and the user stays logged in. `LogoutView` answers
@@ -1672,7 +1679,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - Auth: with a custom user model, the login page labeled the username field
   "Username", cut it at 150 characters and said "username" in the invalid
   login error. It now uses the verbose name and the maximum length of the
-  username field of the user model.
+  username field of the user model. The admin login page does the same, and
+  marks the labels of its fields with the CSS class "required".
+- Admin: with `auth.AllowAllUsersModelBackend`, an inactive staff user who
+  tried to log in to the admin got the error of a wrong password. The error
+  now says that the account is inactive.
 - Serializers: a foreign key to a model with a UUID primary key was written
   to JSON as a list of 16 numbers, which `loaddata` refused. It is now
   written as the text of the UUID, as Django does.

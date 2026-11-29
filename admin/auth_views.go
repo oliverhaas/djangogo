@@ -2,112 +2,86 @@ package admin
 
 import (
 	"cmp"
-	"errors"
 	"maps"
 	"net/http"
-	"strings"
 
 	"github.com/oliverhaas/djangogo/auth"
-	"github.com/oliverhaas/djangogo/forms"
+	"github.com/oliverhaas/djangogo/orm"
 	"github.com/oliverhaas/djangogo/templates"
 	"github.com/oliverhaas/djangogo/urls"
 )
 
-// msgInvalidAdminLogin is Django's AdminAuthenticationForm.error_messages["invalid_login"].
-const msgInvalidAdminLogin = "Please enter the correct username and password for a staff account. Note that both fields may be case-sensitive."
+// msgInvalidAdminLogin is the invalid login error of the admin login form;
+// %(username)s is the verbose name of the username field.
+const msgInvalidAdminLogin = "Please enter the correct %(username)s and password for a staff account. Note that both fields may be case-sensitive."
 
-// newAdminLoginForm returns the admin login form (username + password).
-func newAdminLoginForm() *forms.Form {
-	return forms.New(
-		forms.F("username", forms.NewCharField(
-			forms.Label("Username"),
-			forms.UseWidget(forms.TextInput{Attrs: forms.Attrs{"autofocus": true}}),
-		)),
-		forms.F("password", forms.NewCharField(
-			forms.Label("Password"),
-			forms.Strip(false),
-			forms.UseWidget(forms.PasswordInput{}),
-		)),
-	)
+// NewAdminAuthenticationForm returns the login form of the admin (Django's
+// AdminAuthenticationForm): an auth.AuthenticationForm that also rejects
+// users who are not staff, with the error of invalid credentials, and marks
+// the labels of required fields with the CSS class "required".
+func NewAdminAuthenticationForm(r *http.Request, db *orm.DB) *auth.AuthenticationForm {
+	f := auth.NewAuthenticationForm(r, db)
+	f.RequiredCSSClass = "required"
+	f.ErrorMessages = map[string]string{"invalid_login": msgInvalidAdminLogin}
+	f.ConfirmLoginAllowed = confirmStaffLogin
+	return f
 }
 
-// login renders and processes the admin login form (Django's AdminSite.login).
-// GET redirects already-authorized staff users to a safe next target (or the
-// admin index). POST validates credentials, checks staff/active access, logs
-// the user into the session, and redirects.
+// confirmStaffLogin lets active staff users log in (Django's
+// AdminAuthenticationForm.confirm_login_allowed).
+func confirmStaffLogin(f *auth.AuthenticationForm, u auth.BaseUser) error {
+	if err := f.ConfirmActive(u); err != nil {
+		return err
+	}
+	if !auth.IsStaff(u) {
+		return f.InvalidLoginError()
+	}
+	return nil
+}
+
+// login renders and processes the admin login form (Django's
+// AdminSite.login). GET redirects users who already have access to a safe
+// next target or the admin index. POST logs in the user of a valid form and
+// redirects; otherwise it renders the form with its errors.
 func (s *AdminSite) login(w http.ResponseWriter, r *http.Request) {
 	neverCache(w)
 	if r.Method == http.MethodPost {
-		s.loginPOST(w, r)
-		return
+		if err := r.ParseForm(); err != nil {
+			http.Error(w, "bad form", http.StatusBadRequest)
+			return
+		}
 	}
 	next := s.safeRedirectTarget(r, s.indexURL())
-	if s.HasPermission(r) {
+	if r.Method != http.MethodPost && s.HasPermission(r) {
 		http.Redirect(w, r, next, http.StatusFound)
 		return
 	}
-	s.renderLogin(w, r, newAdminLoginForm(), next)
-}
-
-// loginPOST validates submitted credentials and, on success, establishes the
-// session and redirects; otherwise it re-renders the login form with errors.
-func (s *AdminSite) loginPOST(w http.ResponseWriter, r *http.Request) {
-	if err := r.ParseForm(); err != nil {
-		http.Error(w, "bad form", http.StatusBadRequest)
-		return
+	newForm := s.LoginForm
+	if newForm == nil {
+		newForm = NewAdminAuthenticationForm
 	}
-	next := s.safeRedirectTarget(r, s.indexURL())
-	form := newAdminLoginForm().Bind(r.PostForm)
-	if !form.IsValid() {
-		s.renderLogin(w, r, form, next)
-		return
-	}
-
-	username := auth.NormalizeUsername(strings.TrimSpace(r.PostForm.Get("username")))
-	password := r.PostForm.Get("password")
-	user, err := auth.AuthenticateRequest(r, s.db, username, password)
-	if errors.Is(err, auth.ErrInvalidCredentials) {
-		form.AddError("", msgInvalidAdminLogin)
-		s.renderLogin(w, r, form, next)
-		return
-	}
-	if err != nil {
-		http.Error(w, "authentication error", http.StatusInternalServerError)
-		return
-	}
-
-	if msg, ok := s.confirmLoginAllowed(r, user); !ok {
-		form.AddError("", msg)
-		s.renderLogin(w, r, form, next)
-		return
-	}
-
-	if err := auth.LoginRequest(r, s.db, user); err != nil {
-		http.Error(w, "no session", http.StatusInternalServerError)
-		return
-	}
-	http.Redirect(w, r, next, http.StatusFound)
-}
-
-// confirmLoginAllowed checks whether an authenticated user may enter the admin
-// site, mirroring AdminAuthenticationForm.confirm_login_allowed. When denied,
-// it returns the user-facing message and false.
-func (s *AdminSite) confirmLoginAllowed(r *http.Request, u auth.BaseUser) (string, bool) {
-	if s.LoginConfirmAllowed != nil {
-		if err := s.LoginConfirmAllowed(r, u); err != nil {
-			return err.Error(), false
+	form := newForm(r, s.db)
+	if r.Method == http.MethodPost {
+		form = form.Bind(r.PostForm)
+		if form.IsValid() {
+			if err := auth.LoginRequest(r, s.db, form.User()); err != nil {
+				http.Error(w, "failed to log in", http.StatusInternalServerError)
+				return
+			}
+			http.Redirect(w, r, next, http.StatusFound)
+			return
 		}
-		return "", true
+		if form.Err() != nil {
+			http.Error(w, "failed to log in", http.StatusInternalServerError)
+			return
+		}
 	}
-	if !auth.IsActive(u) || !auth.IsStaff(u) {
-		return msgInvalidAdminLogin, false
-	}
-	return "", true
+	s.renderLogin(w, r, form, next)
 }
 
 // renderLogin renders admin/login.html with the form, redirect target, and
 // site context.
-func (s *AdminSite) renderLogin(w http.ResponseWriter, r *http.Request, form *forms.Form, next string) {
+func (s *AdminSite) renderLogin(w http.ResponseWriter, r *http.Request, form *auth.AuthenticationForm, next string) {
 	ctx := s.EachContext(r)
 	u, _ := auth.RequestUser(r)
 	ctx["title"] = "Log in"

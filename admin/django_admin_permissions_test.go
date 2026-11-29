@@ -2,7 +2,6 @@ package admin_test
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -13,6 +12,7 @@ import (
 	"github.com/oliverhaas/djangogo/auth"
 	"github.com/oliverhaas/djangogo/contenttypes"
 	"github.com/oliverhaas/djangogo/djangotest"
+	"github.com/oliverhaas/djangogo/forms"
 	"github.com/oliverhaas/djangogo/messages"
 	"github.com/oliverhaas/djangogo/orm"
 )
@@ -263,18 +263,22 @@ func TestLoginHasPermission(t *testing.T) {
 				has, _ := auth.HasPerm(r.Context(), db, u.(*auth.User), permName)
 				return has
 			}
-			site.LoginConfirmAllowed = func(r *http.Request, u auth.BaseUser) error {
-				if !auth.IsActive(u) {
-					return errors.New("permission denied")
+			// PermissionAdminAuthenticationForm of
+			// tests/admin_views/custom_has_permission_admin.py.
+			site.LoginForm = func(r *http.Request, db *orm.DB) *auth.AuthenticationForm {
+				f := auth.NewAuthenticationForm(r, db)
+				f.ConfirmLoginAllowed = func(f *auth.AuthenticationForm, u auth.BaseUser) error {
+					if auth.IsActive(u) && auth.IsStaff(u) {
+						return nil
+					}
+					if auth.IsActive(u) {
+						if has, _ := auth.HasPerm(f.Request.Context(), db, u, permName); has {
+							return nil
+						}
+					}
+					return forms.NewValidationError("permission denied", "")
 				}
-				if auth.IsStaff(u) {
-					return nil
-				}
-				has, _ := auth.HasPerm(r.Context(), db, u.(*auth.User), permName)
-				if !has {
-					return errors.New("permission denied")
-				}
-				return nil
+				return f
 			}
 			admin.Register[Article](site, admin.ModelAdmin{})
 		})

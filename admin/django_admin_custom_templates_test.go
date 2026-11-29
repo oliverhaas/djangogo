@@ -10,6 +10,7 @@ import (
 	"github.com/oliverhaas/djangogo/admin"
 	"github.com/oliverhaas/djangogo/auth"
 	"github.com/oliverhaas/djangogo/djangotest"
+	"github.com/oliverhaas/djangogo/forms"
 	"github.com/oliverhaas/djangogo/orm"
 	"github.com/oliverhaas/djangogo/templates"
 )
@@ -386,6 +387,7 @@ func customAdminSiteEnv(t *testing.T, db *orm.DB) (*adminTestEnv, *auth.User) {
 		site.Prefix = "/test_admin/admin2"
 		site.AppIndexTemplate = "custom_admin/app_index.html"
 		site.LoginTemplate = "custom_admin/login.html"
+		site.LoginForm = customAdminAuthenticationForm
 		site.LogoutTemplate = "custom_admin/logout.html"
 		site.IndexTemplate = "custom_admin/index.html"
 		site.PasswordChangeTemplate = "custom_admin/password_change_form.html"
@@ -408,6 +410,38 @@ func customAdminSiteEnv(t *testing.T, db *orm.DB) (*adminTestEnv, *auth.User) {
 	super := createTestUser(t, db, "super", "secret", true, true)
 	env.client.ForceLogin(super)
 	return env, super
+}
+
+// customAdminAuthenticationForm is
+// tests/admin_views/forms.py::CustomAdminAuthenticationForm, the login form of
+// the admin2 site.
+func customAdminAuthenticationForm(r *http.Request, db *orm.DB) *auth.AuthenticationForm {
+	f := admin.NewAdminAuthenticationForm(r, db)
+	f.ExtraMedia = forms.NewMedia(map[string][]string{"all": {"path/to/media.css"}}, nil)
+	f.CleanFieldWith("username", func(_ *forms.Form, value any) (any, error) {
+		if value == "customform" {
+			return nil, forms.NewValidationError("custom form error", "")
+		}
+		return value, nil
+	})
+	return f
+}
+
+// Ported from Django: tests/admin_views/tests.py::CustomModelAdminTest.test_custom_admin_site_login_form
+func TestCustomAdminSiteLoginForm(t *testing.T) {
+	djangotest.EachDB(t, adminViewsModels(), func(t *testing.T, db *orm.DB) {
+		env, _ := customAdminSiteEnv(t, db)
+		env.client.Logout()
+		resp := env.client.Get(mustReverse(t, env.router, "admin2:index"), djangotest.Follow())
+		djangotest.AssertStatus(t, resp, http.StatusOK)
+		login := env.client.Post(mustReverse(t, env.router, "admin2:login"), url.Values{
+			auth.DefaultRedirectFieldName: {mustReverse(t, env.router, "admin2:index")},
+			"username":                    {"customform"},
+			"password":                    {"secret"},
+		}, djangotest.Follow())
+		djangotest.AssertContains(t, login, "custom form error")
+		djangotest.AssertContains(t, login, "path/to/media.css")
+	})
 }
 
 // Ported from Django: tests/admin_views/tests.py::CustomModelAdminTest.test_custom_admin_site_login_template

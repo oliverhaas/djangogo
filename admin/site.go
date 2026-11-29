@@ -149,10 +149,9 @@ type AdminSite struct {
 	Debug bool
 	// HasPermissionFunc overrides AdminSite.HasPermission when non-nil.
 	HasPermissionFunc func(r *http.Request) bool
-	// LoginConfirmAllowed overrides the staff/active check during login POST
-	// when non-nil. Return a non-nil error to reject the login with that error
-	// message.
-	LoginConfirmAllowed func(r *http.Request, u auth.BaseUser) error
+	// LoginForm returns the unbound login form for a request (Django's
+	// login_form). Nil is NewAdminAuthenticationForm.
+	LoginForm func(r *http.Request, db *orm.DB) *auth.AuthenticationForm
 	// GetLogEntries narrows the log entries that the "Recent actions" of the
 	// index show, Django's AdminSite.get_log_entries. It receives the default
 	// entries and returns the ones to show. Nil shows all of them.

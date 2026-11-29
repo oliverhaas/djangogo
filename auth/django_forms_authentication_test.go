@@ -95,13 +95,13 @@ func TestAuthenticationFormCustomLoginAllowedPolicy(t *testing.T) {
 	authFormTestDB(t, func(t *testing.T, db *orm.DB) {
 		// The user is inactive, but the policy of the form lets them in.
 		inactiveOkay := auth.NewAuthenticationForm(nil, db)
-		inactiveOkay.ConfirmLoginAllowed = func(auth.BaseUser) error { return nil }
+		inactiveOkay.ConfirmLoginAllowed = func(*auth.AuthenticationForm, auth.BaseUser) error { return nil }
 		form := inactiveOkay.Bind(values("username", "inactive", "password", "password"))
 		djangotest.AssertEqual(t, form.IsValid(), true)
 
 		// A validation error of the policy refuses some logins.
 		picky := auth.NewAuthenticationForm(nil, db)
-		picky.ConfirmLoginAllowed = func(u auth.BaseUser) error {
+		picky.ConfirmLoginAllowed = func(_ *auth.AuthenticationForm, u auth.BaseUser) error {
 			if auth.GetUsername(u) == "inactive" {
 				return forms.NewValidationError("This user is disallowed.", "")
 			}
