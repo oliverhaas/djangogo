@@ -104,9 +104,9 @@ type SuperuserMaker interface {
 //
 // A string username is normalized with NormalizeUsername and a string email
 // with NormalizeEmail. The bool fields is_staff and is_superuser become true
-// unless fields gives them, a user of a model that embeds AbstractUser is
-// active and joined now, and a model that implements SuperuserMaker sets its
-// own fields last.
+// unless fields gives them, and fields that give them false fail. A user of
+// a model that embeds AbstractUser is active and joined now, and a model
+// that implements SuperuserMaker sets its own fields last.
 func CreateModelSuperuser(ctx context.Context, db *orm.DB, m *orm.Model, fields map[string]any) (BaseUser, error) {
 	obj := reflect.New(m.GoType()).Interface()
 	user, ok := obj.(BaseUser)
@@ -133,11 +133,15 @@ func CreateModelSuperuser(ctx context.Context, db *orm.DB, m *orm.Model, fields 
 		values[attr] = normalizeUserValue(m, f, value)
 	}
 	for _, attr := range []string{"is_staff", "is_superuser"} {
-		if _, given := fields[attr]; given {
+		f, ok := m.FieldByAttr(attr)
+		if !ok || f.Rel != nil || f.Kind != orm.KindBool {
 			continue
 		}
-		if f, ok := m.FieldByAttr(attr); ok && f.Rel == nil && f.Kind == orm.KindBool {
+		value, given := fields[attr]
+		if !given {
 			values[attr] = true
+		} else if value != true {
+			return nil, fmt.Errorf("auth: superuser must have %s=True", attr)
 		}
 	}
 	if err := forms.PopulateStruct(m, values, obj); err != nil {

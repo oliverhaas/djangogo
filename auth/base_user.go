@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/oliverhaas/djangogo/internal/naming"
+	"github.com/oliverhaas/djangogo/mail"
 	"github.com/oliverhaas/djangogo/orm"
 )
 
@@ -219,6 +220,22 @@ func (u *AbstractUser) GetShortName() string { return u.FirstName }
 
 // String returns the username, as Django's AbstractBaseUser.__str__ does.
 func (u *AbstractUser) String() string { return u.Username }
+
+// Clean normalizes the username with NormalizeUsername and the email with
+// NormalizeEmail (Django's AbstractUser.clean). orm.FullClean calls it, as
+// the forms of the model do.
+func (u *AbstractUser) Clean() error {
+	u.Username = NormalizeUsername(u.Username)
+	u.Email = NormalizeEmail(u.Email)
+	return nil
+}
+
+// EmailUser sends a message to the email address of u (Django's
+// email_user). An empty from means the DefaultFromEmail setting.
+func (u *AbstractUser) EmailUser(subject, message, from string, opts ...mail.Option) error {
+	_, err := mail.SendMail(subject, message, from, []string{u.Email}, opts...)
+	return err
+}
 
 // setPassword is SetPassword of the user that f addresses.
 func setPassword(f baseFields, raw string) error {

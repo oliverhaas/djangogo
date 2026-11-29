@@ -7,6 +7,7 @@ import (
 
 	"github.com/oliverhaas/djangogo/auth"
 	"github.com/oliverhaas/djangogo/djangotest"
+	"github.com/oliverhaas/djangogo/mail"
 	"github.com/oliverhaas/djangogo/orm"
 )
 
@@ -99,12 +100,63 @@ func TestCreateUserIsStaff(t *testing.T) {
 	djangotest.AssertEqual(t, user.IsStaff, true)
 }
 
+// Ported from Django: tests/auth_tests/test_models.py::UserManagerTestCase.test_create_super_user_raises_error_on_false_is_superuser
+func TestCreateSuperuserRaisesErrorOnFalseIsSuperuser(t *testing.T) {
+	assertSuperuserFlagError(t, "is_superuser", "auth: superuser must have is_superuser=True")
+}
+
+// Ported from Django: tests/auth_tests/test_models.py::UserManagerTestCase.test_create_superuser_raises_error_on_false_is_staff
+func TestCreateSuperuserRaisesErrorOnFalseIsStaff(t *testing.T) {
+	assertSuperuserFlagError(t, "is_staff", "auth: superuser must have is_staff=True")
+}
+
+// assertSuperuserFlagError checks that CreateModelSuperuser fails with msg
+// when flag is false.
+func assertSuperuserFlagError(t *testing.T, flag, msg string) {
+	t.Helper()
+	db := newTestDB(t)
+	m, err := auth.GetUserModel(db.Registry())
+	must(t, err)
+	_, err = auth.CreateModelSuperuser(context.Background(), db, m, map[string]any{
+		"username": "test", "email": "test@test.com", "password": "test", flag: false,
+	})
+	if err == nil {
+		t.Fatalf("CreateModelSuperuser with %s false returned no error", flag)
+	}
+	djangotest.AssertEqual(t, err.Error(), msg)
+	n, err := orm.Query[auth.User](db).Count(context.Background())
+	must(t, err)
+	djangotest.AssertEqual(t, n, int64(0))
+}
+
+// No Go counterpart: tests/auth_tests/test_models.py::UserManagerTestCase.test_runpython_manager_methods
+// tests the managers of the historical models of a migration; Go migrations
+// have no historical models.
+
 // Ported from Django: tests/auth_tests/test_models.py::AbstractBaseUserTests.test_has_usable_password
 //
 // Passwords are usable even if they don't correspond to a configured hasher.
 func TestHasUsablePassword(t *testing.T) {
 	user := &auth.User{Password: "some-gibbberish"}
 	djangotest.AssertEqual(t, user.HasUsablePassword(), true)
+}
+
+// No Go counterpart: tests/auth_tests/test_models.py::AbstractBaseUserTests.test_normalize_username
+// passes an int username; NormalizeUsername takes a string.
+
+// Ported from Django: tests/auth_tests/test_models.py::AbstractBaseUserTests.test_clean_normalize_username
+//
+// Only the auth.User subtest is ported: the Clean of AbstractBaseUser
+// cannot reach the username field of a custom model that embeds it.
+func TestCleanNormalizeUsername(t *testing.T) {
+	const ohmUsername = "iamthe\u2126" // U+2126 OHM SIGN
+	user := &auth.User{Username: ohmUsername, Password: "foo"}
+	must(t, user.Clean())
+	username := user.GetUsername()
+	if username == ohmUsername {
+		t.Fatalf("username %q is not normalized", username)
+	}
+	djangotest.AssertEqual(t, username, "iamthe\u03a9") // U+03A9 GREEK CAPITAL LETTER OMEGA
 }
 
 // Ported from Django: tests/auth_tests/test_models.py::AbstractBaseUserTests.test_default_email
@@ -122,6 +174,23 @@ func TestCustomEmail(t *testing.T) {
 	djangotest.AssertEqual(t, auth.EmailFieldName(userModel(t, reg, &CustomEmailField{})), "email_address")
 }
 
+// Ported from Django: tests/auth_tests/test_models.py::AbstractUserTestCase.test_email_user
+//
+// The keyword arguments of send_mail that the test passes are their
+// defaults, so the port passes no options.
+func TestEmailUser(t *testing.T) {
+	djangotest.LocmemMail(t)
+	user := &auth.User{Email: "foo@bar.com"}
+	must(t, user.EmailUser("Subject here", "This is a message", "from@domain.com"))
+	outbox := mail.Outbox()
+	djangotest.AssertEqual(t, len(outbox), 1)
+	message := outbox[0]
+	djangotest.AssertEqual(t, message.Subject, "Subject here")
+	djangotest.AssertEqual(t, message.Body, "This is a message")
+	djangotest.AssertEqual(t, message.From, "from@domain.com")
+	djangotest.AssertSequenceEqual(t, message.To, []string{user.Email})
+}
+
 // Ported from Django: tests/auth_tests/test_models.py::AbstractUserTestCase.test_last_login_default
 //
 // The users are also loaded again, to check that NULL is read back as nil.
@@ -137,6 +206,23 @@ func TestLastLoginDefault(t *testing.T) {
 		djangotest.AssertEqual(t, user2.LastLogin, (*time.Time)(nil))
 		djangotest.AssertEqual(t, reload(t, db, user2.ID).LastLogin, (*time.Time)(nil))
 	})
+}
+
+// Ported from Django: tests/auth_tests/test_models.py::AbstractUserTestCase.test_user_clean_normalize_email
+func TestUserCleanNormalizeEmail(t *testing.T) {
+	user := &auth.User{Username: "user", Password: "foo", Email: "foo@BAR.com"}
+	must(t, user.Clean())
+	djangotest.AssertEqual(t, user.Email, "foo@bar.com")
+}
+
+// Ported from Django: tests/auth_tests/test_models.py::AbstractUserTestCase.test_user_double_save
+func TestUserDoubleSave(t *testing.T) {
+	t.Skip("FIXME-PORT: needs the password_changed hook of the password validators")
+}
+
+// Ported from Django: tests/auth_tests/test_models.py::AbstractUserTestCase.test_check_password_upgrade
+func TestCheckPasswordUpgrade(t *testing.T) {
+	t.Skip("FIXME-PORT: needs the password_changed hook of the password validators")
 }
 
 // Ported from Django: tests/auth_tests/test_models.py::IsActiveTestCase.test_builtin_user_isactive
@@ -174,21 +260,51 @@ func TestIsActiveFieldDefault(t *testing.T) {
 	})
 }
 
+// countUserPostSaves counts the post_save signals of User until the test
+// ends (TestCreateSuperUserSignals.post_save_listener).
+func countUserPostSaves(t *testing.T) *int {
+	t.Helper()
+	count := new(int)
+	cancel := orm.OnPostSave(func(context.Context, *auth.User) error {
+		*count++
+		return nil
+	})
+	t.Cleanup(cancel)
+	return count
+}
+
+// Ported from Django: tests/auth_tests/test_models.py::TestCreateSuperUserSignals.test_create_user
+func TestCreateSuperUserSignalsCreateUser(t *testing.T) {
+	db := newTestDB(t)
+	count := countUserPostSaves(t)
+	_, err := auth.CreateUser(context.Background(), db, "JohnDoe", "", "", false, false, true)
+	must(t, err)
+	djangotest.AssertEqual(t, *count, 1)
+}
+
+// Ported from Django: tests/auth_tests/test_models.py::TestCreateSuperUserSignals.test_create_superuser
+func TestCreateSuperUserSignalsCreateSuperuser(t *testing.T) {
+	db := newTestDB(t)
+	count := countUserPostSaves(t)
+	_, err := auth.CreateSuperuser(context.Background(), db, "JohnDoe", "mail@example.com", "1")
+	must(t, err)
+	djangotest.AssertEqual(t, *count, 1)
+}
+
 // Ported from Django: tests/auth_tests/test_models.py::AnonymousUserTests.test_properties
 //
-// The anonymous user is the zero User.
+// AnonymousUser has no pk, username, groups or user_permissions; the port
+// checks the methods that stand for them.
 func TestAnonymousUserProperties(t *testing.T) {
 	db := newTestDB(t)
 	ctx := context.Background()
-	user := &auth.User{}
-	djangotest.AssertEqual(t, user.ID, int64(0))
-	djangotest.AssertEqual(t, user.Username, "")
+	user := auth.AnonymousUser{}
 	djangotest.AssertEqual(t, user.GetUsername(), "")
 	djangotest.AssertEqual(t, user.IsAnonymous(), true)
 	djangotest.AssertEqual(t, user.IsAuthenticated(), false)
-	djangotest.AssertEqual(t, user.IsStaff, false)
-	djangotest.AssertEqual(t, user.IsActive, false)
-	djangotest.AssertEqual(t, user.IsSuperuser, false)
+	djangotest.AssertEqual(t, user.IsStaff(), false)
+	djangotest.AssertEqual(t, user.IsActive(), false)
+	djangotest.AssertEqual(t, user.IsSuperuser(), false)
 	userPerms, err := auth.GetUserPermissions(ctx, db, user)
 	must(t, err)
 	djangotest.AssertSequenceEqual(t, userPerms, []string{})
@@ -199,15 +315,33 @@ func TestAnonymousUserProperties(t *testing.T) {
 
 // Ported from Django: tests/auth_tests/test_models.py::AnonymousUserTests.test_str
 func TestAnonymousUserStr(t *testing.T) {
-	djangotest.AssertEqual(t, (&auth.User{}).String(), "AnonymousUser")
+	djangotest.AssertEqual(t, auth.AnonymousUser{}.String(), "AnonymousUser")
+}
+
+// Ported from Django: tests/auth_tests/test_models.py::AnonymousUserTests.test_eq
+func TestAnonymousUserEq(t *testing.T) {
+	var user auth.BaseUser = auth.AnonymousUser{}
+	djangotest.AssertEqual(t, user == auth.BaseUser(auth.AnonymousUser{}), true)
+	djangotest.AssertEqual(t, user == auth.BaseUser(&auth.User{Username: "super", Email: "super@example.com"}), false)
+}
+
+// No Go counterpart: tests/auth_tests/test_models.py::AnonymousUserTests.test_hash,
+// test_int, test_delete and test_save test Python's hash() and int() and the
+// model methods delete() and save(), which AnonymousUser does not have.
+
+// Ported from Django: tests/auth_tests/test_models.py::AnonymousUserTests.test_set_password
+//
+// Django raises NotImplementedError; SetPassword returns ErrAnonymousUser.
+func TestAnonymousUserSetPassword(t *testing.T) {
+	djangotest.AssertErrorIs(t, auth.AnonymousUser{}.SetPassword("password"), auth.ErrAnonymousUser)
 }
 
 // Ported from Django: tests/auth_tests/test_models.py::AnonymousUserTests.test_check_password
 //
-// Django raises NotImplementedError; the anonymous user here has no password
-// hash, so no password matches.
+// Django raises NotImplementedError; the anonymous user has no password, so
+// no password matches.
 func TestAnonymousUserCheckPassword(t *testing.T) {
-	djangotest.AssertEqual(t, (&auth.User{}).CheckPassword("password"), false)
+	djangotest.AssertEqual(t, auth.AnonymousUser{}.CheckPassword("password"), false)
 }
 
 // Ported from Django: tests/auth_tests/test_models.py::GroupTests.test_str

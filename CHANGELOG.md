@@ -1410,6 +1410,8 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - `admin.NewAdminAuthenticationForm` is the admin login form, Django's
   `AdminAuthenticationForm`. `AdminSite.LoginForm` logs in to a site with
   another form, such as one with its own checks or media.
+- `User.EmailUser` and `AbstractUser.EmailUser` send a message to the email
+  address of the user, Django's `email_user`.
 
 ### Changed
 
@@ -1688,6 +1690,13 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   showed an empty site name in the page title and header, because only the
   admin views set it. The templates now fall back to "Django site admin" and
   "Django administration", as Django's do.
+- Auth: `orm.FullClean` and the model forms of `User` and of models that
+  embed `AbstractUser` kept the username and the email as given. They now
+  normalize both, as Django's `clean` does: the username to NFKC and the
+  domain of the email to lowercase.
+- Auth: `CreateModelSuperuser` with `is_staff` or `is_superuser` set to false
+  created a user that was no superuser. It now fails with "superuser must
+  have is_staff=True" or "superuser must have is_superuser=True".
 - Serializers: a foreign key to a model with a UUID primary key was written
   to JSON as a list of 16 numbers, which `loaddata` refused. It is now
   written as the text of the UUID, as Django does.

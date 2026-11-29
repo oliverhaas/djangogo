@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oliverhaas/djangogo/mail"
 	"github.com/oliverhaas/djangogo/orm"
 )
 
@@ -94,6 +95,22 @@ func (u *User) GetFullName() string {
 
 // GetShortName returns the first name (Django's get_short_name).
 func (u *User) GetShortName() string { return u.FirstName }
+
+// Clean normalizes the username with NormalizeUsername and the email with
+// NormalizeEmail (Django's AbstractUser.clean). orm.FullClean calls it, as
+// the forms of the model do.
+func (u *User) Clean() error {
+	u.Username = NormalizeUsername(u.Username)
+	u.Email = NormalizeEmail(u.Email)
+	return nil
+}
+
+// EmailUser sends a message to the email address of u (Django's
+// email_user). An empty from means the DefaultFromEmail setting.
+func (u *User) EmailUser(subject, message, from string, opts ...mail.Option) error {
+	_, err := mail.SendMail(subject, message, from, []string{u.Email}, opts...)
+	return err
+}
 
 // NaturalKey returns the one-element slice [username], which identifies a user
 // independently of the primary key (Django's natural_key).
