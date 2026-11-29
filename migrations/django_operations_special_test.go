@@ -238,3 +238,8 @@ func (plainOperation) Describe() string { return "Operation: ((), {})" }
 func TestFormattedDescriptionNoCategory(t *testing.T) {
 	djangotest.AssertEqual(t, migrations.FormattedDescription(plainOperation{}), "? Operation: ((), {})")
 }
+
+// No Go counterpart: SwappableOperationTests.test_create_ignore_swapped,
+// test_delete_ignore_swapped, test_add_field_ignore_swapped and
+// test_indexes_ignore_swapped. The migrations of a project come from its
+// registry, which leaves a swapped model out, so no operation names one.

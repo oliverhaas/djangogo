@@ -1306,6 +1306,20 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - `RelatedManager.Set` of a reverse foreign key takes the options
   `orm.SetClear()` and `orm.Bulk(false)`, as Django's `set(clear=True)` and
   `set(bulk=False)`.
+- Swappable models, as Django's `Meta.swappable`: `orm.Meta.Swappable` names
+  a setting, and `orm.Registry.Swap` gives the setting the label of the model
+  that replaces this one. A swapped model has no table, no content type, no
+  permissions, no reverse relations, no join tables and no admin pages, and a
+  query or a write of it fails with Django's message "Manager isn't
+  available; ... has been swapped for ...". `Registry.Models` leaves it out,
+  as Django's `apps.get_models` does. A proxy of a swapped model is an error.
+  The checks report `fields.E301` for a relation to a swapped model, and
+  `models.E001` and `models.E002` for a setting value that is not a model
+  label or names no installed model. The checks of relations now also cover
+  many-to-many fields. The new API is `orm.Registry.SwapValue`,
+  `orm.Registry.SwappedModels`, `orm.Registry.GetModel` with the errors
+  `orm.ErrInvalidLabel` and `orm.ErrModelNotFound`, `orm.Model.Swappable`,
+  `orm.Model.Swapped` and `djangotest.Swap`.
 
 ### Changed
 

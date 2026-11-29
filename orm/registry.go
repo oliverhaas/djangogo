@@ -16,7 +16,10 @@ type Registry struct {
 	byLabel           map[string]*Model   // keyed by Model.Label()
 	byName            map[string][]*Model // keyed by the bare Go type name
 	byTable           map[string]*Model
-	frozen            bool
+	// swaps holds the values of the settings that Meta.Swappable names, as
+	// Swap gives them.
+	swaps  map[string]string
+	frozen bool
 }
 
 // NewRegistry returns an empty, unfrozen Registry.
@@ -287,6 +290,7 @@ func (r *Registry) RegisterApp(app string, model any) (*Model, error) {
 	if err := resolveUniqueFor(m); err != nil {
 		return nil, err
 	}
+	m.swapped = r.swappedFor(m)
 	r.models = append(r.models, m)
 	r.byType[st] = m
 	r.byLabel[label] = m
@@ -295,11 +299,16 @@ func (r *Registry) RegisterApp(app string, model any) (*Model, error) {
 	return m, nil
 }
 
-// Models returns the registered models in registration order. The returned slice is
-// a copy; the *Model values are read-only.
+// Models returns the registered models in registration order, without the
+// models that Swap swapped out (Django's apps.get_models). The returned slice
+// is a copy; the *Model values are read-only.
 func (r *Registry) Models() []*Model {
-	cp := make([]*Model, len(r.models))
-	copy(cp, r.models)
+	cp := make([]*Model, 0, len(r.models))
+	for _, m := range r.models {
+		if m.swapped == "" {
+			cp = append(cp, m)
+		}
+	}
 	return cp
 }
 

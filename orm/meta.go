@@ -138,6 +138,10 @@ type Meta struct {
 	// name and app label of the model, so that each model of a base gets
 	// reverse relations of its own.
 	Abstract bool
+	// Swappable names the setting that can replace the model with another
+	// one (Django's Meta.swappable), such as "AUTH_USER_MODEL" of the user
+	// model of the auth app. Registry.Swap gives the setting its value.
+	Swappable string
 }
 
 // withMeta is implemented by models that customize their Meta.

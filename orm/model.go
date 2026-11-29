@@ -55,6 +55,10 @@ type Model struct {
 	// parts are the tables that hold the fields of a model with parents,
 	// the tables of the ancestors first; it is nil for a model of one table.
 	parts []tablePart
+	// swappable is the setting of Meta.Swappable, and swapped its value
+	// when it names another model (see Registry.Swap).
+	swappable string
+	swapped   string
 }
 
 // tablePart is the part of a model that one table holds: the table of the

@@ -280,7 +280,8 @@ func (s *AdminSite) emptyValue() string {
 // to site with the given ModelAdmin. It panics when T has no registered model,
 // or when an inline was not made by TabularInline or StackedInline with T as
 // the parent, or by a generic inline function, since that is a boot-time
-// programmer error.
+// programmer error. A model that orm.Registry.Swap swapped out is left out,
+// as Django's AdminSite.register ignores it.
 func Register[T any](site *AdminSite, ma ModelAdmin) {
 	var zero T
 	m, ok := site.db.Registry().ModelOf(zero)
@@ -294,6 +295,9 @@ func Register[T any](site *AdminSite, ma ModelAdmin) {
 		if inline.parent != nil && inline.parent != reflect.TypeFor[T]() {
 			panic(fmt.Sprintf("admin: Register: an inline of %v cannot edit %T", inline.parent, zero))
 		}
+	}
+	if m.Swapped() != "" {
+		return
 	}
 	slug := strings.ToLower(m.Name())
 	e := &entry{

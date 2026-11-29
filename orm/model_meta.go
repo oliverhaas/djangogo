@@ -109,6 +109,7 @@ func resolveMetaField(name string, byName, byAttr, byColumn map[string]*Field) (
 // registration. The options of fields come from options instead of meta, in
 // order, so that those of the embedded abstract bases apply as well.
 func applyModelMeta(m *Model, meta Meta, options []fieldOptions) error {
+	m.swappable = meta.Swappable
 	m.verboseName = meta.VerboseName
 	if m.verboseName == "" {
 		m.verboseName = camelCaseToSpaces(m.name)

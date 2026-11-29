@@ -127,6 +127,11 @@ func (r *Registry) resolveM2MRelations() error {
 				)
 			}
 			f.Rel.Target = tm
+			if m.swapped != "" {
+				// A swapped model has no table, and so no join table, as
+				// Django creates no intermediary model for it.
+				continue
+			}
 			if f.Rel.ThroughName != "" && f.Rel.DBTable != "" {
 				return fmt.Errorf("orm: model %s field %s: cannot specify both through and db_table", m.name, f.Name)
 			}

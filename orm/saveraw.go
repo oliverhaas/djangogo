@@ -35,6 +35,9 @@ func SaveRaw(ctx context.Context, db *DB, obj any) error {
 	if !ok || rv.Kind() != reflect.Pointer || rv.IsNil() {
 		return fmt.Errorf("orm: SaveRaw needs a pointer to a model instance, got %T", obj)
 	}
+	if err := swappedError(m); err != nil {
+		return err
+	}
 	v := rv.Elem()
 	ctx = context.WithValue(ctx, rawKey{}, true)
 	if err := fireModelSignal(ctx, m.goType, preSave, []reflect.Value{v}); err != nil {

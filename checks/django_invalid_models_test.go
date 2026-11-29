@@ -453,3 +453,102 @@ func TestForeignKeyToUniqueFieldWithMetaConstraint(t *testing.T) {
 
 	assertMessages(t, modelMessages(reg))
 }
+
+// imSwapModel is the Model of Django's test_swappable_missing_app_name and
+// test_swappable_missing_app, swappable by TEST_SWAPPED_MODEL_BAD.
+type imSwapModel struct {
+	ID int64
+}
+
+// Meta makes the model swappable by the setting TEST_SWAPPED_MODEL_BAD.
+func (imSwapModel) Meta() orm.Meta { return orm.Meta{Swappable: "TEST_SWAPPED_MODEL_BAD"} }
+
+// swappedRegistry registers models under the app invalid_models_tests in a
+// private registry after giving setting the value label.
+func swappedRegistry(t *testing.T, setting, label string, models ...any) *orm.Registry {
+	t.Helper()
+	reg := orm.NewRegistry()
+	if err := reg.Swap(setting, label); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range models {
+		if _, err := reg.RegisterApp(invalidModelsApp, m); err != nil {
+			t.Fatalf("RegisterApp(%T): %v", m, err)
+		}
+	}
+	if err := reg.Resolve(); err != nil {
+		t.Fatal(err)
+	}
+	return reg
+}
+
+// TestSwappableMissingAppName reports a swappable setting whose value is not
+// a model label. Django names two settings for its two tests; the port uses
+// one.
+//
+// Ported from Django: tests/invalid_models_tests/test_models.py::OtherModelTests.test_swappable_missing_app_name
+func TestSwappableMissingAppName(t *testing.T) {
+	reg := swappedRegistry(t, "TEST_SWAPPED_MODEL_BAD", "not-a-model", &imSwapModel{})
+
+	assertMessages(t, modelMessages(reg), checks.Error(
+		"'TEST_SWAPPED_MODEL_BAD' is not of the form 'app_label.app_name'.",
+		checks.ID("models.E001"),
+	))
+}
+
+// Ported from Django: tests/invalid_models_tests/test_models.py::OtherModelTests.test_swappable_missing_app
+func TestSwappableMissingApp(t *testing.T) {
+	reg := swappedRegistry(t, "TEST_SWAPPED_MODEL_BAD", "not_an_app.Target", &imSwapModel{})
+
+	assertMessages(t, modelMessages(reg), checks.Error(
+		"'TEST_SWAPPED_MODEL_BAD' references 'not_an_app.Target', which has not been installed, or is abstract.",
+		checks.ID("models.E002"),
+	))
+}
+
+// imSwappableModel is the SwappableModel of Django's test_not_swapped_model
+// and the SwappedModel of test_referencing_to_swapped_model.
+type imSwappableModel struct {
+	ID int64
+}
+
+// Meta makes the model swappable by the setting TEST_SWAPPABLE_MODEL.
+func (imSwappableModel) Meta() orm.Meta { return orm.Meta{Swappable: "TEST_SWAPPABLE_MODEL"} }
+
+// imReplacement is the Replacement of Django's
+// test_referencing_to_swapped_model.
+type imReplacement struct {
+	ID int64
+}
+
+// imSwapReferrer is the Model of Django's test_not_swapped_model and
+// test_referencing_to_swapped_model. Django also refers to the model by its
+// label; a Go relation names the type.
+type imSwapReferrer struct {
+	ID          int64
+	ExplicitFK  orm.FK[imSwappableModel]  `orm:"on_delete=cascade;related_name=explicit_fk"`
+	ExplicitM2m orm.M2M[imSwappableModel] `orm:"related_name=explicit_m2m"`
+}
+
+// Ported from Django: tests/invalid_models_tests/test_relative_fields.py::RelativeFieldTests.test_not_swapped_model
+func TestNotSwappedModel(t *testing.T) {
+	reg := swappedRegistry(t, "TEST_SWAPPABLE_MODEL", "", &imSwappableModel{}, &imSwapReferrer{})
+
+	assertMessages(t, modelMessages(reg))
+}
+
+// Ported from Django: tests/invalid_models_tests/test_relative_fields.py::RelativeFieldTests.test_referencing_to_swapped_model
+func TestReferencingToSwappedModel(t *testing.T) {
+	reg := swappedRegistry(t, "TEST_SWAPPABLE_MODEL", invalidModelsApp+".imReplacement",
+		&imReplacement{}, &imSwappableModel{}, &imSwapReferrer{})
+
+	msg := func(field string) checks.Message {
+		return checks.Error(
+			"Field defines a relation with the model 'invalid_models_tests.imSwappableModel', which has been swapped out.",
+			checks.Hint("Update the relation to point at 'settings.TEST_SWAPPABLE_MODEL'."),
+			checks.Obj("invalid_models_tests.imSwapReferrer."+field),
+			checks.ID("fields.E301"),
+		)
+	}
+	assertMessages(t, modelMessages(reg), msg("explicit_fk"), msg("explicit_m2m"))
+}

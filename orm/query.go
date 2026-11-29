@@ -95,7 +95,7 @@ type valuesSpec struct {
 
 // newQuery returns the empty query for model T on db.
 func newQuery(db *DB, m *Model) *query {
-	return &query{db: db, model: m, limit: -1}
+	return &query{db: db, model: m, limit: -1, err: swappedError(m)}
 }
 
 // clone returns a copy of q whose slices are not shared with q, so that a

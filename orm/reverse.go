@@ -141,7 +141,9 @@ func (r *Registry) resolveReverseRelations() {
 		m.ambiguousReverseQuery = make(map[string]bool)
 	}
 	for _, src := range r.models {
-		if src.Proxy() {
+		if src.Proxy() || src.swapped != "" {
+			// Django's relation tree reads the models of get_models, which
+			// leaves the swapped models out.
 			continue
 		}
 		lowerSrc := strings.ToLower(src.name)

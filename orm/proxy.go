@@ -16,6 +16,9 @@ func (r *Registry) registerProxy(app, label string, st reflect.Type, meta Meta) 
 	if err != nil {
 		return nil, err
 	}
+	if base.swapped != "" {
+		return nil, fmt.Errorf("orm: %s cannot proxy the swapped model '%s'", name, base.swapped)
+	}
 	if meta.Table != "" || len(meta.UniqueTogether) > 0 || len(meta.Indexes) > 0 || len(meta.Constraints) > 0 {
 		return nil, fmt.Errorf(
 			"orm: proxy model %s: Meta.Table, Meta.UniqueTogether, Meta.Indexes and Meta.Constraints belong to the concrete model %s",
@@ -94,6 +97,7 @@ func (r *Registry) registerProxy(app, label string, st reflect.Type, meta Meta) 
 		m.buildParts()
 	}
 
+	m.swapped = r.swappedFor(m)
 	r.models = append(r.models, m)
 	r.byType[st] = m
 	r.byLabel[label] = m

@@ -22,11 +22,14 @@ func (db *DB) CreateTable(ctx context.Context, m *Model) error {
 // to a table created later, as in a cycle of foreign keys, is created without
 // its foreign keys, which are added once every table exists, as Django's
 // schema editor does with its deferred SQL. Tables that exist already are an
-// error.
+// error. A model that Registry.Swap swapped out gets no table.
 func (db *DB) CreateTables(ctx context.Context, models ...*Model) error {
 	created := make(map[*Model]bool, len(models))
 	var later []deferredFK
 	for _, m := range creationOrder(models) {
+		if m.swapped != "" {
+			continue
+		}
 		if err := db.createTable(ctx, m, created, &later); err != nil {
 			return err
 		}

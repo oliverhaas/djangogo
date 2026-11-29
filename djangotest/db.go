@@ -27,6 +27,23 @@ type AppModels struct {
 	models []any
 }
 
+// SwapSetting gives a setting that Meta.Swappable names a value, the label of
+// a model, as Django's override_settings(AUTH_USER_MODEL=...) does. Pass it
+// to NewDB, NewPostgresDB, EachDB or NewRegistry next to the models; it
+// applies before any model is registered. See orm.Registry.Swap.
+type SwapSetting struct {
+	// Setting is the name of the setting, such as "AUTH_USER_MODEL".
+	Setting string
+	// Label is the label "app_label.ModelName" of the model that replaces
+	// the swappable model.
+	Label string
+}
+
+// Swap returns the SwapSetting that gives setting the value label.
+func Swap(setting, label string) SwapSetting {
+	return SwapSetting{Setting: setting, Label: label}
+}
+
 // App groups models under the app label, so they are registered as
 // "<label>.<Model>" with the default table "<label>_<model>", as Django names
 // them. Pass the result to NewDB, NewPostgresDB, or EachDB.
@@ -50,11 +67,22 @@ type modelApp interface {
 // NewRegistry builds a resolved, frozen model registry from models. Each
 // element is either a pointer to a model struct, registered without an app
 // label, or an app (anything with Name and Models methods, such as the result
-// of App or auth.App{}), whose models are registered under its name.
+// of App or auth.App{}), whose models are registered under its name, or a
+// SwapSetting.
 func NewRegistry(t testing.TB, models ...any) *orm.Registry {
 	t.Helper()
 	reg := orm.NewRegistry()
 	for _, entry := range models {
+		if s, ok := entry.(SwapSetting); ok {
+			if err := reg.Swap(s.Setting, s.Label); err != nil {
+				t.Fatalf("djangotest: swap %s: %v", s.Setting, err)
+			}
+		}
+	}
+	for _, entry := range models {
+		if _, ok := entry.(SwapSetting); ok {
+			continue
+		}
 		if app, ok := entry.(modelApp); ok {
 			for _, m := range app.Models() {
 				if _, err := reg.RegisterApp(app.Name(), m); err != nil {

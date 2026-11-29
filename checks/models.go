@@ -1,6 +1,7 @@
 package checks
 
 import (
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -53,6 +54,14 @@ func checkModels(ctx *Context) []Message {
 		users[table] = append(users[table], m.Label())
 		messages = append(messages, checkModel(ctx.Models, m)...)
 	}
+	// Django's check_all_models reads get_models, which leaves the swapped
+	// models out; the value of their setting is checked here, as their
+	// Model.check does.
+	for _, m := range ctx.Models.SwappedModels() {
+		if len(ctx.Apps) == 0 || slices.Contains(ctx.Apps, m.App()) {
+			messages = append(messages, checkSwappable(ctx.Models, m)...)
+		}
+	}
 	for _, table := range tables {
 		if labels := users[table]; len(labels) > 1 {
 			messages = append(messages, Error(
@@ -65,15 +74,40 @@ func checkModels(ctx *Context) []Message {
 	return messages
 }
 
+// checkSwappable reports a value of the setting of Meta.Swappable of the
+// swapped model m that is not a model label (models.E001) or that names no
+// registered model (models.E002), as Django's Model._check_swappable does.
+func checkSwappable(reg *orm.Registry, m *orm.Model) []Message {
+	_, err := reg.GetModel(m.Swapped())
+	switch {
+	case errors.Is(err, orm.ErrInvalidLabel):
+		return []Message{Error(
+			fmt.Sprintf("'%s' is not of the form 'app_label.app_name'.", m.Swappable()),
+			ID("models.E001"),
+		)}
+	case errors.Is(err, orm.ErrModelNotFound):
+		return []Message{Error(
+			fmt.Sprintf("'%s' references '%s', which has not been installed, or is abstract.", m.Swappable(), m.Swapped()),
+			ID("models.E002"),
+		)}
+	}
+	return nil
+}
+
 // checkModel returns the messages of one model in the order of Django's
 // Model.check: the fields, the model name, the columns. As in Django, a clash
 // of names hides the clashes of columns that follow from it.
 func checkModel(reg *orm.Registry, m *orm.Model) []Message {
 	var messages []Message
-	// Django checks the local fields: the parent model checks the fields a
-	// model inherits from it.
+	// Django checks the local fields and then the local many-to-many
+	// fields: the parent model checks the fields a model inherits from it.
 	for _, f := range m.LocalFields() {
 		messages = append(messages, checkField(reg, m, f)...)
+	}
+	for _, f := range m.ManyToMany() {
+		if f.InheritedFrom() == nil {
+			messages = append(messages, checkField(reg, m, f)...)
+		}
 	}
 	clashes := checkModelName(m)
 	messages = append(messages, clashes...)
@@ -156,7 +190,7 @@ func checkMaxLength(f *orm.Field, obj Option) []Message {
 }
 
 // checkRelation reports a relation to a model that is not registered
-// (fields.E300), a to_field= target whose values are not unique
+// (fields.E300), a relation to a swapped model (fields.E301), a to_field= target whose values are not unique
 // (fields.E311), on_delete=set_null on a field that is not nullable
 // (fields.E320) and on_delete=set_default on a field without a default
 // (fields.E321).
@@ -167,6 +201,14 @@ func checkRelation(reg *orm.Registry, m *orm.Model, f *orm.Field, obj Option) []
 			fmt.Sprintf("Field defines a relation with model '%s', which is either not installed, or is abstract.", name),
 			obj,
 			ID("fields.E300"),
+		))
+	}
+	if target := f.Rel.Target; target != nil && target.Swapped() != "" {
+		messages = append(messages, Error(
+			fmt.Sprintf("Field defines a relation with the model '%s', which has been swapped out.", target.Label()),
+			Hint(fmt.Sprintf("Update the relation to point at 'settings.%s'.", target.Swappable())),
+			obj,
+			ID("fields.E301"),
 		))
 	}
 	if target := f.Rel.Target; target != nil {
