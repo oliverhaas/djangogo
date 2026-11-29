@@ -56,6 +56,21 @@ type SecretHideout struct {
 
 func (h SecretHideout) String() string { return h.Location }
 
+// SuperVillain is Django's admin_views.SuperVillain.
+type SuperVillain struct {
+	Villain
+}
+
+// SuperSecretHideout is Django's admin_views.SuperSecretHideout. It is not
+// registered with the admin.
+type SuperSecretHideout struct {
+	ID           int64
+	Location     string               `orm:"max_length=100"`
+	Supervillain orm.FK[SuperVillain] `orm:"on_delete=cascade"`
+}
+
+func (h SuperSecretHideout) String() string { return h.Location }
+
 // CyclicOne is Django's admin_views.CyclicOne. Two is nullable here, so the
 // test builds the cycle in two steps.
 type CyclicOne struct {
@@ -108,7 +123,7 @@ func deletedObjectsModels() []any {
 		contenttypes.App{},
 		admin.App{},
 		djangotest.App("admin_views",
-			&Villain{}, &Plot{}, &PlotDetails{}, &SecretHideout{},
+			&Villain{}, &SuperVillain{}, &Plot{}, &PlotDetails{}, &SecretHideout{}, &SuperSecretHideout{},
 			&ActQuestion{}, &ActAnswer{}, &ActBook{},
 			&Album{}, &AlbumSong{}, &CoverLetter{},
 		),
@@ -120,6 +135,7 @@ func deletedObjectsModels() []any {
 type deletedObjectsData struct {
 	superuser, deleteuser *auth.User
 	v1, v2                *Villain
+	sv1                   *SuperVillain
 	pl1, pl2, pl3         *Plot
 	pd1                   *PlotDetails
 }
@@ -150,6 +166,7 @@ func newDeletedObjectsData(t *testing.T, db *orm.DB) *deletedObjectsData {
 	}
 	d.v1 = mustCreate(t, db, &Villain{Name: "Adam"})
 	d.v2 = mustCreate(t, db, &Villain{Name: "Sue"})
+	d.sv1 = mustCreate(t, db, &SuperVillain{Villain{Name: "Bob"}})
 	d.pl1 = mustCreate(t, db, newPlot("World Domination", d.v1, d.v2))
 	d.pl2 = mustCreate(t, db, newPlot("World Peace", d.v2, d.v2))
 	d.pl3 = mustCreate(t, db, newPlot("Corn Conspiracy", d.v1, d.v1))
@@ -159,13 +176,21 @@ func newDeletedObjectsData(t *testing.T, db *orm.DB) *deletedObjectsData {
 	sh1 := &SecretHideout{Location: "underground bunker"}
 	sh1.Villain.SetPK(d.v1.ID)
 	mustCreate(t, db, sh1)
+	sh2 := &SecretHideout{Location: "floating castle"}
+	sh2.Villain.SetPK(d.sv1.ID)
+	mustCreate(t, db, sh2)
+	ssh1 := &SuperSecretHideout{Location: "super floating castle!"}
+	ssh1.Supervillain.SetPK(d.sv1.ID)
+	mustCreate(t, db, ssh1)
 	return d
 }
 
 // registerDeletedObjectsModels registers the models of Django's admin_views
-// site that these tests reach. SecretHideout stays unregistered.
+// site that these tests reach. SecretHideout and SuperSecretHideout stay
+// unregistered.
 func registerDeletedObjectsModels(site *admin.AdminSite) {
 	admin.Register[Villain](site, admin.ModelAdmin{})
+	admin.Register[SuperVillain](site, admin.ModelAdmin{})
 	admin.Register[Plot](site, admin.ModelAdmin{})
 	admin.Register[PlotDetails](site, admin.ModelAdmin{})
 	admin.Register[ActQuestion](site, admin.ModelAdmin{})
@@ -378,8 +403,31 @@ func TestDeletedObjectsMultipleFKeysToSameInstance(t *testing.T) {
 	})
 }
 
-// FIXME-PORT: tests/admin_views/tests.py::AdminViewDeletedObjectsTest.test_inheritance
-// needs multi-table inheritance (SuperVillain), which the ORM does not support.
+// Ported from Django: tests/admin_views/tests.py::AdminViewDeletedObjectsTest.test_inheritance
+func TestDeletedObjectsInheritance(t *testing.T) {
+	// In the case of an inherited model, if either the child or
+	// parent-model instance is deleted, both instances are listed
+	// for deletion, as well as any relationships they have.
+	djangotest.EachDB(t, deletedObjectsModels(), func(t *testing.T, db *orm.DB) {
+		env, d := deletedObjectsEnv(t, db)
+		shouldContain := []string{
+			fmt.Sprintf(`<li>Villain: <a href="%s">Bob</a>`,
+				mustReverse(t, env.router, "admin:admin_views_villain_change", d.sv1.ID)),
+			fmt.Sprintf(`<li>Super villain: <a href="%s">Bob</a>`,
+				mustReverse(t, env.router, "admin:admin_views_supervillain_change", d.sv1.ID)),
+			"<li>Secret hideout: floating castle",
+			"<li>Super secret hideout: super floating castle!",
+		}
+		resp := env.client.Get(mustReverse(t, env.router, "admin:admin_views_villain_delete", d.sv1.ID))
+		for _, should := range shouldContain {
+			djangotest.AssertContains(t, resp, should, djangotest.Count(1))
+		}
+		resp = env.client.Get(mustReverse(t, env.router, "admin:admin_views_supervillain_delete", d.sv1.ID))
+		for _, should := range shouldContain {
+			djangotest.AssertContains(t, resp, should, djangotest.Count(1))
+		}
+	})
+}
 
 // FIXME-PORT: tests/admin_views/tests.py::AdminViewDeletedObjectsTest.test_generic_relations
 // and test_generic_relations_with_related_query_name need GenericForeignKey,

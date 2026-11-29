@@ -17,17 +17,40 @@ import (
 	"github.com/oliverhaas/djangogo/orm"
 )
 
-// Podcast stands in for tests/admin_views/models.py::Podcast, with the name
-// of its parent Media as its own field, as the Go ORM has no model
-// inheritance.
+// ViewsMedia stands in for tests/admin_views/models.py::Media, whose Go
+// name clashes with Media of the generic inline admin tests.
+type ViewsMedia struct {
+	ID   int64
+	Name string `orm:"max_length=60"`
+}
+
+// Podcast stands in for tests/admin_views/models.py::Podcast.
 type Podcast struct {
-	ID          int64
-	Name        string `orm:"max_length=60"`
+	ViewsMedia
 	ReleaseDate orm.Date
 }
 
 // Meta orders podcasts by release date, as Django's Podcast does.
 func (Podcast) Meta() orm.Meta { return orm.Meta{Ordering: []string{"release_date"}} }
+
+// Vodcast stands in for tests/admin_views/models.py::Vodcast. Django's
+// explicit parent link media is the automatic viewsmedia_ptr.
+type Vodcast struct {
+	ViewsMedia
+	Released bool
+}
+
+// podcastAdmin returns PodcastAdmin of tests/admin_views/admin.py.
+func podcastAdmin() admin.ModelAdmin {
+	return admin.ModelAdmin{
+		ListDisplay:   []string{"name", "release_date"},
+		ListEditable:  []string{"release_date"},
+		DateHierarchy: "release_date",
+		ListFilter:    []any{"name"},
+		SearchFields:  []string{"name"},
+		Ordering:      []string{"name"},
+	}
+}
 
 // dateHierarchyModels returns the models of the ported date hierarchy tests.
 func dateHierarchyModels() []any {
@@ -35,7 +58,7 @@ func dateHierarchyModels() []any {
 		auth.App{},
 		contenttypes.App{},
 		admin.App{},
-		djangotest.App("admin_views", &Podcast{}, &Question{}, &Answer{}),
+		djangotest.App("admin_views", &ViewsMedia{}, &Podcast{}, &Question{}, &Answer{}),
 	}
 }
 

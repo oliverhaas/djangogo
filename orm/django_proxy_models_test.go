@@ -810,8 +810,5 @@ func TestProxySelectRelatedOnly(t *testing.T) {
 // defines through the concrete model; Go compares structs of two types as
 // different values.
 
-// Ported from Django: tests/proxy_models/tests.py::ProxyModelAdminTests.test_cascade_delete_proxy_model_admin_warning
-// Ported from Django: tests/proxy_models/tests.py::ProxyModelAdminTests.test_delete_str_in_model_admin
-func TestProxyModelAdmin(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: multi-table inheritance, Django: deletes a ProxyTrackerUser, whose TrackerUser is a multi-table child of BaseUser, through the admin")
-}
+// tests/proxy_models/tests.py::ProxyModelAdminTests reaches the admin and is
+// ported in admin/django_proxy_models_admin_test.go.

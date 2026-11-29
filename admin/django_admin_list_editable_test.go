@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"testing"
+	"time"
 
 	"github.com/oliverhaas/djangogo/admin"
 	"github.com/oliverhaas/djangogo/djangotest"
@@ -104,7 +105,8 @@ func (Language) Meta() orm.Meta { return orm.Meta{Ordering: []string{"iso"}} }
 // listEditableModels returns the models of AdminViewListEditable.
 func listEditableModels() []any {
 	return append(saveAsModels(), djangotest.App("admin_views",
-		&FoodDelivery{}, &Collector{}, &Category{}, &UnorderedObject{}, &Story{}, &OtherStory{}, &ParentWithUUIDPK{}, &Language{}))
+		&FoodDelivery{}, &Collector{}, &Category{}, &UnorderedObject{}, &Story{}, &OtherStory{}, &ParentWithUUIDPK{}, &Language{},
+		&ViewsMedia{}, &Podcast{}, &Vodcast{}))
 }
 
 // personAdmin returns PersonAdmin of tests/admin_views/admin.py on db.
@@ -181,6 +183,12 @@ func listEditableEnv(t *testing.T, db *orm.DB) (*adminTestEnv, [3]*Person) {
 			ListDisplay:  []string{"iso", "shortlist", "english_name", "name"},
 			ListEditable: []string{"shortlist"},
 		})
+		admin.Register[Podcast](site, podcastAdmin())
+		admin.Register[Vodcast](site, admin.ModelAdmin{
+			ListDisplay:  []string{"name", "released"},
+			ListEditable: []string{"released"},
+			Ordering:     []string{"name"},
+		})
 	})
 	env.client.ForceLogin(createTestUser(t, db, "super", "secret", true, true))
 	per := [3]*Person{
@@ -224,8 +232,28 @@ func getPerson(t *testing.T, db *orm.DB, name string) *Person {
 	return &p
 }
 
-// FIXME-PORT: tests/admin_views/tests.py::AdminViewListEditable.test_inheritance
-// and test_inheritance_2 need multi-table inheritance.
+// Ported from Django: tests/admin_views/tests.py::AdminViewListEditable.test_inheritance
+func TestListEditableInheritance(t *testing.T) {
+	djangotest.EachDB(t, listEditableModels(), func(t *testing.T, db *orm.DB) {
+		env, _ := listEditableEnv(t, db)
+		mustCreate(t, db, &Podcast{
+			ViewsMedia:  ViewsMedia{Name: "This Week in Django"},
+			ReleaseDate: orm.NewDate(time.Now().Date()),
+		})
+		resp := env.client.Get(mustReverse(t, env.router, "admin:admin_views_podcast_changelist"))
+		djangotest.AssertEqual(t, resp.StatusCode, 200)
+	})
+}
+
+// Ported from Django: tests/admin_views/tests.py::AdminViewListEditable.test_inheritance_2
+func TestListEditableInheritance2(t *testing.T) {
+	djangotest.EachDB(t, listEditableModels(), func(t *testing.T, db *orm.DB) {
+		env, _ := listEditableEnv(t, db)
+		mustCreate(t, db, &Vodcast{ViewsMedia: ViewsMedia{Name: "This Week in Django"}, Released: true})
+		resp := env.client.Get(mustReverse(t, env.router, "admin:admin_views_vodcast_changelist"))
+		djangotest.AssertEqual(t, resp.StatusCode, 200)
+	})
+}
 
 // Ported from Django: tests/admin_views/tests.py::AdminViewListEditable.test_custom_pk
 func TestListEditableCustomPK(t *testing.T) {

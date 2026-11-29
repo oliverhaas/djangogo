@@ -305,6 +305,12 @@ type NonAutoPKBook struct {
 	Title  string                `orm:"max_length=50"`
 }
 
+// NonAutoPKBookChild stands in for
+// tests/admin_inlines/models.py::NonAutoPKBookChild.
+type NonAutoPKBookChild struct {
+	NonAutoPKBook
+}
+
 // EditablePKBook stands in for tests/admin_inlines/models.py::EditablePKBook.
 type EditablePKBook struct {
 	ManualPK int64                 `orm:"pk;type=int"`
@@ -351,6 +357,28 @@ type UUIDChild struct {
 	Parent orm.FK[UUIDParent] `orm:"on_delete=cascade"`
 }
 
+// LifeForm stands in for tests/admin_inlines/models.py::LifeForm.
+type LifeForm struct {
+	ID int64
+}
+
+// ExtraTerrestrial stands in for
+// tests/admin_inlines/models.py::ExtraTerrestrial.
+type ExtraTerrestrial struct {
+	LifeForm
+	Name string `orm:"max_length=100"`
+}
+
+// Sighting stands in for tests/admin_inlines/models.py::Sighting.
+type Sighting struct {
+	ID    int64
+	Et    orm.FK[ExtraTerrestrial] `orm:"on_delete=cascade"`
+	Place string                   `orm:"max_length=100"`
+}
+
+// String returns the place, Django's __str__.
+func (s Sighting) String() string { return s.Place }
+
 // inlinesModels returns the model set of the ported admin_inlines tests.
 func inlinesModels() []any {
 	return []any{auth.App{}, contenttypes.App{}, admin.App{}, djangotest.App("admin_inlines",
@@ -361,7 +389,8 @@ func inlinesModels() []any {
 		&SomeParentModel{}, &SomeChildModel{}, &ShowInlineParent{}, &ShowInlineChild{},
 		&ProfileCollection{}, &Profile{}, &VerboseNameProfile{}, &VerboseNamePluralProfile{},
 		&BothVerboseNameProfile{}, &Photographer{}, &Photo{},
-		&InlinesAuthor{}, &NonAutoPKBook{}, &EditablePKBook{},
+		&InlinesAuthor{}, &NonAutoPKBook{}, &NonAutoPKBookChild{}, &EditablePKBook{},
+		&LifeForm{}, &ExtraTerrestrial{}, &Sighting{},
 		&ParentModelWithCustomPk{}, &ChildModel1{}, &ChildModel2{}, &UUIDParent{}, &UUIDChild{},
 	)}
 }
@@ -539,7 +568,12 @@ func registerInlinesAdmin(site *admin.AdminSite, db *orm.DB) {
 		admin.StackedInline[InlinesAuthor, NonAutoPKBook](admin.InlineModelAdmin{Classes: []string{"collapse"}}),
 		admin.TabularInline[InlinesAuthor, EditablePKBook](admin.InlineModelAdmin{}),
 		admin.StackedInline[InlinesAuthor, EditablePKBook](admin.InlineModelAdmin{}),
+		admin.TabularInline[InlinesAuthor, NonAutoPKBookChild](admin.InlineModelAdmin{Classes: []string{"collapse"}}),
 	}})
+	admin.Register[ExtraTerrestrial](site, admin.ModelAdmin{Inlines: []admin.Inline{
+		admin.TabularInline[ExtraTerrestrial, Sighting](admin.InlineModelAdmin{ShowChangeLink: true}),
+	}})
+	admin.Register[Sighting](site, admin.ModelAdmin{})
 	admin.Register[ParentModelWithCustomPk](site, admin.ModelAdmin{Inlines: []admin.Inline{
 		admin.TabularInline[ParentModelWithCustomPk, ChildModel1](admin.InlineModelAdmin{}),
 		admin.StackedInline[ParentModelWithCustomPk, ChildModel2](admin.InlineModelAdmin{}),
@@ -1039,7 +1073,25 @@ func createCustomPKFamily(t *testing.T, db *orm.DB) *ParentModelWithCustomPk {
 
 // Ported from Django: tests/admin_inlines/tests.py::TestInline.test_create_inlines_on_inherited_model
 func TestInlineCreateOnInheritedModel(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: the ORM has no multi-table inheritance, Django: ExtraTerrestrial(LifeForm)")
+	// An object can be created with inlines when it inherits another class.
+	djangotest.EachDB(t, inlinesModels(), func(t *testing.T, db *orm.DB) {
+		env := inlinesSuperEnv(t, db)
+		data := url.Values{
+			"name":                       {"Martian"},
+			"sighting_set-TOTAL_FORMS":   {"1"},
+			"sighting_set-INITIAL_FORMS": {"0"},
+			"sighting_set-MAX_NUM_FORMS": {"0"},
+			"sighting_set-0-place":       {"Zone 51"},
+			"_save":                      {"Save"},
+		}
+		resp := env.client.Post(mustReverse(t, env.router, "admin:admin_inlines_extraterrestrial_add"), data)
+		djangotest.AssertEqual(t, resp.StatusCode, 302)
+		n, err := orm.Query[Sighting](db).Filter("et__name", "Martian").Count(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, n, int64(1))
+	})
 }
 
 // Ported from Django: tests/admin_inlines/tests.py::TestInline.test_custom_get_extra_form
@@ -1134,7 +1186,18 @@ func TestInlineNonAutoNonEditablePK(t *testing.T) {
 
 // Ported from Django: tests/admin_inlines/tests.py::TestInline.test_inline_nonauto_noneditable_inherited_pk
 func TestInlineNonAutoNonEditableInheritedPK(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: the ORM has no multi-table inheritance, Django: NonAutoPKBookChild")
+	djangotest.EachDB(t, inlinesModels(), func(t *testing.T, db *orm.DB) {
+		env := inlinesSuperEnv(t, db)
+		resp := env.client.Get(mustReverse(t, env.router, "admin:admin_inlines_inlinesauthor_add"))
+		djangotest.AssertContains(t, resp,
+			`<input id="id_nonautopkbookchild_set-0-nonautopkbook_ptr" `+
+				`name="nonautopkbookchild_set-0-nonautopkbook_ptr" type="hidden">`,
+			djangotest.HTML())
+		djangotest.AssertContains(t, resp,
+			`<input id="id_nonautopkbookchild_set-2-nonautopkbook_ptr" `+
+				`name="nonautopkbookchild_set-2-nonautopkbook_ptr" type="hidden">`,
+			djangotest.HTML())
+	})
 }
 
 // Ported from Django: tests/admin_inlines/tests.py::TestInline.test_inline_editable_pk

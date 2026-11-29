@@ -1230,9 +1230,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   link, as Django's serializers do, and loading a child writes its own
   table only. A model formset of a child renders its parent link as a hidden
   field, and an inline formset finds a foreign key to an ancestor of the
-  parent model, as Django's `_get_foreign_key` does. A model has one
-  concrete parent at most, there is no explicit `parent_link=True` field,
-  and the admin does not handle multi-table inheritance yet.
+  parent model, as Django's `_get_foreign_key` does. The admin adds and
+  edits a child with its inlines, and its delete page lists the parent and
+  child rows of an object. A model has one concrete parent at most, and
+  there is no explicit `parent_link=True` field.
 
 ### Changed
 

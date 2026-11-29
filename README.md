@@ -197,8 +197,7 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
   named after the Go type of the child. Deleting a child deletes the rows of
   its parents unless `orm.KeepParents()` is given. The serializers write
   the fields a child declares itself, as Django's do. An inline formset
-  finds a foreign key to an ancestor of its parent model. The admin does not
-  handle multi-table inheritance yet.
+  finds a foreign key to an ancestor of its parent model.
   `unique_for_date`, `unique_for_year` and `unique_for_month` read a datetime
   in UTC. A constraint has no `deferrable`, `include` or `opclasses`,
   cannot refer to a field across a relation, and its expressions cannot be

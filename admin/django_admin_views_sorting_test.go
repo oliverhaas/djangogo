@@ -113,7 +113,7 @@ func sortingModels() []any {
 		admin.App{},
 		djangotest.App("admin_views",
 			&MethodArticle{}, &AdminOrderedField{}, &AdminOrderedModelMethod{}, &AdminOrderedAdminMethod{},
-			&AdminOrderedCallable{}, &ComplexSortedPerson{}, &Podcast{}),
+			&AdminOrderedCallable{}, &ComplexSortedPerson{}, &ViewsMedia{}, &Podcast{}),
 	}
 }
 
@@ -359,14 +359,7 @@ func TestMultipleSortSameField(t *testing.T) {
 				template.HTMLEscapeString(obj.(*ComplexSortedPerson).Name) + `</span>`)
 		}
 		env := newAdminTestEnv(t, db, func(site *admin.AdminSite) {
-			admin.Register[Podcast](site, admin.ModelAdmin{
-				ListDisplay:   []string{"name", "release_date"},
-				ListEditable:  []string{"release_date"},
-				DateHierarchy: "release_date",
-				ListFilter:    []any{"name"},
-				SearchFields:  []string{"name"},
-				Ordering:      []string{"name"},
-			})
+			admin.Register[Podcast](site, podcastAdmin())
 			admin.Register[ComplexSortedPerson](site, admin.ModelAdmin{
 				ListDisplay: []string{"name", "age", "is_employee", "colored_name"},
 				Ordering:    []string{"name"},
@@ -381,8 +374,8 @@ func TestMultipleSortSameField(t *testing.T) {
 		// correspond to the same ordering field.
 		dateOf := func(t time.Time) orm.Date { return orm.NewDate(t.Year(), t.Month(), t.Day()) }
 		dt := time.Now()
-		p1 := &Podcast{Name: "A", ReleaseDate: dateOf(dt)}
-		p2 := &Podcast{Name: "B", ReleaseDate: dateOf(dt.AddDate(0, 0, -10))}
+		p1 := &Podcast{ViewsMedia: ViewsMedia{Name: "A"}, ReleaseDate: dateOf(dt)}
+		p2 := &Podcast{ViewsMedia: ViewsMedia{Name: "B"}, ReleaseDate: dateOf(dt.AddDate(0, 0, -10))}
 		mustCreate(t, db, p1)
 		mustCreate(t, db, p2)
 		link1 := mustReverse(t, env.router, "admin:admin_views_podcast_change", p1.ID)
