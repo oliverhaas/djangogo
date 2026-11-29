@@ -153,6 +153,7 @@ func New(settings conf.Settings, appConfigs ...apps.Config) (*Application, error
 		_ = app.Close()
 		return nil, err
 	}
+	app.configureFiles()
 	// The receivers of post_migrate that contenttypes and auth connect when
 	// they are ready, so they run before the hooks of the project.
 	if appReg.IsInstalled(contenttypes.App{}.Name()) {

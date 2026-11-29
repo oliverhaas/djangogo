@@ -13,7 +13,8 @@ import (
 // as settings.E001.
 const (
 	staticURLSetting          = "STATIC_URL"
-	staticURLID               = "urls.E006"
+	mediaURLSetting           = "MEDIA_URL"
+	urlSettingID              = "urls.E006"
 	csrfTrustedOriginsSetting = "CSRF_TRUSTED_ORIGINS"
 	csrfTrustedOriginsID      = "4_0.E001"
 )
@@ -30,10 +31,11 @@ func settingProblems(s *conf.Settings, setting, id string) []Message {
 	return messages
 }
 
-// checkStaticURL reports a StaticURL that does not end with a slash
-// (urls.E006, Django's check_url_settings).
-func checkStaticURL(s *conf.Settings) []Message {
-	return settingProblems(s, staticURLSetting, staticURLID)
+// checkURLSettings reports a StaticURL and a MediaURL that do not end with a
+// slash (urls.E006, Django's check_url_settings).
+func checkURLSettings(s *conf.Settings) []Message {
+	return append(settingProblems(s, staticURLSetting, urlSettingID),
+		settingProblems(s, mediaURLSetting, urlSettingID)...)
 }
 
 // checkCSRFTrustedOrigins reports every entry of CSRFTrustedOrigins without a
@@ -48,14 +50,16 @@ func checkCSRFTrustedOrigins(s *conf.Settings) []Message {
 // settings.E002. Django raises ImproperlyConfigured for most of them where it
 // reads the setting.
 func checkSettings(s *conf.Settings) []Message {
-	var messages []Message
-	for _, p := range s.Validate() {
-		if p.Setting == staticURLSetting || p.Setting == csrfTrustedOriginsSetting {
+	problems, namespaceErrors := s.Validate(), s.NamespaceErrors()
+	messages := make([]Message, 0, len(problems)+len(namespaceErrors))
+	for _, p := range problems {
+		switch p.Setting {
+		case staticURLSetting, mediaURLSetting, csrfTrustedOriginsSetting:
 			continue
 		}
 		messages = append(messages, Error(p.Setting+": "+p.Msg, ID("settings.E001")))
 	}
-	for _, err := range s.NamespaceErrors() {
+	for _, err := range namespaceErrors {
 		messages = append(messages, Error(err.Error(), ID("settings.E002")))
 	}
 	return messages

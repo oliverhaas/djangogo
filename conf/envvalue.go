@@ -4,6 +4,7 @@ import (
 	"encoding"
 	"errors"
 	"fmt"
+	"io/fs"
 	"math"
 	"reflect"
 	"strconv"
@@ -16,6 +17,9 @@ var (
 	// durationType is handled before the integer kinds: its text is seconds or
 	// a Go duration, not nanoseconds.
 	durationType = reflect.TypeFor[time.Duration]()
+	// fileModeType is handled before the integer kinds: its text is octal, as
+	// Django writes a mode in Python.
+	fileModeType = reflect.TypeFor[fs.FileMode]()
 	// textUnmarshalerType marks the types that parse their own text.
 	textUnmarshalerType = reflect.TypeFor[encoding.TextUnmarshaler]()
 )
@@ -205,6 +209,16 @@ func parseText(dst reflect.Value, raw string) error {
 			return err
 		}
 		dst.SetInt(int64(d))
+		return nil
+	}
+	if t == fileModeType {
+		text := strings.TrimSpace(raw)
+		text = strings.TrimPrefix(strings.TrimPrefix(text, "0o"), "0O")
+		n, err := strconv.ParseUint(text, 8, 32)
+		if err != nil || n > uint64(fs.ModePerm) {
+			return &syntaxError{kind: "file mode", value: raw, hint: `want an octal mode up to 777 such as "644" or "0o644"`}
+		}
+		dst.SetUint(n)
 		return nil
 	}
 	if reflect.PointerTo(t).Implements(textUnmarshalerType) {

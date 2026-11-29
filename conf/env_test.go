@@ -1,6 +1,7 @@
 package conf_test
 
 import (
+	"io/fs"
 	"reflect"
 	"slices"
 	"testing"
@@ -28,6 +29,8 @@ func envValueFor(f taggedField) (raw string, want any) {
 		return "90", 90 * time.Second
 	case int:
 		return "42", 42
+	case fs.FileMode:
+		return "0o751", fs.FileMode(0o751)
 	}
 	return "", nil
 }
@@ -91,6 +94,11 @@ func TestApplyEnvValueSyntax(t *testing.T) {
 		{"Go duration", "SESSION_COOKIE_AGE", "36h", func(s *conf.Settings) any { return s.SessionCookieAge }, 36 * time.Hour},
 		{"Go duration of two units", "CSRF_COOKIE_AGE", "1h30m", func(s *conf.Settings) any { return s.CSRFCookieAge }, 90 * time.Minute},
 		{"duration with spaces", "CSRF_COOKIE_AGE", " 90 ", func(s *conf.Settings) any { return s.CSRFCookieAge }, 90 * time.Second},
+
+		{"file mode in octal", "FILE_UPLOAD_PERMISSIONS", "640", func(s *conf.Settings) any { return s.FileUploadPermissions }, fs.FileMode(0o640)},
+		{"file mode with 0o", "FILE_UPLOAD_PERMISSIONS", "0o600", func(s *conf.Settings) any { return s.FileUploadPermissions }, fs.FileMode(0o600)},
+		{"file mode with 0", "FILE_UPLOAD_DIRECTORY_PERMISSIONS", " 0755 ", func(s *conf.Settings) any { return s.FileUploadDirectoryPermissions }, fs.FileMode(0o755)},
+		{"file mode of zero", "FILE_UPLOAD_PERMISSIONS", "0", func(s *conf.Settings) any { return s.FileUploadPermissions }, fs.FileMode(0)},
 
 		{
 			"list", "ALLOWED_HOSTS", "a.example,b.example",
@@ -159,6 +167,7 @@ func TestApplyEnvBooleans(t *testing.T) {
 // variable and quotes the value, and the field keeps its value.
 func TestApplyEnvMalformedValue(t *testing.T) {
 	const durationHint = ` (want a number of seconds or a Go duration such as "36h")`
+	const modeHint = ` (want an octal mode up to 777 such as "644" or "0o644")`
 	tests := []struct {
 		tag   string
 		value string
@@ -178,6 +187,9 @@ func TestApplyEnvMalformedValue(t *testing.T) {
 		{"SESSION_COOKIE_AGE", "soon", `conf: DJANGOGO_SESSION_COOKIE_AGE: invalid duration "soon"` + durationHint},
 		{"SESSION_COOKIE_AGE", "", `conf: DJANGOGO_SESSION_COOKIE_AGE: invalid duration ""` + durationHint},
 		{"SESSION_COOKIE_AGE", "1.5", `conf: DJANGOGO_SESSION_COOKIE_AGE: invalid duration "1.5"` + durationHint},
+		{"FILE_UPLOAD_PERMISSIONS", "rw-r--r--", `conf: DJANGOGO_FILE_UPLOAD_PERMISSIONS: invalid file mode "rw-r--r--"` + modeHint},
+		{"FILE_UPLOAD_PERMISSIONS", "0o648", `conf: DJANGOGO_FILE_UPLOAD_PERMISSIONS: invalid file mode "0o648"` + modeHint},
+		{"FILE_UPLOAD_PERMISSIONS", "4755", `conf: DJANGOGO_FILE_UPLOAD_PERMISSIONS: invalid file mode "4755"` + modeHint},
 		{
 			"CSRF_COOKIE_AGE", "9223372036854775807",
 			`conf: DJANGOGO_CSRF_COOKIE_AGE: invalid duration "9223372036854775807" (out of range)`,

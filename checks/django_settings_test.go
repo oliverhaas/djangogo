@@ -21,22 +21,24 @@ func taggedMessages(s conf.Settings, tag string) []checks.Message {
 	return checks.Default.Run(&checks.Context{Settings: &s}, checks.RunOptions{Tags: []string{tag}})
 }
 
-// TestSlashNoErrors accepts a STATIC_URL that ends with a slash. There is no
-// MEDIA_URL setting, so the port sets STATIC_URL alone.
+// TestSlashNoErrors accepts a STATIC_URL and a MEDIA_URL that end with a
+// slash.
 //
 // Ported from Django: tests/check_framework/test_urls.py::CheckURLSettingsTests.test_slash_no_errors
 func TestSlashNoErrors(t *testing.T) {
 	s := conf.Defaults()
 	s.StaticURL = "a/"
+	s.MediaURL = "b/"
 	assertMessages(t, taggedMessages(s, checks.TagURLs))
 }
 
-// TestEmptyStringNoErrors accepts an empty STATIC_URL.
+// TestEmptyStringNoErrors accepts an empty STATIC_URL and MEDIA_URL.
 //
 // Ported from Django: tests/check_framework/test_urls.py::CheckURLSettingsTests.test_empty_string_no_errors
 func TestEmptyStringNoErrors(t *testing.T) {
 	s := conf.Defaults()
 	s.StaticURL = ""
+	s.MediaURL = ""
 	assertMessages(t, taggedMessages(s, checks.TagURLs))
 }
 
@@ -58,6 +60,16 @@ func TestStaticURLDoubleSlashAllowed(t *testing.T) {
 	s := conf.Defaults()
 	s.StaticURL = "slashes//"
 	assertMessages(t, taggedMessages(s, checks.TagURLs))
+}
+
+// TestMediaURLNoSlash reports a MEDIA_URL that does not end with a slash.
+//
+// Ported from Django: tests/check_framework/test_urls.py::CheckURLSettingsTests.test_media_url_no_slash
+func TestMediaURLNoSlash(t *testing.T) {
+	s := conf.Defaults()
+	s.MediaURL = "noslash"
+	assertMessages(t, taggedMessages(s, checks.TagURLs),
+		checks.Error("The MEDIA_URL setting must end with a slash.", checks.ID("urls.E006")))
 }
 
 // TestInvalidURL reports a trusted origin without a scheme. The text is the

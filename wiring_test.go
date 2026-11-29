@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -21,6 +22,7 @@ import (
 	"github.com/oliverhaas/djangogo/contenttypes"
 	"github.com/oliverhaas/djangogo/csrf"
 	"github.com/oliverhaas/djangogo/djangotest"
+	"github.com/oliverhaas/djangogo/files"
 	"github.com/oliverhaas/djangogo/messages"
 	"github.com/oliverhaas/djangogo/migrations"
 	"github.com/oliverhaas/djangogo/orm"
@@ -35,8 +37,8 @@ func (routeApp) Name() string         { return "routes" }
 func (a routeApp) URLs() []urls.Route { return a.routes }
 
 // newWiredApp builds an application for the settings, with the secret key and
-// the allowed host of the tests filled in, and puts the auth configuration
-// back after the test.
+// the allowed host of the tests filled in, and puts the auth and files
+// configurations back after the test.
 func newWiredApp(t *testing.T, s conf.Settings, configs ...apps.Config) *Application {
 	t.Helper()
 	app, err := newWiredAppErr(t, s, configs...)
@@ -52,6 +54,7 @@ func newWiredAppErr(t *testing.T, s conf.Settings, configs ...apps.Config) (*App
 	t.Helper()
 	prev := auth.CurrentConfig()
 	t.Cleanup(func() { auth.Configure(prev) })
+	t.Cleanup(files.Configure(files.CurrentConfig()))
 	if s.SecretKey == "" {
 		s.SecretKey = "k"
 	}
@@ -497,4 +500,43 @@ func TestAuthCommandsAreRegistered(t *testing.T) {
 	if err := app.Execute([]string{"clearsessions"}); err != nil {
 		t.Errorf("clearsessions: %v", err)
 	}
+}
+
+// No Django test exists: New applies the file settings to the files package
+// and keeps the storages that the project sets in code.
+func TestFileSettings(t *testing.T) {
+	t.Cleanup(files.Configure(files.CurrentConfig()))
+	custom := &files.FileSystemStorage{}
+	cfg := files.DefaultConfig()
+	cfg.Storages = map[string]files.Storage{files.DefaultStorageAlias: custom}
+	files.Configure(cfg)
+
+	s := conf.Defaults()
+	s.MediaRoot = t.TempDir()
+	s.MediaURL = "/media/"
+	s.FileUploadPermissions = 0o600
+	s.FileUploadDirectoryPermissions = 0o700
+	s.UseTZ = false
+	s.TimeZone = "Europe/Berlin"
+	newWiredApp(t, s)
+
+	got := files.CurrentConfig()
+	djangotest.AssertEqual(t, got.MediaRoot, s.MediaRoot)
+	djangotest.AssertEqual(t, got.MediaURL, "/media/")
+	djangotest.AssertEqual(t, got.FileUploadPermissions, fs.FileMode(0o600))
+	djangotest.AssertEqual(t, got.FileUploadDirectoryPermissions, fs.FileMode(0o700))
+	djangotest.AssertEqual(t, got.UseTZ, false)
+	djangotest.AssertEqual(t, got.Location.String(), "Europe/Berlin")
+	storage, err := files.Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if storage != custom {
+		t.Errorf("default storage = %v, want the one set in code", storage)
+	}
+	url, err := storage.URL("a b.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	djangotest.AssertEqual(t, url, "/media/a%20b.txt")
 }

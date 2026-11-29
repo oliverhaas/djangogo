@@ -1436,6 +1436,18 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `AdminSite.PasswordChangeForm` (Django's `password_change_form`), and the
   default is `admin.NewAdminPasswordChangeForm`, which marks the labels of
   required fields with the class "required".
+- The new `files` package stores files, Django's `django.core.files.storage`.
+  `files.FileSystemStorage` keeps them in a directory, with Django's free
+  names for taken ones, the `max_length` truncation, a lock while it writes,
+  the upload modes and the checks against path traversal. `files.Get` and
+  `files.Default` return the storages of `files.Config.Storages` by alias.
+  A storage that changes one step of saving, such as `AvailableName`, calls
+  the package functions `files.Save` and `files.AvailableName` with itself.
+  The settings `MediaRoot`, `MediaURL`, `FileUploadPermissions` and
+  `FileUploadDirectoryPermissions` (`MEDIA_ROOT`, `MEDIA_URL`,
+  `FILE_UPLOAD_PERMISSIONS` and `FILE_UPLOAD_DIRECTORY_PERMISSIONS`, the
+  modes in octal) configure it, and the check `urls.E006` reports a
+  `MEDIA_URL` without a trailing slash.
 
 ### Changed
 

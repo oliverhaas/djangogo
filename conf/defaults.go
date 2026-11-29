@@ -46,7 +46,8 @@ func Defaults() Settings {
 		TimeZone:  "UTC",
 		UseTZ:     true,
 
-		StaticURL: "/static/",
+		StaticURL:             "/static/",
+		FileUploadPermissions: 0o644,
 
 		AuthUserModel:        "auth.User",
 		LoginURL:             "/accounts/login/",

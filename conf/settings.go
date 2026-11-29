@@ -1,6 +1,9 @@
 package conf
 
-import "time"
+import (
+	"io/fs"
+	"time"
+)
 
 // Session engines accepted by Settings.SessionEngine.
 const (
@@ -85,6 +88,22 @@ type Settings struct {
 	// StaticFilesDirs lists extra directories searched for static files
 	// before the apps' own (STATICFILES_DIRS).
 	StaticFilesDirs []string `env:"STATICFILES_DIRS"`
+	// MediaRoot is the directory of the files that the default file storage
+	// keeps, such as uploads (MEDIA_ROOT). Empty means the current directory.
+	MediaRoot string `env:"MEDIA_ROOT"`
+	// MediaURL is the URL prefix of the files in MediaRoot (MEDIA_URL). A
+	// value that is not empty ends with a slash.
+	MediaURL string `env:"MEDIA_URL"`
+	// FileUploadPermissions is the mode of a file that the file system
+	// storage saves (FILE_UPLOAD_PERMISSIONS, default 0o644). The
+	// environment gives it in octal, as "644" or "0o644". Zero, set on the
+	// result of Defaults, leaves the mode 0o666 less the umask.
+	FileUploadPermissions fs.FileMode `env:"FILE_UPLOAD_PERMISSIONS"`
+	// FileUploadDirectoryPermissions is the mode of a directory that the file
+	// system storage creates (FILE_UPLOAD_DIRECTORY_PERMISSIONS). The
+	// environment gives it in octal. Zero leaves the mode 0o777 less the
+	// umask.
+	FileUploadDirectoryPermissions fs.FileMode `env:"FILE_UPLOAD_DIRECTORY_PERMISSIONS"`
 	// FixtureDirs lists extra directories searched for fixtures after the
 	// apps' own (FIXTURE_DIRS).
 	FixtureDirs []string `env:"FIXTURE_DIRS"`

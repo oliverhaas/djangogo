@@ -29,8 +29,8 @@ type Problem struct {
 // SessionCookieSameSite or CSRFCookieSameSite
 // other than "Lax", "Strict", "None" (in any letter case) or the empty string,
 // which sends no attribute; a database whose driver NormalizeDriver does not
-// know; a TimeZone that Location cannot load; a StaticURL that is not empty
-// and does not end with a slash; a SecureProxySSLHeader that is not empty and
+// know; a TimeZone that Location cannot load; a StaticURL or a MediaURL that
+// is not empty and does not end with a slash; a SecureProxySSLHeader that is not empty and
 // does not hold exactly two values; a negative SessionCookieAge, CSRFCookieAge
 // or SecureHSTSSeconds; an XFrameOptions other than "DENY", "SAMEORIGIN" (in
 // any letter case) or the empty string, which means "DENY"; a
@@ -53,6 +53,9 @@ func (s *Settings) Validate() []Problem {
 	}
 	if c.StaticURL != "" && !strings.HasSuffix(c.StaticURL, "/") {
 		v.addf("STATIC_URL", "The STATIC_URL setting must end with a slash.")
+	}
+	if c.MediaURL != "" && !strings.HasSuffix(c.MediaURL, "/") {
+		v.addf("MEDIA_URL", "The MEDIA_URL setting must end with a slash.")
 	}
 	switch c.SessionEngine {
 	case SessionEngineDB, SessionEngineFile, SessionEngineSignedCookies:

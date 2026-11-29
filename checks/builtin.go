@@ -9,7 +9,7 @@ package checks
 // so a run for TagSettings shows every invalid setting.
 func init() {
 	Default.Register(checkModels, TagModels)
-	Default.Register(onSettings(checkStaticURL), TagURLs, TagSettings)
+	Default.Register(onSettings(checkURLSettings), TagURLs, TagSettings)
 	Default.Register(onSettings(checkCSRFTrustedOrigins), TagCompatibility, TagSettings)
 	Default.Register(onSettings(checkSettings), TagSettings)
 	Default.Register(onSettings(checkStaticFilesDirs), TagStaticfiles)

@@ -16,6 +16,7 @@ import (
 	"github.com/oliverhaas/djangogo/conf"
 	"github.com/oliverhaas/djangogo/contenttypes"
 	"github.com/oliverhaas/djangogo/csrf"
+	"github.com/oliverhaas/djangogo/files"
 	"github.com/oliverhaas/djangogo/mail"
 	"github.com/oliverhaas/djangogo/messages"
 	"github.com/oliverhaas/djangogo/middleware"
@@ -26,7 +27,7 @@ import (
 )
 
 // This file turns the settings into the configuration of the contrib
-// packages: the auth app, the mail package, the session and CSRF
+// packages: the auth app, the mail and files packages, the session and CSRF
 // middleware, the context processors of the template engine and the
 // post-migrate hook that creates content types and permissions.
 
@@ -111,6 +112,24 @@ func (a *Application) configureMail() error {
 		DefaultCharset:   s.DefaultCharset,
 	})
 	return nil
+}
+
+// configureFiles applies the file settings to the files package. It starts
+// from the active configuration, so the storages a project sets in code
+// before New stay.
+func (a *Application) configureFiles() {
+	s := a.Settings
+	// Validate reports a TimeZone that does not load; the times of the file
+	// system storage then take the local time zone.
+	loc, _ := s.Location()
+	cfg := files.CurrentConfig()
+	cfg.MediaRoot = s.MediaRoot
+	cfg.MediaURL = s.MediaURL
+	cfg.FileUploadPermissions = s.FileUploadPermissions
+	cfg.FileUploadDirectoryPermissions = s.FileUploadDirectoryPermissions
+	cfg.UseTZ = s.UseTZ
+	cfg.Location = loc
+	files.Configure(cfg)
 }
 
 // mailBackendName returns the name of the mail backend that Django's dotted

@@ -226,6 +226,7 @@ func TestValidateReportsEveryProblem(t *testing.T) {
 	s.Database.Driver = "mysql"
 	s.TimeZone = "Mars/Olympus"
 	s.StaticURL = "static"
+	s.MediaURL = "media"
 	s.SessionEngine = "cache"
 	s.MessageStorage = "cache"
 	s.SessionCookieAge = -1
@@ -243,7 +244,7 @@ func TestValidateReportsEveryProblem(t *testing.T) {
 		settings = append(settings, problem.Setting)
 	}
 	djangotest.AssertEqual(t, settings, []string{
-		"PORT", "DATABASES", "TIME_ZONE", "STATIC_URL", "SESSION_ENGINE", "MESSAGE_STORAGE", "SESSION_COOKIE_AGE",
+		"PORT", "DATABASES", "TIME_ZONE", "STATIC_URL", "MEDIA_URL", "SESSION_ENGINE", "MESSAGE_STORAGE", "SESSION_COOKIE_AGE",
 		"SESSION_COOKIE_SAMESITE", "CSRF_TRUSTED_ORIGINS", "CSRF_COOKIE_AGE", "CSRF_COOKIE_SAMESITE",
 		"SECURE_HSTS_SECONDS", "SECURE_PROXY_SSL_HEADER", "X_FRAME_OPTIONS",
 	})

@@ -1,6 +1,7 @@
 package conf_test
 
 import (
+	"io/fs"
 	"reflect"
 	"testing"
 	"time"
@@ -35,7 +36,13 @@ var djangoDefaults = map[string]any{
 	"STATIC_URL":       "/static/", // differs: None
 	"STATIC_ROOT":      "",
 	"STATICFILES_DIRS": []string(nil),
-	"FIXTURE_DIRS":     []string(nil),
+	"MEDIA_ROOT":       "",
+	"MEDIA_URL":        "",
+
+	"FILE_UPLOAD_PERMISSIONS":           fs.FileMode(0o644),
+	"FILE_UPLOAD_DIRECTORY_PERMISSIONS": fs.FileMode(0),
+
+	"FIXTURE_DIRS": []string(nil),
 
 	"AUTH_USER_MODEL":     "auth.User",
 	"LOGIN_URL":           "/accounts/login/",

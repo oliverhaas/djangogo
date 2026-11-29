@@ -10,8 +10,7 @@ import (
 // The tests in this file are ports of the Django tests of the rules that
 // Settings.Validate applies. Django spreads these rules over system checks
 // and over the code that reads a setting; here Validate returns them as
-// problems, and the checks package gives each one its message id. MEDIA_URL has
-// no field, so CheckURLSettingsTests.test_media_url_no_slash is not ported.
+// problems, and the checks package gives each one its message id.
 
 // staticURLProblems returns the problems of settings with the given STATIC_URL.
 func staticURLProblems(staticURL string) []conf.Problem {
@@ -20,14 +19,30 @@ func staticURLProblems(staticURL string) []conf.Problem {
 	return s.Validate()
 }
 
+// urlProblems returns the problems of settings with the given STATIC_URL and
+// MEDIA_URL.
+func urlProblems(staticURL, mediaURL string) []conf.Problem {
+	s := conf.Defaults()
+	s.StaticURL = staticURL
+	s.MediaURL = mediaURL
+	return s.Validate()
+}
+
 // Ported from Django: tests/check_framework/test_urls.py::CheckURLSettingsTests.test_slash_no_errors
 func TestSlashNoErrors(t *testing.T) {
-	djangotest.AssertEqual(t, staticURLProblems("a/"), nil)
+	djangotest.AssertEqual(t, urlProblems("a/", "b/"), nil)
 }
 
 // Ported from Django: tests/check_framework/test_urls.py::CheckURLSettingsTests.test_empty_string_no_errors
 func TestEmptyStringNoErrors(t *testing.T) {
-	djangotest.AssertEqual(t, staticURLProblems(""), nil)
+	djangotest.AssertEqual(t, urlProblems("", ""), nil)
+}
+
+// Ported from Django: tests/check_framework/test_urls.py::CheckURLSettingsTests.test_media_url_no_slash
+func TestMediaURLNoSlash(t *testing.T) {
+	djangotest.AssertEqual(t, urlProblems("/static/", "noslash"), []conf.Problem{
+		{Setting: "MEDIA_URL", Msg: "The MEDIA_URL setting must end with a slash."},
+	})
 }
 
 // Ported from Django: tests/check_framework/test_urls.py::CheckURLSettingsTests.test_static_url_no_slash
