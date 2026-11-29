@@ -22,6 +22,14 @@ type PrefetchBook struct {
 // Meta orders the books as Django's Book.Meta does.
 func (PrefetchBook) Meta() orm.Meta { return orm.Meta{Ordering: []string{"id"}} }
 
+// PrefetchBookWithYear is tests/prefetch_related/models.py::BookWithYear
+// without aged_authors, which no ported test reaches. Django's explicit
+// parent link book is the automatic prefetchbook_ptr.
+type PrefetchBookWithYear struct {
+	PrefetchBook
+	PublishedYear int64 `orm:"type=int"`
+}
+
 // PrefetchReader is tests/prefetch_related/models.py::Reader.
 type PrefetchReader struct {
 	ID        int64
@@ -95,7 +103,7 @@ func prefetchModels() []any {
 	return []any{
 		contenttypes.App{},
 		djangotest.App("prefetch_related",
-			&PrefetchBook{}, &PrefetchReader{}, &PrefetchTaggedItem{}, &PrefetchArticle{},
+			&PrefetchBook{}, &PrefetchBookWithYear{}, &PrefetchReader{}, &PrefetchTaggedItem{}, &PrefetchArticle{},
 			&PrefetchBookmark{}, &PrefetchComment{}),
 	}
 }
@@ -455,7 +463,27 @@ func mustModel(t *testing.T, db *orm.DB, v any) *orm.Model {
 // No Go counterpart: tests/prefetch_related/tests.py::GenericRelationTests.test_prefetch_GFK_uses_prepped_primary_key
 // subclasses UUIDField to override get_prep_value; Go fields have no
 // per-field prep hook.
-//
-// No Go counterpart: tests/prefetch_related/tests.py::GenericRelationTests.test_prefetch_GFK_fk_pk
-// points a generic foreign key at BookWithYear, a multi-table inheritance
-// child, and the orm has no model inheritance.
+
+// Ported from Django: tests/prefetch_related/tests.py::GenericRelationTests.test_prefetch_GFK_fk_pk
+func TestPrefetchGFKFKPK(t *testing.T) {
+	djangotest.EachDB(t, prefetchModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		book := mustCreate(t, db, &PrefetchBook{Title: "Poems"})
+		bookWithYear := mustCreate(t, db, &PrefetchBookWithYear{
+			PrefetchBook:  PrefetchBook{ID: book.ID, Title: book.Title},
+			PublishedYear: 2019,
+		})
+		comment := &PrefetchComment{Comment: "awesome"}
+		setObject(t, db, comment, "content_object", bookWithYear)
+		mustCreate(t, db, comment)
+		comments, err := orm.Query[PrefetchComment](db).PrefetchRelated("content_object").All(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		objs := make([]any, 0, len(comments))
+		for i := range comments {
+			objs = append(objs, getObject(t, db, &comments[i], "content_object"))
+		}
+		assertSameObjects(t, objs, []any{bookWithYear})
+	})
+}

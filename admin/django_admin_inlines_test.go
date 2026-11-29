@@ -218,14 +218,9 @@ type Profile struct {
 }
 
 // VerboseNameProfile stands in for
-// tests/admin_inlines/models.py::VerboseNameProfile. Django derives it from
-// Profile by multi-table inheritance, which the ORM does not have; the copy of
-// the fields keeps what the inline shows.
+// tests/admin_inlines/models.py::VerboseNameProfile.
 type VerboseNameProfile struct {
-	ID         int64
-	Collection orm.FK[ProfileCollection] `orm:"null;blank;on_delete=set_null"`
-	FirstName  string                    `orm:"max_length=100"`
-	LastName   string                    `orm:"max_length=100"`
+	Profile
 }
 
 // Meta sets the verbose name.
@@ -234,13 +229,9 @@ func (VerboseNameProfile) Meta() orm.Meta {
 }
 
 // VerboseNamePluralProfile stands in for
-// tests/admin_inlines/models.py::VerboseNamePluralProfile, a copy of Profile
-// for the same reason.
+// tests/admin_inlines/models.py::VerboseNamePluralProfile.
 type VerboseNamePluralProfile struct {
-	ID         int64
-	Collection orm.FK[ProfileCollection] `orm:"null;blank;on_delete=set_null"`
-	FirstName  string                    `orm:"max_length=100"`
-	LastName   string                    `orm:"max_length=100"`
+	Profile
 }
 
 // Meta sets the plural verbose name.
@@ -249,13 +240,9 @@ func (VerboseNamePluralProfile) Meta() orm.Meta {
 }
 
 // BothVerboseNameProfile stands in for
-// tests/admin_inlines/models.py::BothVerboseNameProfile, a copy of Profile for
-// the same reason.
+// tests/admin_inlines/models.py::BothVerboseNameProfile.
 type BothVerboseNameProfile struct {
-	ID         int64
-	Collection orm.FK[ProfileCollection] `orm:"null;blank;on_delete=set_null"`
-	FirstName  string                    `orm:"max_length=100"`
-	LastName   string                    `orm:"max_length=100"`
+	Profile
 }
 
 // Meta sets both verbose names.
@@ -263,12 +250,16 @@ func (BothVerboseNameProfile) Meta() orm.Meta {
 	return orm.Meta{VerboseName: "Model with both - name", VerboseNamePlural: "Model with both - plural name"}
 }
 
+// InlinesPerson stands in for tests/admin_inlines/models.py::Person. Its Go
+// name differs from Person of django_admin_views_test.go.
+type InlinesPerson struct {
+	ID        int64
+	Firstname string `orm:"max_length=15"`
+}
+
 // Photographer stands in for tests/admin_inlines/models.py::Photographer.
-// Django derives it from Person by multi-table inheritance; the firstname
-// field of Person is copied in.
 type Photographer struct {
-	ID          int64
-	Firstname   string `orm:"max_length=15"`
+	InlinesPerson
 	Fullname    string `orm:"max_length=100"`
 	Nationality string `orm:"max_length=100"`
 	Residency   string `orm:"max_length=100"`
@@ -388,7 +379,7 @@ func inlinesModels() []any {
 		&CapoFamiglia{}, &Consigliere{}, &SottoCapo{}, &ReadOnlyInline{}, &BinaryTree{},
 		&SomeParentModel{}, &SomeChildModel{}, &ShowInlineParent{}, &ShowInlineChild{},
 		&ProfileCollection{}, &Profile{}, &VerboseNameProfile{}, &VerboseNamePluralProfile{},
-		&BothVerboseNameProfile{}, &Photographer{}, &Photo{},
+		&BothVerboseNameProfile{}, &InlinesPerson{}, &Photographer{}, &Photo{},
 		&InlinesAuthor{}, &NonAutoPKBook{}, &NonAutoPKBookChild{}, &EditablePKBook{},
 		&LifeForm{}, &ExtraTerrestrial{}, &Sighting{},
 		&ParentModelWithCustomPk{}, &ChildModel1{}, &ChildModel2{}, &UUIDParent{}, &UUIDChild{},

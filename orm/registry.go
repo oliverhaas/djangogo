@@ -139,8 +139,15 @@ func (r *Registry) RegisterApp(app string, model any) (*Model, error) {
 		fields = declared
 		m2mFields = slices.DeleteFunc(m2mFields, hidden)
 		parentLink = link
+		private, rels, err := inheritPrivateFields(name, lay.parent, lay.parentIndex,
+			slices.Concat(fields, m2mFields), privateFields)
+		if err != nil {
+			return nil, err
+		}
 		fields = slices.Concat(parentFields, []*Field{link}, fields)
 		m2mFields = slices.Concat(parentM2M, m2mFields)
+		privateFields = slices.Concat(private, privateFields)
+		genericRels = slices.Concat(rels, genericRels)
 	}
 
 	// Step 5: resolve table name. The default is Django's "<app>_<model>" for a

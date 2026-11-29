@@ -232,6 +232,40 @@ func inheritParent(parent *Model, index []int) (fields, m2m []*Field, link *Fiel
 	return fields, m2m, link
 }
 
+// inheritPrivateFields returns copies of the private fields and generic
+// relations of parent, the model that the model named name embeds at index,
+// as Django's ModelBase copies the private fields of a parent. An inherited
+// generic relation has no related query name: its reverse relation is the
+// one of parent, as Django's GenericRelation with mti_inherited. A local
+// field of the same name as an inherited private field is Django's
+// FieldError.
+func inheritPrivateFields(name string, parent *Model, index []int, local []*Field, localPrivate []*PrivateField) ([]*PrivateField, []*GenericRelation, error) {
+	names := make(map[string]bool, len(local)+len(localPrivate))
+	for _, f := range local {
+		names[f.Attr] = true
+	}
+	for _, pf := range localPrivate {
+		names[pf.Attr] = true
+	}
+	private := make([]*PrivateField, 0, len(parent.privateFields))
+	for _, pf := range parent.privateFields {
+		if names[pf.Attr] {
+			return nil, nil, fmt.Errorf("orm: local field '%s' in class '%s' clashes with field of the same name from base class '%s'", //nolint:revive,staticcheck // Django's message
+				pf.Attr, name, parent.Name())
+		}
+		cp := *pf
+		cp.Index = slices.Concat(index, pf.Index)
+		private = append(private, &cp)
+	}
+	rels := make([]*GenericRelation, 0, len(parent.genericRels))
+	for _, gr := range parent.genericRels {
+		cp := *gr
+		cp.QueryName = ""
+		rels = append(rels, &cp)
+	}
+	return private, rels, nil
+}
+
 // clashesWithParent checks the fields local of the model named name against
 // the fields inherited from parent, the model it embeds at parentIndex, and
 // against link, its parent link. Of a local field of an embedded abstract

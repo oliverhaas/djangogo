@@ -1232,8 +1232,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   field, and an inline formset finds a foreign key to an ancestor of the
   parent model, as Django's `_get_foreign_key` does. The admin adds and
   edits a child with its inlines, and its delete page lists the parent and
-  child rows of an object. A model has one concrete parent at most, and
-  there is no explicit `parent_link=True` field.
+  child rows of an object. A child inherits the generic foreign keys and
+  generic relations of its parent. An inherited generic relation selects
+  the rows of the content type of the child and has no reverse query
+  name, as Django's copy with `mti_inherited`. A model has one concrete
+  parent at most, and there is no explicit `parent_link=True` field.
 
 ### Changed
 

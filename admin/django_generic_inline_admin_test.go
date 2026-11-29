@@ -69,13 +69,9 @@ type GenericContact struct {
 }
 
 // EpisodePermanent stands in for
-// tests/generic_inline_admin/models.py::EpisodePermanent, a copy of Episode,
-// since the ORM has no multi-table inheritance.
+// tests/generic_inline_admin/models.py::EpisodePermanent.
 type EpisodePermanent struct {
-	ID     int64
-	Name   string `orm:"max_length=100"`
-	Length string `orm:"max_length=100;blank"`
-	Author string `orm:"max_length=100;blank"`
+	Episode
 }
 
 // genericInlineAdminModels returns the model set of the ported

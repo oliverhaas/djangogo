@@ -35,6 +35,16 @@ type RegressPlace struct {
 	LinkProxy contenttypes.GenericRelation[RegressLinkProxy]
 }
 
+// RegressRestaurant is tests/generic_relations_regress/models.py::Restaurant.
+type RegressRestaurant struct {
+	RegressPlace
+}
+
+// RegressCafe is tests/generic_relations_regress/models.py::Cafe.
+type RegressCafe struct {
+	RegressRestaurant
+}
+
 // RegressAddress is tests/generic_relations_regress/models.py::Address.
 type RegressAddress struct {
 	ID            int64
@@ -204,7 +214,8 @@ func regressModels() []any {
 	return []any{
 		contenttypes.App{},
 		djangotest.App("generic_relations_regress",
-			&RegressLink{}, &RegressLinkProxy{}, &RegressPlace{}, &RegressAddress{}, &RegressPerson{},
+			&RegressLink{}, &RegressLinkProxy{}, &RegressPlace{}, &RegressRestaurant{}, &RegressCafe{},
+			&RegressAddress{}, &RegressPerson{},
 			&RegressCharLink{}, &RegressTextLink{}, &RegressOddRelation1{}, &RegressOddRelation2{},
 			&RegressNote{}, &RegressContact{}, &RegressOrganization{}, &RegressCompany{},
 			&RegressTag{}, &RegressBoard{}, &RegressHasLinkThing{},
@@ -631,10 +642,6 @@ func fkOf[T any](pk int64) orm.FK[T] {
 	return fk
 }
 
-// No Go counterpart: tests/generic_relations_regress/tests.py::GenericRelationTests.test_inherited_models_content_type
-// and test_coerce_object_id_remote_field_cache_persistence use multi-table
-// inheritance (Restaurant and Cafe), which the orm does not have.
-//
 // No Go counterpart: tests/generic_relations_regress/tests.py::GenericRelationTests.test_target_model_len_zero
 // and test_target_model_bool_false give a model __len__ and __bool__, which
 // Go structs do not have.
@@ -644,3 +651,77 @@ func fkOf[T any](pk int64) orm.FK[T] {
 //
 // No Go counterpart: tests/generic_relations_regress/tests.py::GenericRelationTests.test_ticket_22982
 // checks the repr of a Python manager.
+
+// Ported from Django: tests/generic_relations_regress/tests.py::GenericRelationTests.test_inherited_models_content_type
+func TestGenericRegressInheritedModelsContentType(t *testing.T) {
+	// GenericRelations on inherited classes use the correct content type.
+	djangotest.EachDB(t, regressModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		p := mustCreate(t, db, &RegressPlace{Name: "South Park"})
+		r := mustCreate(t, db, &RegressRestaurant{RegressPlace{Name: "Chubby's"}})
+		l1 := createWithObject(t, db, &RegressLink{}, p)
+		l2 := createWithObject(t, db, &RegressLink{}, r)
+		links := func(owner any) []int64 {
+			t.Helper()
+			rows, err := orm.GenericSet[RegressLink](db, owner, "links").All(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ids := make([]int64, 0, len(rows))
+			for _, l := range rows {
+				ids = append(ids, l.ID)
+			}
+			return ids
+		}
+		djangotest.AssertEqual(t, links(p), []int64{l1.ID})
+		djangotest.AssertEqual(t, links(r), []int64{l2.ID})
+	})
+}
+
+// Ported from Django: tests/generic_relations_regress/tests.py::GenericRelationTests.test_coerce_object_id_remote_field_cache_persistence
+func TestGenericRegressCoerceObjectIDRemoteFieldCachePersistence(t *testing.T) {
+	djangotest.EachDB(t, regressModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		latest := func() *RegressCharLink {
+			t.Helper()
+			charlink, err := orm.Query[RegressCharLink](db).OrderBy("-pk").First(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return &charlink
+		}
+		restaurant := mustCreate(t, db, &RegressRestaurant{})
+		createWithObject(t, db, &RegressCharLink{}, restaurant)
+		charlink := latest()
+		first := getObject(t, db, charlink, "content_object")
+		djangotest.AssertEqual(t, getObject(t, db, charlink, "content_object") == first, true)
+		// If the model (Cafe) uses more than one level of multi-table
+		// inheritance.
+		cafe := mustCreate(t, db, &RegressCafe{})
+		createWithObject(t, db, &RegressCharLink{}, cafe)
+		charlink = latest()
+		first = getObject(t, db, charlink, "content_object")
+		djangotest.AssertEqual(t, getObject(t, db, charlink, "content_object") == first, true)
+	})
+}
+
+// No Django test exists: a local field named like a generic foreign key of
+// a concrete parent is Django's FieldError of ModelBase.
+func TestGenericRegressInheritedPrivateFieldClash(t *testing.T) {
+	type clashLink struct {
+		RegressLink
+		ContentObject string `orm:"max_length=10"`
+	}
+	reg := orm.NewRegistry()
+	for _, m := range []any{&contenttypes.ContentType{}, &RegressLink{}} {
+		if _, err := reg.Register(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err := reg.Register(&clashLink{})
+	const msg = "local field 'content_object' in class 'clashLink' clashes with field of the same name " +
+		"from base class 'RegressLink'"
+	if err == nil || !strings.Contains(err.Error(), msg) {
+		t.Fatalf("Register(&clashLink{}): %v, want an error containing %q", err, msg)
+	}
+}
