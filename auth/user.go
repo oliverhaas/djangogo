@@ -11,6 +11,13 @@ import (
 // u.Password (Django's set_password). It does not save the user.
 func (u *User) SetPassword(raw string) error { return setPassword(u.base(), raw) }
 
+// AfterSave calls PasswordChanged when SetPassword set a password since the
+// last save (Django's AbstractBaseUser.save).
+func (u *User) AfterSave(context.Context, any) error {
+	passwordSaved(u.base(), u)
+	return nil
+}
+
 // ChangePassword hashes raw, makes it the password of u and stores it
 // (Django's set_password followed by save). u can be of any user model; db
 // finds its model. Sessions of u that were logged in with the old password
@@ -25,7 +32,9 @@ func ChangePassword(ctx context.Context, db *orm.DB, u BaseUser, raw string) err
 	return storePassword(ctx, db, u)
 }
 
-// storePassword writes the password field of u to its row.
+// storePassword writes the password field of u to its row and then calls
+// PasswordChanged when SetPassword set the password, as a save of the user
+// does.
 func storePassword(ctx context.Context, db *orm.DB, u BaseUser) error {
 	m, pk, err := userKey(db, u)
 	if err != nil {
@@ -34,6 +43,7 @@ func storePassword(ctx context.Context, db *orm.DB, u BaseUser) error {
 	if _, err := orm.BaseQueryModel(db, m).Filter("pk", pk).Update(ctx, "password", passwordOf(u)); err != nil {
 		return fmt.Errorf("auth: store password: %w", err)
 	}
+	passwordSaved(u.base(), u)
 	return nil
 }
 

@@ -204,14 +204,15 @@ func TestUserCreationFormBothPasswords(t *testing.T) {
 
 // Ported from Django: tests/auth_tests/test_forms.py::BaseUserCreationFormTest.test_success
 //
-// No Go counterpart: password_changed, the hook of the password validators.
-// The test checks the stored password instead.
+// No Go counterpart: save(commit=False).
 func TestUserCreationFormSuccess(t *testing.T) {
 	eachCreationForm(t, func(t *testing.T, db *orm.DB, newForm newCreationForm) {
+		pwChanged := recordPasswordChanged(t)
 		form := newForm(db).Bind(values("username", "jsmith@example.com", "password1", "test123", "password2", "test123"))
 		djangotest.AssertEqual(t, form.IsValid(), true)
 		u, err := form.Save(context.Background())
 		must(t, err)
+		djangotest.AssertEqual(t, pwChanged.calls, 1)
 		djangotest.AssertEqual(t, u.String(), "jsmith@example.com")
 		djangotest.AssertEqual(t, reload(t, db, u.ID).CheckPassword("test123"), true)
 	})
@@ -734,15 +735,16 @@ func TestReadOnlyPasswordHashLabel(t *testing.T) {
 
 // Ported from Django: tests/auth_tests/test_forms.py::AdminPasswordChangeFormTest.test_success
 //
-// No Go counterpart: password_changed and save(commit=False). The test
-// checks the stored password instead.
+// No Go counterpart: save(commit=False).
 func TestAdminPasswordChangeFormSuccess(t *testing.T) {
 	formsTestDB(t, func(t *testing.T, db *orm.DB) {
+		pwChanged := recordPasswordChanged(t)
 		user := userNamed(t, db, "testclient")
 		form := auth.NewAdminPasswordChangeForm(user).Bind(values("password1", "test123", "password2", "test123"))
 		djangotest.AssertEqual(t, form.IsValid(), true)
 		_, err := form.Save(context.Background(), db)
 		must(t, err)
+		djangotest.AssertEqual(t, pwChanged.calls, 1)
 		djangotest.AssertEqual(t, reload(t, db, user.ID).CheckPassword("test123"), true)
 		djangotest.AssertEqual(t, form.ChangedData(), []string{"password"})
 	})

@@ -66,11 +66,13 @@ func CreateUser(ctx context.Context, db *orm.DB, username, email, password strin
 		IsSuperuser: isSuperuser,
 		DateJoined:  time.Now().UTC(),
 	}
-	setPassword := u.SetUnusablePassword
+	// Hash the password directly, as Django's create_user does with
+	// make_password, so that the save is no password change.
+	var raw any
 	if password != "" {
-		setPassword = func() error { return u.SetPassword(password) }
+		raw = password
 	}
-	if err := setPassword(); err != nil {
+	if err := setRawPassword(u, raw); err != nil {
 		return nil, err
 	}
 	if err := orm.Query[User](db).Create(ctx, u); err != nil {
@@ -189,15 +191,26 @@ func normalizeUserValue(m *orm.Model, f *orm.Field, value any) any {
 }
 
 // setRawPassword hashes raw, a string, as the password of user, or gives
-// user an unusable password when raw is nil.
+// user an unusable password when raw is nil. Unlike SetPassword, it leaves
+// no password for PasswordChanged, as Django's make_password does.
 func setRawPassword(user BaseUser, raw any) error {
+	var (
+		encoded string
+		err     error
+	)
 	switch p := raw.(type) {
 	case nil:
-		return user.SetUnusablePassword()
+		encoded, err = MakeUnusablePassword()
 	case string:
-		return user.SetPassword(p)
+		encoded, err = MakePassword(p)
+	default:
+		return fmt.Errorf("auth: the password is a %T, not a string", raw)
 	}
-	return fmt.Errorf("auth: the password is a %T, not a string", raw)
+	if err != nil {
+		return err
+	}
+	*user.base().password = encoded
+	return nil
 }
 
 // keyList returns the keys in value, a slice, for the many-to-many field f,

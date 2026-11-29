@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"reflect"
@@ -53,6 +54,9 @@ type userState struct {
 	// lives, like Django's _perm_cache: load the user again to see a
 	// changed permission.
 	perms *permCache
+	// rawPassword is the password that SetPassword hashed since the last
+	// save, for PasswordChanged (Django's _password).
+	rawPassword *string
 }
 
 // baseFields addresses the fields of a user that the auth functions read and
@@ -126,6 +130,15 @@ func (u *AbstractBaseUser) IsAnonymous() bool { return u == nil }
 // SetPassword hashes raw with the preferred hasher and stores the result in
 // the password field (Django's set_password). It does not save the user.
 func (u *AbstractBaseUser) SetPassword(raw string) error { return setPassword(u.base(), raw) }
+
+// AfterSave calls PasswordChanged when SetPassword set a password since the
+// last save (Django's AbstractBaseUser.save). obj is the saved user. A user
+// model that defines its own AfterSave calls this one.
+func (u *AbstractBaseUser) AfterSave(_ context.Context, obj any) error {
+	user, _ := obj.(BaseUser)
+	passwordSaved(u.base(), user)
+	return nil
+}
 
 // CheckPassword reports whether raw matches the stored password hash
 // (Django's check_password). It never matches an unusable password.
@@ -244,6 +257,9 @@ func setPassword(f baseFields, raw string) error {
 		return err
 	}
 	*f.password = encoded
+	if f.state != nil {
+		f.state.rawPassword = &raw
+	}
 	return nil
 }
 

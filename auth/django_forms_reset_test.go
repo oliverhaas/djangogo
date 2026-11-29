@@ -157,15 +157,16 @@ func TestDjangoSetPasswordFormPasswordVerification(t *testing.T) {
 
 // Ported from Django: tests/auth_tests/test_forms.py::SetPasswordFormTest.test_success
 //
-// No Go counterpart: password_changed and save(commit=False). The test
-// checks the stored password instead.
+// No Go counterpart: save(commit=False).
 func TestDjangoSetPasswordFormSuccess(t *testing.T) {
 	formsTestDB(t, func(t *testing.T, db *orm.DB) {
+		pwChanged := recordPasswordChanged(t)
 		user := userNamed(t, db, "testclient")
 		form := auth.NewSetPasswordForm(user).Bind(values("new_password1", "abc123", "new_password2", "abc123"))
 		djangotest.AssertEqual(t, form.IsValid(), true)
 		_, err := form.Save(context.Background(), db)
 		must(t, err)
+		djangotest.AssertEqual(t, pwChanged.calls, 1)
 		djangotest.AssertEqual(t, reload(t, db, user.ID).CheckPassword("abc123"), true)
 	})
 }
@@ -292,16 +293,17 @@ func TestDjangoPasswordChangeFormPasswordVerification(t *testing.T) {
 
 // Ported from Django: tests/auth_tests/test_forms.py::PasswordChangeFormTest.test_success
 //
-// No Go counterpart: password_changed and save(commit=False). The test
-// checks the stored password instead.
+// No Go counterpart: save(commit=False).
 func TestDjangoPasswordChangeFormSuccess(t *testing.T) {
 	formsTestDB(t, func(t *testing.T, db *orm.DB) {
+		pwChanged := recordPasswordChanged(t)
 		user := userNamed(t, db, "testclient")
 		form := auth.NewPasswordChangeForm(user).Bind(values(
 			"old_password", "password", "new_password1", "abc123", "new_password2", "abc123"))
 		djangotest.AssertEqual(t, form.IsValid(), true)
 		_, err := form.Save(context.Background(), db)
 		must(t, err)
+		djangotest.AssertEqual(t, pwChanged.calls, 1)
 		djangotest.AssertEqual(t, reload(t, db, user.ID).CheckPassword("abc123"), true)
 	})
 }

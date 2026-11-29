@@ -247,6 +247,10 @@ func modelAuthenticate(ctx context.Context, db *orm.DB, username, password strin
 		if err := u.SetPassword(raw); err != nil {
 			return err
 		}
+		// A new hash of the same password is no password change.
+		if state := u.base().state; state != nil {
+			state.rawPassword = nil
+		}
 		pk, _ := m.PKOf(u)
 		_, err := orm.BaseQueryModel(db, m).Filter("pk", pk).Update(ctx, "password", passwordOf(u))
 		return err

@@ -24,6 +24,33 @@ func useTestValidators(t *testing.T) {
 	usePasswordValidators(t, auth.CommonPasswordValidator{}, auth.MinimumLengthValidator{MinLength: 12})
 }
 
+// passwordChangedRecorder is the Validator of
+// PasswordValidationTest.test_password_changed_with_custom_validator: it
+// records the calls of PasswordChanged.
+type passwordChangedRecorder struct {
+	password string
+	user     auth.BaseUser
+	calls    int
+}
+
+func (*passwordChangedRecorder) Validate(string, auth.BaseUser) error { return nil }
+func (*passwordChangedRecorder) HelpText() string                     { return "" }
+
+func (r *passwordChangedRecorder) PasswordChanged(password string, user auth.BaseUser) {
+	r.password, r.user = password, user
+	r.calls++
+}
+
+// recordPasswordChanged adds a passwordChangedRecorder to the configured
+// password validators for the test, the counterpart of Django's
+// mock.patch of password_changed.
+func recordPasswordChanged(t *testing.T) *passwordChangedRecorder {
+	t.Helper()
+	r := &passwordChangedRecorder{}
+	usePasswordValidators(t, append(auth.ConfiguredPasswordValidators(), r)...)
+	return r
+}
+
 // passwordError returns err as the error of a single validator.
 func passwordError(t *testing.T, err error) *auth.PasswordError {
 	t.Helper()
@@ -84,6 +111,22 @@ func TestDjangoValidatePassword(t *testing.T) {
 	djangotest.AssertEqual(t, errs[0].Code, "password_too_common")
 
 	must(t, auth.ValidatePassword("password", nil, []auth.PasswordValidator{}))
+}
+
+// Ported from Django: tests/auth_tests/test_validators.py::PasswordValidationTest.test_password_changed
+func TestDjangoPasswordChanged(t *testing.T) {
+	useTestValidators(t)
+	auth.PasswordChanged("password", nil, nil)
+}
+
+// Ported from Django: tests/auth_tests/test_validators.py::PasswordValidationTest.test_password_changed_with_custom_validator
+func TestDjangoPasswordChangedWithCustomValidator(t *testing.T) {
+	useTestValidators(t)
+	user := &auth.User{}
+	validator := &passwordChangedRecorder{}
+	auth.PasswordChanged("password", user, []auth.PasswordValidator{validator})
+	djangotest.AssertEqual[auth.BaseUser](t, validator.user, user)
+	djangotest.AssertEqual(t, validator.password, "password")
 }
 
 // Ported from Django: tests/auth_tests/test_validators.py::PasswordValidationTest.test_password_validators_help_texts

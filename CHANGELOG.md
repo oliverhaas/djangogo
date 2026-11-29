@@ -1416,6 +1416,15 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   a group or as superusers, Django's `UserManager.with_perm`. A backend
   answers it by implementing `UsersWithPermFinder`; `ModelBackend` does.
   `orm.ModelQuerySet.None` returns a queryset that matches no row.
+- A model runs code around each `Create` and `Save` of an object through
+  `orm.BeforeSaver` and `orm.AfterSaver`, the counterpart of overriding
+  Django's `Model.save`. `QuerySet.Update`, the bulk writes and loaddata do
+  not run them.
+- A password validator that implements `auth.PasswordChangedValidator`
+  learns of each new password, Django's `password_changed`. Saving a user
+  after `SetPassword`, `ChangePassword` and the password forms call it; the
+  hash upgrade at login and `CreateUser` do not, as in Django.
+  `auth.PasswordChanged` calls the validators.
 
 ### Changed
 

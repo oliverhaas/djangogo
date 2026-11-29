@@ -217,12 +217,44 @@ func TestUserCleanNormalizeEmail(t *testing.T) {
 
 // Ported from Django: tests/auth_tests/test_models.py::AbstractUserTestCase.test_user_double_save
 func TestUserDoubleSave(t *testing.T) {
-	t.Skip("FIXME-PORT: needs the password_changed hook of the password validators")
+	eachDB(t, func(t *testing.T, db *orm.DB) {
+		ctx := t.Context()
+		users := orm.Query[auth.User](db)
+		user := createUser(t, db, "user", "foo")
+		must(t, user.SetPassword("bar"))
+		pwChanged := recordPasswordChanged(t)
+		must(t, users.Save(ctx, user))
+		djangotest.AssertEqual(t, pwChanged.calls, 1)
+		must(t, users.Save(ctx, user))
+		djangotest.AssertEqual(t, pwChanged.calls, 1)
+	})
 }
 
 // Ported from Django: tests/auth_tests/test_models.py::AbstractUserTestCase.test_check_password_upgrade
+//
+// User.CheckPassword does not upgrade a hash; ModelBackend does when the
+// user logs in, so the port authenticates. It also saves the returned user,
+// which is no password change either.
 func TestCheckPasswordUpgrade(t *testing.T) {
-	t.Skip("FIXME-PORT: needs the password_changed hook of the password validators")
+	eachDB(t, func(t *testing.T, db *orm.DB) {
+		ctx := t.Context()
+		useHashers(t, auth.PBKDF2Hasher{Iterations: 1000})
+		user := createUser(t, db, "user", "foo")
+		initialPassword := user.Password
+		djangotest.AssertEqual(t, user.CheckPassword("foo"), true)
+		djangotest.AssertEqual(t, auth.PBKDF2Hasher{}.Algorithm(), "pbkdf2_sha256")
+
+		// Upgrade the password iterations.
+		useHashers(t, auth.PBKDF2Hasher{Iterations: 1001})
+		pwChanged := recordPasswordChanged(t)
+		got, err := auth.Authenticate(ctx, db, "user", "foo")
+		must(t, err)
+		upgraded := got.(*auth.User)
+		djangotest.AssertEqual(t, pwChanged.calls, 0)
+		djangotest.AssertNotEqual(t, upgraded.Password, initialPassword)
+		must(t, orm.Query[auth.User](db).Save(ctx, upgraded))
+		djangotest.AssertEqual(t, pwChanged.calls, 0)
+	})
 }
 
 // Ported from Django: tests/auth_tests/test_models.py::IsActiveTestCase.test_builtin_user_isactive

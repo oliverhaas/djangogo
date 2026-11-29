@@ -20,6 +20,50 @@ func Created(ctx context.Context) bool {
 	return created
 }
 
+// BeforeSaver is implemented by a model that runs code at the start of each
+// Create and Save of one of its objects, as a Django model does in an
+// override of save before it calls super().save(). BeforeSave runs before the
+// PreSave handlers; obj is the object being saved, a pointer to the struct of
+// the model, also when the method is promoted from an embedded struct. An
+// error stops the save. QuerySet.Update, the bulk writes and loaddata do not
+// run it.
+type BeforeSaver interface {
+	BeforeSave(ctx context.Context, obj any) error
+}
+
+// AfterSaver is implemented by a model that runs code at the end of each
+// Create and Save of one of its objects, as a Django model does in an
+// override of save after super().save() returned. AfterSave runs after the
+// PostSave handlers, and Created tells it whether the save inserted a row;
+// obj is as for BeforeSaver. QuerySet.Update, the bulk writes and loaddata do
+// not run it.
+type AfterSaver interface {
+	AfterSave(ctx context.Context, obj any) error
+}
+
+// runBeforeSave calls the BeforeSave of the struct v when its model has one.
+func runBeforeSave(ctx context.Context, v reflect.Value) error {
+	obj := v.Addr().Interface()
+	if s, ok := obj.(BeforeSaver); ok {
+		return s.BeforeSave(ctx, obj)
+	}
+	return nil
+}
+
+// runAfterSave fires PostSave for the struct v and then calls the AfterSave
+// of v when its model has one. created is the value of Created for both.
+func runAfterSave(ctx context.Context, v reflect.Value, created bool) error {
+	ctx = context.WithValue(ctx, createdKey{}, created)
+	if err := fireSaveSignal(ctx, postSave, v); err != nil {
+		return err
+	}
+	obj := v.Addr().Interface()
+	if s, ok := obj.(AfterSaver); ok {
+		return s.AfterSave(ctx, obj)
+	}
+	return nil
+}
+
 // Create inserts obj as a new row. Any filters on the queryset are ignored.
 // Fields with a default= that hold their zero value get the default, and
 // auto_now and auto_now_add fields are stamped. An auto primary key that is
@@ -34,6 +78,14 @@ func (qs *QuerySet[T]) Create(ctx context.Context, obj *T) error {
 
 // createObject is Create of the struct v, an instance of m.
 func createObject(ctx context.Context, db *DB, m *Model, v reflect.Value) error {
+	if err := runBeforeSave(ctx, v); err != nil {
+		return err
+	}
+	return insertNew(ctx, db, m, v)
+}
+
+// insertNew is Create of the struct v, an instance of m, after BeforeSave.
+func insertNew(ctx context.Context, db *DB, m *Model, v reflect.Value) error {
 	// PreSave runs first, so that a handler can still change the object.
 	if err := fireSaveSignal(ctx, preSave, v); err != nil {
 		return err
@@ -43,7 +95,7 @@ func createObject(ctx context.Context, db *DB, m *Model, v reflect.Value) error 
 
 // insertFrom inserts the struct v, an instance of m, into the tables of m
 // from the one at index from of Model.tableParts on, with insertParts, and
-// fires PostSave with Created set.
+// runs PostSave and AfterSave with Created set.
 func insertFrom(ctx context.Context, db *DB, m *Model, v reflect.Value, from int, update bool) error {
 	if err := syncLoadedRelations(db.Registry(), m, v, "save"); err != nil {
 		return err
@@ -63,7 +115,7 @@ func insertFrom(ctx context.Context, db *DB, m *Model, v reflect.Value, from int
 	}
 	// The row holds every field of v now.
 	setDeferred(m, v, nil)
-	return fireSaveSignal(context.WithValue(ctx, createdKey{}, true), postSave, v)
+	return runAfterSave(ctx, v, true)
 }
 
 // saveConfig collects the options of Save.
@@ -109,6 +161,9 @@ func saveObject(ctx context.Context, db *DB, m *Model, v reflect.Value, opts []S
 	for _, opt := range opts {
 		opt(cfg)
 	}
+	if err := runBeforeSave(ctx, v); err != nil {
+		return err
+	}
 	pk := m.PrimaryKey()
 	if err := syncLoadedRelations(db.Registry(), m, v, "save"); err != nil {
 		return err
@@ -117,7 +172,7 @@ func saveObject(ctx context.Context, db *DB, m *Model, v reflect.Value, opts []S
 		if len(cfg.updateFields) > 0 {
 			return fmt.Errorf("orm: save %s: cannot force an update in save() with no primary key", m.Name())
 		}
-		return createObject(ctx, db, m, v)
+		return insertNew(ctx, db, m, v)
 	}
 	fields, err := saveFields(m, cfg.updateFields)
 	if err != nil {
@@ -167,7 +222,7 @@ func saveObject(ctx context.Context, db *DB, m *Model, v reflect.Value, opts []S
 		return insertFrom(ctx, db, m, v, i, false)
 	}
 	markLoaded(m, v, fields)
-	return fireSaveSignal(context.WithValue(ctx, createdKey{}, false), postSave, v)
+	return runAfterSave(ctx, v, false)
 }
 
 // saveFields returns the fields Save writes: every field but the primary

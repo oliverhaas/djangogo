@@ -116,6 +116,42 @@ func ValidatePassword(password string, user BaseUser, validators []PasswordValid
 	return errs
 }
 
+// PasswordChangedValidator is a PasswordValidator that learns of each
+// changed password (Django's password_changed of a validator), for example to
+// keep the old passwords of a user.
+type PasswordChangedValidator interface {
+	PasswordValidator
+	// PasswordChanged is called with the new raw password after the user
+	// was saved with it.
+	PasswordChanged(password string, user BaseUser)
+}
+
+// PasswordChanged tells each validator that implements
+// PasswordChangedValidator that user now has password (Django's
+// password_changed). A nil validators means Config.PasswordValidators.
+// Saving a user after SetPassword calls it, and so does ChangePassword.
+func PasswordChanged(password string, user BaseUser, validators []PasswordValidator) {
+	if isNilUser(user) {
+		user = nil
+	}
+	for _, v := range passwordValidators(validators) {
+		if c, ok := v.(PasswordChangedValidator); ok {
+			c.PasswordChanged(password, user)
+		}
+	}
+}
+
+// passwordSaved calls PasswordChanged when f holds a raw password that
+// SetPassword set since the last save, and forgets the raw password.
+func passwordSaved(f baseFields, user BaseUser) {
+	if f.state == nil || f.state.rawPassword == nil {
+		return
+	}
+	raw := *f.state.rawPassword
+	f.state.rawPassword = nil
+	PasswordChanged(raw, user, nil)
+}
+
 // PasswordValidatorsHelpTexts returns the help text of every validator
 // (Django's password_validators_help_texts). A nil validators means
 // Config.PasswordValidators.
