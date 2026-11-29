@@ -1771,6 +1771,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   foreign key held another owner without an error. It now returns an error
   that matches `orm.ErrDoesNotExist`, "<object> is not related to <owner>.",
   and changes no row, as Django's `remove()`.
+- Admin: with a custom user model, the page that sets the password of a
+  user answered 404. It now sets the password of a user of any user model
+  and redirects to the change page of that user.
 
 ### Security
 

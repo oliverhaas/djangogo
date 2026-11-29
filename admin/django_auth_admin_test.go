@@ -12,6 +12,7 @@ import (
 
 	"github.com/oliverhaas/djangogo/admin"
 	"github.com/oliverhaas/djangogo/auth"
+	"github.com/oliverhaas/djangogo/contenttypes"
 	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/messages"
 	"github.com/oliverhaas/djangogo/orm"
@@ -595,5 +596,63 @@ func TestGroupAdminSaveButton(t *testing.T) {
 			t.Fatalf("Count groups: %v", err)
 		}
 		djangotest.AssertEqual(t, after, count+1)
+	})
+}
+
+// UUIDUser is AbstractUser with a UUID primary key (Django's
+// auth_tests.models.UUIDUser).
+type UUIDUser struct {
+	ID orm.UUID `orm:"pk;default=uuid4"`
+	auth.AbstractUser
+}
+
+// Ported from Django: tests/auth_tests/test_views.py::UUIDUserTests.test_admin_password_change
+//
+// Django serves the admin of auth_tests.urls_custom_user_admin, whose
+// CustomUserAdmin logs the change as the user with the primary key 1,
+// because the LogEntry.user column of the test database stays an integer.
+// The user of a log entry here follows AUTH_USER_MODEL, so the entry names
+// the logged-in user.
+func TestUUIDUserAdminPasswordChange(t *testing.T) {
+	models := []any{
+		djangotest.Swap("AUTH_USER_MODEL", "auth_tests.UUIDUser"),
+		auth.App{},
+		contenttypes.App{},
+		admin.App{},
+		djangotest.App("auth_tests", &UUIDUser{}),
+	}
+	djangotest.EachDB(t, models, func(t *testing.T, db *orm.DB) {
+		withoutPasswordValidators(t)
+		ctx := context.Background()
+		m, _ := db.Registry().ModelOf(UUIDUser{})
+		created, err := auth.CreateModelSuperuser(ctx, db, m, map[string]any{
+			"username": "uuid", "email": "foo@bar.com", "password": "test",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		u := created.(*UUIDUser)
+		env := newAdminTestEnv(t, db, func(site *admin.AdminSite) {
+			admin.Register[UUIDUser](site, admin.UserAdmin(db))
+		})
+		if !env.client.Login("uuid", "test") {
+			t.Fatal("Login(uuid) failed")
+		}
+
+		userChangeURL := mustReverse(t, env.router, "admin:auth_tests_uuiduser_change", u.ID.String())
+		resp := env.client.Get(userChangeURL)
+		djangotest.AssertStatus(t, resp, http.StatusOK)
+
+		passwordChangeURL := mustReverse(t, env.router, "admin:auth_user_password_change", u.ID.String())
+		resp = env.client.Get(passwordChangeURL)
+		// The action attribute is omitted.
+		djangotest.AssertContains(t, resp, `<form method="post" id="uuiduser_form">`)
+
+		resp = env.client.Post(passwordChangeURL, url.Values{"password1": {"password1"}, "password2": {"password1"}})
+		djangotest.AssertRedirects(t, resp, userChangeURL)
+		row := newestLogEntry(t, db)
+		djangotest.AssertEqual(t, fmt.Sprint(row.User.Key()), u.ID.String())
+		djangotest.AssertEqual(t, *row.ObjectID, u.ID.String())
+		djangotest.AssertEqual(t, row.GetChangeMessage(), "Changed password.")
 	})
 }

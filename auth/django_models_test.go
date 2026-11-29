@@ -153,6 +153,27 @@ func TestBuiltinUserIsActive(t *testing.T) {
 	})
 }
 
+// Ported from Django: tests/auth_tests/test_models.py::IsActiveTestCase.test_is_active_field_default
+//
+// Django's AbstractBaseUser has the class attribute is_active = True, which
+// an instance shadows without saving it. A Go struct has no attribute to
+// set, so the port checks that auth.IsActive reports the model without an
+// is_active field as active before the save and after the fetch.
+func TestIsActiveFieldDefault(t *testing.T) {
+	djangotest.EachDB(t, customUserModels(&IsActiveTestUser1{}), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		m, err := auth.GetUserModel(db.Registry())
+		must(t, err)
+		djangotest.AssertEqual(t, m.Name(), "IsActiveTestUser1")
+		user := &IsActiveTestUser1{Username: "foo"}
+		djangotest.AssertEqual(t, auth.IsActive(user), true)
+		must(t, orm.Query[IsActiveTestUser1](db).Create(ctx, user))
+		fetched, err := orm.Query[IsActiveTestUser1](db).Get(ctx, "pk", user.ID)
+		must(t, err)
+		djangotest.AssertEqual(t, auth.IsActive(&fetched), true)
+	})
+}
+
 // Ported from Django: tests/auth_tests/test_models.py::AnonymousUserTests.test_properties
 //
 // The anonymous user is the zero User.

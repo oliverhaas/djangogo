@@ -250,10 +250,10 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
   `icontains`, not full-text search. A template option such as
   `ChangeFormTemplate` names one template, not a list. Blocks that Django names with hyphens, such as `object-tools-items`,
   have underscores.
-- **Auth:** no custom user model. There is no sites framework, so the
-  password reset email names the host of the request as domain and site name.
-  A password reset view without `SuccessURL` redirects to `done/` below its
-  own path, not to a named URL. `LoginRequiredMiddleware` sees `LoginNotRequired` and the guards only on the
+- **Auth:** there is no sites framework, so the password reset email names the
+  host of the request as domain and site name. A password reset view without
+  `SuccessURL` redirects to `done/` below its own path, not to a named URL.
+  `LoginRequiredMiddleware` sees `LoginNotRequired` and the guards only on the
   handler of the route or through `Unwrap` methods. In templates, `perms` does
   not grant an active superuser the permissions that are missing from the
   database, and `user` has no related objects such as groups.

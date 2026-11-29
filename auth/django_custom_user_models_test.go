@@ -132,6 +132,14 @@ type UUIDUser struct {
 	auth.AbstractUser
 }
 
+// IsActiveTestUser1 is a user model without an is_active field, for the
+// default of is_active (Django's auth_tests.models.IsActiveTestUser1).
+type IsActiveTestUser1 struct {
+	ID int64
+	auth.AbstractBaseUser
+	Username string `orm:"max_length=30;unique"`
+}
+
 // customUserModels returns the models of the auth tests with the custom
 // user models, and AUTH_USER_MODEL set to the model of user, or left unset
 // for nil. A user model based on AbstractUser is installed only when it is

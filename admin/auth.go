@@ -51,7 +51,8 @@ var userAddFieldsets = []Fieldset{
 	{Classes: []string{"wide"}, Fields: []any{"username", "usable_password", "password1", "password2"}},
 }
 
-// UserAdmin returns the admin of auth.User, Django's UserAdmin. The add page
+// UserAdmin returns the admin of auth.User and of a user model that embeds
+// auth.AbstractUser, Django's UserAdmin. The add page
 // asks for a username and a password, with the form of
 // auth.AdminUserCreationFormOptions; Save goes on to the change page, where
 // the form of auth.UserChangeFormOptions shows the password as a summary of
@@ -161,7 +162,7 @@ func (s *AdminSite) userChangePassword(w http.ResponseWriter, r *http.Request, e
 		forbidden(w)
 		return
 	}
-	user, ok := obj.(*auth.User)
+	user, ok := obj.(auth.BaseUser)
 	if !ok {
 		singular, _ := modelVerboseNames(e.model)
 		s.notFound(w, r, fmt.Sprintf("%s object with primary key %s does not exist.", singular, pyRepr(id)))
@@ -198,7 +199,8 @@ func (s *AdminSite) userChangePassword(w http.ResponseWriter, r *http.Request, e
 				http.Error(w, "failed to update the session", http.StatusInternalServerError)
 				return
 			}
-			http.Redirect(w, r, s.changeURL(e, user.ID), http.StatusFound)
+			pk, _ := e.model.PKOf(user)
+			http.Redirect(w, r, s.changeURL(e, pk), http.StatusFound)
 			return
 		}
 	}
@@ -206,21 +208,23 @@ func (s *AdminSite) userChangePassword(w http.ResponseWriter, r *http.Request, e
 }
 
 // renderUserChangePassword renders the page of userChangePassword.
-func (s *AdminSite) renderUserChangePassword(w http.ResponseWriter, r *http.Request, e *entry, user *auth.User, form *auth.AdminPasswordChangeForm) {
+func (s *AdminSite) renderUserChangePassword(w http.ResponseWriter, r *http.Request, e *entry, user auth.BaseUser, form *auth.AdminPasswordChangeForm) {
 	_, plural := modelVerboseNames(e.model)
 	usable := user.HasUsablePassword()
+	username := auth.GetUsername(user)
+	pk, _ := e.model.PKOf(user)
 	ctx := s.EachContext(r)
 	if usable {
-		ctx["title"] = "Change password: " + user.GetUsername()
+		ctx["title"] = "Change password: " + username
 	} else {
-		ctx["title"] = "Set password: " + user.GetUsername()
+		ctx["title"] = "Set password: " + username
 	}
 	ctx["subtitle"] = ""
 	ctx["has_usable_password"] = usable
-	ctx["username"] = user.GetUsername()
+	ctx["username"] = username
 	ctx["original"] = user
 	ctx["original_label"] = displayLabel(e.model, user)
-	ctx["original_url"] = s.changeURL(e, user.ID)
+	ctx["original_url"] = s.changeURL(e, pk)
 	ctx["form"] = form.Form
 	ctx["form_url"] = ""
 	ctx["errors"] = 0
@@ -266,7 +270,7 @@ func pyRepr(s string) string {
 // logPasswordChange records the change of the password of user, as Django's
 // user_change_password does with construct_change_message and log_change:
 // the message is "Changed password.".
-func (s *AdminSite) logPasswordChange(r *http.Request, user *auth.User, form *auth.AdminPasswordChangeForm) error {
+func (s *AdminSite) logPasswordChange(r *http.Request, user auth.BaseUser, form *auth.AdminPasswordChangeForm) error {
 	if !s.logEnabled() {
 		return nil
 	}
