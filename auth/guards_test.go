@@ -17,7 +17,7 @@ func TestMiddlewareExposesCurrentUser(t *testing.T) {
 	var sawUser *auth.User
 	handler := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		if cu, ok := auth.CurrentUser(r.Context()); ok {
-			sawUser = cu
+			sawUser = cu.(*auth.User)
 		}
 	})
 
@@ -25,7 +25,7 @@ func TestMiddlewareExposesCurrentUser(t *testing.T) {
 
 	// Authenticated request: a session carrying the user id is in context.
 	sess := &sessions.Session{}
-	auth.Login(sess, u)
+	must(t, auth.Login(sess, db, u))
 	ctx := sessions.NewContext(context.Background(), sess)
 	req := httptest.NewRequest(http.MethodGet, "/", nil).WithContext(ctx)
 	mw(handler).ServeHTTP(httptest.NewRecorder(), req)

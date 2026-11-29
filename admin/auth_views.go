@@ -92,14 +92,14 @@ func (s *AdminSite) loginPOST(w http.ResponseWriter, r *http.Request) {
 // confirmLoginAllowed checks whether an authenticated user may enter the admin
 // site, mirroring AdminAuthenticationForm.confirm_login_allowed. When denied,
 // it returns the user-facing message and false.
-func (s *AdminSite) confirmLoginAllowed(r *http.Request, u *auth.User) (string, bool) {
+func (s *AdminSite) confirmLoginAllowed(r *http.Request, u auth.BaseUser) (string, bool) {
 	if s.LoginConfirmAllowed != nil {
 		if err := s.LoginConfirmAllowed(r, u); err != nil {
 			return err.Error(), false
 		}
 		return "", true
 	}
-	if !u.IsActive || !u.IsStaff {
+	if !auth.IsActive(u) || !auth.IsStaff(u) {
 		return msgInvalidAdminLogin, false
 	}
 	return "", true

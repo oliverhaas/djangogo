@@ -157,6 +157,10 @@ func TestGetUserAnonymous(t *testing.T) {
 		t.Errorf("GetUser = %v, want the anonymous user", u)
 	}
 	djangotest.AssertEqual(t, u.String(), "AnonymousUser")
+
+	ru, err := auth.RequestUser(httptest.NewRequest(http.MethodGet, "/", http.NoBody))
+	must(t, err)
+	djangotest.AssertEqual(t, ru, auth.BaseUser(auth.AnonymousUser{}))
 }
 
 // Ported from Django: tests/auth_tests/test_basic.py::TestGetUser.test_get_user
@@ -171,7 +175,7 @@ func TestGetUser(t *testing.T) {
 		if !ok {
 			t.Fatal("UserFromSession found no user")
 		}
-		djangotest.AssertEqual(t, u.Username, created.Username)
+		djangotest.AssertEqual(t, auth.GetUsername(u), created.Username)
 	})
 }
 
@@ -193,7 +197,7 @@ func TestGetUserFallbackSecret(t *testing.T) {
 	if !ok {
 		t.Fatal("the session signed with the fallback secret was not accepted")
 	}
-	djangotest.AssertEqual(t, u.Username, created.Username)
+	djangotest.AssertEqual(t, auth.GetUsername(u), created.Username)
 	djangotest.AssertNotEqual(t, sess.Key(), prevKey)
 
 	// Without the fallback the session still verifies: its hash was made
@@ -203,5 +207,5 @@ func TestGetUserFallbackSecret(t *testing.T) {
 	if !ok {
 		t.Fatal("the session hash was not updated to the current secret")
 	}
-	djangotest.AssertEqual(t, u.Username, created.Username)
+	djangotest.AssertEqual(t, auth.GetUsername(u), created.Username)
 }

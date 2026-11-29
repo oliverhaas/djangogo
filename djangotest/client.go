@@ -567,11 +567,13 @@ func (c *Client) Login(username, password string) bool {
 }
 
 // ForceLogin logs user in without checking credentials (Django's force_login).
-// It needs WithSessions.
-func (c *Client) ForceLogin(user *auth.User) {
+// It needs WithSessions, and WithDB for a user of a custom user model.
+func (c *Client) ForceLogin(user auth.BaseUser) {
 	c.t.Helper()
 	sess := c.Session()
-	auth.Login(sess, user)
+	if err := auth.Login(sess, c.db, user); err != nil {
+		c.t.Fatalf("djangotest: log in: %v", err)
+	}
 	c.SaveSession(sess)
 }
 

@@ -23,13 +23,16 @@ type Backend interface {
 	// Name identifies the backend. Login stores it in the session, and the
 	// user is loaded through the backend of that name on later requests.
 	Name() string
-	// Authenticate returns the user the credentials belong to. A nil user
-	// with a nil error means that the backend does not know the credentials
-	// and the next one is asked; ErrPermissionDenied ends the search.
-	Authenticate(ctx context.Context, db *orm.DB, username, password string) (*User, error)
-	// GetUser returns the user with the given id, or nil when there is none
-	// or the backend does not let the user in.
-	GetUser(ctx context.Context, db *orm.DB, id int64) (*User, error)
+	// Authenticate returns the user the credentials belong to. username is
+	// the value of the username field of the user model (Django's
+	// USERNAME_FIELD). A nil user with a nil error means that the backend
+	// does not know the credentials and the next one is asked;
+	// ErrPermissionDenied ends the search.
+	Authenticate(ctx context.Context, db *orm.DB, username, password string) (BaseUser, error)
+	// GetUser returns the user with the primary key pk, a value of the key
+	// type of the user model (an int64 for auth.User), or nil when there is
+	// none or the backend does not let the user in.
+	GetUser(ctx context.Context, db *orm.DB, pk any) (BaseUser, error)
 }
 
 // UserPermissionsBackend is implemented by a backend that knows the
@@ -64,20 +67,21 @@ type ModulePermissionChecker interface {
 type BaseBackend struct{}
 
 // Authenticate knows no credentials.
-func (BaseBackend) Authenticate(context.Context, *orm.DB, string, string) (*User, error) {
+func (BaseBackend) Authenticate(context.Context, *orm.DB, string, string) (BaseUser, error) {
 	return nil, nil
 }
 
 // GetUser knows no user.
-func (BaseBackend) GetUser(context.Context, *orm.DB, int64) (*User, error) {
+func (BaseBackend) GetUser(context.Context, *orm.DB, any) (BaseUser, error) {
 	return nil, nil
 }
 
 // Authenticate asks the configured backends in order for the user the
 // credentials belong to (Django's authenticate). The returned user remembers
 // the backend that accepted it. Authenticate returns ErrInvalidCredentials when
-// no backend does.
-func Authenticate(ctx context.Context, db *orm.DB, username, password string) (*User, error) {
+// no backend does. username is the value of the username field of the user
+// model.
+func Authenticate(ctx context.Context, db *orm.DB, username, password string) (BaseUser, error) {
 	for _, b := range backends() {
 		u, err := b.Authenticate(ctx, db, username, password)
 		if errors.Is(err, ErrPermissionDenied) {
@@ -88,18 +92,19 @@ func Authenticate(ctx context.Context, db *orm.DB, username, password string) (*
 		if err != nil {
 			return nil, err
 		}
-		if u == nil {
+		if isNilUser(u) {
 			continue
 		}
-		u.state.backend = b.Name()
+		u.SetBackend(b.Name())
 		return u, nil
 	}
 	return nil, ErrInvalidCredentials
 }
 
-// ModelBackend authenticates against the auth_user table and answers
+// ModelBackend authenticates against the table of the user model and answers
 // permission checks from the auth_permission tables (Django's ModelBackend).
-// It rejects inactive users.
+// It rejects inactive users; a user model without an is_active field has
+// active users only.
 type ModelBackend struct{}
 
 // Name returns "auth.ModelBackend".
@@ -107,13 +112,13 @@ func (ModelBackend) Name() string { return "auth.ModelBackend" }
 
 // Authenticate returns the active user with the given username when the
 // password matches, and nil otherwise.
-func (ModelBackend) Authenticate(ctx context.Context, db *orm.DB, username, password string) (*User, error) {
+func (ModelBackend) Authenticate(ctx context.Context, db *orm.DB, username, password string) (BaseUser, error) {
 	return modelAuthenticate(ctx, db, username, password, false)
 }
 
-// GetUser returns the active user with the given id, or nil.
-func (ModelBackend) GetUser(ctx context.Context, db *orm.DB, id int64) (*User, error) {
-	return modelGetUser(ctx, db, id, false)
+// GetUser returns the active user with the primary key pk, or nil.
+func (ModelBackend) GetUser(ctx context.Context, db *orm.DB, pk any) (BaseUser, error) {
+	return modelGetUser(ctx, db, pk, false)
 }
 
 // GetUserPermissions returns the permissions granted to u directly, as
@@ -178,22 +183,26 @@ func (AllowAllUsersModelBackend) Name() string { return "auth.AllowAllUsersModel
 
 // Authenticate returns the user with the given username when the password
 // matches, active or not, and nil otherwise.
-func (AllowAllUsersModelBackend) Authenticate(ctx context.Context, db *orm.DB, username, password string) (*User, error) {
+func (AllowAllUsersModelBackend) Authenticate(ctx context.Context, db *orm.DB, username, password string) (BaseUser, error) {
 	return modelAuthenticate(ctx, db, username, password, true)
 }
 
-// GetUser returns the user with the given id, active or not, or nil.
-func (AllowAllUsersModelBackend) GetUser(ctx context.Context, db *orm.DB, id int64) (*User, error) {
-	return modelGetUser(ctx, db, id, true)
+// GetUser returns the user with the primary key pk, active or not, or nil.
+func (AllowAllUsersModelBackend) GetUser(ctx context.Context, db *orm.DB, pk any) (BaseUser, error) {
+	return modelGetUser(ctx, db, pk, true)
 }
 
 // modelAuthenticate is the Authenticate of the model backends. allowInactive
 // turns the is_active check off.
-func modelAuthenticate(ctx context.Context, db *orm.DB, username, password string, allowInactive bool) (*User, error) {
+func modelAuthenticate(ctx context.Context, db *orm.DB, username, password string, allowInactive bool) (BaseUser, error) {
 	if username == "" || password == "" {
 		return nil, nil
 	}
-	u, err := orm.Query[User](db).Get(ctx, "username", username)
+	m, err := requireUserModel(db.Registry())
+	if err != nil {
+		return nil, err
+	}
+	v, err := orm.DefaultQueryModel(db, m).Get(ctx, UsernameFieldName(m), username)
 	if errors.Is(err, orm.ErrDoesNotExist) {
 		// Run the default password hasher once to reduce the timing
 		// difference between an existing and a nonexistent user (Django
@@ -204,13 +213,15 @@ func modelAuthenticate(ctx context.Context, db *orm.DB, username, password strin
 	if err != nil {
 		return nil, fmt.Errorf("auth: load user: %w", err)
 	}
+	u := v.(BaseUser)
 	// A correct password stored with an outdated hasher or work factor is
 	// hashed again and saved, as AbstractBaseUser.check_password does.
-	ok, err := CheckPasswordAndUpgrade(password, u.Password, func(raw string) error {
+	ok, err := CheckPasswordAndUpgrade(password, passwordOf(u), func(raw string) error {
 		if err := u.SetPassword(raw); err != nil {
 			return err
 		}
-		_, err := orm.Query[User](db).Filter("id", u.ID).Update(ctx, "password", u.Password)
+		pk, _ := m.PKOf(u)
+		_, err := orm.BaseQueryModel(db, m).Filter("pk", pk).Update(ctx, "password", passwordOf(u))
 		return err
 	})
 	if err != nil {
@@ -219,23 +230,28 @@ func modelAuthenticate(ctx context.Context, db *orm.DB, username, password strin
 	if !ok {
 		return nil, nil
 	}
-	if !allowInactive && !u.IsActive {
+	if !allowInactive && !IsActive(u) {
 		return nil, nil
 	}
-	return &u, nil
+	return u, nil
 }
 
 // modelGetUser is the GetUser of the model backends.
-func modelGetUser(ctx context.Context, db *orm.DB, id int64, allowInactive bool) (*User, error) {
-	u, err := orm.Query[User](db).Get(ctx, "id", id)
+func modelGetUser(ctx context.Context, db *orm.DB, pk any, allowInactive bool) (BaseUser, error) {
+	m, err := requireUserModel(db.Registry())
+	if err != nil {
+		return nil, err
+	}
+	v, err := orm.DefaultQueryModel(db, m).Get(ctx, "pk", pk)
 	if errors.Is(err, orm.ErrDoesNotExist) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("auth: load user: %w", err)
 	}
-	if !allowInactive && !u.IsActive {
+	u := v.(BaseUser)
+	if !allowInactive && !IsActive(u) {
 		return nil, nil
 	}
-	return &u, nil
+	return u, nil
 }

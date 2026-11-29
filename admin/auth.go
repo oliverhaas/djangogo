@@ -194,7 +194,7 @@ func (s *AdminSite) userChangePassword(w http.ResponseWriter, r *http.Request, e
 				msg = "Password-based authentication was disabled."
 			}
 			_ = messages.Success(r, msg)
-			if err := auth.UpdateSessionAuthHash(r, user); err != nil {
+			if err := auth.UpdateSessionAuthHash(r, s.db, user); err != nil {
 				http.Error(w, "failed to update the session", http.StatusInternalServerError)
 				return
 			}

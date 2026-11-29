@@ -126,7 +126,7 @@ func registerPermModelsMail(site *admin.AdminSite, outbox *[]string) {
 		ReadonlyFields: []string{"CanChange", "CanView"},
 		HasChangePermission: func(r *http.Request, obj any) bool {
 			u, ok := auth.CurrentUser(r.Context())
-			if !ok || !u.IsStaff {
+			if !ok || !auth.IsStaff(u) {
 				return false
 			}
 			row, ok := obj.(*RowLevelChangePermissionModel)
@@ -134,7 +134,7 @@ func registerPermModelsMail(site *admin.AdminSite, outbox *[]string) {
 		},
 		HasViewPermission: func(r *http.Request, obj any) bool {
 			u, ok := auth.CurrentUser(r.Context())
-			if !ok || !u.IsStaff {
+			if !ok || !auth.IsStaff(u) {
 				return false
 			}
 			row, ok := obj.(*RowLevelChangePermissionModel)
@@ -254,23 +254,23 @@ func TestLoginHasPermission(t *testing.T) {
 			site.Prefix = "/has_permission_admin"
 			site.HasPermissionFunc = func(r *http.Request) bool {
 				u, ok := auth.CurrentUser(r.Context())
-				if !ok || !u.IsActive {
+				if !ok || !auth.IsActive(u) {
 					return false
 				}
-				if u.IsStaff {
+				if auth.IsStaff(u) {
 					return true
 				}
-				has, _ := auth.HasPerm(r.Context(), db, u, permName)
+				has, _ := auth.HasPerm(r.Context(), db, u.(*auth.User), permName)
 				return has
 			}
-			site.LoginConfirmAllowed = func(r *http.Request, u *auth.User) error {
-				if !u.IsActive {
+			site.LoginConfirmAllowed = func(r *http.Request, u auth.BaseUser) error {
+				if !auth.IsActive(u) {
 					return errors.New("permission denied")
 				}
-				if u.IsStaff {
+				if auth.IsStaff(u) {
 					return nil
 				}
-				has, _ := auth.HasPerm(r.Context(), db, u, permName)
+				has, _ := auth.HasPerm(r.Context(), db, u.(*auth.User), permName)
 				if !has {
 					return errors.New("permission denied")
 				}

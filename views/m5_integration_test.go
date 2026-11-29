@@ -132,7 +132,10 @@ func TestM5LoginGatedExit(t *testing.T) {
 			http.Error(w, "no session", http.StatusInternalServerError)
 			return
 		}
-		auth.Login(sess, &u)
+		if err := auth.Login(sess, db, &u); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 		views.Redirect(w, r, "/articles/1/", http.StatusFound)
 	})
 

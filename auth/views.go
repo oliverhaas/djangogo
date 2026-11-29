@@ -296,7 +296,7 @@ func (v *LoginView) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if v.RedirectAuthenticatedUser {
-		u, err := GetUser(r)
+		u, err := RequestUser(r)
 		if err != nil {
 			serverError(w)
 			return
@@ -356,7 +356,7 @@ func (v *LoginView) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // authenticate validates the submitted credentials like Django's
 // AuthenticationForm and returns the user they belong to, or nil with the
 // reasons in errs. The error is a failure of the database.
-func (v *LoginView) authenticate(r *http.Request, username, password string, errs *formErrors) (*User, error) {
+func (v *LoginView) authenticate(r *http.Request, username, password string, errs *formErrors) (BaseUser, error) {
 	username = NormalizeUsername(strings.TrimFunc(username, isPythonSpace))
 	if username == "" {
 		errs.add("username", msgRequired)
@@ -380,7 +380,7 @@ func (v *LoginView) authenticate(r *http.Request, username, password string, err
 	if err != nil {
 		return nil, err
 	}
-	if !u.IsActive {
+	if !IsActive(u) {
 		errs.add("", msgInactive)
 		return nil, nil
 	}
@@ -517,7 +517,7 @@ func (v *PasswordChangeView) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				serverError(w)
 				return
 			}
-			if err := UpdateSessionAuthHash(r, u); err != nil {
+			if err := UpdateSessionAuthHash(r, db, u); err != nil {
 				serverError(w)
 				return
 			}

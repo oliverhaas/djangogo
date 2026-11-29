@@ -86,6 +86,26 @@ func (qs *ModelQuerySet) All(ctx context.Context) ([]any, error) {
 	return out, nil
 }
 
+// Get returns the single row that matches the conditions, as a pointer to a
+// new instance of the model. It returns ErrDoesNotExist when no row matches
+// and ErrMultipleObjectsReturned when several do; see QuerySet.Get.
+func (qs *ModelQuerySet) Get(ctx context.Context, args ...any) (any, error) {
+	q := qs.q.filter(args, false).orderByArgs(nil)
+	q.limit = maxGetResults
+	rows, err := (&ModelQuerySet{q: q}).All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	switch len(rows) {
+	case 0:
+		return nil, doesNotExist(qs.q.model)
+	case 1:
+		return rows[0], nil
+	default:
+		return nil, multipleObjects(qs.q.model, len(rows), maxGetResults)
+	}
+}
+
 // Count returns the number of matching rows.
 func (qs *ModelQuerySet) Count(ctx context.Context) (int64, error) {
 	if qs.q.err != nil {

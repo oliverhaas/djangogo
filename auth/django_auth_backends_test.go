@@ -3,11 +3,15 @@ package auth_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
 	"testing"
 
 	"github.com/oliverhaas/djangogo/auth"
+	"github.com/oliverhaas/djangogo/contenttypes"
 	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/orm"
+	"github.com/oliverhaas/djangogo/sessions"
 )
 
 // simpleBackend is tests/auth_tests/test_auth_backends.py::SimpleBackend: a
@@ -31,11 +35,11 @@ type permissionDeniedBackend struct{}
 
 func (permissionDeniedBackend) Name() string { return "auth_test.permissionDeniedBackend" }
 
-func (permissionDeniedBackend) Authenticate(context.Context, *orm.DB, string, string) (*auth.User, error) {
+func (permissionDeniedBackend) Authenticate(context.Context, *orm.DB, string, string) (auth.BaseUser, error) {
 	return nil, auth.ErrPermissionDenied
 }
 
-func (permissionDeniedBackend) GetUser(context.Context, *orm.DB, int64) (*auth.User, error) {
+func (permissionDeniedBackend) GetUser(context.Context, *orm.DB, any) (auth.BaseUser, error) {
 	return nil, nil
 }
 
@@ -308,8 +312,8 @@ func TestAuthenticateInactive(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Authenticate(active user): %v", err)
 	}
-	if got.ID != user.ID {
-		t.Errorf("Authenticate returned user %d, want %d", got.ID, user.ID)
+	if got.(*auth.User).ID != user.ID {
+		t.Errorf("Authenticate returned user %d, want %d", got.(*auth.User).ID, user.ID)
 	}
 
 	user.IsActive = false
@@ -338,7 +342,7 @@ func TestPermissionDeniedBackendAfterModelBackend(t *testing.T) {
 	user := createUser(t, db, "test", "test")
 	got, err := auth.Authenticate(context.Background(), db, "test", "test")
 	must(t, err)
-	djangotest.AssertEqual(t, got.ID, user.ID)
+	djangotest.AssertEqual(t, got.(*auth.User).ID, user.ID)
 	djangotest.AssertEqual(t, got.Backend(), "auth.ModelBackend")
 }
 
@@ -385,7 +389,7 @@ func TestAllowAllUsersModelBackendAuthenticate(t *testing.T) {
 	djangotest.AssertEqual(t, user.IsActive, false)
 	got, err := auth.Authenticate(ctx, db, "test", "test")
 	must(t, err)
-	djangotest.AssertEqual(t, got.ID, user.ID)
+	djangotest.AssertEqual(t, got.(*auth.User).ID, user.ID)
 }
 
 // TestAuthenticateBackendError checks that an unexpected backend error is
@@ -407,6 +411,96 @@ type failingBackend struct{ auth.BaseBackend }
 
 func (failingBackend) Name() string { return "auth_test.failingBackend" }
 
-func (failingBackend) Authenticate(context.Context, *orm.DB, string, string) (*auth.User, error) {
+func (failingBackend) Authenticate(context.Context, *orm.DB, string, string) (auth.BaseUser, error) {
 	return nil, errBackend
 }
+
+// Ported from Django: tests/auth_tests/test_auth_backends.py::ModelBackendTest.test_authenticate_user_without_is_active_field
+//
+// A custom user without an is_active field is allowed to authenticate.
+func TestAuthenticateUserWithoutIsActiveField(t *testing.T) {
+	djangotest.EachDB(t, customUserModels(&CustomUserWithoutIsActiveField{}), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		user := &CustomUserWithoutIsActiveField{Username: "test", Email: "test@example.com"}
+		must(t, user.SetPassword("test"))
+		must(t, orm.Query[CustomUserWithoutIsActiveField](db).Create(ctx, user))
+
+		got, err := auth.Authenticate(ctx, db, "test", "test")
+		must(t, err)
+		djangotest.AssertEqual(t, got.(*CustomUserWithoutIsActiveField).ID, user.ID)
+	})
+}
+
+// Ported from Django: tests/auth_tests/test_auth_backends.py::CustomUserModelBackendAuthenticateTest.test_authenticate
+//
+// The model backend accepts the value of the USERNAME_FIELD of a custom user
+// model as the username.
+func TestCustomUserModelBackendAuthenticate(t *testing.T) {
+	djangotest.EachDB(t, customUserModels(&CustomUser{}), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		user := &CustomUser{Email: "test@example.com", IsActive: true, DateOfBirth: orm.NewDate(2006, 4, 25)}
+		must(t, user.SetPassword("test"))
+		must(t, orm.Query[CustomUser](db).Create(ctx, user))
+
+		got, err := auth.Authenticate(ctx, db, "test@example.com", "test")
+		must(t, err)
+		djangotest.AssertEqual(t, got.(*CustomUser).ID, user.ID)
+	})
+}
+
+// Ported from Django: tests/auth_tests/test_auth_backends.py::UUIDUserTests.test_login
+//
+// A custom user with a UUID primary key should be able to login.
+func TestUUIDUserLogin(t *testing.T) {
+	djangotest.EachDB(t, customUserModels(&UUIDUser{}), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		user := &UUIDUser{}
+		user.Username, user.IsActive = "uuid", true
+		must(t, user.SetPassword("test"))
+		must(t, orm.Query[UUIDUser](db).Create(ctx, user))
+
+		s := newSite(t, db, whoami)
+		if !s.Login("uuid", "test") {
+			t.Fatal("Login(uuid) failed")
+		}
+		raw, ok := s.Session().Get(auth.SessionKey)
+		if !ok {
+			t.Fatal("the session holds no user")
+		}
+		text, ok := raw.(string)
+		if !ok {
+			t.Fatalf("the session holds the user key %#v, want a string", raw)
+		}
+		got, err := orm.Query[UUIDUser](db).Get(ctx, "pk", text)
+		must(t, err)
+		djangotest.AssertEqual(t, got.ID, user.ID)
+		djangotest.AssertEqual(t, s.Get("/").Content(), "uuid")
+	})
+}
+
+// Ported from Django: tests/auth_tests/test_auth_backends.py::ImproperlyConfiguredUserModelTest.test_does_not_shadow_exception
+//
+// An error of GetUserModel reaches the caller of RequestUser (#21439).
+func TestImproperlyConfiguredUserModelDoesNotShadowError(t *testing.T) {
+	db := djangotest.NewDB(t, djangotest.Swap("AUTH_USER_MODEL", "thismodel.doesntexist"),
+		contenttypes.App{}, auth.App{}, &sessions.Record{})
+	store := sessions.NewDBStore(db)
+	sess := store.New()
+	sess.Set(auth.SessionKey, "1")
+	sess.Set(auth.BackendSessionKey, auth.ModelBackend{}.Name())
+
+	var err error
+	h := sessions.Middleware(store, sessionCookieName)(auth.Middleware(db)(
+		http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			_, err = auth.RequestUser(r)
+		})))
+	client := djangotest.NewClient(t, h, djangotest.WithSessions(store, sessionCookieName))
+	client.SaveSession(sess)
+	client.Get("/")
+	djangotest.AssertEqual(t, fmt.Sprint(err),
+		"AUTH_USER_MODEL refers to model 'thismodel.doesntexist' that has not been installed")
+}
+
+// No Go counterpart: the async variants test_aauthenticate_user_without_is_active_field,
+// CustomUserModelBackendAuthenticateTest.test_aauthenticate and
+// UUIDUserTests.test_alogin; the ORM has no async API.

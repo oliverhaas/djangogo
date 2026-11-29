@@ -37,6 +37,9 @@ func (*CustomUser) RequiredFields() []string { return []string{"date_of_birth", 
 // String returns the email address.
 func (u *CustomUser) String() string { return u.Email }
 
+// IsStaff lets an admin into the admin site.
+func (u *CustomUser) IsStaff() bool { return u.IsAdmin }
+
 // CustomEmailField names another field than email as its email field
 // (Django's auth_tests.models.CustomEmailField).
 type CustomEmailField struct {
@@ -65,17 +68,38 @@ func (u *ExtensionUser) RequiredFields() []string {
 	return append(u.AbstractUser.RequiredFields(), "date_of_birth")
 }
 
+// CustomUserWithoutIsActiveField is a user model without an is_active field
+// (Django's auth_tests.models.CustomUserWithoutIsActiveField).
+type CustomUserWithoutIsActiveField struct {
+	ID int64
+	auth.AbstractBaseUser
+	Username string `orm:"max_length=150;unique"`
+	Email    string `orm:"max_length=254;unique"`
+}
+
+// UUIDUser is AbstractUser with a UUID primary key (Django's
+// auth_tests.models.UUIDUser). Like ExtensionUser it is only installed as
+// the user model.
+type UUIDUser struct {
+	ID orm.UUID `orm:"pk;default=uuid4"`
+	auth.AbstractUser
+}
+
 // customUserModels returns the models of the auth tests with the custom
 // user models, and AUTH_USER_MODEL set to the model of user, or left unset
-// for nil.
+// for nil. A user model based on AbstractUser is installed only when it is
+// the user model, because its groups and permissions clash with the ones
+// of auth.User.
 func customUserModels(user any) []any {
 	var out []any
+	models := []any{&CustomUser{}, &CustomEmailField{}}
 	if user != nil {
 		out = append(out, djangotest.Swap("AUTH_USER_MODEL", customUserApp+"."+modelName(user)))
-	}
-	models := []any{&CustomUser{}, &CustomEmailField{}}
-	if _, ok := user.(*ExtensionUser); ok {
-		models = append(models, user)
+		switch user.(type) {
+		case *CustomUser, *CustomEmailField:
+		default:
+			models = append(models, user)
+		}
 	}
 	return append(out, contenttypes.App{}, auth.App{}, &sessions.Record{},
 		djangotest.App(customUserApp, models...))

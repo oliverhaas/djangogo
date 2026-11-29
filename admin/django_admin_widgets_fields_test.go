@@ -581,7 +581,7 @@ func carTireAdmin(db *orm.DB) admin.ModelAdmin {
 				return nil
 			}
 			u, _ := auth.CurrentUser(r.Context())
-			return orm.Query[WidgetCar](db).Filter("owner", u.ID)
+			return orm.Query[WidgetCar](db).Filter("owner", u.(*auth.User).ID)
 		},
 	}
 }

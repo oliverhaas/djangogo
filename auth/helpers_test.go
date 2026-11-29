@@ -132,7 +132,7 @@ func newSite(t *testing.T, db *orm.DB, handler http.Handler) *site {
 var whoami = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 	name := "anonymous"
 	if u, ok := auth.CurrentUser(r.Context()); ok {
-		name = u.Username
+		name = auth.GetUsername(u)
 	}
 	_, _ = w.Write([]byte(name))
 })

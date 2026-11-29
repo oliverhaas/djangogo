@@ -159,5 +159,5 @@ func TestAllowAllUsersModelBackendGetUser(t *testing.T) {
 	if !ok {
 		t.Fatal("UserFromSession found no user for the inactive user")
 	}
-	djangotest.AssertEqual(t, got.ID, user.ID)
+	djangotest.AssertEqual(t, got.(*auth.User).ID, user.ID)
 }

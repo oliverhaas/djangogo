@@ -1336,13 +1336,33 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `EMAIL_FIELD` and `REQUIRED_FIELDS`. `auth.BaseUser` is the interface of a
   user of any model, and `auth.GetUsername` reads its username. The check
   `CheckUserModel` of `auth.App` reports `auth.E002`, `auth.E003` and
-  `auth.W004`. Login, the backends, the forms and the views still work with
-  `auth.User` only.
-- `orm.ModelQuerySet` gains `Update`, `Create` and `Save`, and `orm.Model`
-  gains `PKOf`, for code that knows a model only at run time.
+  `auth.W004`. The permission checks, the forms and the password views still
+  work with `auth.User` only.
+- Users of a custom user model log in: `auth.Authenticate`, the model
+  backends, `auth.Login`, the session and the auth middleware work with the
+  model that `AUTH_USER_MODEL` names, with any primary key type such as a
+  UUID. The session stores the primary key as text. `auth.RequestUser`
+  returns the user of a request, `auth.AnonymousUser` when nobody is logged
+  in. `auth.IsActive`, `auth.IsStaff` and `auth.IsSuperuser` read the flag
+  from a method or a field of the model, with Django's defaults for a model
+  without it: a user model without `is_active` has active users only.
+- `orm.ModelQuerySet` gains `Get`, `Update`, `Create` and `Save`, and
+  `orm.Model` gains `PKOf`, for code that knows a model only at run time.
 
 ### Changed
 
+- **BREAKING**: the login functions take a user of any user model and a
+  database. `auth.Backend.Authenticate` and `GetUser` return `auth.BaseUser`,
+  and `GetUser` takes the primary key as `any`; assert the user to
+  `*auth.User` where the code needs its fields. `auth.Login`,
+  `auth.LoginRequest`, `auth.UpdateLastLogin` and
+  `auth.UpdateSessionAuthHash` take the `*orm.DB` and an `auth.BaseUser`, and
+  `auth.Login` returns an error. `auth.Authenticate`, `auth.CurrentUser` and
+  `auth.UserFromSession` return `auth.BaseUser`, `auth.WithUser` and
+  `djangotest.Client.ForceLogin` take it, and so does the function of
+  `admin.Site.LoginConfirmAllowed`. `auth.GetUser` returns an error for a
+  user of another model than `auth.User`. Sessions written by an earlier
+  version keep working.
 - **BREAKING**: `admin.LogEntry.User` is an `orm.AnyFK`, so its `Object` and
   `Fetch` return `any`; assert the result to `*auth.User`. The column and the
   migrations stay the same.

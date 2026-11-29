@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strconv"
 	"sync"
 	"time"
 
@@ -84,28 +83,35 @@ func sessionString(sess *sessions.Session, key string) string {
 // emptied first; any other session gets a new key, so that a key an attacker
 // planted before the login does not identify the logged-in session.
 //
-// The backend stored is the one that authenticated u; for a user that did not
-// come from Authenticate it is the first configured backend. Login does not
-// touch the database or the CSRF secret: a view calls LoginRequest.
-func Login(sess *sessions.Session, u *User) {
+// db gives the model of u, whose primary key the session stores as text; an
+// auth.User needs no database. The backend stored is the one that
+// authenticated u; for a user that did not come from Authenticate it is the
+// first configured backend. Login does not touch the database or the CSRF
+// secret: a view calls LoginRequest.
+func Login(sess *sessions.Session, db *orm.DB, u BaseUser) error {
+	key, err := sessionUserKey(db, u)
+	if err != nil {
+		return err
+	}
 	hash := u.SessionAuthHash()
 	if raw, ok := sess.Get(SessionKey); ok {
-		id, _ := asUserID(raw)
-		if id != u.ID || !sameString(sessionString(sess, HashSessionKey), hash) {
+		stored, _ := sessionValueString(raw)
+		if stored != key || !sameString(sessionString(sess, HashSessionKey), hash) {
 			sess.Flush()
 		}
 	} else {
 		sess.CycleKey()
 	}
-	backend := u.state.backend
+	backend := u.Backend()
 	if backend == "" {
 		if all := backends(); len(all) > 0 {
 			backend = all[0].Name()
 		}
 	}
-	sess.Set(SessionKey, strconv.FormatInt(u.ID, 10))
+	sess.Set(SessionKey, key)
 	sess.Set(BackendSessionKey, backend)
 	sess.Set(HashSessionKey, hash)
+	return nil
 }
 
 // LoginRequest logs u in for the request and the ones that follow (Django's
@@ -114,20 +120,25 @@ func Login(sess *sessions.Session, u *User) {
 //
 // u normally comes from Authenticate. For any other user the single
 // configured backend is used, and with several backends the caller chooses
-// with User.SetBackend; otherwise the result is ErrMultipleBackends.
-func LoginRequest(r *http.Request, db *orm.DB, u *User) error {
+// with SetBackend; otherwise the result is ErrMultipleBackends.
+func LoginRequest(r *http.Request, db *orm.DB, u BaseUser) error {
 	sess, ok := sessions.FromContext(r.Context())
 	if !ok {
 		return ErrNoSession
 	}
-	if u.state.backend == "" {
+	if isNilUser(u) {
+		return errNoUser
+	}
+	if u.Backend() == "" {
 		all := backends()
 		if len(all) != 1 {
 			return ErrMultipleBackends
 		}
-		u.state.backend = all[0].Name()
+		u.SetBackend(all[0].Name())
 	}
-	Login(sess, u)
+	if err := Login(sess, db, u); err != nil {
+		return err
+	}
 	if st := stateFrom(r.Context()); st != nil {
 		st.set(u)
 	}
@@ -137,12 +148,16 @@ func LoginRequest(r *http.Request, db *orm.DB, u *User) error {
 
 // UpdateLastLogin stores the current time as the last login of u (Django's
 // update_last_login).
-func UpdateLastLogin(ctx context.Context, db *orm.DB, u *User) error {
+func UpdateLastLogin(ctx context.Context, db *orm.DB, u BaseUser) error {
+	m, pk, err := userKey(db, u)
+	if err != nil {
+		return err
+	}
 	now := time.Now().UTC()
-	if _, err := orm.Query[User](db).Filter("id", u.ID).Update(ctx, "last_login", now); err != nil {
+	if _, err := orm.BaseQueryModel(db, m).Filter("pk", pk).Update(ctx, "last_login", now); err != nil {
 		return fmt.Errorf("auth: update last login: %w", err)
 	}
-	u.LastLogin = &now
+	*u.base().lastLogin = &now
 	return nil
 }
 
@@ -168,51 +183,68 @@ func LogoutRequest(r *http.Request) {
 // password of u changed (Django's update_session_auth_hash). Without it the
 // user who changed the password is logged out with every other session. The
 // session gets a new key as well. A session that belongs to another user is
-// not touched beyond that.
-func UpdateSessionAuthHash(r *http.Request, u *User) error {
+// not touched beyond that. db gives the model of u, as for Login.
+func UpdateSessionAuthHash(r *http.Request, db *orm.DB, u BaseUser) error {
 	sess, ok := sessions.FromContext(r.Context())
 	if !ok {
 		return ErrNoSession
+	}
+	key, err := sessionUserKey(db, u)
+	if err != nil {
+		return err
 	}
 	sess.CycleKey()
 	raw, ok := sess.Get(SessionKey)
 	if !ok {
 		return nil
 	}
-	if id, ok := asUserID(raw); !ok || id != u.ID {
+	if stored, ok := sessionValueString(raw); !ok || stored != key {
 		return nil
 	}
 	sess.Set(HashSessionKey, u.SessionAuthHash())
 	if st := stateFrom(r.Context()); st != nil {
-		u.state.backend = sessionString(sess, BackendSessionKey)
+		u.SetBackend(sessionString(sess, BackendSessionKey))
 		st.set(u)
 	}
 	return nil
 }
 
 // loadUser returns the user the session belongs to, or nil for an anonymous
-// session (Django's get_user). The user is loaded through the backend that
+// session (Django's get_user). The primary key in the session is parsed as a
+// key of the user model, and the user is loaded through the backend that
 // authenticated it. A session whose auth hash does not match the password of
 // the user is emptied; one that matches under a fallback secret is signed
-// again with the current secret and gets a new key.
-func loadUser(ctx context.Context, db *orm.DB, sess *sessions.Session) (*User, error) {
+// again with the current secret and gets a new key. A user model that is
+// not configured correctly is an error.
+func loadUser(ctx context.Context, db *orm.DB, sess *sessions.Session) (BaseUser, error) {
 	raw, ok := sess.Get(SessionKey)
 	if !ok {
 		return nil, nil
 	}
-	id, ok := asUserID(raw)
+	if db == nil {
+		return nil, errors.New("auth: no database to load the user from")
+	}
+	m, err := requireUserModel(db.Registry())
+	if err != nil {
+		return nil, err
+	}
+	text, ok := sessionValueString(raw)
 	if !ok {
 		return nil, nil
+	}
+	pk, err := m.ParsePK(text)
+	if err != nil {
+		return nil, nil //nolint:nilerr // A key of another type is an anonymous session.
 	}
 	backend := backendByName(sessionString(sess, BackendSessionKey))
 	if backend == nil {
 		return nil, nil
 	}
-	u, err := backend.GetUser(ctx, db, id)
-	if err != nil || u == nil {
+	u, err := backend.GetUser(ctx, db, pk)
+	if err != nil || isNilUser(u) {
 		return nil, err
 	}
-	u.state.backend = backend.Name()
+	u.SetBackend(backend.Name())
 
 	stored, want := sessionString(sess, HashSessionKey), u.SessionAuthHash()
 	if stored != "" && sameString(stored, want) {
@@ -229,10 +261,11 @@ func loadUser(ctx context.Context, db *orm.DB, sess *sessions.Session) (*User, e
 
 // matchesFallback reports whether hash is the session auth hash of u under one
 // of Config.SecretKeyFallbacks.
-func matchesFallback(u *User, hash string) bool {
+func matchesFallback(u BaseUser, hash string) bool {
 	matched := false
+	password := passwordOf(u)
 	for _, key := range settings().SecretKeyFallbacks {
-		if sameString(hash, saltedHMAC(sessionAuthSalt, u.Password, []byte(key))) {
+		if sameString(hash, saltedHMAC(sessionAuthSalt, password, []byte(key))) {
 			matched = true
 		}
 	}
@@ -242,8 +275,8 @@ func matchesFallback(u *User, hash string) bool {
 // UserFromSession returns the logged-in user of the session, or (nil, false)
 // for an anonymous session, an unknown or inactive user, or a session whose
 // auth hash no longer matches. A database error also counts as anonymous; use
-// GetUser to see it.
-func UserFromSession(ctx context.Context, db *orm.DB, sess *sessions.Session) (*User, bool) {
+// RequestUser to see it.
+func UserFromSession(ctx context.Context, db *orm.DB, sess *sessions.Session) (BaseUser, bool) {
 	u, err := loadUser(ctx, db, sess)
 	if err != nil || u == nil {
 		return nil, false
@@ -251,27 +284,12 @@ func UserFromSession(ctx context.Context, db *orm.DB, sess *sessions.Session) (*
 	return u, true
 }
 
-// asUserID converts the user id of a session to an int64. Login writes a
-// decimal string, as Django does; numbers are accepted for sessions that were
-// filled by other code.
-func asUserID(raw any) (int64, bool) {
-	switch v := raw.(type) {
-	case string:
-		id, err := strconv.ParseInt(v, 10, 64)
-		return id, err == nil
-	case int64:
-		return v, true
-	case int:
-		return int64(v), true
-	case float64:
-		return int64(v), true
-	default:
-		return 0, false
-	}
-}
-
 // userContextKey is the context key of a user set with WithUser.
 type userContextKey struct{}
+
+// userOverride is the user that WithUser puts into a context; nil makes the
+// context anonymous.
+type userOverride struct{ user BaseUser }
 
 // stateKey is the context key of the state Middleware keeps for a request.
 type stateKey struct{}
@@ -291,7 +309,7 @@ type requestState struct {
 	// loaded reports that user and err are set.
 	loaded bool
 	// user is the user of the request, nil when it is anonymous.
-	user *User
+	user BaseUser
 	// err is the error of the load. The request is anonymous then.
 	err error
 }
@@ -303,7 +321,7 @@ func stateFrom(ctx context.Context) *requestState {
 }
 
 // get returns the user of the request, loading it on the first call.
-func (st *requestState) get(ctx context.Context) (*User, error) {
+func (st *requestState) get(ctx context.Context) (BaseUser, error) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	if !st.loaded {
@@ -316,56 +334,73 @@ func (st *requestState) get(ctx context.Context) (*User, error) {
 }
 
 // set makes u the user of the request; nil makes the request anonymous.
-func (st *requestState) set(u *User) {
+func (st *requestState) set(u BaseUser) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
+	if isNilUser(u) {
+		u = nil
+	}
 	st.loaded, st.user, st.err = true, u, nil
 }
 
 // WithUser returns a copy of ctx in which u is the user, whatever the session
-// says. A nil u makes the context anonymous. Tests and code that
-// authenticates without a session use it.
-func WithUser(ctx context.Context, u *User) context.Context {
-	return context.WithValue(ctx, userContextKey{}, u)
+// says. A nil u, a nil pointer or an anonymous user makes the context
+// anonymous. Tests and code that authenticates without a session use it.
+func WithUser(ctx context.Context, u BaseUser) context.Context {
+	if isNilUser(u) || u.IsAnonymous() {
+		u = nil
+	}
+	return context.WithValue(ctx, userContextKey{}, userOverride{user: u})
+}
+
+// contextUser returns the logged-in user of ctx, or nil for an anonymous
+// request, with the error of loading it.
+func contextUser(ctx context.Context) (BaseUser, error) {
+	if o, ok := ctx.Value(userContextKey{}).(userOverride); ok {
+		return o.user, nil
+	}
+	st := stateFrom(ctx)
+	if st == nil {
+		return nil, nil
+	}
+	return st.get(ctx)
 }
 
 // CurrentUser returns the logged-in user of the request ctx belongs to, or
 // (nil, false) for an anonymous request. Under Middleware the first call loads
 // the user from the database. A database error counts as anonymous; use
-// GetUser to see it.
-func CurrentUser(ctx context.Context) (*User, bool) {
-	if u, ok := ctx.Value(userContextKey{}).(*User); ok {
-		return u, u != nil
-	}
-	st := stateFrom(ctx)
-	if st == nil {
-		return nil, false
-	}
-	u, _ := st.get(ctx)
+// RequestUser to see it.
+func CurrentUser(ctx context.Context) (BaseUser, bool) {
+	u, _ := contextUser(ctx)
 	return u, u != nil
 }
 
-// GetUser returns the user of the request (Django's request.user). The result
-// is never nil: for an anonymous request it is the zero User, whose
-// IsAuthenticated method returns false. The error is a failure to load the
-// user from the database.
+// RequestUser returns the user of the request (Django's request.user): the
+// logged-in user, a value of the user model, or AnonymousUser. The result is
+// never nil. The error is a failure to load the user from the database.
+func RequestUser(r *http.Request) (BaseUser, error) {
+	u, err := contextUser(r.Context())
+	if u == nil {
+		return AnonymousUser{}, err
+	}
+	return u, nil
+}
+
+// GetUser returns the user of the request (Django's request.user) as an
+// auth.User. The result is never nil: for an anonymous request it is the zero
+// User, whose IsAuthenticated method returns false. The error is a failure to
+// load the user from the database, or a logged-in user of another user model;
+// use RequestUser with a custom user model.
 func GetUser(r *http.Request) (*User, error) {
-	ctx := r.Context()
-	if u, ok := ctx.Value(userContextKey{}).(*User); ok {
-		if u == nil {
-			return &User{}, nil
-		}
-		return u, nil
-	}
-	st := stateFrom(ctx)
-	if st == nil {
-		return &User{}, nil
-	}
-	u, err := st.get(ctx)
+	u, err := contextUser(r.Context())
 	if u == nil {
 		return &User{}, err
 	}
-	return u, nil
+	du, ok := u.(*User)
+	if !ok {
+		return &User{}, fmt.Errorf("auth: the user of the request is a %T, not an auth.User; use RequestUser", u)
+	}
+	return du, nil
 }
 
 // Middleware makes the logged-in user of the session available to CurrentUser

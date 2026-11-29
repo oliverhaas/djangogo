@@ -101,3 +101,29 @@ func TestAbstractBaseUserModel(t *testing.T) {
 		t.Fatal("Create took a value of another model")
 	}
 }
+
+// No Django test exists: IsActive, IsStaff and IsSuperuser read a method or
+// a field of the user model, as getattr does in Django, and fall back to
+// the defaults of AbstractBaseUser.
+func TestUserFlags(t *testing.T) {
+	admin := &CustomUser{IsActive: true, IsAdmin: true}
+	djangotest.AssertEqual(t, auth.IsActive(admin), true)
+	djangotest.AssertEqual(t, auth.IsStaff(admin), true)
+	djangotest.AssertEqual(t, auth.IsSuperuser(admin), false)
+
+	inactive := &CustomUser{}
+	djangotest.AssertEqual(t, auth.IsActive(inactive), false)
+	djangotest.AssertEqual(t, auth.IsStaff(inactive), false)
+
+	bare := &CustomUserWithoutIsActiveField{}
+	djangotest.AssertEqual(t, auth.IsActive(bare), true)
+	djangotest.AssertEqual(t, auth.IsStaff(bare), false)
+
+	ext := &ExtensionUser{}
+	ext.IsStaff, ext.IsSuperuser = true, true
+	djangotest.AssertEqual(t, auth.IsActive(ext), false)
+	djangotest.AssertEqual(t, auth.IsStaff(ext), true)
+	djangotest.AssertEqual(t, auth.IsSuperuser(ext), true)
+
+	djangotest.AssertEqual(t, auth.IsActive(auth.AnonymousUser{}), false)
+}

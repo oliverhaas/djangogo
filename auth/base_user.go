@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strconv"
 	"strings"
 	"time"
 
@@ -23,6 +24,13 @@ func GetUserModel(reg *orm.Registry) (*orm.Model, error) {
 		label = "auth.User"
 	}
 	m, err := reg.GetModel(label)
+	if !ok && errors.Is(err, orm.ErrModelNotFound) {
+		// A registry built without app labels still knows auth.User by
+		// its Go type.
+		if um, found := reg.ModelOf((*User)(nil)); found {
+			return um, nil
+		}
+	}
 	switch {
 	case errors.Is(err, orm.ErrInvalidLabel):
 		//nolint:revive,staticcheck // Django's message
@@ -312,4 +320,149 @@ func userAttr(u any, attr string) (reflect.Value, bool) {
 		}
 	}
 	return reflect.Value{}, false
+}
+
+// baseUserType is the type of the interface BaseUser.
+var baseUserType = reflect.TypeFor[BaseUser]()
+
+// requireUserModel returns the user model of reg, or an error when it is not
+// configured or its instances are not BaseUser values, which the login and
+// the backends need.
+func requireUserModel(reg *orm.Registry) (*orm.Model, error) {
+	m, err := GetUserModel(reg)
+	if err != nil {
+		return nil, err
+	}
+	if !reflect.PointerTo(m.GoType()).Implements(baseUserType) {
+		return nil, fmt.Errorf("auth: the user model %s does not embed auth.AbstractBaseUser", m.Label())
+	}
+	return m, nil
+}
+
+// isNilUser reports whether u is nil or a nil pointer.
+func isNilUser(u BaseUser) bool {
+	if u == nil {
+		return true
+	}
+	v := reflect.ValueOf(u)
+	return v.Kind() == reflect.Pointer && v.IsNil()
+}
+
+// errNoUser is returned for a nil user where a stored user is needed.
+var errNoUser = errors.New("auth: no user")
+
+// userKey returns the model of u in the registry of db and the primary key
+// of u. A user that was not saved has no primary key.
+func userKey(db *orm.DB, u BaseUser) (*orm.Model, any, error) {
+	if isNilUser(u) {
+		return nil, nil, errNoUser
+	}
+	if db == nil {
+		return nil, nil, fmt.Errorf("auth: no database to find the model of the user %T", u)
+	}
+	m, ok := db.Registry().ModelOf(u)
+	if !ok {
+		return nil, nil, fmt.Errorf("auth: the user %T is not a registered model", u)
+	}
+	pk, ok := m.PKOf(u)
+	if !ok {
+		return nil, nil, fmt.Errorf("auth: the user %T has no primary key; save it first", u)
+	}
+	return m, pk, nil
+}
+
+// sessionUserKey returns the primary key of u as text, as Login stores it in
+// the session (Django's value_to_string of the primary key). An auth.User
+// needs no database.
+func sessionUserKey(db *orm.DB, u BaseUser) (string, error) {
+	if du, ok := u.(*User); ok && db == nil {
+		if du.ID == 0 {
+			return "", errors.New("auth: the user has no primary key; save it first")
+		}
+		return strconv.FormatInt(du.ID, 10), nil
+	}
+	_, pk, err := userKey(db, u)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprint(pk), nil
+}
+
+// sessionValueString returns the user key of a session as text. Login writes
+// text, as Django does; numbers are accepted for sessions that other code
+// filled.
+func sessionValueString(raw any) (string, bool) {
+	switch v := raw.(type) {
+	case string:
+		return v, true
+	case int64:
+		return strconv.FormatInt(v, 10), true
+	case int:
+		return strconv.Itoa(v), true
+	case float64:
+		return strconv.FormatFloat(v, 'f', -1, 64), true
+	default:
+		return "", false
+	}
+}
+
+// passwordOf returns the password field of u, or "" for a user without one.
+func passwordOf(u BaseUser) string {
+	if p := u.base().password; p != nil {
+		return *p
+	}
+	return ""
+}
+
+// IsActive reports whether u is active (Django's user.is_active): the field
+// or the method IsActive of u, and true for a user model without one, as
+// for Django's AbstractBaseUser. The anonymous user is not active.
+func IsActive(u BaseUser) bool {
+	if du, ok := u.(*User); ok {
+		return du.IsActive
+	}
+	return boolAttr(u, "is_active", true)
+}
+
+// IsStaff reports whether u may enter the admin site (Django's
+// user.is_staff): the field or the method IsStaff of u, and false for a user
+// model without one.
+func IsStaff(u BaseUser) bool {
+	if du, ok := u.(*User); ok {
+		return du.IsStaff
+	}
+	return boolAttr(u, "is_staff", false)
+}
+
+// IsSuperuser reports whether u holds every permission (Django's
+// user.is_superuser): the field or the method IsSuperuser of u, and false
+// for a user model without one.
+func IsSuperuser(u BaseUser) bool {
+	if du, ok := u.(*User); ok {
+		return du.IsSuperuser
+	}
+	return boolAttr(u, "is_superuser", false)
+}
+
+// boolAttr returns the attribute attr of u, as Django's getattr(u, attr,
+// def) does: the result of a method of u without arguments that returns a
+// bool, or else the value of a bool field, whose snake_case Go name is attr.
+// def is the value for a user without such an attribute.
+func boolAttr(u BaseUser, attr string, def bool) bool {
+	if isNilUser(u) {
+		return def
+	}
+	v := reflect.ValueOf(u)
+	t := v.Type()
+	for i := range t.NumMethod() {
+		mt := t.Method(i)
+		if naming.SnakeCase(mt.Name) == attr && mt.Type.NumIn() == 1 && mt.Type.NumOut() == 1 &&
+			mt.Type.Out(0).Kind() == reflect.Bool {
+			return v.Method(i).Call(nil)[0].Bool()
+		}
+	}
+	if f, ok := userAttr(u, attr); ok && f.Kind() == reflect.Bool {
+		return f.Bool()
+	}
+	return def
 }

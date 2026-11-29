@@ -143,7 +143,7 @@ func TestAuthenticateUpgradesOutdatedHash(t *testing.T) {
 		must(t, err)
 		stored := reload(t, db, u.ID).Password
 		djangotest.AssertEqual(t, strings.HasPrefix(stored, "pbkdf2_sha256$1000$"), true)
-		djangotest.AssertEqual(t, got.Password, stored)
+		djangotest.AssertEqual(t, got.(*auth.User).Password, stored)
 		djangotest.AssertEqual(t, auth.CheckPassword("s3cret", stored), true)
 
 		// A current hash is left alone.

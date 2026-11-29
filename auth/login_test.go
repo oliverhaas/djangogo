@@ -53,7 +53,7 @@ func TestLoginStoresDjangoSessionValues(t *testing.T) {
 	db := newTestDB(t)
 	u := createUser(t, db, "alice", "pw")
 	sess := sessions.NewDBStore(db).New()
-	auth.Login(sess, u)
+	must(t, auth.Login(sess, db, u))
 
 	id, _ := sess.Get(auth.SessionKey)
 	djangotest.AssertEqual(t, id, any(strconv.FormatInt(u.ID, 10)))
@@ -75,7 +75,7 @@ func TestLoginKeepsBackendOfAuthenticate(t *testing.T) {
 	djangotest.AssertEqual(t, u.Backend(), "auth.ModelBackend")
 
 	sess := sessions.NewDBStore(db).New()
-	auth.Login(sess, u)
+	must(t, auth.Login(sess, db, u))
 	backend, _ := sess.Get(auth.BackendSessionKey)
 	djangotest.AssertEqual(t, backend, any("auth.ModelBackend"))
 }
@@ -188,9 +188,9 @@ func loginSite(t *testing.T, db *orm.DB) *site {
 			http.Error(w, "anonymous", http.StatusForbidden)
 			return
 		}
-		setPassword(t, db, u, r.FormValue("password"))
+		setPassword(t, db, u.(*auth.User), r.FormValue("password"))
 		if r.FormValue("keep") != "" {
-			must(t, auth.UpdateSessionAuthHash(r, u))
+			must(t, auth.UpdateSessionAuthHash(r, db, u))
 		}
 		whoami(w, r)
 	})
@@ -248,7 +248,7 @@ func TestLoginRequestWithoutSession(t *testing.T) {
 	u := createUser(t, db, "alice", "pw")
 	r := httptest.NewRequest(http.MethodPost, "/login/", http.NoBody)
 	djangotest.AssertErrorIs(t, auth.LoginRequest(r, db, u), auth.ErrNoSession)
-	djangotest.AssertErrorIs(t, auth.UpdateSessionAuthHash(r, u), auth.ErrNoSession)
+	djangotest.AssertErrorIs(t, auth.UpdateSessionAuthHash(r, db, u), auth.ErrNoSession)
 	// Logging out a request without a session is not an error.
 	auth.LogoutRequest(r)
 }
@@ -307,7 +307,7 @@ func TestUpdateSessionAuthHashOfAnotherUser(t *testing.T) {
 	handler := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		sess, _ := sessions.FromContext(r.Context())
 		before, _ = sess.Get(auth.HashSessionKey)
-		must(t, auth.UpdateSessionAuthHash(r, bob))
+		must(t, auth.UpdateSessionAuthHash(r, db, bob))
 		after, _ = sess.Get(auth.HashSessionKey)
 	})
 	s := newSite(t, db, handler)
