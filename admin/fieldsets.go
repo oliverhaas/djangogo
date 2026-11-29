@@ -415,7 +415,9 @@ func (s *AdminSite) readonlyRelated(ctx context.Context, fv reflect.Value, f *or
 	if !ok || pk == nil || f.Rel.Target == nil {
 		return forms.Escape(empty)
 	}
-	rows, err := orm.LabeledRowsOrdered(ctx, s.db, f.Rel.Target, nil, []any{pk})
+	// Django reads the related object through the descriptor, from the base
+	// manager.
+	rows, err := orm.LabeledQuerySetRows(ctx, f.Rel.Target, orm.BaseQueryModel(s.db, f.Rel.Target), orm.Cond{}, []any{pk})
 	if err != nil || len(rows) == 0 {
 		return forms.Escape(empty)
 	}

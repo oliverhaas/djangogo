@@ -89,8 +89,11 @@ func (AlbumSong) Meta() orm.Meta {
 	return orm.Meta{VerboseName: "song", VerboseNamePlural: "songs"}
 }
 
-// CoverLetter is Django's admin_views.CoverLetter.
+// CoverLetter is Django's admin_views.CoverLetter. It embeds orm.RelCache to
+// record the field that CoverLetterAdmin defers.
 type CoverLetter struct {
+	orm.RelCache
+
 	ID          int64
 	Author      string    `orm:"max_length=30"`
 	DateWritten *orm.Date `orm:"null;blank"`

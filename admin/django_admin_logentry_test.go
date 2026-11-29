@@ -580,7 +580,3 @@ func TestHookGetLogEntries(t *testing.T) {
 		djangotest.AssertNotContains(t, resp, expStrCar)
 	})
 }
-
-// No Go counterpart: tests/admin_views/tests.py::AdminViewBasicTest.test_history_view_custom_qs
-// checks that the history view uses ModelAdmin.get_queryset() instead of a
-// filtering default manager. The ORM has no custom managers.

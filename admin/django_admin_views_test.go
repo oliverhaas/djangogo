@@ -357,7 +357,7 @@ func parentAdmin() admin.ModelAdmin {
 func saveAsEnv(t *testing.T, db *orm.DB) (env, env2 *adminTestEnv, per1 *Person) {
 	t.Helper()
 	env = newAdminTestEnv(t, db, func(site *admin.AdminSite) {
-		admin.Register[Person](site, personAdmin())
+		admin.Register[Person](site, personAdmin(db))
 		admin.Register[Parent](site, parentAdmin())
 	})
 	continueFalse := false

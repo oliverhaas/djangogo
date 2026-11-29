@@ -1135,6 +1135,16 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   Unique checks compare against every row, not only those of the default
   manager as in Django, so a hidden row fails validation instead of the
   insert.
+- Admin: `ModelAdmin.GetQueryset`, Django's `get_queryset`, returns the
+  queryset that the changelist, the change, delete and history pages and the
+  autocomplete of relations to the model start from, for example one with
+  `Defer`, `Only` or `SelectRelated`; `GetQuerysetFilter` filters its rows
+  further. Without it, and in inlines, the admin reads the rows of the
+  default manager; the label of a readonly relation reads the base manager.
+  As in Django, the changelist orders the rows by its own ordering, then by
+  the `OrderBy` terms of the queryset. `QuerySet.ExplicitOrdering` returns
+  these terms without the default ordering of the model, Django's
+  `query.order_by`.
 
 ### Changed
 
@@ -1317,6 +1327,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - The admin changelist, readonly fields and raw ID widgets wrote a quote
   character in a value as `&#39;` or `&#34;`; they now write `&#x27;` and
   `&quot;`, as Django's `escape` and the admin templates do.
+- The admin changelist sorted by a column (`?o=`) ordered rows with equal
+  values by the primary key. It now orders them by the ordering of the
+  admin first, as Django does.
 
 ### Fixed
 
@@ -1429,6 +1442,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   queries only the submitted keys, as in Django. A submitted key with spaces
   around an integer, such as " 5 ", now selects its row as in Django.
   `WithContext` no longer queries the database.
+- Admin: the change, delete, history and password pages opened rows that
+  `GetQuerysetFilter` hides from the changelist. They now treat such a row
+  as missing, as Django does for rows outside `get_queryset`.
 
 ### Security
 

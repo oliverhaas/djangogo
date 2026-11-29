@@ -521,7 +521,7 @@ func (s *AdminSite) change(w http.ResponseWriter, r *http.Request, e *entry) {
 		}
 	}
 	objectID := r.PathValue("object_id")
-	obj, pk, err := s.loadObject(r.Context(), e, objectID)
+	obj, pk, err := s.loadObject(r, e, objectID)
 	if err != nil {
 		http.Error(w, "failed to load row", http.StatusInternalServerError)
 		return
@@ -639,7 +639,7 @@ func (s *AdminSite) delete(w http.ResponseWriter, r *http.Request, e *entry) {
 		return
 	}
 	objectID := r.PathValue("object_id")
-	obj, pk, err := s.loadObject(r.Context(), e, objectID)
+	obj, pk, err := s.loadObject(r, e, objectID)
 	if err != nil {
 		http.Error(w, "failed to load row", http.StatusInternalServerError)
 		return
@@ -743,7 +743,7 @@ func (s *AdminSite) delete(w http.ResponseWriter, r *http.Request, e *entry) {
 // permission on the object and redirects to admin:index when nonexistent.
 func (s *AdminSite) history(w http.ResponseWriter, r *http.Request, e *entry) {
 	objectID := r.PathValue("object_id")
-	obj, pk, err := s.loadObject(r.Context(), e, objectID)
+	obj, pk, err := s.loadObject(r, e, objectID)
 	if err != nil {
 		http.Error(w, "failed to load row", http.StatusInternalServerError)
 		return
@@ -1109,14 +1109,19 @@ func (s *AdminSite) redirectPostSave(w http.ResponseWriter, r *http.Request, e *
 }
 
 // loadObject unquotes objectID, the primary key in an admin URL, and loads
-// the matching row of e, Django's ModelAdmin.get_object. It returns a nil
-// object when objectID is not a valid key or no row exists.
-func (s *AdminSite) loadObject(ctx context.Context, e *entry, objectID string) (any, any, error) {
+// the matching row of e among those that the admin shows r, Django's
+// ModelAdmin.get_object. It returns a nil object when objectID is not a
+// valid key or no such row exists.
+func (s *AdminSite) loadObject(r *http.Request, e *entry, objectID string) (any, any, error) {
 	pk, err := e.model.ParsePK(Unquote(objectID))
 	if err != nil {
 		return nil, nil, nil //nolint:nilerr // Django's get_object answers None for a key that is not valid.
 	}
-	obj, err := e.ops.get(ctx, pk)
+	spec, _, err := e.rootSpec(r)
+	if err != nil {
+		return nil, pk, err
+	}
+	obj, err := e.ops.get(r.Context(), spec, pk)
 	if errors.Is(err, orm.ErrDoesNotExist) {
 		return nil, pk, nil
 	}

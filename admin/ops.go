@@ -2,6 +2,7 @@ package admin
 
 import (
 	"context"
+	"fmt"
 	"net/url"
 	"reflect"
 	"time"
@@ -13,6 +14,10 @@ import (
 // querySpec describes a type-independent changelist or action query executed
 // through modelOps closures.
 type querySpec struct {
+	// base is the queryset that the query starts from, a *orm.QuerySet of
+	// the model from ModelAdmin.GetQueryset; nil starts from the default
+	// manager.
+	base          orm.AnyQuerySet
 	filters       []orm.Cond
 	ordering      []any
 	selectRelated []string
@@ -36,7 +41,8 @@ func applySpec[T any](qs *orm.QuerySet[T], spec querySpec) *orm.QuerySet[T] {
 		qs = qs.PrefetchRelated(p)
 	}
 	if len(spec.ordering) > 0 {
-		qs = qs.OrderBy(spec.ordering...)
+		// The ordering replaces that of the base, as Django's order_by does.
+		qs = qs.OrderBy().OrderBy(spec.ordering...)
 	}
 	if spec.distinct {
 		qs = qs.Distinct()
@@ -62,8 +68,9 @@ type modelOps struct {
 	// totallyOrdered reports whether ordering decides the position of every
 	// row, orm.QuerySet.TotallyOrdered. An empty ordering does not.
 	totallyOrdered func(ordering []any) bool
-	// all returns every row, ordered by the given OrderBy terms, as a []any
-	// whose elements are *T pointing into a stable backing slice.
+	// all returns every row of the default manager, ordered by the given
+	// OrderBy terms, as a []any whose elements are *T pointing into a stable
+	// backing slice.
 	all func(ctx context.Context, ordering []string) ([]any, error)
 	// query executes spec and returns matching rows as []any of *T.
 	query func(ctx context.Context, spec querySpec) ([]any, error)
@@ -86,9 +93,14 @@ type modelOps struct {
 	// facetCounts counts, for each facet, the rows matching spec that match
 	// the facet, by facet key, in one query: Django's get_facet_queryset.
 	facetCounts func(ctx context.Context, spec querySpec, facets []facet) (map[string]int64, error)
-	// get returns the row with the given primary key as a *T, or
+	// get returns the row of spec with the given primary key as a *T, or
 	// orm.ErrDoesNotExist when no such row exists.
-	get func(ctx context.Context, pk any) (any, error)
+	get func(ctx context.Context, spec querySpec, pk any) (any, error)
+	// rootOrdering returns the OrderBy terms of the queryset that base, a
+	// result of ModelAdmin.GetQueryset, starts from, or of the default
+	// manager when base is nil: orm.QuerySet.ExplicitOrdering. It fails
+	// when base is not a *orm.QuerySet of the model.
+	rootOrdering func(base orm.AnyQuerySet) ([]any, error)
 	// create inserts obj (a *T) as a new row, writing back the assigned PK.
 	create func(ctx context.Context, obj any) error
 	// update saves obj, the row loaded with the given primary key.
@@ -105,6 +117,14 @@ type modelOps struct {
 // buildOps constructs the type-erased modelOps for model T against db, capturing
 // m so update can build column assignments from the model's non-auto fields.
 func buildOps[T any](db *orm.DB, m *orm.Model) modelOps {
+	// start returns the queryset of spec, which starts from spec.base, else
+	// from the default manager.
+	start := func(spec querySpec) *orm.QuerySet[T] {
+		if base, ok := spec.base.(*orm.QuerySet[T]); ok && base != nil {
+			return applySpec(base, spec)
+		}
+		return applySpec(orm.DefaultQuery[T](db), spec)
+	}
 	return modelOps{
 		newPtr: func() any { return new(T) },
 
@@ -113,7 +133,7 @@ func buildOps[T any](db *orm.DB, m *orm.Model) modelOps {
 		},
 
 		all: func(ctx context.Context, ordering []string) ([]any, error) {
-			qs := orm.Query[T](db)
+			qs := orm.DefaultQuery[T](db)
 			for _, o := range ordering {
 				qs = qs.OrderBy(o)
 			}
@@ -132,7 +152,7 @@ func buildOps[T any](db *orm.DB, m *orm.Model) modelOps {
 		},
 
 		query: func(ctx context.Context, spec querySpec) ([]any, error) {
-			qs := applySpec(orm.Query[T](db), spec)
+			qs := start(spec)
 			rows, err := qs.All(ctx)
 			if err != nil {
 				return nil, err
@@ -146,38 +166,42 @@ func buildOps[T any](db *orm.DB, m *orm.Model) modelOps {
 
 		count: func(ctx context.Context, spec querySpec) (int64, error) {
 			countSpec := querySpec{
+				base:     spec.base,
 				filters:  spec.filters,
 				distinct: spec.distinct,
 			}
-			return applySpec(orm.Query[T](db), countSpec).Count(ctx)
+			return start(countSpec).Count(ctx)
 		},
 
 		pks: func(ctx context.Context, spec querySpec) ([]any, error) {
 			pkSpec := querySpec{
+				base:     spec.base,
 				filters:  spec.filters,
 				ordering: spec.ordering,
 				distinct: spec.distinct,
 			}
-			return applySpec(orm.Query[T](db), pkSpec).ValuesList("pk").Flat(ctx)
+			return start(pkSpec).ValuesList("pk").Flat(ctx)
 		},
 
 		distinctValues: func(ctx context.Context, spec querySpec, key string) ([]any, error) {
 			valSpec := querySpec{
+				base:    spec.base,
 				filters: spec.filters,
 			}
-			return applySpec(orm.Query[T](db), valSpec).ValuesList(key).Distinct().OrderBy(key).Flat(ctx)
+			return start(valSpec).ValuesList(key).Distinct().OrderBy(key).Flat(ctx)
 		},
 
 		deleteSpec: func(ctx context.Context, spec querySpec) (int64, error) {
 			delSpec := querySpec{
+				base:     spec.base,
 				filters:  spec.filters,
 				distinct: spec.distinct,
 			}
-			return applySpec(orm.Query[T](db), delSpec).Delete(ctx)
+			return start(delSpec).Delete(ctx)
 		},
 
 		dateRange: func(ctx context.Context, spec querySpec, key string) (time.Time, time.Time, error) {
-			res, err := applySpec(orm.Query[T](db), querySpec{filters: spec.filters}).
+			res, err := start(querySpec{base: spec.base, filters: spec.filters}).
 				Aggregate(ctx, "first", orm.Min(key), "last", orm.Max(key))
 			if err != nil {
 				return time.Time{}, time.Time{}, err
@@ -186,7 +210,7 @@ func buildOps[T any](db *orm.DB, m *orm.Model) modelOps {
 		},
 
 		dates: func(ctx context.Context, spec querySpec, key, kind string, datetimes bool) ([]time.Time, error) {
-			qs := applySpec(orm.Query[T](db), querySpec{filters: spec.filters})
+			qs := start(querySpec{base: spec.base, filters: spec.filters})
 			if datetimes {
 				return qs.DateTimes(ctx, key, kind, "ASC")
 			}
@@ -206,7 +230,7 @@ func buildOps[T any](db *orm.DB, m *orm.Model) modelOps {
 			if len(facets) == 0 {
 				return out, nil
 			}
-			qs := applySpec(orm.Query[T](db), querySpec{filters: spec.filters, distinct: spec.distinct})
+			qs := start(querySpec{base: spec.base, filters: spec.filters, distinct: spec.distinct})
 			args := make([]any, 0, 2*len(facets))
 			for _, f := range facets {
 				cond := f.cond
@@ -225,12 +249,26 @@ func buildOps[T any](db *orm.DB, m *orm.Model) modelOps {
 			return out, nil
 		},
 
-		get: func(ctx context.Context, pk any) (any, error) {
-			v, err := orm.Query[T](db).Get(ctx, "pk", pk)
+		get: func(ctx context.Context, spec querySpec, pk any) (any, error) {
+			v, err := start(spec).Get(ctx, "pk", pk)
 			if err != nil {
 				return nil, err
 			}
 			return &v, nil
+		},
+
+		rootOrdering: func(base orm.AnyQuerySet) ([]any, error) {
+			switch qs := base.(type) {
+			case nil:
+				return orm.DefaultQuery[T](db).ExplicitOrdering(), nil
+			case *orm.QuerySet[T]:
+				if qs == nil {
+					return orm.DefaultQuery[T](db).ExplicitOrdering(), nil
+				}
+				return qs.ExplicitOrdering(), nil
+			}
+			return nil, fmt.Errorf("admin: GetQueryset of %s returned a %T, not a *orm.QuerySet[%s]",
+				m.Label(), base, reflect.TypeFor[T]().Name())
 		},
 
 		create: func(ctx context.Context, obj any) error {
@@ -261,7 +299,7 @@ func buildOps[T any](db *orm.DB, m *orm.Model) modelOps {
 			fs := forms.NewModelFormSet[T](db, opts...)
 			fs.Extra = 0
 			if spec != nil {
-				fs.QuerySet = applySpec(orm.Query[T](db), *spec)
+				fs.QuerySet = start(*spec)
 			} else {
 				fs.Objects = make([]*T, len(rows))
 				for i, row := range rows {

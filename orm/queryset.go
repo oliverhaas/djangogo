@@ -142,6 +142,17 @@ func (qs *QuerySet[T]) Ordering() []any {
 	return orderArgs(qs.q.effectiveOrders())
 }
 
+// ExplicitOrdering returns the terms of the OrderBy calls of qs, in the form
+// of Ordering, Django's qs.query.order_by. Unlike Ordering, it leaves out
+// the default ordering of the model: it is empty when OrderBy was not called
+// or its last call cleared the ordering.
+func (qs *QuerySet[T]) ExplicitOrdering() []any {
+	if !qs.q.explicitOrder {
+		return []any{}
+	}
+	return orderArgs(qs.q.orders)
+}
+
 // Ordered reports whether the rows come in a defined order, Django's
 // qs.ordered: Ordering is not empty, or the queryset is one of None, which
 // has no rows to order.

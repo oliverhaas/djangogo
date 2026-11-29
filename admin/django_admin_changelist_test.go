@@ -1544,10 +1544,50 @@ func assertJoins(t *testing.T, sql string, player, band bool) {
 	}
 }
 
-// No Go counterpart: tests/admin_changelist/tests.py::ChangeListTests.test_select_related_preserved
-// and test_select_related_preserved_when_multi_valued_in_search_fields: their
-// ModelAdmin.get_queryset adds select_related to the queryset, and
-// GetQuerysetFilter returns a condition, not a queryset.
+// Django reads cl.queryset.query.select_related; the port checks that the
+// statement that selects the children joins the parent table.
+//
+// Ported from Django: tests/admin_changelist/tests.py::ChangeListTests.test_select_related_preserved
+func TestSelectRelatedPreserved(t *testing.T) {
+	djangotest.EachDB(t, changelistModels(), func(t *testing.T, db *orm.DB) {
+		parent := mustCreate(t, db, &CLParent{Name: "Mary"})
+		child := &CLChild{Name: "Danielle"}
+		child.Parent.SetPK(parent.ID)
+		mustCreate(t, db, child)
+		// tests/admin_changelist/admin.py::ChildAdmin.
+		env := newAdminTestEnv(t, db, func(site *admin.AdminSite) {
+			admin.Register[CLChild](site, admin.ModelAdmin{
+				ListDisplay:  []string{"name", "parent"},
+				ListPerPage:  10,
+				ListFilter:   []any{"parent", "age"},
+				SearchFields: []string{"age__exact", "name__exact"},
+				GetQueryset: func(*http.Request) orm.AnyQuerySet {
+					return orm.DefaultQuery[CLChild](db).SelectRelated("parent")
+				},
+			})
+		})
+		env.client.ForceLogin(createTestUser(t, db, "super", "secret", true, true))
+		qc := djangotest.CaptureQueries(db)
+		resp := env.client.Get(mustReverse(t, env.router, "admin:admin_changelist_clchild_changelist"))
+		qc.Stop()
+		djangotest.AssertStatus(t, resp, http.StatusOK)
+		for _, q := range qc.Queries() {
+			if strings.Contains(q.SQL, `FROM "admin_changelist_clchild"`) && !strings.Contains(q.SQL, "COUNT(") &&
+				!strings.Contains(q.SQL, "DISTINCT") {
+				if !strings.Contains(q.SQL, `JOIN "admin_changelist_clparent"`) {
+					t.Errorf("the children are selected without the parent: %s", q.SQL)
+				}
+				return
+			}
+		}
+		t.Fatal("no statement selects the children")
+	})
+}
+
+// No Go counterpart: tests/admin_changelist/tests.py::ChangeListTests.test_select_related_preserved_when_multi_valued_in_search_fields:
+// ParentAdmin lists the reverse relation child in list_select_related, which
+// a Django count leaves unused and SelectRelated rejects when the queryset
+// runs.
 
 // Ported from Django: tests/admin_changelist/tests.py::ChangeListTests.test_select_related_as_tuple
 func TestSelectRelatedAsTuple(t *testing.T) {

@@ -533,6 +533,17 @@ func TestQuerySetOrdering(t *testing.T) {
 	})
 }
 
+// ExplicitOrdering returns the terms of OrderBy without Meta.Ordering. No
+// Django test exists; Django reads qs.query.order_by.
+func TestQuerySetExplicitOrdering(t *testing.T) {
+	djangotest.EachDB(t, ordTotallyOrderedModels(), func(t *testing.T, db *orm.DB) {
+		djangotest.AssertEqual(t, orm.Query[ordAuthor](db).ExplicitOrdering(), []any{})
+		djangotest.AssertEqual(t, orm.Query[ordAuthor](db).OrderBy("name", "-id").ExplicitOrdering(), []any{"name", "-id"})
+		djangotest.AssertEqual(t, orm.Query[ordAuthor](db).OrderBy("name").OrderBy().ExplicitOrdering(), []any{})
+		djangotest.AssertEqual(t, orm.Query[ordAuthor](db).Reverse().ExplicitOrdering(), []any{"pk"})
+	})
+}
+
 // Ported from Django: tests/ordering/tests.py::OrderingTests.test_order_by_nulls_first_and_last
 func TestOrderingOrderByNullsFirstAndLast(t *testing.T) {
 	djangotest.EachDB(t, ordModels(), func(t *testing.T, db *orm.DB) {

@@ -107,10 +107,8 @@ func listEditableModels() []any {
 		&FoodDelivery{}, &Collector{}, &Category{}, &UnorderedObject{}, &Story{}, &OtherStory{}, &ParentWithUUIDPK{}, &Language{}))
 }
 
-// personAdmin returns PersonAdmin of tests/admin_views/admin.py. Its
-// get_queryset orders by age, which the ordering of the changelist replaces,
-// so it has no Go counterpart.
-func personAdmin() admin.ModelAdmin {
+// personAdmin returns PersonAdmin of tests/admin_views/admin.py on db.
+func personAdmin(db *orm.DB) admin.ModelAdmin {
 	return admin.ModelAdmin{
 		ListDisplay:  []string{"name", "gender", "alive"},
 		ListEditable: []string{"gender", "alive"},
@@ -119,6 +117,11 @@ func personAdmin() admin.ModelAdmin {
 		SaveAs:       true,
 		ChangelistFormSet: func(_ *http.Request, fs *forms.FormSet) {
 			fs.CleanWith(personFormSetClean)
+		},
+		// Order by a field that isn't in list display, to be able to test
+		// whether ordering is preserved.
+		GetQueryset: func(*http.Request) orm.AnyQuerySet {
+			return orm.DefaultQuery[Person](db).OrderBy("age")
 		},
 	}
 }
@@ -145,7 +148,7 @@ func personFormSetClean(fs *forms.FormSet) error {
 func listEditableEnv(t *testing.T, db *orm.DB) (*adminTestEnv, [3]*Person) {
 	t.Helper()
 	env := newAdminTestEnv(t, db, func(site *admin.AdminSite) {
-		admin.Register[Person](site, personAdmin())
+		admin.Register[Person](site, personAdmin(db))
 		admin.Register[FoodDelivery](site, admin.ModelAdmin{
 			ListDisplay:  []string{"reference", "driver", "restaurant"},
 			ListEditable: []string{"driver", "restaurant"},

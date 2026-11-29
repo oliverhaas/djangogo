@@ -112,13 +112,26 @@ type Individual struct {
 // WidgetInventory stands in for tests/admin_widgets/models.py::Inventory. Its
 // parent references the primary key, as the Go ORM has no to_field.
 type WidgetInventory struct {
-	ID     int64
-	Parent orm.FK[WidgetInventory] `orm:"null;blank;on_delete=set_null"`
-	Name   string                  `orm:"max_length=20"`
+	ID      int64
+	Barcode uint32                  `orm:"unique"`
+	Parent  orm.FK[WidgetInventory] `orm:"null;blank;on_delete=set_null"`
+	Name    string                  `orm:"max_length=20"`
+	Hidden  bool
 }
 
 // String returns the inventory name.
 func (i WidgetInventory) String() string { return i.Name }
+
+// Meta gives WidgetInventory the managers of Django's Inventory: the plain
+// default_manager first, then objects, which hides the hidden rows.
+func (WidgetInventory) Meta() orm.Meta {
+	return orm.Meta{Managers: []orm.AnyManager{
+		orm.NewManager[WidgetInventory]("default_manager", nil),
+		orm.NewManager("objects", func(qs *orm.QuerySet[WidgetInventory]) *orm.QuerySet[WidgetInventory] {
+			return qs.Filter("hidden", false)
+		}),
+	}}
+}
 
 // WidgetVideoStream stands in for tests/admin_widgets/models.py::VideoStream.
 type WidgetVideoStream struct {
@@ -162,6 +175,7 @@ func widgetEnv(t *testing.T, db *orm.DB, album admin.ModelAdmin) *adminTestEnv {
 		admin.Register[WidgetEvent](site, admin.ModelAdmin{RawIDFields: []string{"main_band", "supporting_bands"}})
 		admin.Register[WidgetAlbum](site, album)
 		admin.Register[WidgetReleaseEvent](site, admin.ModelAdmin{SearchFields: []string{"name"}})
+		admin.Register[WidgetInventory](site, admin.ModelAdmin{})
 		admin.Register[Bee](site, admin.ModelAdmin{})
 		admin.Register[Advisor](site, admin.ModelAdmin{})
 	})
@@ -201,9 +215,8 @@ func create[T any](t *testing.T, db *orm.DB, obj *T) *T {
 func TestForeignKeyRawIDWidget(t *testing.T) {
 	djangotest.EachDB(t, widgetRelatedModels(), func(t *testing.T, db *orm.DB) {
 		// FIXME-PORT: test_relations_to_non_primary_key needs a foreign key
-		// with to_field, test_proper_manager_for_label_lookup a custom
-		// manager and test_render_fk_as_pk_model a foreign key as the
-		// primary key; the Go ORM has none of them.
+		// with to_field and test_render_fk_as_pk_model a foreign key as the
+		// primary key; the Go ORM has neither.
 		ctx := context.Background()
 		env := widgetEnv(t, db, admin.ModelAdmin{})
 
@@ -229,6 +242,24 @@ func TestForeignKeyRawIDWidget(t *testing.T) {
 				`<div><input type="text" name="test" class="vForeignKeyRawIdAdminField">`+
 					`<a href="`+mustReverse(t, env.router, "admin:admin_widgets_widgetalbum_changelist")+
 					`?_to_field=id" class="related-lookup" id="lookup_id_test" title="Lookup"></a></div>`)
+		})
+
+		// Ported from Django: tests/admin_widgets/tests.py::ForeignKeyRawIdWidgetTest.test_proper_manager_for_label_lookup
+		t.Run("test_proper_manager_for_label_lookup", func(t *testing.T) {
+			// Django's parent references the barcode, its to_field; the Go
+			// foreign key targets the primary key.
+			hidden := create(t, db, &WidgetInventory{Barcode: 93, Name: "Hidden", Hidden: true})
+			child := &WidgetInventory{Barcode: 94, Name: "Child of hidden"}
+			child.Parent.SetPK(hidden.ID)
+			create(t, db, child)
+			_, f := modelField(t, db, "admin_widgets.WidgetInventory", "Parent")
+			w := admin.NewForeignKeyRawIDWidget(ctx, env.site, f)
+			djangotest.AssertHTMLEqual(t, w.Render("test", child.Parent.PK(), forms.Attrs{}), fmt.Sprintf(
+				`<div><input type="text" name="test" value="%d" class="vForeignKeyRawIdAdminField">`+
+					`<a href="%s?_to_field=id" class="related-lookup" id="lookup_id_test" title="Lookup"></a>`+
+					`&nbsp;<strong><a href="%s">Hidden</a></strong></div>`,
+				hidden.ID, mustReverse(t, env.router, "admin:admin_widgets_widgetinventory_changelist"),
+				mustReverse(t, env.router, "admin:admin_widgets_widgetinventory_change", hidden.ID)))
 		})
 
 		t.Run("test_render_unsafe_limit_choices_to", func(t *testing.T) {

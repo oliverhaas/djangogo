@@ -82,18 +82,17 @@ func (s *AdminSite) autocompleteView(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var spec querySpec
-	if target.admin.GetQuerysetFilter != nil {
-		if c := target.admin.GetQuerysetFilter(r); c.String() != "(AND: )" {
-			spec.filters = append(spec.filters, c)
-		}
+	spec, ordering, err := target.rootSpec(r)
+	if err != nil {
+		http.Error(w, "failed to load results", http.StatusInternalServerError)
+		return
 	}
 	spec.filters = append(spec.filters, f.Rel.LimitChoicesTo())
 	if cond, distinct, ok := buildSearchCond(target.model, searchFields, q.Get("term")); ok {
 		spec.filters = append(spec.filters, cond)
 		spec.distinct = distinct
 	}
-	spec.ordering = s.relatedOrdering(r, target.model)
+	spec.ordering = ordering
 	if len(spec.ordering) == 0 && len(target.model.Ordering()) == 0 {
 		spec.ordering = []any{"pk"}
 	}

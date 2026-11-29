@@ -34,9 +34,10 @@ func (t TestOps) All(ctx context.Context, ordering []string) ([]any, error) {
 	return t.ops.all(ctx, ordering)
 }
 
-// Get returns the *T with the given primary key, or orm.ErrDoesNotExist.
+// Get returns the *T of the default manager with the given primary key, or
+// orm.ErrDoesNotExist.
 func (t TestOps) Get(ctx context.Context, pk int64) (any, error) {
-	return t.ops.get(ctx, pk)
+	return t.ops.get(ctx, querySpec{}, pk)
 }
 
 // Create inserts obj (a *T).
@@ -55,14 +56,16 @@ func (t TestOps) Del(ctx context.Context, pk int64) error {
 }
 
 // Queryset returns the rows that the ModelAdmin of the model app.slug of site
-// gives r, Django's ModelAdmin.get_queryset: filtered by GetQuerysetFilter and
-// ordered by GetOrdering, Ordering or OrderingExprs.
+// gives r, Django's ModelAdmin.get_queryset: the rows of GetQueryset,
+// filtered by GetQuerysetFilter and ordered by GetOrdering, Ordering or
+// OrderingExprs when the queryset has no ordering of its own.
 func Queryset(ctx context.Context, site *AdminSite, app, slug string, r *http.Request) ([]any, error) {
 	e := site.byKey[entryKey{app: app, slug: slug}]
-	spec := querySpec{ordering: adminOrdering(r, &e.admin, e.model, false)}
-	if e.admin.GetQuerysetFilter != nil {
-		spec.filters = append(spec.filters, e.admin.GetQuerysetFilter(r))
+	spec, ordering, err := e.rootSpec(r)
+	if err != nil {
+		return nil, err
 	}
+	spec.ordering = ordering
 	return e.ops.query(ctx, spec)
 }
 

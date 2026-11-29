@@ -606,8 +606,23 @@ type ModelAdmin struct {
 	// and a result that is not nil replaces the forms.WithExclude of the form
 	// options.
 	GetExclude func(r *http.Request, obj any) []string
-	// GetQuerysetFilter returns an extra orm.Cond applied to the base
-	// changelist queryset for r (the Go analog of overriding ModelAdmin.get_queryset).
+	// GetQueryset returns the rows of the model that the admin shows and
+	// edits for r, Django's ModelAdmin.get_queryset: a *orm.QuerySet of the
+	// model, which the changelist, the autocomplete of relations to the
+	// model, and the change, delete and history pages start from:
+	//
+	//	GetQueryset: func(r *http.Request) orm.AnyQuerySet {
+	//		return orm.DefaultQuery[Article](db).Filter("published", true)
+	//	}
+	//
+	// nil, or a nil result, starts from the default manager of the model.
+	// The changelist orders the rows by its own ordering, then by the
+	// OrderBy terms of the queryset, as Django does; the autocomplete orders
+	// them by those terms, and by the ordering of the admin when the
+	// queryset has none. A queryset of another model fails the request.
+	GetQueryset func(r *http.Request) orm.AnyQuerySet
+	// GetQuerysetFilter returns a condition that further filters the rows of
+	// GetQueryset for r. An empty condition filters nothing.
 	GetQuerysetFilter func(r *http.Request) orm.Cond
 	// FormfieldQuerySet returns the rows that a foreign key or many-to-many
 	// field of the form offers for r, the queryset argument of Django's

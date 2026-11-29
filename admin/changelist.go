@@ -90,9 +90,12 @@ type changeList struct {
 	clearAllFiltersQS string
 	// dateHierarchyPath is the normalized DateHierarchy path, and
 	// dateHierarchyField its date or datetime field, nil without one.
-	dateHierarchyPath   string
-	dateHierarchyField  *orm.Field
-	baseSpec            querySpec
+	dateHierarchyPath  string
+	dateHierarchyField *orm.Field
+	baseSpec           querySpec
+	// rootOrdering is the ordering of the rows of baseSpec, which the
+	// ordering of the changelist ends with, as in Django.
+	rootOrdering        []any
 	filteredSpec        querySpec
 	resultCount         int
 	fullResultCount     int
@@ -177,6 +180,32 @@ func (e *entry) joins(r *http.Request, shown []string) (joined, loaded []string)
 		}
 	}
 	return joined, loaded
+}
+
+// rootSpec returns the query of the rows of e that the admin shows r,
+// Django's ModelAdmin.get_queryset: the rows of GetQueryset, else of the
+// default manager, filtered by GetQuerysetFilter. ordering is the ordering
+// of those rows: the OrderBy terms of the queryset of GetQueryset, or, for
+// the default manager, the ordering of the admin, else the OrderBy terms of
+// the manager.
+func (e *entry) rootSpec(r *http.Request) (spec querySpec, ordering []any, err error) {
+	if e.admin.GetQueryset != nil {
+		spec.base = e.admin.GetQueryset(r)
+	}
+	if ordering, err = e.ops.rootOrdering(spec.base); err != nil {
+		return querySpec{}, nil, err
+	}
+	if spec.base == nil || len(ordering) == 0 {
+		if own := adminOrdering(r, &e.admin, e.model, false); len(own) > 0 {
+			ordering = own
+		}
+	}
+	if e.admin.GetQuerysetFilter != nil {
+		if c := e.admin.GetQuerysetFilter(r); c.String() != "(AND: )" {
+			spec.filters = append(spec.filters, c)
+		}
+	}
+	return spec, ordering, nil
 }
 
 // buildChangeList constructs and executes the changelist query for r and e.
@@ -284,11 +313,9 @@ func (s *AdminSite) buildChangeList(r *http.Request, e *entry, actions []Action)
 		listEditable = e.admin.ListEditable
 	}
 
-	var baseSpec querySpec
-	if e.admin.GetQuerysetFilter != nil {
-		if c := e.admin.GetQuerysetFilter(r); c.String() != "(AND: )" {
-			baseSpec.filters = append(baseSpec.filters, c)
-		}
+	baseSpec, rootOrdering, err := e.rootSpec(r)
+	if err != nil {
+		return nil, err
 	}
 
 	cl := &changeList{
@@ -313,6 +340,7 @@ func (s *AdminSite) buildChangeList(r *http.Request, e *entry, actions []Action)
 		isPopup:             isPopup,
 		preservedFilters:    s.preservedFilters(r, e),
 		baseSpec:            baseSpec,
+		rootOrdering:        rootOrdering,
 		showFullResultCount: e.showFullResultCount(),
 	}
 	if cl.dateHierarchyField = dateHierarchyField(e); cl.dateHierarchyField != nil {
@@ -348,6 +376,7 @@ func (s *AdminSite) buildChangeList(r *http.Request, e *entry, actions []Action)
 
 	joined, loaded := e.joins(r, selectRelatedForColumns(cols))
 	spec := querySpec{
+		base:            baseSpec.base,
 		filters:         append([]orm.Cond(nil), baseSpec.filters...),
 		selectRelated:   joined,
 		prefetchRelated: loaded,
@@ -437,7 +466,7 @@ func (cl *changeList) facetSpec(spec filterSpec) querySpec {
 		}
 	}
 	filters = append(filters, cl.otherConds...)
-	return querySpec{filters: filters, distinct: cl.filteredSpec.distinct}
+	return querySpec{base: cl.baseSpec.base, filters: filters, distinct: cl.filteredSpec.distinct}
 }
 
 // filterContext returns the template context of the sidebar filters, with
@@ -644,6 +673,13 @@ func (cl *changeList) resolveOrdering(r *http.Request) []any {
 		}
 	} else {
 		ordering = cl.defaultOrdering(r)
+	}
+	// Add the ordering of the root queryset, as Django's get_ordering adds
+	// queryset.query.order_by; Django's compiler drops a repeated term.
+	for _, term := range cl.rootOrdering {
+		if !slices.ContainsFunc(ordering, func(o any) bool { return reflect.DeepEqual(o, term) }) {
+			ordering = append(ordering, term)
+		}
 	}
 	return deterministicOrdering(cl.entry.ops, ordering)
 }

@@ -332,10 +332,14 @@ type inlineCheckError struct {
 // Error returns the message.
 func (e *inlineCheckError) Error() string { return "admin: " + e.msg }
 
-// inlineQuerySet returns the rows of T for the formset of an inline, ordered
-// by ordering, none of them when none is true.
+// inlineQuerySet returns the rows of the default manager of T for the
+// formset of an inline, Django's InlineModelAdmin.get_queryset: ordered by
+// ordering when it is not empty, none of them when none is true.
 func inlineQuerySet[T any](db *orm.DB, ordering []string, none bool) *orm.QuerySet[T] {
-	qs := orm.Query[T](db)
+	qs := orm.DefaultQuery[T](db)
+	if len(ordering) > 0 {
+		qs = qs.OrderBy()
+	}
 	for _, key := range ordering {
 		qs = qs.OrderBy(key)
 	}

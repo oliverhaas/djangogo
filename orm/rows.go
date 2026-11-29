@@ -70,8 +70,8 @@ func labelRows(ctx context.Context, db *DB, m *Model, objs []reflect.Value) ([][
 // LabeledRowsOrdered returns (primary key, label) pairs for the rows of the
 // default manager of m, as Django's choices read _default_manager, ordered
 // by ordering, which holds terms as QuerySet.OrderBy takes them (or
-// m.Ordering() when ordering is empty, falling back to primary key). When pks is non-nil, only rows whose primary key is in pks are
-// returned.
+// m.Ordering() when ordering is empty, falling back to primary key). When
+// pks is non-nil, only rows whose primary key is in pks are returned.
 func LabeledRowsOrdered(ctx context.Context, db *DB, m *Model, ordering []any, pks []any) ([][2]string, error) {
 	return LabeledRowsWhere(ctx, db, m, Cond{}, ordering, pks)
 }
