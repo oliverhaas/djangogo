@@ -43,19 +43,40 @@ type U struct {
 	T  orm.FK[T] `orm:"on_delete=cascade"`
 }
 
+// RChild is Django's delete.RChild, a child of R under multi-table
+// inheritance.
+type RChild struct {
+	R
+}
+
+// RProxy is Django's delete.RProxy.
+type RProxy struct {
+	R
+}
+
+// Meta makes RProxy a proxy of R.
+func (RProxy) Meta() orm.Meta { return orm.Meta{Proxy: true} }
+
+// RChildChild is Django's delete.RChildChild.
+type RChildChild struct {
+	RChild
+}
+
 // A is Django's delete.A with the on_delete modes supported by the ORM.
 type A struct {
 	ID              int64
-	Name            string    `orm:"max_length=30"`
-	Auto            orm.FK[R] `orm:"on_delete=cascade"`
-	AutoNullable    orm.FK[R] `orm:"null;on_delete=cascade"`
-	SetNull         orm.FK[R] `orm:"null;on_delete=set_null"`
-	Cascade         orm.FK[R] `orm:"on_delete=cascade"`
-	CascadeNullable orm.FK[R] `orm:"null;on_delete=cascade"`
-	Protect         orm.FK[R] `orm:"null;on_delete=protect"`
-	Restrict        orm.FK[R] `orm:"null;on_delete=restrict"`
-	DoNothing       orm.FK[R] `orm:"null;on_delete=do_nothing"`
-	CascadeP        orm.FK[P] `orm:"null;on_delete=cascade"`
+	Name            string         `orm:"max_length=30"`
+	Auto            orm.FK[R]      `orm:"on_delete=cascade"`
+	AutoNullable    orm.FK[R]      `orm:"null;on_delete=cascade"`
+	SetNull         orm.FK[R]      `orm:"null;on_delete=set_null"`
+	Cascade         orm.FK[R]      `orm:"on_delete=cascade"`
+	CascadeNullable orm.FK[R]      `orm:"null;on_delete=cascade"`
+	Protect         orm.FK[R]      `orm:"null;on_delete=protect"`
+	Restrict        orm.FK[R]      `orm:"null;on_delete=restrict"`
+	DoNothing       orm.FK[R]      `orm:"null;on_delete=do_nothing"`
+	Child           orm.FK[RChild] `orm:"related_name=child;on_delete=cascade"`
+	ChildSetNull    orm.FK[RChild] `orm:"null;related_name=child_setnull;on_delete=set_null"`
+	CascadeP        orm.FK[P]      `orm:"null;on_delete=cascade"`
 }
 
 // B is Django's delete.B.
@@ -105,6 +126,22 @@ type DeleteBottom struct {
 	B2 orm.FK[B2] `orm:"on_delete=cascade"`
 }
 
+// Parent is Django's delete.Parent.
+type Parent struct {
+	ID int64
+}
+
+// Child is Django's delete.Child.
+type Child struct {
+	Parent
+}
+
+// Origin is Django's delete.Origin.
+type Origin struct {
+	ID     int64
+	RProxy orm.FK[RProxy] `orm:"null;on_delete=cascade"`
+}
+
 // HiddenUser is Django's delete.HiddenUser.
 type HiddenUser struct {
 	ID int64
@@ -120,8 +157,8 @@ type HiddenUserProfile struct {
 // deleteModels returns the models of Django's delete test app.
 func deleteModels() []any {
 	return []any{djangotest.App("delete",
-		&P{}, &R{}, &S{}, &T{}, &U{}, &A{}, &B{}, &B3{},
-		&Base{}, &RelToBase{},
+		&P{}, &R{}, &S{}, &T{}, &U{}, &RChild{}, &RProxy{}, &RChildChild{}, &A{}, &B{}, &B3{},
+		&Parent{}, &Child{}, &Base{}, &RelToBase{}, &Origin{},
 		&DeleteTop{}, &B1{}, &B2{}, &DeleteBottom{},
 		&HiddenUser{}, &HiddenUserProfile{},
 	)}
@@ -143,6 +180,8 @@ func createA(t *testing.T, db *orm.DB, name string) *A {
 		Protect:         newR(),
 		Restrict:        newR(),
 		DoNothing:       newR(),
+		Child:           fkTo[RChild](create(t, db, &RChild{}).ID),
+		ChildSetNull:    fkTo[RChild](create(t, db, &RChild{}).ID),
 	})
 }
 
@@ -326,6 +365,66 @@ func TestDeleteDoNothingQSCount(t *testing.T) {
 			}
 		})
 		djangotest.AssertEqual(t, mustCount(t, orm.Query[Base](db)), int64(0))
+	})
+}
+
+// Ported from Django: tests/delete/tests.py::OnDeleteTests.test_inheritance_cascade_up
+func TestDeleteInheritanceCascadeUp(t *testing.T) {
+	djangotest.EachDB(t, deleteModels(), func(t *testing.T, db *orm.DB) {
+		child := create(t, db, &RChild{})
+		mustDelete(t, orm.Query[RChild](db).Filter("pk", child.ID))
+		djangotest.AssertEqual(t, mustExists(t, orm.Query[R](db).Filter("pk", child.ID)), false)
+	})
+}
+
+// Ported from Django: tests/delete/tests.py::OnDeleteTests.test_inheritance_cascade_down
+func TestDeleteInheritanceCascadeDown(t *testing.T) {
+	djangotest.EachDB(t, deleteModels(), func(t *testing.T, db *orm.DB) {
+		child := create(t, db, &RChild{})
+		mustDelete(t, orm.Query[R](db).Filter("pk", child.ID))
+		djangotest.AssertEqual(t, mustExists(t, orm.Query[RChild](db).Filter("pk", child.ID)), false)
+	})
+}
+
+// Ported from Django: tests/delete/tests.py::OnDeleteTests.test_cascade_from_child
+func TestDeleteCascadeFromChild(t *testing.T) {
+	djangotest.EachDB(t, deleteModels(), func(t *testing.T, db *orm.DB) {
+		a := createA(t, db, "child")
+		mustDelete(t, orm.Query[RChild](db).Filter("pk", a.Child.PK()))
+		djangotest.AssertEqual(t, mustExists(t, orm.Query[A](db).Filter("name", "child")), false)
+		djangotest.AssertEqual(t, mustExists(t, orm.Query[R](db).Filter("pk", a.Child.PK())), false)
+	})
+}
+
+// Ported from Django: tests/delete/tests.py::OnDeleteTests.test_cascade_from_parent
+func TestDeleteCascadeFromParent(t *testing.T) {
+	djangotest.EachDB(t, deleteModels(), func(t *testing.T, db *orm.DB) {
+		a := createA(t, db, "child")
+		mustDelete(t, orm.Query[R](db).Filter("pk", a.Child.PK()))
+		djangotest.AssertEqual(t, mustExists(t, orm.Query[A](db).Filter("name", "child")), false)
+		djangotest.AssertEqual(t, mustExists(t, orm.Query[RChild](db).Filter("pk", a.Child.PK())), false)
+	})
+}
+
+// Ported from Django: tests/delete/tests.py::OnDeleteTests.test_setnull_from_child
+func TestDeleteSetnullFromChild(t *testing.T) {
+	djangotest.EachDB(t, deleteModels(), func(t *testing.T, db *orm.DB) {
+		a := createA(t, db, "child_setnull")
+		mustDelete(t, orm.Query[RChild](db).Filter("pk", a.ChildSetNull.PK()))
+		djangotest.AssertEqual(t, mustExists(t, orm.Query[R](db).Filter("pk", a.ChildSetNull.PK())), false)
+		got := mustGet(t, orm.Query[A](db), "pk", a.ID)
+		djangotest.AssertEqual(t, got.ChildSetNull.PK(), int64(0))
+	})
+}
+
+// Ported from Django: tests/delete/tests.py::OnDeleteTests.test_setnull_from_parent
+func TestDeleteSetnullFromParent(t *testing.T) {
+	djangotest.EachDB(t, deleteModels(), func(t *testing.T, db *orm.DB) {
+		a := createA(t, db, "child_setnull")
+		mustDelete(t, orm.Query[R](db).Filter("pk", a.ChildSetNull.PK()))
+		djangotest.AssertEqual(t, mustExists(t, orm.Query[RChild](db).Filter("pk", a.ChildSetNull.PK())), false)
+		got := mustGet(t, orm.Query[A](db), "pk", a.ID)
+		djangotest.AssertEqual(t, got.ChildSetNull.PK(), int64(0))
 	})
 }
 
@@ -541,4 +640,86 @@ func TestDeleteRelationalPostDeleteBeforeParent(t *testing.T) {
 		}
 		djangotest.AssertEqual(t, seen, []int64{s.ID})
 	})
+}
+
+// Ported from Django: tests/delete/tests.py::DeletionTests.test_delete_with_keeping_parents
+func TestDeleteWithKeepingParents(t *testing.T) {
+	djangotest.EachDB(t, deleteModels(), func(t *testing.T, db *orm.DB) {
+		child := create(t, db, &RChild{})
+		parentID := child.ID
+		mustDelete(t, orm.Query[RChild](db).Filter("pk", child.ID), orm.KeepParents())
+		djangotest.AssertEqual(t, mustExists(t, orm.Query[RChild](db).Filter("id", child.ID)), false)
+		djangotest.AssertEqual(t, mustExists(t, orm.Query[R](db).Filter("id", parentID)), true)
+	})
+}
+
+// Ported from Django: tests/delete/tests.py::DeletionTests.test_delete_with_keeping_parents_relationships
+func TestDeleteWithKeepingParentsRelationships(t *testing.T) {
+	djangotest.EachDB(t, deleteModels(), func(t *testing.T, db *orm.DB) {
+		child := create(t, db, &RChild{})
+		parentID := child.ID
+		parentReferentID := create(t, db, &S{R: fkTo[R](child.ID)}).ID
+		mustDelete(t, orm.Query[RChild](db).Filter("pk", child.ID), orm.KeepParents())
+		djangotest.AssertEqual(t, mustExists(t, orm.Query[RChild](db).Filter("id", child.ID)), false)
+		djangotest.AssertEqual(t, mustExists(t, orm.Query[R](db).Filter("id", parentID)), true)
+		djangotest.AssertEqual(t, mustExists(t, orm.Query[S](db).Filter("pk", parentReferentID)), true)
+
+		childchild := create(t, db, &RChildChild{})
+		parentID = childchild.ID
+		childID := childchild.ID
+		parentReferentID = create(t, db, &S{R: fkTo[R](childchild.ID)}).ID
+		mustDelete(t, orm.Query[RChildChild](db).Filter("pk", childchild.ID), orm.KeepParents())
+		djangotest.AssertEqual(t, mustExists(t, orm.Query[RChildChild](db).Filter("id", childchild.ID)), false)
+		djangotest.AssertEqual(t, mustExists(t, orm.Query[RChild](db).Filter("id", childID)), true)
+		djangotest.AssertEqual(t, mustExists(t, orm.Query[R](db).Filter("id", parentID)), true)
+		djangotest.AssertEqual(t, mustExists(t, orm.Query[S](db).Filter("pk", parentReferentID)), true)
+	})
+}
+
+// Ported from Django: tests/delete/tests.py::DeletionTests.test_keep_parents_does_not_delete_proxy_related
+func TestDeleteKeepParentsDoesNotDeleteProxyRelated(t *testing.T) {
+	djangotest.EachDB(t, deleteModels(), func(t *testing.T, db *orm.DB) {
+		rChild := create(t, db, &RChild{})
+		rProxy := mustGet(t, orm.Query[RProxy](db), "pk", rChild.ID)
+		create(t, db, &Origin{RProxy: fkTo[RProxy](rProxy.ID)})
+		djangotest.AssertEqual(t, mustCount(t, orm.Query[Origin](db)), int64(1))
+		mustDelete(t, orm.Query[RChild](db).Filter("pk", rChild.ID), orm.KeepParents())
+		djangotest.AssertEqual(t, mustCount(t, orm.Query[Origin](db)), int64(1))
+	})
+}
+
+// Django deletes a loaded object, Go deletes through a queryset, which
+// selects the primary keys of its rows first: one query more for each
+// deletion. Django fast-deletes the rows of Child that the deletion of a
+// Parent reaches, in one DELETE whether there are rows or not; Go selects
+// them and deletes the ones it finds, so the last deletion takes one query
+// more again.
+//
+// Ported from Django: tests/delete/tests.py::FastDeleteTests.test_fast_delete_inheritance
+func TestDeleteFastDeleteInheritance(t *testing.T) {
+	djangotest.EachDB(t, deleteModels(), func(t *testing.T, db *orm.DB) {
+		c := create(t, db, &Child{})
+		p := create(t, db, &Parent{})
+		// 1 for self, 1 for parent
+		djangotest.AssertNumQueries(t, db, 3, func() { mustDelete(t, orm.Query[Child](db).Filter("pk", c.ID)) })
+		djangotest.AssertEqual(t, mustExists(t, orm.Query[Child](db)), false)
+		djangotest.AssertEqual(t, mustCount(t, orm.Query[Parent](db)), int64(1))
+		djangotest.AssertEqual(t, mustCount(t, orm.Query[Parent](db).Filter("pk", p.ID)), int64(1))
+		// 1 for self delete, 1 for fast delete of empty "child" qs.
+		djangotest.AssertNumQueries(t, db, 3, func() { mustDelete(t, orm.Query[Parent](db).Filter("pk", p.ID)) })
+		djangotest.AssertEqual(t, mustExists(t, orm.Query[Parent](db)), false)
+		// 1 for self delete, 1 for fast delete of empty "child" qs.
+		c = create(t, db, &Child{})
+		djangotest.AssertNumQueries(t, db, 4, func() { mustDelete(t, orm.Query[Parent](db).Filter("pk", c.ID)) })
+		djangotest.AssertEqual(t, mustExists(t, orm.Query[Parent](db)), false)
+		djangotest.AssertEqual(t, mustExists(t, orm.Query[Child](db)), false)
+	})
+}
+
+// mustDelete runs Delete on qs and fails the test on an error.
+func mustDelete[T any](t *testing.T, qs *orm.QuerySet[T], opts ...orm.DeleteOption) {
+	t.Helper()
+	if _, err := qs.Delete(context.Background(), opts...); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
 }

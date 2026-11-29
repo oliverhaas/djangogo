@@ -1,6 +1,7 @@
 package orm
 
 import (
+	"context"
 	"errors"
 	"fmt"
 )
@@ -62,67 +63,150 @@ func (c *compiler) renderRestriction(w *sqlWriter) error {
 // field keys and values.
 var errUpdateArgs = errors.New("orm: Update requires alternating string columns and values")
 
-// updateSQL returns the UPDATE statement that applies the key/value pairs to
-// the rows q matches. A value is a plain value or an Expr over the fields of
-// the row being updated.
-func (q *query) updateSQL(pairs []any) (string, []any, error) {
+// updateAssignment is a field that an UPDATE sets and the value it sets.
+type updateAssignment struct {
+	field *Field
+	value sqlNode
+}
+
+// relatedUpdate is the UPDATE of the table of an ancestor under multi-table
+// inheritance that Update runs for the fields inherited from it, Django's
+// related_updates.
+type relatedUpdate struct {
+	// model is the ancestor.
+	model *Model
+	// key is the field of the updated model that holds the primary key of
+	// model.
+	key *Field
+	// c compiles the values against model, as Django resolves them against
+	// the query of the ancestor.
+	c    *compiler
+	sets []updateAssignment
+}
+
+// updatePlan is what Update runs: the assignments to the table of the model
+// and those to the tables of its ancestors.
+type updatePlan struct {
+	c       *compiler
+	local   []updateAssignment
+	related []*relatedUpdate
+}
+
+// updatePlan resolves the key/value pairs of Update for the rows q matches.
+// A value is a plain value or an Expr over the fields of the row being
+// updated; a field inherited under multi-table inheritance goes to the
+// update of the table of its ancestor.
+func (q *query) updatePlan(pairs []any) (*updatePlan, error) {
 	c, err := q.compile()
 	if err != nil {
-		return "", nil, err
+		return nil, err
 	}
 	if len(pairs) == 0 || len(pairs)%2 != 0 {
-		return "", nil, errUpdateArgs
+		return nil, errUpdateArgs
 	}
 	if q.sliced() {
-		return "", nil, errUpdateSliced
+		return nil, errUpdateSliced
 	}
 	for _, o := range q.orders {
 		for _, a := range q.annotations {
 			if a.name == o.key && a.expr.containsAggregate() {
-				return "", nil, &FieldError{
+				return nil, &FieldError{
 					Model:   q.model.Name(),
 					Message: "cannot update when ordering by an aggregate: " + a.name,
 				}
 			}
 		}
 	}
-	type assignment struct {
-		field *Field
-		value sqlNode
-	}
-	sets := make([]assignment, 0, len(pairs)/2)
+	plan := &updatePlan{c: c}
 	for i := 0; i < len(pairs); i += 2 {
 		key, ok := pairs[i].(string)
 		if !ok {
-			return "", nil, errUpdateArgs
+			return nil, errUpdateArgs
 		}
 		f, ok := lookupField(q.model, key)
 		if !ok {
 			if rel, found := nonConcreteField(q.model, key); found {
-				return "", nil, &FieldError{
+				return nil, &FieldError{
 					Model:   q.model.Name(),
 					Message: "cannot update model field " + rel + " (only concrete fields are permitted)",
 				}
 			}
-			return "", nil, &FieldError{
+			return nil, &FieldError{
 				Model:   q.model.Name(),
 				Message: "cannot resolve keyword '" + key + "' into field. Choices are: " + fieldChoices(q.model, nil),
 			}
 		}
-		value, err := c.assignedValue(f, pairs[i+1])
-		if err != nil {
-			return "", nil, err
+		if f.inheritedFrom == nil {
+			value, err := c.assignedValue(f, pairs[i+1])
+			if err != nil {
+				return nil, err
+			}
+			plan.local = append(plan.local, updateAssignment{field: f, value: value})
+			continue
 		}
-		sets = append(sets, assignment{field: f, value: value})
+		ru, err := plan.relatedFor(q, f.inheritedFrom)
+		if err != nil {
+			return nil, err
+		}
+		value, err := ru.c.assignedValue(f, pairs[i+1])
+		if err != nil {
+			return nil, err
+		}
+		ru.sets = append(ru.sets, updateAssignment{field: f, value: value})
 	}
 	if c.empty {
-		return "", nil, errEmptyResultSet
+		return nil, errEmptyResultSet
 	}
+	return plan, nil
+}
 
-	w := newSQLWriter(c.d)
+// relatedFor returns the update of the table of anc, an ancestor of the
+// model of q, adding it on first use.
+func (p *updatePlan) relatedFor(q *query, anc *Model) (*relatedUpdate, error) {
+	for _, ru := range p.related {
+		if ru.model == anc {
+			return ru, nil
+		}
+	}
+	ac, err := newQuery(q.db, anc).compile()
+	if err != nil {
+		return nil, err
+	}
+	ru := &relatedUpdate{model: anc, key: q.model.keyOf(anc), c: ac}
+	p.related = append(p.related, ru)
+	return ru, nil
+}
+
+// updateSQL returns the UPDATE statement that applies the key/value pairs to
+// the rows q matches. It is an error when the pairs set fields inherited
+// under multi-table inheritance, which need one statement per table.
+func (q *query) updateSQL(pairs []any) (string, []any, error) {
+	plan, err := q.updatePlan(pairs)
+	if err != nil {
+		return "", nil, err
+	}
+	return plan.sql(q)
+}
+
+// sql returns the UPDATE statement of p, which sets fields of the table of
+// the model of q only.
+func (p *updatePlan) sql(q *query) (string, []any, error) {
+	if len(p.related) > 0 {
+		return "", nil, fmt.Errorf("orm: update %s: the fields of the parent models need one statement per table", q.model.Name())
+	}
+	w := newSQLWriter(p.c.d)
 	w.write("UPDATE ")
 	w.ident(q.model.Table())
 	w.write(" SET ")
+	renderSets(w, p.local)
+	if err := p.c.renderRestriction(w); err != nil {
+		return "", nil, err
+	}
+	return w.String(), w.args, nil
+}
+
+// renderSets writes the assignments of an UPDATE.
+func renderSets(w *sqlWriter, sets []updateAssignment) {
 	for i, a := range sets {
 		if i > 0 {
 			w.write(", ")
@@ -131,10 +215,131 @@ func (q *query) updateSQL(pairs []any) (string, []any, error) {
 		w.write(" = ")
 		a.value.render(w)
 	}
-	if err := c.renderRestriction(w); err != nil {
-		return "", nil, err
+}
+
+// execRelated runs an update whose assignments span the tables of a model
+// and its ancestors, as Django's SQLUpdateCompiler does: it selects the
+// primary keys of the matching rows first, with those of the ancestors whose
+// primary key the model does not share, and then updates each table for
+// those rows. It returns the number of rows of the model's table that the
+// update matched, or when it sets no field of that table the number of the
+// first ancestor update that matched rows.
+func (p *updatePlan) execRelated(ctx context.Context, q *query) (int64, error) {
+	c := p.c
+	pk := q.model.PrimaryKey()
+	items := []selectItem{{node: c.baseColumn(pk)}}
+	index := make([]int, len(p.related))
+	cm := q.model.ConcreteModel()
+	for i, ru := range p.related {
+		// The primary key of the model is the one of the ancestor when
+		// every parent link on the way is a primary key.
+		if _, keyed := ancestorHops(cm, ru.model); keyed && cm.pk == cm.parentLink {
+			continue
+		}
+		index[i] = len(items)
+		items = append(items, selectItem{node: c.baseColumn(ru.key)})
 	}
-	return w.String(), w.args, nil
+	stmt, err := c.build(items, false)
+	if err != nil {
+		return 0, err
+	}
+	w := newSQLWriter(c.d)
+	stmt.render(w)
+	rows, err := q.db.conn(ctx).QueryContext(ctx, w.String(), w.args...)
+	if err != nil {
+		err = fmt.Errorf("orm: update %s: %w", q.model.Name(), err)
+		markForRollbackOnError(ctx, err)
+		return 0, err
+	}
+	var keys [][]any
+	for rows.Next() {
+		raw := make([]any, len(items))
+		dest := make([]any, len(raw))
+		for i := range raw {
+			dest[i] = &raw[i]
+		}
+		if err := rows.Scan(dest...); err != nil {
+			_ = rows.Close()
+			return 0, fmt.Errorf("orm: update %s: %w", q.model.Name(), err)
+		}
+		keys = append(keys, raw)
+	}
+	_ = rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, fmt.Errorf("orm: update %s: %w", q.model.Name(), err)
+	}
+	if len(keys) == 0 {
+		return 0, nil
+	}
+	column := func(i int) []any {
+		out := make([]any, len(keys))
+		for j, row := range keys {
+			out[j] = row[i]
+		}
+		return out
+	}
+	var count int64
+	matched := false
+	if len(p.local) > 0 {
+		n, err := execUpdateByKeys(ctx, q.db, c.d, q.model, pk, p.local, column(0))
+		if err != nil {
+			return 0, err
+		}
+		count, matched = n, true
+	}
+	for i, ru := range p.related {
+		n, err := execUpdateByKeys(ctx, q.db, ru.c.d, ru.model, ru.model.PrimaryKey(), ru.sets, column(index[i]))
+		if err != nil {
+			return 0, err
+		}
+		if !matched && n > 0 {
+			count, matched = n, true
+		}
+	}
+	return count, nil
+}
+
+// execUpdateByKeys runs UPDATE of the table of m with sets for the rows whose
+// primary key pk is one of keys, in batches of the parameter limit of the
+// dialect.
+func execUpdateByKeys(ctx context.Context, db *DB, d Dialect, m *Model, pk *Field, sets []updateAssignment, keys []any) (int64, error) {
+	scratch := newSQLWriter(d)
+	renderSets(scratch, sets)
+	bs := len(keys)
+	if limit := dialectFeatures(d).MaxQueryParams; limit > 0 {
+		bs = max(limit-len(scratch.args), 1)
+	}
+	var total int64
+	for start := 0; start < len(keys); start += bs {
+		chunk := keys[start:min(start+bs, len(keys))]
+		w := newSQLWriter(d)
+		w.write("UPDATE ")
+		w.ident(m.Table())
+		w.write(" SET ")
+		renderSets(w, sets)
+		w.write(" WHERE ")
+		w.column(m.Table(), pk.Column)
+		w.write(" IN (")
+		for i, v := range chunk {
+			if i > 0 {
+				w.write(", ")
+			}
+			w.param(v)
+		}
+		w.write(")")
+		res, err := db.conn(ctx).ExecContext(ctx, w.String(), w.args...)
+		if err != nil {
+			err = fmt.Errorf("orm: update %s: %w", m.Name(), err)
+			markForRollbackOnError(ctx, err)
+			return 0, err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return 0, fmt.Errorf("orm: update %s: rows affected: %w", m.Name(), err)
+		}
+		total += n
+	}
+	return total, nil
 }
 
 // nonConcreteField describes the many-to-many field or the reverse relation of

@@ -1212,11 +1212,15 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   an inherited many-to-many relation uses the key of the parent. A field
   that clashes with a field of the parent, or with the parent link, is an
   error with Django's message. `BulkCreate` of a child is an error, as in
-  Django. A model has one concrete parent at most, there is no explicit
-  `parent_link=True` field, and deleting a child, `QuerySet.Update` on the
-  fields of a parent, the reverse one-to-one relation from a parent to its
-  child, the serializers, model forms and the admin do not handle
-  multi-table inheritance yet.
+  Django. `Delete` of a child deletes the rows of its parents too, and the
+  new option `orm.KeepParents()` of `QuerySet.Delete` keeps them, as
+  Django's `keep_parents=True` does. Deleting a parent deletes its children
+  through the parent links. `QuerySet.Update` on the fields of a parent
+  writes one `UPDATE` per table, as Django's related updates do. A model has
+  one concrete parent at most, there is no explicit `parent_link=True`
+  field, and the reverse one-to-one relation from a parent to its child, the
+  serializers, model forms and the admin do not handle multi-table
+  inheritance yet.
 
 ### Changed
 

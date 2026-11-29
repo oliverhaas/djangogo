@@ -67,6 +67,13 @@ type gocAuthor struct {
 	Name string `orm:"max_length=100"`
 }
 
+// gocJournalist is Django's get_or_create.Journalist, a child of Author
+// under multi-table inheritance.
+type gocJournalist struct {
+	gocAuthor
+	Specialty string `orm:"max_length=100"`
+}
+
 type gocBook struct {
 	ID        int64
 	Name      string               `orm:"max_length=100"`
@@ -79,7 +86,7 @@ type gocBook struct {
 func gocModels() []any {
 	return []any{djangotest.App("get_or_create",
 		&gocPerson{}, &gocDefaultPerson{}, &gocManualPrimaryKeyTest{}, &gocProfile{},
-		&gocTag{}, &gocThing{}, &gocPublisher{}, &gocAuthor{}, &gocBook{})}
+		&gocTag{}, &gocThing{}, &gocPublisher{}, &gocAuthor{}, &gocJournalist{}, &gocBook{})}
 }
 
 // gocLennon creates the row of GetOrCreateTests.setUpTestData.

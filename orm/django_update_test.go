@@ -37,6 +37,18 @@ type updB struct {
 	Y  int64 `orm:"default=10"`
 }
 
+// updC is Django's update.C.
+type updC struct {
+	ID int64
+	Y  int64 `orm:"default=10"`
+}
+
+// updD is Django's update.D, a child of C under multi-table inheritance.
+type updD struct {
+	updC
+	A orm.FK[updA]
+}
+
 // updFoo is Django's update.Foo.
 type updFoo struct {
 	ID     int64
@@ -53,14 +65,25 @@ type updBar struct {
 	X      int64
 }
 
+// updUniqueNumber is Django's update.UniqueNumber.
+type updUniqueNumber struct {
+	ID     int64
+	Number int64 `orm:"unique"`
+}
+
+// updUniqueNumberChild is Django's update.UniqueNumberChild.
+type updUniqueNumberChild struct {
+	updUniqueNumber
+}
+
 // updModels returns the models of Django's update test app.
 func updModels() []any {
 	return []any{djangotest.App("update", &updDataPoint{}, &updRelatedPoint{}, &updA{}, &updB{},
-		&updFoo{}, &updBar{})}
+		&updC{}, &updD{}, &updFoo{}, &updBar{}, &updUniqueNumber{}, &updUniqueNumberChild{})}
 }
 
 // updSimple is the fixture of Django's update SimpleTest: two A rows, and
-// twenty B rows that point at the first.
+// twenty B rows and twenty D rows that point at the first.
 type updSimple struct {
 	a1, a2 *updA
 }
@@ -75,6 +98,9 @@ func updSetUpSimple(t *testing.T, db *orm.DB) updSimple {
 	}
 	if err := orm.Query[updB](db).BulkCreate(context.Background(), rows); err != nil {
 		t.Fatalf("BulkCreate: %v", err)
+	}
+	for range 20 {
+		create(t, db, &updD{A: fkTo[updA](fx.a1.ID)})
 	}
 	return fx
 }
@@ -130,23 +156,28 @@ func TestUpdateEmptyUpdate(t *testing.T) {
 
 // Ported from Django: tests/update/tests.py::SimpleTest.test_nonempty_update_with_inheritance
 func TestUpdateNonemptyUpdateWithInheritance(t *testing.T) {
-	t.Skip("needs model inheritance, which the ORM does not have")
+	djangotest.EachDB(t, updModels(), func(t *testing.T, db *orm.DB) {
+		fx := updSetUpSimple(t, db)
+		updUpdate(t, 20, orm.RelatedSet[updD](db, fx.a1, "updd_set").QuerySet(), "y", 100)
+		djangotest.AssertEqual(t, mustCount(t, orm.Query[updD](db).Filter("y", 100)), int64(20))
+	})
 }
 
 // Ported from Django: tests/update/tests.py::SimpleTest.test_empty_update_with_inheritance
 func TestUpdateEmptyUpdateWithInheritance(t *testing.T) {
-	t.Skip("needs model inheritance, which the ORM does not have")
+	djangotest.EachDB(t, updModels(), func(t *testing.T, db *orm.DB) {
+		fx := updSetUpSimple(t, db)
+		updUpdate(t, 0, orm.RelatedSet[updD](db, fx.a2, "updd_set").QuerySet(), "y", 100)
+		djangotest.AssertEqual(t, mustCount(t, orm.Query[updD](db).Filter("y", 100)), int64(0))
+	})
 }
 
-// Django runs this on the inherited model D. There is no model inheritance
-// here, so the plain model B takes its place.
-//
 // Ported from Django: tests/update/tests.py::SimpleTest.test_foreign_key_update_with_id
 func TestUpdateForeignKeyUpdateWithID(t *testing.T) {
 	djangotest.EachDB(t, updModels(), func(t *testing.T, db *orm.DB) {
 		fx := updSetUpSimple(t, db)
-		updUpdate(t, 20, orm.Query[updB](db).Filter("a", fx.a1), "a_id", fx.a2)
-		djangotest.AssertEqual(t, mustCount(t, orm.Query[updB](db).Filter("a", fx.a2)), int64(20))
+		updUpdate(t, 20, orm.RelatedSet[updD](db, fx.a1, "updd_set").QuerySet(), "a_id", fx.a2)
+		djangotest.AssertEqual(t, mustCount(t, orm.RelatedSet[updD](db, fx.a2, "updd_set").QuerySet()), int64(20))
 	})
 }
 
@@ -326,7 +357,24 @@ func TestUpdateUpdateReverseO2ODescriptor(t *testing.T) {
 
 // Ported from Django: tests/update/tests.py::AdvancedTests.test_update_reverse_mti_parent_link_descriptor
 func TestUpdateUpdateReverseMTIParentLinkDescriptor(t *testing.T) {
-	t.Skip("needs model inheritance, which the ORM does not have")
+	djangotest.EachDB(t, updModels(), func(t *testing.T, db *orm.DB) {
+		_, err := orm.Query[updUniqueNumber](db).Update(context.Background(), "upduniquenumberchild", "whatever")
+		assertFieldError(t, err,
+			"annot update model field <OneToOneRel: update.upduniquenumberchild> (only concrete fields are permitted)")
+	})
+}
+
+// Ported from Django: tests/update/tests.py::AdvancedTests.test_order_by_update_on_parent_unique_constraint
+func TestUpdateOrderByUpdateOnParentUniqueConstraint(t *testing.T) {
+	djangotest.EachDB(t, updModels(), func(t *testing.T, db *orm.DB) {
+		// Ordering by inherited fields is omitted because joined fields cannot
+		// be used in the ORDER BY clause.
+		create(t, db, &updUniqueNumberChild{updUniqueNumber{Number: 3}})
+		create(t, db, &updUniqueNumberChild{updUniqueNumber{Number: 4}})
+		_, err := orm.Query[updUniqueNumberChild](db).OrderBy("number").
+			Update(context.Background(), "number", orm.F("number").Add(1))
+		djangotest.AssertErrorIs(t, err, orm.ErrIntegrity)
+	})
 }
 
 // Ported from Django: tests/update/tests.py::AdvancedTests.test_update_annotated_multi_table_queryset

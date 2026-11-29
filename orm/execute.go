@@ -397,10 +397,17 @@ func (qs *QuerySet[T]) Update(ctx context.Context, assignments ...any) (int64, e
 // update runs the UPDATE of Update and its counterparts on the values
 // querysets.
 func (q *query) update(ctx context.Context, assignments []any) (int64, error) {
-	query, args, err := q.updateSQL(assignments)
+	plan, err := q.updatePlan(assignments)
 	if errors.Is(err, errEmptyResultSet) {
 		return 0, nil
 	}
+	if err != nil {
+		return 0, err
+	}
+	if len(plan.related) > 0 {
+		return plan.execRelated(ctx, q)
+	}
+	query, args, err := plan.sql(q)
 	if err != nil {
 		return 0, err
 	}
@@ -426,8 +433,17 @@ func (q *query) update(ctx context.Context, assignments []any) (int64, error) {
 // on_delete=restrict (ErrRestricted), on_delete=set_null, and
 // on_delete=cascade in dependency order, firing PreDelete and PostDelete
 // handlers on the affected models. Otherwise it runs a single DELETE statement.
-func (qs *QuerySet[T]) Delete(ctx context.Context) (int64, error) {
-	return qs.deleteWithCollector(ctx)
+//
+// Under multi-table inheritance the rows of the parent models are deleted
+// with the rows of a child model, unless KeepParents is given, and the
+// deletion of a row of a parent model cascades to the rows of its child
+// models through their parent links.
+func (qs *QuerySet[T]) Delete(ctx context.Context, opts ...DeleteOption) (int64, error) {
+	var cfg deleteConfig
+	for _, o := range opts {
+		o(&cfg)
+	}
+	return qs.deleteWithCollector(ctx, cfg)
 }
 
 // deleteRows runs the DELETE and returns the number of rows affected.

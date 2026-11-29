@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 )
 
@@ -105,7 +106,7 @@ func hasModelDeleteHandlers(m *Model) bool {
 // canFastDelete reports whether Delete on m can execute as a single SQL DELETE
 // statement without running the collector.
 func canFastDelete(r *Registry, m *Model) bool {
-	if hasModelDeleteHandlers(m) || len(m.genericRels) > 0 {
+	if hasModelDeleteHandlers(m) || len(m.genericRels) > 0 || m.ConcreteModel().parentLink != nil {
 		return false
 	}
 	for _, inc := range incomingFKs(r, m) {
@@ -156,10 +157,25 @@ func newDeleteCollector(db *DB) *deleteCollector {
 	}
 }
 
+// deleteConfig holds the options of Delete.
+type deleteConfig struct {
+	keepParents bool
+}
+
+// DeleteOption is an optional argument of Delete.
+type DeleteOption func(*deleteConfig)
+
+// KeepParents makes Delete keep the rows of the parent models of the deleted
+// rows under multi-table inheritance, and the rows related to them, like
+// Django's Model.delete(keep_parents=True).
+func KeepParents() DeleteOption {
+	return func(c *deleteConfig) { c.keepParents = true }
+}
+
 // deleteWithCollector runs qs.Delete using the collector when incoming
 // relations or delete signals require it, and falls back to a single DELETE
 // statement on the fast path.
-func (qs *QuerySet[T]) deleteWithCollector(ctx context.Context) (int64, error) {
+func (qs *QuerySet[T]) deleteWithCollector(ctx context.Context, cfg deleteConfig) (int64, error) {
 	if qs.q.err != nil {
 		return 0, qs.q.err
 	}
@@ -181,7 +197,7 @@ func (qs *QuerySet[T]) deleteWithCollector(ctx context.Context) (int64, error) {
 			return nil
 		}
 		col := newDeleteCollector(db)
-		if err := col.collect(txCtx, m, pks, true); err != nil {
+		if err := col.collect(txCtx, m, pks, collectMode{failOnRestricted: true, keepParents: cfg.keepParents}); err != nil {
 			return err
 		}
 		n, err := col.execute(txCtx)
@@ -275,9 +291,81 @@ func (c *deleteCollector) addDep(parent, child *Model) {
 	c.deps[parent][child] = true
 }
 
+// collectMode holds the options of one collect call, the arguments of
+// Django's Collector.collect.
+type collectMode struct {
+	// failOnRestricted reports the rows that RESTRICT keeps at the end of
+	// the call.
+	failOnRestricted bool
+	// parentOnly collects the rows and the rows of their parent models but
+	// not the rows related to them, Django's collect_related=False.
+	parentOnly bool
+	// keepParents keeps the rows of the parent models under multi-table
+	// inheritance and the rows related to them.
+	keepParents bool
+}
+
+// relTarget is a model whose incoming relations collect follows, with the
+// primary keys of its deleted rows.
+type relTarget struct {
+	model *Model
+	pks   []any
+}
+
+// parentRows returns the rows of the parent model of t.model under
+// multi-table inheritance that the rows of t extend: the values of the
+// parent link of t.model, read from its table unless the link is its
+// primary key.
+func (c *deleteCollector) parentRows(ctx context.Context, t relTarget) (relTarget, error) {
+	m := t.model.ConcreteModel()
+	link := m.parentLink
+	out := relTarget{model: link.Rel.Target, pks: make([]any, 0, len(t.pks))}
+	if link == m.pk {
+		for _, pk := range t.pks {
+			out.pks = append(out.pks, normalizePK(out.model.pk, pk))
+		}
+		return out, nil
+	}
+	rows, err := c.fetchColumnsByColumn(ctx, m, []string{link.Column}, m.pk.Column, t.pks)
+	if err != nil {
+		return relTarget{}, err
+	}
+	for _, row := range rows {
+		out.pks = append(out.pks, normalizePK(out.model.pk, row[0]))
+	}
+	return out, nil
+}
+
+// relTargets returns the models whose incoming relations the deletion of the
+// rows pks of model follows: model itself and, under multi-table
+// inheritance, its ancestors with the primary keys of the rows that the rows
+// extend, as Django's Collector.collect follows the relations of
+// get_fields() with those of the parents. With parentOnly it returns model
+// and its parent only, with keepParents model only.
+func (c *deleteCollector) relTargets(ctx context.Context, model *Model, pks []any, mode collectMode) ([]relTarget, error) {
+	targets := []relTarget{{model: model, pks: pks}}
+	if mode.keepParents {
+		return targets, nil
+	}
+	for cur := targets[0]; cur.model.ConcreteModel().parentLink != nil; {
+		parent, err := c.parentRows(ctx, cur)
+		if err != nil {
+			return nil, err
+		}
+		targets = append(targets, parent)
+		if mode.parentOnly {
+			break
+		}
+		cur = parent
+	}
+	return targets, nil
+}
+
 // collect adds pks of model to the deletion set and recursively inspects
-// incoming foreign keys.
-func (c *deleteCollector) collect(ctx context.Context, model *Model, pks []any, failOnRestricted bool) error {
+// incoming foreign keys. Under multi-table inheritance it collects the rows
+// of the parent models as well, and follows the incoming foreign keys of
+// the ancestors for the rows of model, but not their parent links.
+func (c *deleteCollector) collect(ctx context.Context, model *Model, pks []any, mode collectMode) error {
 	set := c.collectedSet[model]
 	if set == nil {
 		set = make(map[any]bool, len(pks))
@@ -296,6 +384,22 @@ func (c *deleteCollector) collect(ctx context.Context, model *Model, pks []any, 
 		return nil
 	}
 
+	targets, err := c.relTargets(ctx, model, newPKs, mode)
+	if err != nil {
+		return err
+	}
+	if len(targets) > 1 {
+		// The rows of model are deleted before the rows of the parent,
+		// Django's reverse_dependency.
+		c.addDep(targets[1].model, model)
+		if err := c.collect(ctx, targets[1].model, targets[1].pks, collectMode{parentOnly: true}); err != nil {
+			return err
+		}
+	}
+	if mode.parentOnly {
+		return nil
+	}
+
 	var protectedKeys []string
 	protectedByKey := make(map[string][]any)
 	addProtected := func(key string, objs []any) {
@@ -305,58 +409,9 @@ func (c *deleteCollector) collect(ctx context.Context, model *Model, pks []any, 
 		protectedByKey[key] = append(protectedByKey[key], objs...)
 	}
 
-	for _, inc := range incomingFKs(c.db.registry, model) {
-		od := inc.field.Rel.OnDelete
-		switch od {
-		case OnDeleteDoNothing:
-			continue
-		case OnDeleteProtect:
-			objs, err := c.fetchObjectsByColumn(ctx, inc.model, inc.field.Column, newPKs)
-			if err != nil {
-				return err
-			}
-			if len(objs) > 0 {
-				key := fmt.Sprintf("'%s.%s'", inc.model.Name(), inc.field.Attr)
-				addProtected(key, objs)
-			}
-		case OnDeleteRestrict:
-			childPKs, err := c.fetchPKsByColumn(ctx, inc.model, inc.field.Column, newPKs)
-			if err != nil {
-				return err
-			}
-			if len(childPKs) > 0 {
-				c.addDep(model, inc.model)
-				key := fmt.Sprintf("'%s.%s'", inc.model.Name(), inc.field.Attr)
-				c.restricted = append(c.restricted, restrictedEntry{
-					key:   key,
-					child: inc.model,
-					pks:   childPKs,
-				})
-			}
-		case OnDeleteSetNull:
-			c.setNulls = append(c.setNulls, setNullUpdate{
-				model:     inc.model,
-				column:    inc.field.Column,
-				parentPKs: newPKs,
-			})
-		case OnDeleteCascade:
-			childPKs, err := c.fetchPKsByColumn(ctx, inc.model, inc.field.Column, newPKs)
-			if err != nil {
-				return err
-			}
-			if len(childPKs) == 0 {
-				continue
-			}
-			c.addDep(model, inc.model)
-			if err := c.collect(ctx, inc.model, childPKs, false); err != nil {
-				var pe *ProtectedError
-				if errors.As(err, &pe) {
-					key := fmt.Sprintf("'%s.%s'", inc.model.Name(), inc.field.Attr)
-					addProtected(key, pe.ProtectedObjects)
-					continue
-				}
-				return err
-			}
+	for i, tg := range targets {
+		if err := c.collectIncoming(ctx, tg, i > 0, addProtected); err != nil {
+			return err
 		}
 	}
 
@@ -385,12 +440,12 @@ func (c *deleteCollector) collect(ctx context.Context, model *Model, pks []any, 
 		if len(childPKs) == 0 {
 			continue
 		}
-		if err := c.collect(ctx, gr.Related, childPKs, false); err != nil {
+		if err := c.collect(ctx, gr.Related, childPKs, collectMode{}); err != nil {
 			return err
 		}
 	}
 
-	if failOnRestricted && len(c.restricted) > 0 {
+	if mode.failOnRestricted && len(c.restricted) > 0 {
 		var restrictedKeys []string
 		restrictedByKey := make(map[string][]any)
 		for _, entry := range c.restricted {
@@ -428,6 +483,70 @@ func (c *deleteCollector) collect(ctx context.Context, model *Model, pks []any, 
 		}
 	}
 
+	return nil
+}
+
+// collectIncoming follows the incoming foreign keys of tg.model for its rows
+// tg.pks: it collects the rows that CASCADE reaches, schedules the SET_NULL
+// updates, records the rows that RESTRICT keeps and passes the rows that
+// PROTECT keeps to addProtected. For an ancestor it leaves out the parent
+// links, as Django's Options.get_fields leaves out the parent links of the
+// parents.
+func (c *deleteCollector) collectIncoming(ctx context.Context, tg relTarget, ancestor bool, addProtected func(key string, objs []any)) error {
+	for _, inc := range incomingFKs(c.db.registry, tg.model) {
+		if ancestor && inc.field.Rel.ParentLink {
+			continue
+		}
+		key := fmt.Sprintf("'%s.%s'", inc.model.Name(), inc.field.Attr)
+		switch inc.field.Rel.OnDelete {
+		case OnDeleteDoNothing:
+			continue
+		case OnDeleteProtect:
+			objs, err := c.fetchObjectsByColumn(ctx, inc.model, inc.field.Column, tg.pks)
+			if err != nil {
+				return err
+			}
+			if len(objs) > 0 {
+				addProtected(key, objs)
+			}
+		case OnDeleteRestrict:
+			childPKs, err := c.fetchPKsByColumn(ctx, inc.model, inc.field.Column, tg.pks)
+			if err != nil {
+				return err
+			}
+			if len(childPKs) > 0 {
+				c.addDep(tg.model, inc.model)
+				c.restricted = append(c.restricted, restrictedEntry{
+					key:   key,
+					child: inc.model,
+					pks:   childPKs,
+				})
+			}
+		case OnDeleteSetNull:
+			c.setNulls = append(c.setNulls, setNullUpdate{
+				model:     inc.model,
+				column:    inc.field.Column,
+				parentPKs: tg.pks,
+			})
+		case OnDeleteCascade:
+			childPKs, err := c.fetchPKsByColumn(ctx, inc.model, inc.field.Column, tg.pks)
+			if err != nil {
+				return err
+			}
+			if len(childPKs) == 0 {
+				continue
+			}
+			c.addDep(tg.model, inc.model)
+			if err := c.collect(ctx, inc.model, childPKs, collectMode{}); err != nil {
+				var pe *ProtectedError
+				if errors.As(err, &pe) {
+					addProtected(key, pe.ProtectedObjects)
+					continue
+				}
+				return err
+			}
+		}
+	}
 	return nil
 }
 
@@ -502,7 +621,7 @@ func (c *deleteCollector) execute(ctx context.Context) (int64, error) {
 		// Null out nullable self-referential RESTRICT FKs on rows being deleted
 		// so row-by-row FK checks on SQLite do not reject deleting a parent row
 		// before its child in the same table.
-		for _, f := range m.fields {
+		for _, f := range m.ownPart().fields {
 			if f.Rel != nil && f.Rel.Target == m && f.Null && f.Rel.OnDelete == OnDeleteRestrict {
 				if err := c.execSetNullByPK(ctx, m, f.Column, pks); err != nil {
 					return 0, err
@@ -643,6 +762,9 @@ func (c *deleteCollector) fetchColumnsByColumn(ctx context.Context, m *Model, co
 
 // fetchReflectByColumn loads addressable struct values of m where col IN values.
 func (c *deleteCollector) fetchReflectByColumn(ctx context.Context, m *Model, col string, values []any) ([]reflect.Value, error) {
+	if len(m.tableParts()) > 1 {
+		return c.fetchReflectJoined(ctx, m, col, values)
+	}
 	d := c.db.dialect
 	bs := c.batchSize()
 	plan := &rowPlan{model: m, ncols: len(m.fields)}
@@ -686,6 +808,34 @@ func (c *deleteCollector) fetchReflectByColumn(ctx context.Context, m *Model, co
 			return nil, fmt.Errorf("orm: delete load %s: %w", m.Name(), err)
 		}
 		_ = rows.Close()
+	}
+	return out, nil
+}
+
+// fetchReflectJoined loads the struct values of m, a model with parents under
+// multi-table inheritance, where col, a column of its own table, IN values.
+// A query of m joins the tables of the ancestors, which hold the fields that
+// m inherits.
+func (c *deleteCollector) fetchReflectJoined(ctx context.Context, m *Model, col string, values []any) ([]reflect.Value, error) {
+	key := "pk"
+	if pk := m.PrimaryKey(); pk == nil || pk.Column != col {
+		i := slices.IndexFunc(m.ownPart().fields, func(f *Field) bool { return f.Column == col })
+		if i < 0 {
+			return nil, fmt.Errorf("orm: delete load %s: no column %s", m.Name(), col)
+		}
+		key = m.ownPart().fields[i].Attr
+	}
+	bs := c.batchSize()
+	var out []reflect.Value
+	for start := 0; start < len(values); start += bs {
+		chunk := values[start:min(start+bs, len(values))]
+		q := newQuery(c.db, m).filter([]any{key + "__in", chunk}, false)
+		err := q.fetch(ctx, func(row reflect.Value, _ *rowPlan, _ []any) {
+			out = append(out, row)
+		})
+		if err != nil {
+			return nil, fmt.Errorf("orm: delete load %s: %w", m.Name(), err)
+		}
 	}
 	return out, nil
 }
@@ -889,8 +1039,16 @@ func CollectDelete(ctx context.Context, db *DB, m *Model, pks []any) (*DeletePla
 	// in collection order, as Django's NestedObjects.add_edge records them.
 	edges := make(map[deleteKey][]deleteKey)
 
-	var walk func(model *Model, ids []any) error
-	walk = func(model *Model, ids []any) error {
+	// roots are the rows at the top of the Tree: the rows of m, then the
+	// rows of the parent models of collected rows, as Django's
+	// NestedObjects.collect adds them without a source.
+	roots := make([]deleteKey, 0, len(normPKs))
+	for _, pk := range normPKs {
+		roots = append(roots, deleteKey{m, treeKey(pkField, pk)})
+	}
+
+	var walk func(model *Model, ids []any, mode collectMode) error
+	walk = func(model *Model, ids []any, mode collectMode) error {
 		set := col.collectedSet[model]
 		if set == nil {
 			set = make(map[any]bool, len(ids))
@@ -908,55 +1066,76 @@ func CollectDelete(ctx context.Context, db *DB, m *Model, pks []any) (*DeletePla
 		if len(newPKs) == 0 {
 			return nil
 		}
-		for _, inc := range incomingFKs(db.registry, model) {
-			switch inc.field.Rel.OnDelete {
-			case OnDeleteDoNothing, OnDeleteSetNull:
-				continue
-			case OnDeleteProtect:
-				childPKs, err := col.fetchPKsByColumn(ctx, inc.model, inc.field.Column, newPKs)
-				if err != nil {
-					return err
-				}
-				addProtected(inc.model, childPKs)
-			case OnDeleteRestrict:
-				childPKs, err := col.fetchPKsByColumn(ctx, inc.model, inc.field.Column, newPKs)
-				if err != nil {
-					return err
-				}
-				if len(childPKs) > 0 {
-					col.restricted = append(col.restricted, restrictedEntry{
-						child: inc.model,
-						pks:   childPKs,
-					})
-				}
-			case OnDeleteCascade:
-				childPK := inc.model.PrimaryKey()
-				if childPK == nil {
-					return fmt.Errorf("orm: model %s has no primary key", inc.model.Name())
-				}
-				rows, err := col.fetchColumnsByColumn(ctx, inc.model,
-					[]string{childPK.Column, inc.field.Column}, inc.field.Column, newPKs)
-				if err != nil {
-					return err
-				}
-				if len(rows) == 0 {
+		targets, err := col.relTargets(ctx, model, newPKs, mode)
+		if err != nil {
+			return err
+		}
+		if len(targets) > 1 {
+			parent := targets[1]
+			for _, pk := range parent.pks {
+				roots = append(roots, deleteKey{parent.model, treeKey(parent.model.pk, pk)})
+			}
+			if err := walk(parent.model, parent.pks, collectMode{parentOnly: true}); err != nil {
+				return err
+			}
+		}
+		if mode.parentOnly {
+			return nil
+		}
+		for i, tg := range targets {
+			for _, inc := range incomingFKs(db.registry, tg.model) {
+				if i > 0 && inc.field.Rel.ParentLink {
 					continue
 				}
-				childPKs := make([]any, len(rows))
-				for i, row := range rows {
-					childPKs[i] = normalizePK(childPK, row[0])
-					parent := deleteKey{model, treeKey(model.PrimaryKey(), row[1])}
-					edges[parent] = append(edges[parent], deleteKey{inc.model, treeKey(childPK, row[0])})
-				}
-				if err := walk(inc.model, childPKs); err != nil {
-					return err
+				switch inc.field.Rel.OnDelete {
+				case OnDeleteDoNothing, OnDeleteSetNull:
+					continue
+				case OnDeleteProtect:
+					childPKs, err := col.fetchPKsByColumn(ctx, inc.model, inc.field.Column, tg.pks)
+					if err != nil {
+						return err
+					}
+					addProtected(inc.model, childPKs)
+				case OnDeleteRestrict:
+					childPKs, err := col.fetchPKsByColumn(ctx, inc.model, inc.field.Column, tg.pks)
+					if err != nil {
+						return err
+					}
+					if len(childPKs) > 0 {
+						col.restricted = append(col.restricted, restrictedEntry{
+							child: inc.model,
+							pks:   childPKs,
+						})
+					}
+				case OnDeleteCascade:
+					childPK := inc.model.PrimaryKey()
+					if childPK == nil {
+						return fmt.Errorf("orm: model %s has no primary key", inc.model.Name())
+					}
+					rows, err := col.fetchColumnsByColumn(ctx, inc.model,
+						[]string{childPK.Column, inc.field.Column}, inc.field.Column, tg.pks)
+					if err != nil {
+						return err
+					}
+					if len(rows) == 0 {
+						continue
+					}
+					childPKs := make([]any, len(rows))
+					for i, row := range rows {
+						childPKs[i] = normalizePK(childPK, row[0])
+						parent := deleteKey{tg.model, treeKey(tg.model.PrimaryKey(), row[1])}
+						edges[parent] = append(edges[parent], deleteKey{inc.model, treeKey(childPK, row[0])})
+					}
+					if err := walk(inc.model, childPKs, collectMode{}); err != nil {
+						return err
+					}
 				}
 			}
 		}
 		return nil
 	}
 
-	if err := walk(m, normPKs); err != nil {
+	if err := walk(m, normPKs, collectMode{}); err != nil {
 		return nil, err
 	}
 
@@ -995,8 +1174,8 @@ func CollectDelete(ctx context.Context, db *DB, m *Model, pks []any) (*DeletePla
 		})
 	}
 	seen := make(map[deleteKey]bool)
-	for _, pk := range normPKs {
-		plan.Tree = append(plan.Tree, nestDeleted(deleteKey{m, treeKey(pkField, pk)}, edges, loaded, seen)...)
+	for _, root := range roots {
+		plan.Tree = append(plan.Tree, nestDeleted(root, edges, loaded, seen)...)
 	}
 
 	for _, pm := range protectedOrder {

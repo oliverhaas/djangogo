@@ -55,6 +55,28 @@ func mustCount[T any](t *testing.T, qs *orm.QuerySet[T]) int64 {
 	return n
 }
 
+// mustExists reports whether the queryset matches a row and fails the test
+// on an error.
+func mustExists[T any](t *testing.T, qs *orm.QuerySet[T]) bool {
+	t.Helper()
+	ok, err := qs.Exists(context.Background())
+	if err != nil {
+		t.Fatalf("Exists: %v", err)
+	}
+	return ok
+}
+
+// mustGet returns the row of the queryset that args match and fails the test
+// on an error.
+func mustGet[T any](t *testing.T, qs *orm.QuerySet[T], args ...any) T {
+	t.Helper()
+	row, err := qs.Get(context.Background(), args...)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	return row
+}
+
 // equalValue reports whether two values of a Values row are equal. Times are
 // compared as instants, because a driver may return them in another location.
 func equalValue(got, want any) bool {

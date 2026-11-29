@@ -293,9 +293,18 @@ func TestUpdateOrCreateUpdateCallableDefault(t *testing.T) {
 // call; its func() any values are called only when they are needed, which
 // TestGetOrCreateCallableDefaultsNotCalled checks.
 
-// No Go counterpart: tests/get_or_create/tests.py::UpdateOrCreateTests.test_mti_update_non_local_concrete_fields
-// updates a field that Journalist inherits from Author through multi-table
-// inheritance, which the ORM does not have.
+// Ported from Django: tests/get_or_create/tests.py::UpdateOrCreateTests.test_mti_update_non_local_concrete_fields
+func TestUpdateOrCreateMTIUpdateNonLocalConcreteFields(t *testing.T) {
+	djangotest.EachDB(t, gocModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		journalist := create(t, db, &gocJournalist{gocAuthor: gocAuthor{Name: "Jane"}, Specialty: "Politics"})
+		got, created, err := orm.Query[gocJournalist](db).UpdateOrCreate(ctx, orm.Defaults{"name": "John"},
+			"pk", journalist.ID)
+		djangotest.AssertEqual(t, err, nil)
+		djangotest.AssertEqual(t, created, false)
+		djangotest.AssertEqual(t, got.Name, "John")
+	})
+}
 
 // Ported from Django: tests/get_or_create/tests.py::UpdateOrCreateTests.test_update_only_defaults_and_pre_save_fields_when_local_fields
 func TestUpdateOrCreateUpdatesOnlyDefaultsAndPreSaveFields(t *testing.T) {

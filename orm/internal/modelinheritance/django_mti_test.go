@@ -364,7 +364,25 @@ func TestRelatedObjectsForInheritedModels(t *testing.T) {
 
 // Ported from Django: tests/model_inheritance/tests.py::ModelInheritanceDataTests.test_update_works_on_parent_and_child_models_at_once
 func TestUpdateWorksOnParentAndChildModelsAtOnce(t *testing.T) {
-	t.Skip("FIXME-PORT: MTI-2, QuerySet.Update of the fields of parent models")
+	djangotest.EachDB(t, inheritanceModels(), func(t *testing.T, db *orm.DB) {
+		data := setUpInheritanceData(t, db)
+		ctx := context.Background()
+		// The update() command can update fields in parent and child classes
+		// at once (although it executed multiple SQL queries to do so).
+		rows, err := orm.Query[Restaurant](db).Filter("serves_hot_dogs", true, "name__contains", "D").
+			Update(ctx, "name", "Demon Puppies", "serves_hot_dogs", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, rows, int64(1))
+
+		r1, err := orm.Query[Restaurant](db).Get(ctx, "pk", data.restaurant.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, r1.ServesHotDogs, false)
+		djangotest.AssertEqual(t, r1.Name, "Demon Puppies")
+	})
 }
 
 // Ported from Django: tests/model_inheritance/tests.py::ModelInheritanceDataTests.test_values_works_on_parent_model_fields
