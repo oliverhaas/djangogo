@@ -1557,6 +1557,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `xml-stylesheet` stylesheets.
 - Feed views: `syndication.Feed[O, T]` serves the feed of a channel and its
   items, with title and description templates and `Last-Modified`.
+- Redirects of old paths: `redirects.FallbackMiddleware` answers a page that
+  is not found with the `redirects.Redirect` of its path on the current site.
+- `views.Redirector.ToURL` redirects to a URL without resolving a URL name.
 
 ### Changed
 

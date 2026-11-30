@@ -131,6 +131,13 @@ func (rd Redirector) To(w http.ResponseWriter, r *http.Request, to any, args ...
 	return rd.redirect(w, r, target)
 }
 
+// ToURL answers with a redirect to url as it is, without resolving a URL
+// name, Django's HttpResponseRedirect(url) and its permanent and
+// preserve-request variants. The checks of To apply.
+func (rd Redirector) ToURL(w http.ResponseWriter, r *http.Request, url string) error {
+	return rd.redirect(w, r, url)
+}
+
 // status returns the redirect status for the Permanent and PreserveRequest
 // combination.
 func (rd Redirector) status() int {

@@ -146,6 +146,7 @@ go run . startproject --template https://example.com/blog_template.tgz blog
 | `sitemaps`        | XML sitemaps of the URLs of a site and the sitemap index views.            |
 | `feedgenerator`   | RSS 2.0, RSS 0.91 and Atom 1.0 feed documents.                             |
 | `syndication`     | Views that serve the RSS or Atom feed of a channel and its items.          |
+| `redirects`       | Redirects of the old paths of a site, for the pages that are not found.    |
 | `messages`        | One-time messages for the next page, in a signed cookie or the session.    |
 | `mail`            | Email messages and the SMTP, console, file, locmem and dummy backends.     |
 | `files`           | File storages on disk or in memory, uploaded files and `STORAGES` aliases. |
@@ -282,6 +283,8 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
   of its zone, since Go has no naive datetime. A feed without a language is
   in "en-us". A feed response has `Last-Modified` when one of its items has a
   publication or update date.
+- **Redirects:** the redirects app does not register its admin. Register
+  `redirects.Admin()` with the admin site from an app of the project.
 - **Sessions and messages:** no cache or cache_db session stores. The
   database store needs a database and the installed `sessions` app; without
   them, sessions use signed cookies. A message added after the response
