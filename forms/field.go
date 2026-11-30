@@ -2,6 +2,7 @@ package forms
 
 import (
 	"reflect"
+	"regexp"
 	"time"
 
 	"github.com/oliverhaas/djangogo/files"
@@ -254,6 +255,10 @@ type fieldOptions struct {
 	maxLength      int
 	minLength      int
 	allowEmptyFile bool
+	match          *regexp.Regexp
+	recursive      bool
+	allowFiles     *bool
+	allowFolders   bool
 	strip          *bool
 	emptyValue     any
 	hasEmptyValue  bool

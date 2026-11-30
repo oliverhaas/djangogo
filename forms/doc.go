@@ -49,7 +49,7 @@
 //	DateField, TimeField, DateTimeField                      time.Time
 //	DurationField                                            time.Duration
 //	UUIDField                                                canonical string
-//	ChoiceField                                              string
+//	ChoiceField, FilePathField                               string
 //	TypedChoiceField                                         result of Coerce
 //	MultipleChoiceField                                      []string
 //	ModelChoiceField                                         *T

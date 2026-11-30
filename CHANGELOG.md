@@ -1466,6 +1466,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   set `accept`. `validators.ValidateImageFileExtension` and
   `files.ReadImage` are available on their own. The module now depends on
   `golang.org/x/image` for the BMP, TIFF and WebP formats.
+- Forms offer the files of a directory as choices: `forms.FilePathField`
+  with the options `Match`, `Recursive`, `AllowFiles` and `AllowFolders`,
+  as Django's field. `NewFilePathField` returns the error of reading a
+  directory, also for a subdirectory in recursive mode, which Django skips.
 
 ### Changed
 
