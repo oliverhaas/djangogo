@@ -136,7 +136,7 @@ go run . startproject --template https://example.com/blog_template.tgz blog
 | `csrf`            | CSRF token middleware.                                                      |
 | `urls`            | Route declaration, a `ServeMux` router, and named-route reverse.           |
 | `views`           | Request/response helpers, generic `ListView`/`DetailView` and the contenttypes `shortcut` view. |
-| `templates`       | A pongo2 engine with `{% static %}`, `{% url %}`, `{% csrf_token %}` tags. |
+| `templates`       | A pongo2 engine with Django's tags and filters, humanize's among them.     |
 | `forms`           | Form fields, widgets, file uploads, and `ModelForm` from model metadata.   |
 | `validators`      | Django's validators and `ValidationError`, shared by models and forms.     |
 | `admin`           | The admin site: changelist, actions, add/change/delete, history, permissions. |

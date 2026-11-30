@@ -422,28 +422,6 @@ func filterFilesizeformat(in, _ *pongo2.Value) (*pongo2.Value, *pongo2.Error) {
 	return keep(in, sign+strconv.FormatFloat(math.RoundToEven(scaled*10)/10, 'f', 1, 64)+nbsp+unit)
 }
 
-// filterIntcomma implements humanize's intcomma: the digits before the
-// decimal point grouped in threes ("4,500,000").
-func filterIntcomma(in, _ *pongo2.Value) (*pongo2.Value, *pongo2.Error) {
-	s := in.String()
-	if in.IsFloat() {
-		s = strconv.FormatFloat(in.Float(), 'f', -1, 64)
-	}
-	sign := ""
-	if strings.HasPrefix(s, "-") {
-		sign, s = "-", s[1:]
-	}
-	whole, frac, _ := strings.Cut(s, ".")
-	if whole == "" || strings.TrimLeft(whole, "0123456789") != "" {
-		return str(in.String())
-	}
-	out := sign + groupThousands(whole)
-	if frac != "" {
-		out += "." + frac
-	}
-	return str(out)
-}
-
 // filterCenter implements Django's center: the text in the middle of a field
 // of the given width, the odd space on the right.
 func filterCenter(in, param *pongo2.Value) (*pongo2.Value, *pongo2.Error) {

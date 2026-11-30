@@ -1536,6 +1536,12 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   (`settings.E001`), the rules of Django's staticfiles `check_settings`.
   Before, uploaded files under such a `MediaURL` were hidden behind the static
   files that runserver serves.
+- Templates written for Django's humanize app render: the `ordinal`,
+  `intword`, `apnumber`, `naturalday` and `naturaltime` filters join
+  `intcomma`, and `{% load humanize %}` needs no setup. The text is English.
+  `intcomma` reads a string as Python's `Decimal()` does, so `"1.5e6"` gives
+  `1,500,000` and full-width digits give ASCII ones, and it writes a whole
+  float with `.0`, as Django does.
 
 ### Changed
 
