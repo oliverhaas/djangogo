@@ -245,8 +245,13 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
   it, and PostgreSQL rejects it.
 - **Templates:** the engine is built on pongo2. The `i18n`, `l10n`, `tz` and
   `cache` tag libraries are missing, and output is English only.
-  `{% lorem %}` is pongo2's tag. A template never runs a query: a relation renders empty unless the view loaded it with
-  `SelectRelated` or `PrefetchRelated`.
+  `{% lorem %}` is pongo2's tag. A relation renders empty unless the view
+  loaded it with `SelectRelated` or `PrefetchRelated`. Custom filters and
+  tags come from a `templates.Library` that `templates.Register` adds to
+  every engine, so `{% load %}` has no effect. A library has no
+  `simple_tag`, `simple_block_tag` or `inclusion_tag` helpers yet, a custom
+  filter does not get the autoescape setting, and the arguments of a filter
+  are not counted when the template compiles.
 - **Forms:** no localization and no custom
   renderers. The widget options of `ModelChoiceField` and `ModelMultipleChoiceField` do
   not carry the model instance, and a `limit_choices_to` function runs on each

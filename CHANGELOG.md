@@ -1563,6 +1563,8 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - Flat pages: `flatpages.View` serves the `flatpages.FlatPage` of a URL on
   the current site, and `flatpages.FallbackMiddleware` serves it for a page
   that is not found.
+- Custom template filters and tags: a `templates.Library` holds them, and
+  `templates.Register` makes them available in every template.
 
 ### Changed
 
