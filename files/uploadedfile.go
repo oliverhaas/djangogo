@@ -2,10 +2,13 @@ package files
 
 import (
 	"bytes"
+	"errors"
 	"html"
 	"io"
+	"io/fs"
 	"mime"
 	"mime/multipart"
+	"os"
 	"path"
 	"strings"
 	"unicode"
@@ -36,6 +39,9 @@ type UploadedFile struct {
 	Image *Image
 
 	open func() (io.ReadSeekCloser, error)
+	// tempPath is the path of the temporary file that holds the content,
+	// empty when the content is elsewhere.
+	tempPath string
 }
 
 // Open opens the content of the file for reading. Each call starts at the
@@ -49,6 +55,101 @@ func (f *UploadedFile) Open() (io.ReadSeekCloser, error) {
 
 // String returns the name, as str() of a Django file does.
 func (f *UploadedFile) String() string { return f.Name }
+
+// TemporaryFilePath returns the path of the temporary file that holds the
+// content, or "" when the content is not in a temporary file (Django's
+// temporary_file_path).
+func (f *UploadedFile) TemporaryFilePath() string { return f.tempPath }
+
+// Close removes the temporary file of the content, unless a storage moved
+// it away (Django's TemporaryUploadedFile.close). It does nothing for
+// content that is not in a temporary file.
+func (f *UploadedFile) Close() error {
+	if f.tempPath == "" {
+		return nil
+	}
+	if err := os.Remove(f.tempPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// NewTemporaryUploadedFile returns an uploaded file whose content is copied
+// to a new temporary file in the directory FileUploadTempDir, as Django
+// keeps an upload too large for memory (Django's TemporaryUploadedFile).
+// The name of the temporary file ends with ".upload" and the extension of
+// name. A FileSystemStorage moves the temporary file when it saves the
+// upload, an InMemoryStorage removes it; Close removes it otherwise. The
+// name keeps its last element, cut to 255 characters, as for
+// NewUploadedFile. A nil content gives an empty file.
+func NewTemporaryUploadedFile(name string, content io.Reader, contentType string) (*UploadedFile, error) {
+	name = uploadName(name)
+	tmp, err := os.CreateTemp(CurrentConfig().FileUploadTempDir, "*.upload"+pythonExt(name))
+	if err != nil {
+		return nil, err
+	}
+	var size int64
+	if content != nil {
+		size, err = io.Copy(tmp, content)
+	}
+	if err = errors.Join(err, tmp.Close()); err != nil {
+		_ = os.Remove(tmp.Name())
+		return nil, err
+	}
+	f := &UploadedFile{Name: name, Size: size, ContentType: contentType, tempPath: tmp.Name()}
+	f.open = func() (io.ReadSeekCloser, error) {
+		file, err := os.Open(f.tempPath)
+		if err != nil {
+			return nil, err
+		}
+		return &tempFileReader{file: file, name: f.Name, path: f.tempPath}, nil
+	}
+	return f, nil
+}
+
+// tempFileReader reads the temporary file of an upload. A storage that
+// finds TemporaryFilePath moves or removes the file once it holds the
+// content.
+type tempFileReader struct {
+	file       *os.File
+	name, path string
+}
+
+// Read reads from the temporary file.
+func (r *tempFileReader) Read(p []byte) (int, error) { return r.file.Read(p) }
+
+// Seek sets the offset of the next Read.
+func (r *tempFileReader) Seek(offset int64, whence int) (int64, error) {
+	return r.file.Seek(offset, whence)
+}
+
+// Close closes the temporary file; it stays on disk.
+func (r *tempFileReader) Close() error { return r.file.Close() }
+
+// Name returns the name of the upload, which Save takes when it gets no
+// name.
+func (r *tempFileReader) Name() string { return r.name }
+
+// TemporaryFilePath returns the path of the temporary file.
+func (r *tempFileReader) TemporaryFilePath() string { return r.path }
+
+// temporaryFile is content in a temporary file, such as the reader of a
+// TemporaryUploadedFile, that a storage moves or removes once it holds the
+// content.
+type temporaryFile interface {
+	// TemporaryFilePath returns the path of the file, or "" when the
+	// content is not in a temporary file.
+	TemporaryFilePath() string
+}
+
+// temporaryFilePath returns the path of the temporary file of content, or
+// "" when content is not in a temporary file.
+func temporaryFilePath(content io.Reader) string {
+	if tmp, ok := content.(temporaryFile); ok {
+		return tmp.TemporaryFilePath()
+	}
+	return ""
+}
 
 // NewSimpleUploadedFile returns an uploaded file that holds content in
 // memory, for tests (Django's SimpleUploadedFile). An empty contentType
@@ -93,15 +194,21 @@ func uploadName(name string) string {
 	if utf8.RuneCountInString(name) <= maxUploadNameLength {
 		return name
 	}
-	ext := []rune(path.Ext(name))
+	ext := []rune(pythonExt(name))
 	root := []rune(strings.TrimSuffix(name, string(ext)))
-	// A name that is all dots, or that starts with its only dot, has no
-	// extension for Python's os.path.splitext.
-	if len(root) == 0 || strings.Trim(string(root), ".") == "" {
-		root, ext = append(root, ext...), nil
-	}
 	ext = ext[:min(len(ext), maxUploadNameLength)]
 	return string(root[:maxUploadNameLength-len(ext)]) + string(ext)
+}
+
+// pythonExt returns the extension of the file name base, with its dot, as
+// Python's os.path.splitext finds it: a name that is all dots, or that
+// starts with its only dot, has none.
+func pythonExt(base string) string {
+	ext := path.Ext(base)
+	if strings.Trim(strings.TrimSuffix(base, ext), ".") == "" {
+		return ""
+	}
+	return ext
 }
 
 // sanitizeUploadName returns the name of an uploaded file as Django's

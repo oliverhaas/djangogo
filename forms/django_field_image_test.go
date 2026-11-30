@@ -65,14 +65,21 @@ func TestImageFileExtensionValidation(t *testing.T) {
 	}
 }
 
-// FIXME-PORT: the half of the Django test with a TemporaryUploadedFile waits
-// for TemporaryUploadedFile.
-//
 // Ported from Django: tests/forms_tests/field_tests/test_imagefield.py::ImageFieldTest.test_corrupted_image
 func TestCorruptedImage(t *testing.T) {
 	f := forms.NewImageField()
+	const msg = "Upload a valid image. The file you uploaded was either not an image or a corrupted image."
 	imgFile := upload("not_an_image.jpg", "not an image")
-	rejects(t, f, imgFile, "Upload a valid image. The file you uploaded was either not an image or a corrupted image.")
+	rejects(t, f, imgFile, msg)
+	tmpFile, err := files.NewTemporaryUploadedFile("not_an_image_tmp.png", nil, "text/plain")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tmpFile.Close() }()
+	// Django passes the size 1 for the empty file, which passes the check
+	// for empty files.
+	tmpFile.Size = 1
+	rejects(t, f, tmpFile, msg)
 }
 
 // Ported from Django: tests/forms_tests/field_tests/test_imagefield.py::ImageFieldTest.test_widget_attrs_default_accept

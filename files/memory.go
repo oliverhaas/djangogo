@@ -2,8 +2,10 @@ package files
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -197,8 +199,9 @@ func (s *InMemoryStorage) Save(name string, content io.Reader, maxLength int) (s
 }
 
 // SaveFile stores content as the file of name, creating its directories, and
-// returns the name (Django's _save). A taken name gives an error that matches
-// fs.ErrExist.
+// returns the name (Django's _save). Content in a temporary file, such as
+// that of a TemporaryUploadedFile, has the file removed afterwards. A taken
+// name gives an error that matches fs.ErrExist.
 func (s *InMemoryStorage) SaveFile(name string, content io.Reader) (string, error) {
 	data, err := io.ReadAll(content)
 	if err != nil {
@@ -220,6 +223,11 @@ func (s *InMemoryStorage) SaveFile(name string, content io.Reader) (string, erro
 		return "", err
 	}
 	node.data = data
+	if tmp := temporaryFilePath(content); tmp != "" {
+		if err := os.Remove(tmp); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return "", err
+		}
+	}
 	return strings.Join(parts, "/"), nil
 }
 

@@ -67,7 +67,16 @@ func TestMemoryFileSaving(t *testing.T) {
 
 // Ported from Django: tests/file_storage/test_inmemory_storage.py::MemoryStorageIOTests.test_removing_temporary_file_after_save
 func TestMemoryRemovingTemporaryFileAfterSave(t *testing.T) {
-	t.Skip("FIXME-PORT: TemporaryUploadedFile comes with the file uploads")
+	s := &InMemoryStorage{}
+	f := tempUpload(t, "test", "")
+	r, err := f.Open()
+	must(t, err)
+	defer func() { _ = r.Close() }()
+	_, err = s.Save("test.txt", r, 0)
+	must(t, err)
+	if pathExists(f.TemporaryFilePath()) {
+		t.Error("the temporary file still exists")
+	}
 }
 
 // Ported from Django: tests/file_storage/test_inmemory_storage.py::MemoryStorageIOTests.test_large_file_saving
@@ -310,10 +319,9 @@ func TestMemoryDirectoryTimesChangingAfterFileDeletion(t *testing.T) {
 	assertDirTimesChange(t, s, func() { must(t, s.Delete("dir/file.txt")) })
 }
 
-// Ported from Django: tests/file_storage/test_inmemory_storage.py::InMemoryStorageTests.test_deconstruction
-func TestInMemoryStorageDeconstruction(t *testing.T) {
-	t.Skip("FIXME-PORT: the storage of a file field in migrations comes with the model FileField")
-}
+// No Go counterpart: tests/file_storage/test_inmemory_storage.py::InMemoryStorageTests.test_deconstruction
+// checks deconstruct() of a storage for migrations; the migrations of a file
+// field carry no storage.
 
 // Ported from Django: tests/file_storage/test_inmemory_storage.py::InMemoryStorageTests.test_setting_changed
 // Django also checks the location and the modes of the storage, which only

@@ -1501,6 +1501,14 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   a `forms.FilePathField` of the directory; a directory that cannot be read
   makes the form fail. The check `fields.E140` reports a field that offers
   neither files nor folders.
+- Uploads can live in a temporary file: `files.NewTemporaryUploadedFile`
+  copies the content to a file in `files.Config.FileUploadTempDir`
+  (`FILE_UPLOAD_TEMP_DIR`), as Django's `TemporaryUploadedFile` does.
+  `files.FileSystemStorage` moves such a file into place instead of copying
+  it, `files.InMemoryStorage` removes it after the copy, and
+  `UploadedFile.Close` removes it otherwise. `files.MoveSafe` moves a file
+  and copies it when the rename fails across file systems (Django's
+  `file_move_safe`).
 
 ### Changed
 

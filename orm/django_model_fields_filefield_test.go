@@ -214,9 +214,23 @@ func TestFileFieldUniqueWhenSameFilename(t *testing.T) {
 	})
 }
 
+// ffStorage keeps its files in memory, so it removes the temporary file
+// where Django's temp_storage moves it.
+//
 // Ported from Django: tests/model_fields/test_filefield.py::FileFieldTests.test_move_temporary_file
 func TestFileFieldMoveTemporaryFile(t *testing.T) {
-	t.Skip("FIXME-PORT: TemporaryUploadedFile and file_move_safe")
+	djangotest.EachDB(t, ffModels(), func(t *testing.T, db *orm.DB) {
+		tmpFile, err := files.NewTemporaryUploadedFile("something.txt", nil, "text/plain")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tmpFile.Close() }()
+		tmpFilePath := tmpFile.TemporaryFilePath()
+		create(t, db, &ffDocument{Myfile: orm.FileUpload(tmpFile)})
+		if _, err := os.Stat(tmpFilePath); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("Temporary file still exists: %v", err)
+		}
+	})
 }
 
 // Django checks that open returns the FieldFile, for use as a context

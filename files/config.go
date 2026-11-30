@@ -32,6 +32,10 @@ type Config struct {
 	// FileSystemStorage creates (FILE_UPLOAD_DIRECTORY_PERMISSIONS). Zero
 	// means 0o777 less the umask.
 	FileUploadDirectoryPermissions fs.FileMode
+	// FileUploadTempDir is the directory of the temporary files of
+	// NewTemporaryUploadedFile (FILE_UPLOAD_TEMP_DIR). Empty means
+	// os.TempDir.
+	FileUploadTempDir string
 	// UseTZ makes the time methods of FileSystemStorage return UTC (USE_TZ).
 	// Without it they return times in Location.
 	UseTZ bool

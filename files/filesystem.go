@@ -92,9 +92,11 @@ func (s *FileSystemStorage) Save(name string, content io.Reader, maxLength int) 
 }
 
 // SaveFile writes content to the file of name, creating its directories, and
-// returns the name relative to the location (Django's _save). Without
-// AllowOverwrite a file that exists gives an error that matches fs.ErrExist.
-// A file that SaveFile created and could not fill is removed.
+// returns the name relative to the location (Django's _save). Content in a
+// temporary file, such as that of a TemporaryUploadedFile, is moved with
+// MoveSafe instead. Without AllowOverwrite a file that exists gives an
+// error that matches fs.ErrExist. A file that SaveFile created and could
+// not fill is removed.
 func (s *FileSystemStorage) SaveFile(name string, content io.Reader) (string, error) {
 	full, err := s.Path(name)
 	if err != nil {
@@ -109,18 +111,11 @@ func (s *FileSystemStorage) SaveFile(name string, content io.Reader) (string, er
 	if err != nil {
 		return "", err
 	}
-	flags := os.O_WRONLY | os.O_CREATE | os.O_EXCL
-	if s.AllowOverwrite {
-		flags = os.O_WRONLY | os.O_CREATE | os.O_TRUNC
-	}
-	f, err := os.OpenFile(full, flags, 0o666)
-	if err != nil {
-		return "", err
-	}
-	if err := writeLocked(f, content); err != nil {
-		if !s.AllowOverwrite {
-			_ = os.Remove(full)
+	if tmp := temporaryFilePath(content); tmp != "" {
+		if err := MoveSafe(tmp, full, s.AllowOverwrite); err != nil {
+			return "", err
 		}
+	} else if err := s.writeFile(full, content); err != nil {
 		return "", err
 	}
 	if mode := s.fileMode(); mode != 0 {
@@ -136,6 +131,27 @@ func (s *FileSystemStorage) SaveFile(name string, content io.Reader) (string, er
 		return "", err
 	}
 	return filepath.ToSlash(rel), nil
+}
+
+// writeFile writes content to the new file full. Without AllowOverwrite a
+// file that exists gives an error that matches fs.ErrExist, and a file that
+// writeFile created and could not fill is removed.
+func (s *FileSystemStorage) writeFile(full string, content io.Reader) error {
+	flags := os.O_WRONLY | os.O_CREATE | os.O_EXCL
+	if s.AllowOverwrite {
+		flags = os.O_WRONLY | os.O_CREATE | os.O_TRUNC
+	}
+	f, err := os.OpenFile(full, flags, 0o666)
+	if err != nil {
+		return err
+	}
+	if err := writeLocked(f, content); err != nil {
+		if !s.AllowOverwrite {
+			_ = os.Remove(full)
+		}
+		return err
+	}
+	return nil
 }
 
 // writeLocked copies content to f under an exclusive lock and closes f.

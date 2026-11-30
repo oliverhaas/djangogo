@@ -140,10 +140,9 @@ func pathExists(p string) bool {
 	return err == nil
 }
 
-// Ported from Django: tests/file_storage/tests.py::FileSystemStorageTests.test_deconstruction
-func TestFileSystemStorageDeconstruction(t *testing.T) {
-	t.Skip("FIXME-PORT: the storage of a file field in migrations comes with the model FileField")
-}
+// No Go counterpart: tests/file_storage/tests.py::FileSystemStorageTests.test_deconstruction
+// checks deconstruct() of a storage for migrations; the migrations of a file
+// field carry no storage.
 
 // No Go counterpart: tests/file_storage/tests.py::FileSystemStorageTests.test_lazy_base_url_init
 // checks that a lazy reverse() as base_url is not evaluated early; BaseURL
@@ -612,7 +611,26 @@ func TestSaveOverwriteBehaviorTruncate(t *testing.T) {
 
 // Ported from Django: tests/file_storage/tests.py::OverwritingStorageTests.test_save_overwrite_behavior_temp_file
 func TestSaveOverwriteBehaviorTempFile(t *testing.T) {
-	t.Skip("FIXME-PORT: TemporaryUploadedFile comes with the file uploads")
+	s := overwritingStorage(t)
+	const name = "test.file"
+	if exists(t, s, name) {
+		t.Fatal("the file exists before the save")
+	}
+	for _, content := range []string{"content one", "second content"} {
+		r, err := tempUpload(t, "tmp", content).Open()
+		must(t, err)
+		stored, err := s.Save(name, r, 0)
+		must(t, errors.Join(err, r.Close()))
+		if stored != name {
+			t.Errorf("name = %q, want %q", stored, name)
+		}
+		if !pathExists(filepath.Join(s.Location, name)) {
+			t.Error("the file is missing")
+		}
+		if got := readAll(t, s, name); got != content {
+			t.Errorf("content = %q, want %q", got, content)
+		}
+	}
 }
 
 // Ported from Django: tests/file_storage/tests.py::OverwritingStorageTests.test_file_name_truncation
