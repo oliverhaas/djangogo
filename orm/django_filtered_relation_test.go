@@ -879,3 +879,226 @@ func TestFilteredRelationConditionalExpressionDoesNotSupportQueryset(t *testing.
 		assertErrorContains(t, err, "Passing a QuerySet within a FilteredRelation is not supported")
 	})
 }
+
+// frAggFixture holds the rows of FilteredRelationAggregationTests.setUpTestData.
+type frAggFixture struct {
+	author1              *frAuthor
+	editorA              *frEditor
+	book1                *frBook
+	borrower1, borrower2 *frBorrower
+}
+
+// frAggEach runs fn on each test database with the rows of
+// FilteredRelationAggregationTests.setUpTestData.
+func frAggEach(t *testing.T, fn func(t *testing.T, db *orm.DB, f frAggFixture)) {
+	t.Helper()
+	djangotest.EachDB(t, frModels(), func(t *testing.T, db *orm.DB) {
+		var f frAggFixture
+		f.author1 = create(t, db, &frAuthor{Name: "Alice"})
+		f.editorA = create(t, db, &frEditor{Name: "a"})
+		f.book1 = frBookOf(t, db, "Poem by Alice", f.author1, f.editorA)
+		f.borrower1 = create(t, db, &frBorrower{Name: "Jenny"})
+		f.borrower2 = create(t, db, &frBorrower{Name: "Kevin"})
+		// Each borrower reserves, rents, and returns book1.
+		for _, b := range []*frBorrower{f.borrower1, f.borrower2} {
+			r := &frReservation{State: "stopped"}
+			r.Borrower.SetPK(b.ID)
+			r.Book.SetPK(f.book1.ID)
+			create(t, db, r)
+			s := &frRentalSession{State: "stopped"}
+			s.Borrower.SetPK(b.ID)
+			s.Book.SetPK(f.book1.ID)
+			create(t, db, s)
+		}
+		fn(t, db, f)
+	})
+}
+
+// frTotals returns the "total" values of rows.
+func frTotals(t *testing.T, vs *orm.ValuesQuerySet) []any {
+	t.Helper()
+	rows, err := vs.All(context.Background())
+	if err != nil {
+		t.Fatalf("All: %v", err)
+	}
+	totals := make([]any, len(rows))
+	for i, row := range rows {
+		totals[i] = row["total"]
+	}
+	return totals
+}
+
+// Ported from Django: tests/filtered_relation/tests.py::FilteredRelationAggregationTests.test_aggregate
+func TestFilteredRelationAggregationAggregate(t *testing.T) {
+	frAggEach(t, func(t *testing.T, db *orm.DB, f frAggFixture) {
+		qs := orm.Query[frBook](db).Annotate("is_reserved_or_rented_by", orm.Case(
+			orm.When{Cond: orm.Q("reservation__state", "new"), Then: orm.F("reservation__borrower__pk")},
+			orm.When{Cond: orm.Q("rental_session__state", "new"), Then: orm.F("rental_session__borrower__pk")},
+		)).Filter(orm.Q("is_reserved_or_rented_by", f.borrower1.ID).Or(orm.Q("state", "available"))).Distinct()
+		djangotest.AssertEqual(t, mustCount(t, qs), int64(1))
+		// If count is equal to 1, the same aggregation should return in the
+		// same result but it returns 4.
+		djangotest.AssertEqual(t, frTotals(t, qs.Annotate("total", orm.Count("pk")).Values("total")), []any{int64(4)})
+		// With FilteredRelation, the result is as expected (1).
+		qs = orm.Query[frBook](db).Annotate("active_reservations", orm.FilteredRelation("reservation",
+			orm.Q("reservation__state", "new", "reservation__borrower", f.borrower1))).
+			Annotate("active_rental_sessions", orm.FilteredRelation("rental_session",
+				orm.Q("rental_session__state", "new", "rental_session__borrower", f.borrower1))).
+			Filter(orm.Q("active_reservations__isnull", false).
+				Or(orm.Q("active_rental_sessions__isnull", false)).
+				Or(orm.Q("state", "available"))).
+			Distinct()
+		djangotest.AssertEqual(t, mustCount(t, qs), int64(1))
+		djangotest.AssertEqual(t, frTotals(t, qs.Annotate("total", orm.Count("pk")).Values("total")), []any{int64(1)})
+	})
+}
+
+// frBookIDs returns the primary keys of the books of qs.
+func frBookIDs(t *testing.T, qs *orm.QuerySet[frBook]) []int64 {
+	t.Helper()
+	books := mustAll(t, qs)
+	ids := make([]int64, len(books))
+	for i, b := range books {
+		ids[i] = b.ID
+	}
+	return ids
+}
+
+// Ported from Django: tests/filtered_relation/tests.py::FilteredRelationAggregationTests.test_condition_spans_join
+func TestFilteredRelationAggregationConditionSpansJoin(t *testing.T) {
+	frAggEach(t, func(t *testing.T, db *orm.DB, f frAggFixture) {
+		qs := orm.Query[frBook](db).Annotate("contains_editor_author", orm.FilteredRelation(
+			"author", orm.Q("author__name__icontains", orm.F("editor__name")))).
+			Filter("contains_editor_author__isnull", false)
+		djangotest.AssertEqual(t, frBookIDs(t, qs), []int64{f.book1.ID})
+	})
+}
+
+// Ported from Django: tests/filtered_relation/tests.py::FilteredRelationAggregationTests.test_condition_spans_join_chained
+func TestFilteredRelationAggregationConditionSpansJoinChained(t *testing.T) {
+	frAggEach(t, func(t *testing.T, db *orm.DB, f frAggFixture) {
+		qs := orm.Query[frBook](db).Annotate(
+			"contains_editor_author", orm.FilteredRelation(
+				"author", orm.Q("author__name__icontains", orm.F("editor__name"))),
+			"contains_editor_author_ref", orm.FilteredRelation(
+				"author", orm.Q("author__name", orm.F("contains_editor_author__name"))),
+		).Filter("contains_editor_author_ref__isnull", false)
+		djangotest.AssertEqual(t, frBookIDs(t, qs), []int64{f.book1.ID})
+	})
+}
+
+// Ported from Django: tests/filtered_relation/tests.py::FilteredRelationAggregationTests.test_condition_self_ref
+func TestFilteredRelationAggregationConditionSelfRef(t *testing.T) {
+	frAggEach(t, func(t *testing.T, db *orm.DB, f frAggFixture) {
+		qs := orm.Query[frBook](db).Annotate("contains_author", orm.FilteredRelation(
+			"author", orm.Q("title__icontains", orm.F("author__name")))).
+			Filter("contains_author__isnull", false)
+		djangotest.AssertEqual(t, frBookIDs(t, qs), []int64{f.book1.ID})
+	})
+}
+
+// frAnalyticalFixture holds the books of
+// FilteredRelationAnalyticalAggregationTests.setUpTestData.
+type frAnalyticalFixture struct {
+	book1, book2, book3 *frBook
+	seller1             *frSeller
+	usd                 *frCurrency
+	salesDate2          orm.Date
+}
+
+// frAnalyticalSetUp creates the rows of
+// FilteredRelationAnalyticalAggregationTests.setUpTestData.
+func frAnalyticalSetUp(t *testing.T, db *orm.DB) frAnalyticalFixture {
+	t.Helper()
+	ctx := context.Background()
+	var f frAnalyticalFixture
+	author := create(t, db, &frAuthor{Name: "Author"})
+	editor := create(t, db, &frEditor{Name: "Editor"})
+	f.book1 = frBookOf(t, db, "Poem by Alice", author, editor)
+	f.book2 = frBookOf(t, db, "The book by Jane A", author, editor)
+	f.book3 = frBookOf(t, db, "The book by Jane B", author, editor)
+	f.seller1 = create(t, db, &frSeller{Name: "Seller 1"})
+	seller2 := create(t, db, &frSeller{Name: "Seller 2"})
+	f.usd = create(t, db, &frCurrency{Currency: "USD"})
+	eur := create(t, db, &frCurrency{Currency: "EUR"})
+	salesDate1 := orm.NewDate(2020, 7, 6)
+	f.salesDate2 = orm.NewDate(2020, 7, 7)
+	rate := func(day orm.Date, from, to *frCurrency, r string) *frExchangeRate {
+		x := &frExchangeRate{RateDate: day, Rate: orm.MustDecimal(r)}
+		x.FromCurrency.SetPK(from.ID)
+		x.ToCurrency.SetPK(to.ID)
+		return x
+	}
+	if err := orm.Query[frExchangeRate](db).BulkCreate(ctx, []*frExchangeRate{
+		rate(salesDate1, f.usd, eur, "0.40"),
+		rate(salesDate1, eur, f.usd, "1.60"),
+		rate(f.salesDate2, f.usd, eur, "0.50"),
+		rate(f.salesDate2, eur, f.usd, "1.50"),
+		rate(f.salesDate2, f.usd, f.usd, "1.00"),
+	}); err != nil {
+		t.Fatalf("BulkCreate rates: %v", err)
+	}
+	sale := func(book *frBook, day orm.Date, currency *frCurrency, sales string, seller *frSeller) *frBookDailySales {
+		s := &frBookDailySales{SaleDate: day, Sales: orm.MustDecimal(sales)}
+		s.Book.SetPK(book.ID)
+		s.Currency.SetPK(currency.ID)
+		s.Seller.SetPK(seller.ID)
+		return s
+	}
+	if err := orm.Query[frBookDailySales](db).BulkCreate(ctx, []*frBookDailySales{
+		sale(f.book1, salesDate1, f.usd, "100.00", f.seller1),
+		sale(f.book2, salesDate1, eur, "200.00", f.seller1),
+		sale(f.book1, f.salesDate2, f.usd, "50.00", seller2),
+		sale(f.book2, f.salesDate2, eur, "100.00", seller2),
+	}); err != nil {
+		t.Fatalf("BulkCreate sales: %v", err)
+	}
+	return f
+}
+
+// Ported from Django: tests/filtered_relation/tests.py::FilteredRelationAnalyticalAggregationTests.test_aggregate
+func TestFilteredRelationAnalyticalAggregationAggregate(t *testing.T) {
+	djangotest.EachDB(t, frModels(), func(t *testing.T, db *orm.DB) {
+		f := frAnalyticalSetUp(t, db)
+		for _, condition := range []orm.Cond{
+			orm.Q("daily_sales__sale_date__gte", f.salesDate2),
+			orm.Not(orm.Q("daily_sales__seller", f.seller1)),
+		} {
+			t.Run(condition.String(), func(t *testing.T) {
+				vs := orm.Query[frBook](db).Annotate(
+					"recent_sales", orm.FilteredRelation("daily_sales", condition),
+					"recent_sales_rates", orm.FilteredRelation("recent_sales__currency__rates_from", orm.Q(
+						"recent_sales__currency__rates_from__rate_date", orm.F("recent_sales__sale_date"),
+						"recent_sales__currency__rates_from__to_currency", f.usd,
+					)),
+				).
+					// The product of two decimals is a decimal, so Sum needs
+					// no output_field.
+					Annotate("sales_sum", orm.Sum(orm.F("recent_sales__sales").Mul(orm.F("recent_sales_rates__rate")))).
+					Values("title", "sales_sum").
+					OrderBy(orm.F("sales_sum").Desc().NullsLast())
+				rows, err := vs.All(context.Background())
+				if err != nil {
+					t.Fatalf("All: %v", err)
+				}
+				want := []struct {
+					title string
+					sum   string
+				}{{f.book2.Title, "150"}, {f.book1.Title, "50"}, {f.book3.Title, ""}}
+				if len(rows) != len(want) {
+					t.Fatalf("rows = %v, want %d of them", rows, len(want))
+				}
+				for i, w := range want {
+					djangotest.AssertEqual(t, rows[i]["title"], any(w.title))
+					got, _ := rows[i]["sales_sum"].(orm.Decimal)
+					switch {
+					case w.sum == "" && rows[i]["sales_sum"] != nil:
+						t.Errorf("%s: sales_sum = %v, want nil", w.title, rows[i]["sales_sum"])
+					case w.sum != "" && !got.Equal(orm.MustDecimal(w.sum)):
+						t.Errorf("%s: sales_sum = %v, want %s", w.title, rows[i]["sales_sum"], w.sum)
+					}
+				}
+			})
+		}
+	})
+}
