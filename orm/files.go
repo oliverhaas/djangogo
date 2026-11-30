@@ -655,3 +655,13 @@ func strftimeDirective(t time.Time, c byte) string {
 	}
 	return "%" + string(c)
 }
+
+// FilePath returns the directory of a KindFilePath field: the result of
+// PathFunc, or Path. Django's FilePathField.formfield calls a callable path
+// the same way.
+func (f *Field) FilePath() string {
+	if f.PathFunc != nil {
+		return f.PathFunc()
+	}
+	return f.Path
+}

@@ -192,6 +192,24 @@ func TestFileFieldUploadToStartsWithSlash(t *testing.T) {
 	))
 }
 
+// TestFilePathFieldForbiddenFilesAndFolders reports a file path field that
+// offers neither files nor folders.
+//
+// Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::FilePathFieldTests.test_forbidden_files_and_folders
+func TestFilePathFieldForbiddenFilesAndFolders(t *testing.T) {
+	type Model struct {
+		ID    int64
+		Field string `orm:"type=filepath;allow_files=false"`
+	}
+	reg := modelRegistry(t, invalidModelsApp, &Model{})
+
+	assertMessages(t, modelMessages(reg), checks.Error(
+		"FilePathFields must have either 'allow_files' or 'allow_folders' set to True.",
+		checks.Obj("invalid_models_tests.Model.field"),
+		checks.ID("fields.E140"),
+	))
+}
+
 // CallableUploadTo names its files with a function from Meta.UploadTo.
 type CallableUploadTo struct {
 	ID    int64

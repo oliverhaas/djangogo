@@ -119,8 +119,8 @@ func checkModel(reg *orm.Registry, m *orm.Model) []Message {
 
 // checkField returns the messages of one field in the order of Django's
 // Field.check, followed by the checks of its field class: CharField for a
-// string field with a length, FileField for a file field, ForeignKey for a
-// relation.
+// string field with a length, FileField for a file field, FilePathField
+// for a file path field, ForeignKey for a relation.
 func checkField(reg *orm.Registry, m *orm.Model, f *orm.Field) []Message {
 	obj := Obj(m.Label() + "." + f.Attr)
 	messages := checkFieldName(f, obj)
@@ -138,6 +138,13 @@ func checkField(reg *orm.Registry, m *orm.Model, f *orm.Field) []Message {
 	}
 	if f.Kind.IsFile() {
 		messages = append(messages, checkFileField(f, obj)...)
+	}
+	if f.Kind == orm.KindFilePath && !f.AllowFiles && !f.AllowFolders {
+		messages = append(messages, Error(
+			"FilePathFields must have either 'allow_files' or 'allow_folders' set to True.",
+			obj,
+			ID("fields.E140"),
+		))
 	}
 	if f.Rel != nil {
 		messages = append(messages, checkRelation(reg, m, f, obj)...)

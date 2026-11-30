@@ -10,6 +10,7 @@ import (
 	"math"
 	"net/netip"
 	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -71,6 +72,7 @@ Kind Table:
   KindGenericIPAddress | netip.Addr, string           | inferred / type=ip; protocol=both|ipv4|ipv6    | CHAR(39)                                          | INET                                 | trimmed canonical IP text ("" -> NULL when nullable)    | forms.GenericIPAddressField | "..."
   KindFile             | orm.FieldFile                | inferred; max_length (100), upload_to, storage | VARCHAR(N)                                        | VARCHAR(N)                           | the name of the file (Name)                             | forms.FileField           | "..."
   KindImage            | orm.FieldFile                | type=image; as KindFile, width_field, height_field | VARCHAR(N)                                    | VARCHAR(N)                           | the name of the file (Name)                             | forms.ImageField          | "..."
+  KindFilePath         | string                       | type=filepath; max_length (100), path, match, recursive, allow_files=false, allow_folders | VARCHAR(N) | VARCHAR(N)                       | string                                                  | forms.FilePathField       | "..."
   KindBool             | bool                         | inferred                                       | BOOLEAN                                           | BOOLEAN                              | bool (SQLite 0/1)                                       | forms.BooleanField        | true / false
   KindDateTime         | time.Time                    | inferred; auto_now, auto_now_add               | DATETIME                                          | TIMESTAMPTZ                          | time.Time                                               | forms.DateTimeField       | migrations.Now
   KindDate             | orm.Date, time.Time          | inferred / type=date; auto_now, auto_now_add   | DATE                                              | DATE                                 | "YYYY-MM-DD" / orm.Date (time.Time midnight UTC)        | forms.DateField           | orm.MustDate("...")
@@ -144,6 +146,8 @@ func kindString(k Kind) string {
 		return "File"
 	case KindImage:
 		return "Image"
+	case KindFilePath:
+		return "FilePath"
 	default:
 		return fmt.Sprintf("Kind(%d)", k)
 	}
@@ -188,6 +192,8 @@ func (k Kind) FieldClassName() string {
 		return "FileField"
 	case KindImage:
 		return "ImageField"
+	case KindFilePath:
+		return "FilePathField"
 	case KindBool:
 		return "BooleanField"
 	case KindDateTime:
@@ -225,8 +231,11 @@ func (f *Field) InternalType() string {
 			return "ManyToManyField"
 		}
 	}
-	if f.Kind == KindEmail || f.Kind == KindURL {
+	switch f.Kind {
+	case KindEmail, KindURL:
 		return "CharField"
+	case KindImage:
+		return "FileField"
 	}
 	return f.Kind.FieldClassName()
 }
@@ -400,6 +409,9 @@ func applyKindTagOption(f *Field, fieldName, token string) (bool, error) {
 			f.HeightField = value
 		}
 		return true, nil
+	case strings.HasPrefix(token, "path="), strings.HasPrefix(token, "match="),
+		token == "recursive", token == "allow_folders", strings.HasPrefix(token, "allow_files="):
+		return true, applyFilePathTagOption(f, fieldName, token)
 	case token == "unpack_ipv4":
 		if f.Kind != KindGenericIPAddress {
 			return true, fmt.Errorf("orm: field %s: unpack_ipv4 is only valid for IP address fields", fieldName)
@@ -427,6 +439,37 @@ func applyKindTagOption(f *Field, fieldName, token string) (bool, error) {
 	default:
 		return false, nil
 	}
+}
+
+// applyFilePathTagOption applies the tag token of an option of
+// FilePathField to the KindFilePath field f: path=, match=, recursive,
+// allow_folders or allow_files=. It rejects a match= that is no regular
+// expression, which Django reports only when it builds the form field.
+func applyFilePathTagOption(f *Field, fieldName, token string) error {
+	option, value, _ := strings.Cut(token, "=")
+	if f.Kind != KindFilePath {
+		return fmt.Errorf("orm: field %s: %s is only valid for file path fields", fieldName, option)
+	}
+	switch option {
+	case "path":
+		f.Path = value
+	case "match":
+		if _, err := regexp.Compile(value); err != nil {
+			return fmt.Errorf("orm: field %s: invalid match %q: %w", fieldName, value, err)
+		}
+		f.Match = value
+	case "recursive":
+		f.Recursive = true
+	case "allow_folders":
+		f.AllowFolders = true
+	default:
+		allow, err := strconv.ParseBool(value)
+		if err != nil {
+			return fmt.Errorf("orm: field %s: invalid %q: allow_files must be true or false", fieldName, token)
+		}
+		f.AllowFiles = allow
+	}
+	return nil
 }
 
 // applyTypeTag applies a type=<name> tag token to f, validating compatibility
@@ -490,6 +533,17 @@ func applyTypeTag(f *Field, fieldName, typeName string) error {
 			return fmt.Errorf("orm: field %s: type=time is only valid for orm.Time or time.Time fields", fieldName)
 		}
 		f.Kind = KindTime
+	case "filepath":
+		if f.Kind != KindChar {
+			return fmt.Errorf("orm: field %s: type=filepath is only valid for string fields", fieldName)
+		}
+		f.Kind = KindFilePath
+		// Django's FilePathField defaults to max_length=100 and offers
+		// files.
+		if f.MaxLength == 255 {
+			f.MaxLength = 100
+		}
+		f.AllowFiles = true
 	case "image":
 		if !f.Kind.IsFile() {
 			return fmt.Errorf("orm: field %s: type=image is only valid for orm.FieldFile fields", fieldName)
@@ -595,7 +649,7 @@ func parseKindDefault(kind Kind, raw string) (any, error) {
 			return nil, fmt.Errorf("invalid default %q: %w", raw, err)
 		}
 		return d, nil
-	case KindSlug, KindEmail, KindURL, KindFile, KindImage:
+	case KindSlug, KindEmail, KindURL, KindFile, KindImage, KindFilePath:
 		return raw, nil
 	case KindGenericIPAddress:
 		ip, err := normalizeIPAddress(raw, "both")
@@ -873,7 +927,7 @@ func bindField(d Dialect, f *Field, v any) (any, error) {
 		return bindJSON(f, v)
 	case KindBinary:
 		return bindBinary(f, v)
-	case KindChar, KindText, KindSlug, KindEmail, KindURL:
+	case KindChar, KindText, KindSlug, KindEmail, KindURL, KindFilePath:
 		// Bind a number as its text, as Django's CharField.get_prep_value
 		// does, e.g. an integer primary key compared with a text object id.
 		if rv := reflect.ValueOf(v); rv.CanInt() || rv.CanUint() {
@@ -1293,7 +1347,7 @@ func scanKeyForField(pkField *Field, raw any) (any, error) {
 	}
 	if pkField != nil {
 		switch pkField.Kind {
-		case KindChar, KindText, KindSlug, KindEmail, KindURL:
+		case KindChar, KindText, KindSlug, KindEmail, KindURL, KindFilePath:
 			switch s := raw.(type) {
 			case string:
 				return s, nil

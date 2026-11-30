@@ -93,6 +93,11 @@ type Meta struct {
 	// (Django's FileField(storage=...)). One replaces the storage= tag of
 	// its field.
 	Storage map[string]files.Storage
+	// Path declares per-file-path-field functions that return the
+	// directory whose entries the field offers, keyed like Choices
+	// (Django's FilePathField(path=callable)). One replaces the path= tag
+	// of its field.
+	Path map[string]func() string
 	// Managers declares the managers of the model in order, Django's manager
 	// attributes. The first is the default manager unless DefaultManager
 	// names another. Each is a Manager of the model.
@@ -137,7 +142,7 @@ type Meta struct {
 	// promotion, without Abstract. A model that declares one gets only the
 	// options of the fields of the base (Choices, ChoicesFunc, Validators,
 	// ErrorMessages, LimitChoicesTo, LimitChoicesToFunc, DefaultFunc,
-	// OnDeleteSet, UploadTo and Storage); to extend the
+	// OnDeleteSet, UploadTo, Storage and Path); to extend the
 	// Meta of the base, start from it and clear Abstract:
 	//	m := CommonInfo{}.Meta()
 	//	m.Abstract = false

@@ -64,6 +64,12 @@ type ImageData struct {
 	Data orm.FieldFile `orm:"null;type=image"`
 }
 
+// FilePathData is Django's serializers.FilePathData.
+type FilePathData struct {
+	ID   int64
+	Data *string `orm:"type=filepath;null"`
+}
+
 // FloatData is Django's serializers.FloatData.
 type FloatData struct {
 	ID   int64
@@ -249,6 +255,11 @@ type EmailPKData struct {
 	Data string `orm:"type=email;pk"`
 }
 
+// FilePathPKData is Django's serializers.FilePathPKData.
+type FilePathPKData struct {
+	Data string `orm:"type=filepath;pk"`
+}
+
 // FloatPKData is Django's serializers.FloatPKData.
 type FloatPKData struct {
 	Data float64 `orm:"pk"`
@@ -350,6 +361,7 @@ func serializerDataModels() []any {
 		&EmailData{},
 		&FileData{},
 		&ImageData{},
+		&FilePathData{},
 		&FloatData{},
 		&IntegerData{},
 		&BigIntegerData{},
@@ -378,6 +390,7 @@ func serializerDataModels() []any {
 		&DateTimePKData{},
 		&DecimalPKData{},
 		&EmailPKData{},
+		&FilePathPKData{},
 		&FloatPKData{},
 		&IntegerPKData{},
 		&GenericIPAddressPKData{},

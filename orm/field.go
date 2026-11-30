@@ -68,6 +68,9 @@ const (
 	// KindImage maps to the names of stored images (orm.FieldFile with
 	// type=image, Django's ImageField).
 	KindImage
+	// KindFilePath maps to paths of files in a directory (string with
+	// type=filepath, default max_length=100, Django's FilePathField).
+	KindFilePath
 )
 
 // IsFile reports whether k is a kind of file field, KindFile or KindImage.
@@ -196,6 +199,23 @@ type Field struct {
 	// KindImage field keeps the width and height of its image, or are ""
 	// (Django's width_field and height_field).
 	WidthField, HeightField string
+	// Path is the directory whose entries the form field of a KindFilePath
+	// field offers (Django's FilePathField path).
+	Path string
+	// PathFunc is the function of Meta.Path, Django's callable path; it
+	// replaces Path.
+	PathFunc func() string
+	// Match is the regular expression that the names of the entries of a
+	// KindFilePath field match, or "" for all (Django's match). A struct
+	// tag doubles its backslashes (match=\\.txt$) and holds no semicolon.
+	Match string
+	// Recursive makes a KindFilePath field offer the entries of the
+	// subdirectories of Path too (Django's recursive).
+	Recursive bool
+	// AllowFiles and AllowFolders make a KindFilePath field offer files and
+	// folders (Django's allow_files and allow_folders). A type=filepath tag
+	// sets AllowFiles.
+	AllowFiles, AllowFolders bool
 	// HasChoices reports whether choices were explicitly declared on the field
 	// (distinguishing an empty choice set from an unconstrained field).
 	HasChoices bool

@@ -203,6 +203,7 @@ var kindClasses = map[orm.Kind][]FieldClass{
 	orm.KindGenericIPAddress: {GenericIPAddressField},
 	orm.KindFile:             {FileField},
 	orm.KindImage:            {ImageField, FileField},
+	orm.KindFilePath:         {FilePathField},
 }
 
 // fieldClasses returns the classes of mf, most specific first, as the mro of

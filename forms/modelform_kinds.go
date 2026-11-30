@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/netip"
 	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -31,8 +32,9 @@ var (
 // formFieldFor returns the form field of a model field, Django's
 // Field.formfield, or nil for a kind that has none (such as KindAuto). extra
 // are the keyword arguments of formfield: they apply after the options that
-// mf implies, so they win.
-func formFieldFor(db *orm.DB, mf *orm.Field, factory fieldFactory, class fieldClass, extra []FieldOption) Field {
+// mf implies, so they win. It returns the error of building a FilePathField,
+// which reads its directory.
+func formFieldFor(db *orm.DB, mf *orm.Field, factory fieldFactory, class fieldClass, extra []FieldOption) (Field, error) {
 	opts := []FieldOption{Required(!mf.Blank), Label(fieldLabel(mf)), HelpText(mf.HelpText)}
 	if mf.HasDefault {
 		switch {
@@ -67,7 +69,7 @@ func formFieldFor(db *orm.DB, mf *orm.Field, factory fieldFactory, class fieldCl
 		if choice, ok := field.(*ModelChoiceField); ok {
 			choice.Blank = mf.Blank
 		}
-		return field
+		return field, nil
 	}
 	if mf.HasChoices {
 		includeBlank := mf.Blank || !mf.HasDefault
@@ -79,18 +81,51 @@ func formFieldFor(db *orm.DB, mf *orm.Field, factory fieldFactory, class fieldCl
 		if mf.Null {
 			opts = append(opts, EmptyValue(nil))
 		}
-		return NewTypedChoiceField(append(opts, extra...)...)
+		return NewTypedChoiceField(append(opts, extra...)...), nil
+	}
+	if mf.Kind == orm.KindFilePath {
+		return filePathFormField(mf, class, opts, extra)
 	}
 	opts, def := kindField(mf, opts)
 	opts = append(opts, extra...)
 	switch {
 	case def == nil:
-		return nil
+		return nil, nil
 	case class != nil:
-		return class(opts...)
+		return class(opts...), nil
 	default:
-		return def(opts...)
+		return def(opts...), nil
 	}
+}
+
+// filePathFormField returns the form field of a KindFilePath field: a
+// FilePathField of the directory of mf with its match, recursive,
+// allow_files and allow_folders options, as Django's
+// FilePathField.formfield, or class with these options.
+func filePathFormField(mf *orm.Field, class fieldClass, opts, extra []FieldOption) (Field, error) {
+	if mf.Match != "" {
+		re, err := regexp.Compile(mf.Match)
+		if err != nil {
+			return nil, fmt.Errorf("forms: field %s: %w", mf.Name, err)
+		}
+		opts = append(opts, Match(re))
+	}
+	if mf.Recursive {
+		opts = append(opts, Recursive())
+	}
+	opts = append(opts, AllowFiles(mf.AllowFiles))
+	if mf.AllowFolders {
+		opts = append(opts, AllowFolders())
+	}
+	opts = append(opts, extra...)
+	if class != nil {
+		return class(opts...), nil
+	}
+	f, err := NewFilePathField(mf.FilePath(), opts...)
+	if err != nil {
+		return nil, err
+	}
+	return f, nil
 }
 
 // kindField maps each non-relation, non-choice orm.Kind to the constructor of

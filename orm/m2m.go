@@ -474,7 +474,7 @@ func normalizeKeyArg(reg *Registry, targetModel *Model, key *Field, raw any) (an
 		default:
 			return nil, fmt.Errorf("orm: Field '%s' expected a number but got '%v'", pkField.Attr, raw)
 		}
-	case KindChar, KindText, KindSlug, KindEmail, KindURL:
+	case KindChar, KindText, KindSlug, KindEmail, KindURL, KindFilePath:
 		switch v := raw.(type) {
 		case string:
 			return v, nil

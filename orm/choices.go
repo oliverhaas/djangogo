@@ -168,8 +168,8 @@ func applyWithChoices(modelName string, byName, byAttr, byColumn map[string]*Fie
 
 // applyMetaFieldHooks applies Meta.Choices, Meta.ChoicesFunc, Meta.Validators,
 // Meta.ErrorMessages, Meta.LimitChoicesTo, Meta.LimitChoicesToFunc,
-// Meta.DefaultFunc, Meta.OnDeleteSet, Meta.UploadTo and Meta.Storage to the
-// model's fields during registration. A non-nil under limits them to the
+// Meta.DefaultFunc, Meta.OnDeleteSet, Meta.UploadTo, Meta.Storage and
+// Meta.Path to the model's fields during registration. A non-nil under limits them to the
 // fields under that index sequence, those of an embedded abstract base: a
 // key that names a field of the model that replaces a field of the base is
 // skipped.
@@ -296,6 +296,19 @@ func applyMetaFieldHooks(m *Model, meta Meta, under []int) error {
 		if ok {
 			f.Storage = s
 		}
+	}
+	for fieldName, fn := range meta.Path {
+		f, ok, err := metaField(m, "Path", fieldName, under)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			continue
+		}
+		if f.Kind != KindFilePath {
+			return fmt.Errorf("orm: model %s: Meta.Path names field %q, which is not a file path field", m.name, fieldName)
+		}
+		f.PathFunc = fn
 	}
 	return nil
 }

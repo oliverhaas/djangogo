@@ -370,7 +370,7 @@ func isStringField(f *orm.Field) bool {
 		return false
 	}
 	switch f.Kind {
-	case orm.KindChar, orm.KindText, orm.KindSlug, orm.KindEmail, orm.KindURL:
+	case orm.KindChar, orm.KindText, orm.KindSlug, orm.KindEmail, orm.KindURL, orm.KindFilePath:
 		return true
 	default:
 		return false

@@ -487,7 +487,7 @@ func kindValue(f *orm.Field, fv reflect.Value) (any, error) {
 		return fv.Float(), nil
 	case orm.KindBool:
 		return fv.Bool(), nil
-	case orm.KindChar, orm.KindText, orm.KindSlug, orm.KindEmail, orm.KindURL:
+	case orm.KindChar, orm.KindText, orm.KindSlug, orm.KindEmail, orm.KindURL, orm.KindFilePath:
 		return fv.String(), nil
 	case orm.KindFile, orm.KindImage:
 		if ff, ok := fv.Interface().(orm.FieldFile); ok {

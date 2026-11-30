@@ -74,7 +74,7 @@ func (d Dialect) ColumnType(f *orm.Field) string {
 		base = "REAL"
 	case orm.KindDecimal:
 		base = "DECIMAL"
-	case orm.KindChar, orm.KindSlug, orm.KindEmail, orm.KindURL, orm.KindFile, orm.KindImage:
+	case orm.KindChar, orm.KindSlug, orm.KindEmail, orm.KindURL, orm.KindFile, orm.KindImage, orm.KindFilePath:
 		base = fmt.Sprintf("VARCHAR(%d)", f.MaxLength)
 	case orm.KindText:
 		base = "TEXT"

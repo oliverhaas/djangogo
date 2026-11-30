@@ -1493,6 +1493,14 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `Field.UpdateDimensionFields`, which Django's descriptor runs on each
   assignment. Model forms get a `forms.ImageField`, and the serializers
   write the name.
+- Models store paths of files in a directory: a string field with the tag
+  `type=filepath` is Django's `FilePathField`, a `VARCHAR(100)` column. The
+  tags `path=`, `match=`, `recursive`, `allow_folders` and
+  `allow_files=false` set the options of its form field, and a function in
+  `orm.Meta.Path` gives the directory in place of `path=`. Model forms get
+  a `forms.FilePathField` of the directory; a directory that cannot be read
+  makes the form fail. The check `fields.E140` reports a field that offers
+  neither files nor folders.
 
 ### Changed
 

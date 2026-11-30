@@ -991,7 +991,7 @@ func convertPrefetchParentKey(parentPKField *Field, raw any) (any, error) {
 	switch parentPKField.Kind {
 	case KindAuto, KindInt, KindSmallInt, KindBigInt, KindPositiveSmallInt, KindPositiveInt, KindPositiveBigInt:
 		return toInt64(raw)
-	case KindChar, KindText, KindSlug, KindEmail, KindURL:
+	case KindChar, KindText, KindSlug, KindEmail, KindURL, KindFilePath:
 		if b, ok := raw.([]byte); ok {
 			return string(b), nil
 		}

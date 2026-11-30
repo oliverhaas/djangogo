@@ -41,7 +41,7 @@ func (f *Field) ToPython(value any) (any, error) {
 		return toPythonDecimal(f, value)
 	case KindBool:
 		return toPythonBool(f, value)
-	case KindChar, KindText, KindSlug, KindEmail, KindURL:
+	case KindChar, KindText, KindSlug, KindEmail, KindURL, KindFilePath:
 		return toPythonChar(value)
 	case KindDate:
 		return toPythonDate(f, value)

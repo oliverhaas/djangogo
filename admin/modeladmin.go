@@ -291,6 +291,7 @@ const (
 	GenericIPAddressField
 	FileField
 	ImageField
+	FilePathField
 	ForeignKey
 	OneToOneField
 	ManyToManyField

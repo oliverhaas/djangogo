@@ -600,7 +600,8 @@ var serializerTestData = []dataTestRow{
 	{dataObj, 42, &EmailData{}, ""},
 	{dataObj, 50, &FileData{}, "file:///foo/bar/whiz.txt"},
 	{dataObj, 52, &FileData{}, ""},
-	// Rows 60, 62 (FilePathData) are in unsupportedSerializerTestData.
+	{dataObj, 60, &FilePathData{}, "/foo/bar/whiz.txt"},
+	{dataObj, 62, &FilePathData{}, ""},
 	{dataObj, 70, &DecimalData{}, orm.MustDecimal("12.345")},
 	{dataObj, 71, &DecimalData{}, orm.MustDecimal("-12.345")},
 	{dataObj, 72, &DecimalData{}, orm.MustDecimal("0.0")},
@@ -678,7 +679,7 @@ var serializerTestData = []dataTestRow{
 	{pkObj, 620, &DatePKData{}, orm.NewDate(2006, time.June, 16)},
 	{pkObj, 630, &DateTimePKData{}, time.Date(2006, time.June, 16, 10, 42, 37, 0, time.UTC)},
 	{pkObj, 640, &EmailPKData{}, "hovercraft@example.com"},
-	// Row 660 (FilePathPKData) is in unsupportedSerializerTestData.
+	{pkObj, 660, &FilePathPKData{}, "/foo/bar/whiz.txt"},
 	{pkObj, 670, &DecimalPKData{}, orm.MustDecimal("12.345")},
 	{pkObj, 671, &DecimalPKData{}, orm.MustDecimal("-12.345")},
 	{pkObj, 672, &DecimalPKData{}, orm.MustDecimal("0.0")},
@@ -718,9 +719,6 @@ var serializerTestData = []dataTestRow{
 // unsupportedSerializerTestData holds the rows from Django's test_data that
 // need features not implemented in djangogo.
 var unsupportedSerializerTestData = []unsupportedDataTestRow{
-	{feature: "FilePathField", helper: "data_obj", pk: 60, modelName: "FilePathData", data: "/foo/bar/whiz.txt"},
-	{feature: "FilePathField", helper: "data_obj", pk: 62, modelName: "FilePathData", data: ""},
-	{feature: "FilePathField", helper: "pk_obj", pk: 660, modelName: "FilePathPKData", data: "/foo/bar/whiz.txt"},
 	{feature: "an integer primary key that is not an auto field (an int64 pk is always auto, and an auto key of 0 counts as unset)", helper: "pk_obj", pk: 682, modelName: "IntegerPKData", data: int64(0)},
 }
 
@@ -860,7 +858,7 @@ func TestSerializerDataSerializerNullValueStringField(t *testing.T) {
 		{dataObj, 1, &BinaryData{}, nil},
 		{dataObj, 2, &CharData{}, nil},
 		{dataObj, 3, &EmailData{}, nil},
-		// Row (data_obj, 4, FilePathData, None) is skipped because FilePathField is not implemented.
+		{dataObj, 4, &FilePathData{}, nil},
 		{dataObj, 5, &SlugData{}, nil},
 		{dataObj, 6, &TextData{}, nil},
 	}

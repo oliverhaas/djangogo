@@ -73,7 +73,12 @@ func buildModelForm(db *orm.DB, m *orm.Model, cfg *modelFormConfig) (*Form, map[
 		case isAutoPK(mf):
 			continue
 		default:
-			field = formFieldFor(db, mf, cfg.factories[name], cfg.classes[name], cfg.extraOptions[name])
+			var err error
+			field, err = formFieldFor(db, mf, cfg.factories[name], cfg.classes[name], cfg.extraOptions[name])
+			if err != nil {
+				form.fail(err)
+				continue
+			}
 			if cfg.callback != nil && field != nil {
 				field = cfg.callback(mf, field)
 			}

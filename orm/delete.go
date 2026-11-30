@@ -278,7 +278,7 @@ func normalizePK(pk *Field, v any) any {
 		if n, err := toInt64(v); err == nil {
 			return n
 		}
-	case KindChar, KindText:
+	case KindChar, KindText, KindFilePath:
 		if b, ok := v.([]byte); ok {
 			return string(b)
 		}
