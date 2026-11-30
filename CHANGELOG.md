@@ -1837,6 +1837,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - A change in the admin did not update `auto_now` fields and did not send
   `pre_save` and `post_save`. The change view now saves through `Save`, as
   Django's `save_model`.
+- `ModelForm.Save` of an existing object did not store a newly uploaded
+  file, did not update `auto_now` fields and did not send `pre_save` and
+  `post_save`. It now saves the object through the ORM's `Save`, as Django's
+  `ModelForm.save` calls `Model.save`.
 - Case-insensitive lookups such as `icontains` were case-sensitive on
   PostgreSQL. They now ignore case on both databases. A `%` or `_` in the value
   of `contains`, `startswith` or `endswith` matched any character; LIKE

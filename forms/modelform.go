@@ -732,9 +732,9 @@ func (mf *modelSide) postClean(f *Form, instance any, adding func() bool) {
 
 // Save validates the form when that has not happened yet and writes the
 // instance to the database: an INSERT when the form creates a row (it has no
-// WithInstance, or the instance has no primary key), an UPDATE of its row
-// otherwise. An UPDATE that finds no row inserts it, as Django's Model.save
-// does. Then it writes the many-to-many fields with SaveM2M. It returns the
+// WithInstance, or the instance has no primary key), the ORM's Save of the
+// instance otherwise, which updates its row and inserts it when the UPDATE
+// finds no row, as Django's Model.save does. Then it writes the many-to-many fields with SaveM2M. It returns the
 // saved instance. For a form that is not valid it returns an error wrapping
 // ErrInvalid and writes nothing.
 func (mf *ModelForm[T]) Save(ctx context.Context) (*T, error) {
@@ -765,33 +765,15 @@ func (mf *ModelForm[T]) Save(ctx context.Context) (*T, error) {
 	return mf.instance, nil
 }
 
-// saveInstance writes the instance: an INSERT when adding, an UPDATE of its
-// row otherwise, and an INSERT when the UPDATE finds no row.
+// saveInstance writes the instance: an INSERT when adding, otherwise the
+// Save of the ORM, Django's Model.save: it stamps the auto_now fields,
+// stores new file content, updates the row and inserts it when the UPDATE
+// finds no row.
 func (mf *ModelForm[T]) saveInstance(ctx context.Context, adding bool) error {
 	if adding {
 		return mf.create(ctx)
 	}
-	rv := reflect.ValueOf(mf.instance).Elem()
-	pk := mf.model.PrimaryKey()
-	var assignments []any
-	for _, field := range mf.model.Fields() {
-		// The ORM stamps the automatic timestamps itself.
-		if field.PrimaryKey || field.AutoNow || field.AutoNowAdd {
-			continue
-		}
-		assignments = append(assignments, field.Column, rv.FieldByIndex(field.Index).Interface())
-	}
-	if len(assignments) == 0 {
-		return nil
-	}
-	n, err := orm.Query[T](mf.db).Filter(pk.Column, rv.FieldByIndex(pk.Index).Interface()).Update(ctx, assignments...)
-	if err != nil {
-		return err
-	}
-	if n == 0 {
-		return mf.create(ctx)
-	}
-	return nil
+	return orm.Query[T](mf.db).Save(ctx, mf.instance)
 }
 
 // create inserts the instance. From then on the form edits the saved row, as
