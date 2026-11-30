@@ -14,7 +14,7 @@ import (
 //
 //   - A model has no default ordering here, so a port adds the OrderBy that
 //     the Meta.ordering of the Django model implies.
-//   - The many-to-many relations (Item.tags, Annotation.notes) are left out.
+//   - The many-to-many relation Item.tags is left out.
 //   - NamedCategory is a plain model; in Django it inherits DumbCategory.
 //   - DateTimePK has an integer primary key and a separate date field: a
 //     foreign key here points at an integer key, and Django's key is the
@@ -41,9 +41,10 @@ type qNote struct {
 }
 
 type qAnnotation struct {
-	ID   int64
-	Name string `orm:"max_length=10"`
-	Tag  orm.FK[qTag]
+	ID    int64
+	Name  string `orm:"max_length=10"`
+	Tag   orm.FK[qTag]
+	Notes orm.M2M[qNote]
 }
 
 type qDateTimePK struct {
@@ -121,6 +122,18 @@ type qLeafB struct {
 	Data string `orm:"max_length=10"`
 }
 
+type qReservedName struct {
+	ID    int64
+	Name  string `orm:"max_length=20"`
+	Order int64
+}
+
+// qCelebrity leaves out the greatest_fan foreign key of Django's Celebrity.
+type qCelebrity struct {
+	ID   int64
+	Name string `orm:"max_length=20"`
+}
+
 type qJoin struct {
 	ID int64
 	A  orm.FK[qLeafA]
@@ -133,7 +146,7 @@ func qModels() []any {
 		&qNamedCategory{}, &qTag{}, &qNote{}, &qAnnotation{}, &qDateTimePK{}, &qExtraInfo{}, &qAuthor{}, &qItem{},
 		&qReport{}, &qReportComment{}, &qRanking{}, &qNumber{}, &qNullableName{}, &qArticle{}, &qLeafA{}, &qLeafB{}, &qJoin{},
 		&qFK1{}, &qFK2{}, &qFK3{}, &qBaseA{}, &qModelA{}, &qModelB{}, &qModelC{}, &qModelD{},
-		&qNode{}, &qObjectA{}, &qObjectB{}, &qObjectC{},
+		&qNode{}, &qObjectA{}, &qObjectB{}, &qObjectC{}, &qReservedName{}, &qCelebrity{},
 	)}
 }
 

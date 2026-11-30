@@ -188,10 +188,38 @@ func relationChoices(m *Model, filtered []*filteredRelation) string {
 // rowsStmt returns the SELECT of model rows for the query and the plan to
 // scan its result. The annotations are selected after the model's columns.
 func (q *query) rowsStmt() (*selectStmt, *rowPlan, error) {
+	if q.combinator != "" {
+		cs, err := q.compound(nil, partRows, true)
+		if err != nil {
+			return nil, nil, err
+		}
+		cs.plan.ncols = len(cs.stmt.items)
+		return cs.stmt, cs.plan, nil
+	}
 	c, err := q.compile()
 	if err != nil {
 		return nil, nil, err
 	}
+	items, plan, err := c.rowsItems()
+	if err != nil {
+		return nil, nil, err
+	}
+	stmt, err := c.build(items, true)
+	if err != nil {
+		return nil, nil, err
+	}
+	if c.empty {
+		return nil, nil, errEmptyResultSet
+	}
+	plan.ncols = len(stmt.items)
+	return stmt, plan, nil
+}
+
+// rowsItems returns the SELECT list of model rows for the query of c and the
+// plan to scan it, without the count of its columns, which the ordering can
+// still add to.
+func (c *compiler) rowsItems() ([]selectItem, *rowPlan, error) {
+	q := c.q
 	plan := &rowPlan{dialect: c.d, model: q.model}
 	items := make([]selectItem, 0, len(q.model.fields)+1)
 	if c.m2mPrefetchJoin != nil && q.m2mPrefetch != nil {
@@ -230,15 +258,7 @@ func (q *query) rowsStmt() (*selectStmt, *rowPlan, error) {
 		plan.annots = append(plan.annots, name)
 		plan.annotTypes = append(plan.annotTypes, n.vtype())
 	}
-	stmt, err := c.build(items, true)
-	if err != nil {
-		return nil, nil, err
-	}
-	if c.empty {
-		return nil, nil, errEmptyResultSet
-	}
-	plan.ncols = len(stmt.items)
-	return stmt, plan, nil
+	return items, plan, nil
 }
 
 // selectSQL returns the SELECT of model rows as text and arguments.

@@ -82,22 +82,14 @@ func (c *compiler) valuesItems() ([]selectItem, []string, error) {
 // valuesRows runs the Values query and returns its keys and rows, each value
 // converted to the Go type of its field or expression.
 func (q *query) valuesRows(ctx context.Context) ([]string, [][]any, error) {
-	c, err := q.at(ctx).compile()
-	if err != nil {
-		return nil, nil, err
-	}
-	items, keys, err := c.valuesItems()
-	if err != nil {
-		return nil, nil, err
-	}
-	stmt, err := c.build(items, true)
-	if err != nil {
-		return nil, nil, err
-	}
-	if c.empty {
+	keys, stmt, err := q.at(ctx).valuesStmt()
+	if errors.Is(err, errEmptyResultSet) {
 		return keys, nil, nil
 	}
-	w := newSQLWriter(c.d)
+	if err != nil {
+		return nil, nil, err
+	}
+	w := newSQLWriter(q.db.Dialect())
 	stmt.render(w)
 	rows, err := q.db.conn(ctx).QueryContext(ctx, w.String(), w.args...)
 	if err != nil {
@@ -118,7 +110,7 @@ func (q *query) valuesRows(ctx context.Context) ([]string, [][]any, error) {
 		}
 		row := make([]any, len(keys))
 		for i := range keys {
-			row[i], err = convertValue(raw[i], items[i].node.vtype())
+			row[i], err = convertValue(raw[i], stmt.items[i].node.vtype())
 			if err != nil {
 				return nil, nil, fmt.Errorf("orm: scan %s: %s: %w", q.model.Name(), keys[i], err)
 			}
@@ -129,6 +121,35 @@ func (q *query) valuesRows(ctx context.Context) ([]string, [][]any, error) {
 		return nil, nil, fmt.Errorf("orm: scan %s: %w", q.model.Name(), err)
 	}
 	return keys, out, nil
+}
+
+// valuesStmt returns the keys of the Values query and its statement, which
+// selects the keys first. It reports errEmptyResultSet, with the keys, when
+// the query matches no row.
+func (q *query) valuesStmt() ([]string, *selectStmt, error) {
+	if q.combinator != "" {
+		cs, err := q.compound(nil, partRows, true)
+		if cs == nil {
+			return nil, nil, err
+		}
+		return cs.keys, cs.stmt, err
+	}
+	c, err := q.compile()
+	if err != nil {
+		return nil, nil, err
+	}
+	items, keys, err := c.valuesItems()
+	if err != nil {
+		return nil, nil, err
+	}
+	stmt, err := c.build(items, true)
+	if err != nil {
+		return nil, nil, err
+	}
+	if c.empty {
+		return keys, stmt, errEmptyResultSet
+	}
+	return keys, stmt, nil
 }
 
 // ValuesQuerySet is a queryset whose rows are maps from key to value, the
@@ -198,9 +219,7 @@ func (vs *ValuesQuerySet) None() *ValuesQuerySet {
 
 // Distinct returns a clone that removes duplicate rows.
 func (vs *ValuesQuerySet) Distinct() *ValuesQuerySet {
-	cp := vs.q.clone()
-	cp.distinct = true
-	return &ValuesQuerySet{q: cp}
+	return &ValuesQuerySet{q: vs.q.withDistinct()}
 }
 
 // Limit returns a clone capped to at most n rows.
@@ -325,9 +344,7 @@ func (vl *ValuesListQuerySet) None() *ValuesListQuerySet {
 
 // Distinct returns a clone that removes duplicate rows.
 func (vl *ValuesListQuerySet) Distinct() *ValuesListQuerySet {
-	cp := vl.q.clone()
-	cp.distinct = true
-	return &ValuesListQuerySet{q: cp}
+	return &ValuesListQuerySet{q: vl.q.withDistinct()}
 }
 
 // Limit returns a clone capped to at most n rows.

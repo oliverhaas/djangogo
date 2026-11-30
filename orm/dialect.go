@@ -31,6 +31,11 @@ type Features struct {
 	// id, needs a cast of the joined column to the type of the other, as on
 	// PostgreSQL (Django's prepare_join_on_clause).
 	CastJoinColumns bool
+	// SlicingOrderingInCompound reports that the parts of a UNION,
+	// INTERSECT or EXCEPT can be wrapped in parentheses and have their own
+	// ORDER BY and LIMIT, as on PostgreSQL. Without it a part is written
+	// bare and a sliced or ordered part is an error, as on SQLite.
+	SlicingOrderingInCompound bool
 }
 
 // FeatureDialect is an optional capability of a Dialect: it reports the

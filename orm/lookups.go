@@ -446,7 +446,9 @@ func likePattern(lookup, s string) string {
 
 // buildIn fills p for an "in" lookup. value is a slice or array, whose nil
 // elements are dropped since NULL is never equal to anything, or a queryset
-// or Subquery, which becomes a subquery.
+// or Subquery, which becomes a subquery. Any other expression, such as an
+// OuterRef, is the single value of the list, as Django's In wraps it in
+// parentheses.
 func (c *compiler) buildIn(p *predicate, field *Field, value any, expectedModel *Model) error {
 	if sq, ok := value.(AnyQuerySet); ok {
 		return c.setSubquery(p, relatedInSubquery(field, sq.subquery()), "'in'")
@@ -456,6 +458,20 @@ func (c *compiler) buildIn(p *predicate, field *Field, value any, expectedModel 
 	}
 	if e, ok := value.(*Expr); ok && e != nil && e.kind == exprSubquery && !e.exists && e.sub != nil {
 		return c.setSubquery(p, e.sub, "'in'")
+	}
+	switch value.(type) {
+	case Expr, *Expr:
+		n, err := c.prepValue(field, value, expectedModel)
+		if err != nil {
+			return err
+		}
+		if n == nil {
+			p.null = true
+		} else {
+			p.rhs = []sqlNode{n}
+		}
+		p.empty = n == nil
+		return nil
 	}
 	rv := reflect.ValueOf(value)
 	if !rv.IsValid() || (rv.Kind() != reflect.Slice && rv.Kind() != reflect.Array) {

@@ -78,6 +78,10 @@ func (qs *QuerySet[T]) prefetchQuery() *query { return qs.q }
 // without arguments, which follows every non-null foreign key.
 func (qs *QuerySet[T]) SelectRelated(fields ...string) *QuerySet[T] {
 	cp := qs.q.clone()
+	if err := qs.q.combinedErr("select_related"); err != nil {
+		cp.setErr(err)
+		return &QuerySet[T]{q: cp}
+	}
 	if len(fields) == 0 {
 		cp.selectRelated = nil
 		return &QuerySet[T]{q: cp}
@@ -101,6 +105,10 @@ func (qs *QuerySet[T]) SelectRelated(fields ...string) *QuerySet[T] {
 // prefetch_related(None).
 func (qs *QuerySet[T]) PrefetchRelated(lookups ...any) *QuerySet[T] {
 	cp := qs.q.clone()
+	if err := qs.q.combinedErr("prefetch_related"); err != nil {
+		cp.setErr(err)
+		return &QuerySet[T]{q: cp}
+	}
 	specs, reset, err := parsePrefetchLookups(lookups)
 	if err != nil {
 		cp.setErr(err)
@@ -328,9 +336,7 @@ func (qs *QuerySet[T]) Offset(n int) *QuerySet[T] {
 
 // Distinct returns a clone that removes duplicate rows (SELECT DISTINCT).
 func (qs *QuerySet[T]) Distinct() *QuerySet[T] {
-	cp := qs.q.clone()
-	cp.distinct = true
-	return &QuerySet[T]{q: cp}
+	return &QuerySet[T]{q: qs.q.withDistinct()}
 }
 
 // SelectForUpdate returns a clone whose rows are locked until the end of the

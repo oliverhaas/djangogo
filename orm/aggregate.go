@@ -23,6 +23,9 @@ const subqueryAlias = "subquery"
 // subquery, as in Django's Query.get_aggregation. So does a query whose
 // aggregate reads an annotation that holds a subquery.
 func (q *query) aggregateSQL(aggs []annotation) (string, []any, []valueType, error) {
+	if q.combinator != "" {
+		return q.combinedAggregateSQL(aggs)
+	}
 	c, err := q.compile()
 	if err != nil {
 		return "", nil, nil, err

@@ -39,6 +39,10 @@ func (qs *QuerySet[T]) Only(keys ...string) *QuerySet[T] {
 // deferFields implements QuerySet.Defer, Django's add_deferred_loading.
 func (q *query) deferFields(names []string) *query {
 	cp := q.clone()
+	if err := q.combinedErr("defer"); err != nil {
+		cp.setErr(err)
+		return cp
+	}
 	switch {
 	case len(names) == 0:
 		cp.deferred, cp.only = nil, false
@@ -58,6 +62,10 @@ func (q *query) deferFields(names []string) *query {
 // Django, a key cannot start with the name of a filtered relation.
 func (q *query) onlyFields(names []string) *query {
 	cp := q.clone()
+	if err := q.combinedErr("only"); err != nil {
+		cp.setErr(err)
+		return cp
+	}
 	for _, name := range names {
 		root, _, _ := strings.Cut(name, lookupSep)
 		if (pathNames{filtered: q.filtered}).filteredRelation(root) != nil {

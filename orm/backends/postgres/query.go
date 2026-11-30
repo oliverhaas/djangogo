@@ -26,9 +26,13 @@ const (
 const maxQueryParams = 65535
 
 // Features reports the SQL capabilities of PostgreSQL: row locking with
-// SELECT ... FOR UPDATE and the protocol's parameter cap.
+// SELECT ... FOR UPDATE, the protocol's parameter cap, and parts of a
+// compound statement in parentheses with their own ORDER BY and LIMIT.
 func (Dialect) Features() orm.Features {
-	return orm.Features{MaxQueryParams: maxQueryParams, SelectForUpdate: true, UniqueNullsNotDistinct: true, CastJoinColumns: true}
+	return orm.Features{
+		MaxQueryParams: maxQueryParams, SelectForUpdate: true, UniqueNullsNotDistinct: true, CastJoinColumns: true,
+		SlicingOrderingInCompound: true,
+	}
 }
 
 // LookupSQL returns the SQL of the text matching lookups. The column is cast

@@ -254,10 +254,19 @@ func (qs *QuerySet[T]) AllAnnotated(ctx context.Context) ([]Annotated[T], error)
 //
 // The ordering of the queryset is dropped, as Django's get() drops it: the
 // order of at most one row does not matter. A queryset with a limit or an
-// offset keeps it, because there it decides which rows are looked at.
+// offset keeps it, because there it decides which rows are looked at. On a
+// queryset of Union, Intersection or Difference, Get takes no arguments, as
+// Django's get() refuses filters there.
 func (qs *QuerySet[T]) Get(ctx context.Context, args ...any) (T, error) {
 	var zero T
-	matching := qs.Filter(args...)
+	matching := qs
+	switch {
+	case qs.q.combinator == "":
+		matching = qs.Filter(args...)
+	case len(args) > 0:
+		return zero, fmt.Errorf("orm: calling QuerySet.get(...) with filters after %s() is not supported",
+			qs.q.combinator)
+	}
 	if !matching.q.sliced() {
 		matching = matching.OrderBy()
 	}
@@ -455,6 +464,9 @@ func (qs *QuerySet[T]) Update(ctx context.Context, assignments ...any) (int64, e
 // update runs the UPDATE of Update and its counterparts on the values
 // querysets.
 func (q *query) update(ctx context.Context, assignments []any) (int64, error) {
+	if err := q.combinedErr("update"); err != nil {
+		return 0, err
+	}
 	q = q.at(ctx)
 	plan, err := q.updatePlan(assignments)
 	if errors.Is(err, errEmptyResultSet) {
@@ -498,6 +510,9 @@ func (q *query) update(ctx context.Context, assignments []any) (int64, error) {
 // deletion of a row of a parent model cascades to the rows of its child
 // models through their parent links.
 func (qs *QuerySet[T]) Delete(ctx context.Context, opts ...DeleteOption) (int64, error) {
+	if err := qs.q.combinedErr("delete"); err != nil {
+		return 0, err
+	}
 	var cfg deleteConfig
 	for _, o := range opts {
 		o(&cfg)

@@ -56,7 +56,14 @@ type query struct {
 	// filtered holds the filtered relations that Annotate and Alias named,
 	// in call order.
 	filtered []*filteredRelation
-	err      error
+	// combinator is "union", "intersection" or "difference" for a query
+	// made by Union, UnionAll, Intersection or Difference, whose rows are
+	// those of the combined queries, the first of them the query it was
+	// called on. combinatorAll marks UnionAll, which keeps duplicates.
+	combinator    string
+	combinatorAll bool
+	combined      []*query
+	err           error
 }
 
 // orderTerm is one ORDER BY term: a field key or annotation name, or the
@@ -150,6 +157,7 @@ func (q *query) clone() *query {
 	cp.deferred = slices.Clone(q.deferred)
 	cp.keep = slices.Clone(q.keep)
 	cp.filtered = slices.Clone(q.filtered)
+	cp.combined = slices.Clone(q.combined)
 	if q.values != nil {
 		v := *q.values
 		v.keys = append([]string(nil), q.values.keys...)
@@ -174,6 +182,14 @@ func (q *query) setErr(err error) {
 // whole for Exclude, as Django negates exclude(a=1, b=2) to NOT (a AND b).
 func (q *query) filter(args []any, negate bool) *query {
 	cp := q.clone()
+	op := "filter"
+	if negate {
+		op = "exclude"
+	}
+	if err := q.combinedErr(op); err != nil {
+		cp.setErr(err)
+		return cp
+	}
 	cond, err := parseConds(args)
 	if err != nil {
 		cp.setErr(err)
@@ -304,17 +320,23 @@ func (q *query) alias(args []any) *query { return q.addAnnotations(args, true) }
 // addAnnotations implements annotate and, with alias set, alias.
 func (q *query) addAnnotations(args []any, alias bool) *query {
 	cp := q.clone()
+	op := "annotate"
+	if alias {
+		op = "alias"
+	}
+	if err := q.combinedErr(op); err != nil {
+		cp.setErr(err)
+		return cp
+	}
 	annots, err := parseAnnotations(args, "annotations")
 	if err != nil {
 		cp.setErr(err)
 		return cp
 	}
 	for _, a := range annots {
-		if cp.model != nil {
-			if _, _, ok := lookupName(cp.model, a.name); ok {
-				cp.setErr(fmt.Errorf("orm: the annotation '%s' conflicts with a field on the model", a.name))
-				return cp
-			}
+		if cp.fieldConflict(a.name) {
+			cp.setErr(fmt.Errorf("orm: the annotation '%s' conflicts with a field on the model", a.name))
+			return cp
 		}
 		if a.expr.kind == exprFilteredRelation {
 			if err := cp.addFilteredRelation(a.name, a.expr); err != nil {
@@ -328,6 +350,21 @@ func (q *query) addAnnotations(args []any, alias bool) *query {
 		cp.annotations = append(cp.annotations, a)
 	}
 	return cp
+}
+
+// fieldConflict reports whether an annotation cannot take name because a
+// field has it. After Values only its keys count, as Django checks the
+// names against the _fields of values(), so that an annotation can take the
+// name of a field that the rows no longer select.
+func (q *query) fieldConflict(name string) bool {
+	if q.values != nil {
+		return slices.Contains(q.values.keys, name)
+	}
+	if q.model == nil {
+		return false
+	}
+	_, _, ok := lookupName(q.model, name)
+	return ok
 }
 
 // annotationNames returns the names of the annotations in the order they

@@ -445,18 +445,40 @@ func TestFilteredRelationExtra(t *testing.T) {
 }
 
 // Ported from Django: tests/filtered_relation/tests.py::FilteredRelationTests.test_union
+//
+// The rows of a union have no order, so the port compares them unordered.
 func TestFilteredRelationUnion(t *testing.T) {
-	t.Skip("needs union(), which the ORM does not have yet")
+	frEach(t, func(t *testing.T, db *orm.DB, f frFixture) {
+		qs1, qs2 := frAliceAndJane(db)
+		djangotest.AssertSequenceEqual(t, frIDs(mustAll(t, qs1.Union(qs2))), []int64{f.author1.ID, f.author2.ID},
+			djangotest.Unordered())
+	})
+}
+
+// frAliceAndJane returns the authors of the book "poem by alice" and of the
+// book "the book by jane a", each through a FilteredRelation.
+func frAliceAndJane(db *orm.DB) (alice, jane *orm.QuerySet[frAuthor]) {
+	alice = orm.Query[frAuthor](db).Annotate("book_alice", frBookAlice()).Filter("book_alice__isnull", false)
+	jane = orm.Query[frAuthor](db).
+		Annotate("book_jane", orm.FilteredRelation("book", orm.Q("book__title__iexact", "the book by jane a"))).
+		Filter("book_jane__isnull", false)
+	return alice, jane
 }
 
 // Ported from Django: tests/filtered_relation/tests.py::FilteredRelationTests.test_intersection
 func TestFilteredRelationIntersection(t *testing.T) {
-	t.Skip("needs intersection(), which the ORM does not have yet")
+	frEach(t, func(t *testing.T, db *orm.DB, _ frFixture) {
+		qs1, qs2 := frAliceAndJane(db)
+		djangotest.AssertSequenceEqual(t, frIDs(mustAll(t, qs1.Intersection(qs2))), []int64{})
+	})
 }
 
 // Ported from Django: tests/filtered_relation/tests.py::FilteredRelationTests.test_difference
 func TestFilteredRelationDifference(t *testing.T) {
-	t.Skip("needs difference(), which the ORM does not have yet")
+	frEach(t, func(t *testing.T, db *orm.DB, f frFixture) {
+		qs1, qs2 := frAliceAndJane(db)
+		djangotest.AssertSequenceEqual(t, frIDs(mustAll(t, qs1.Difference(qs2))), []int64{f.author1.ID})
+	})
 }
 
 // Ported from Django: tests/filtered_relation/tests.py::FilteredRelationTests.test_select_for_update

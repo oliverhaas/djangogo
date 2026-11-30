@@ -155,6 +155,16 @@ func (c *compiler) existsNode(sub *query) (sqlNode, error) {
 // BY. The statement has no ordering and a limit of one row, and it keeps the
 // offset of q. It reports errEmptyResultSet when q matches no row.
 func (q *query) existsStmt(parent *compiler) (*compiler, *selectStmt, error) {
+	if q.combinator != "" {
+		cs, err := q.compound(parent, partExists, false)
+		if err != nil {
+			return nil, nil, err
+		}
+		if cs.stmt.limit < 0 || cs.stmt.limit > 1 {
+			cs.stmt.limit = 1
+		}
+		return cs.stmt.c, cs.stmt, nil
+	}
 	c, err := q.compileIn(parent)
 	if err != nil {
 		return nil, nil, err

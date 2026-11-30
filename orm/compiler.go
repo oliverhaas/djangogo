@@ -571,10 +571,12 @@ type selectItem struct {
 
 // orderItem is one resolved ORDER BY term. alias is set when the term is a
 // selected expression, which is then ordered by its position in the SELECT
-// list.
+// list. pos is the 1-based position of the column that orders a combined
+// query, 0 for any other term.
 type orderItem struct {
 	node       sqlNode
 	alias      string
+	pos        int
 	desc       bool
 	random     bool
 	nullsFirst bool
@@ -591,6 +593,15 @@ type selectStmt struct {
 	limit     int // -1 means no limit
 	offset    int
 	forUpdate bool
+	// parts are the statements of the queries that a combined query
+	// combines with the set operator op, such as "UNION ALL". items are
+	// then those of the first part.
+	parts []*selectStmt
+	op    string
+	// never writes a condition that no row meets in place of the WHERE
+	// clause: the statement of a combined query that matches no row, which
+	// the statement of a sliced union keeps.
+	never bool
 }
 
 // build assembles the SELECT of items with the query's DISTINCT, GROUP BY,
@@ -1057,7 +1068,11 @@ func columnsOf(n sqlNode) []sqlNode {
 // render writes the statement, wrapped in the statements that filter its
 // rows when the query filters against windows.
 func (s *selectStmt) render(w *sqlWriter) {
-	if !s.c.qualify.empty() {
+	if len(s.parts) > 0 {
+		s.renderCompound(w)
+		return
+	}
+	if !s.never && !s.c.qualify.empty() {
 		s.renderQualify(w)
 		return
 	}
@@ -1083,7 +1098,10 @@ func (s *selectStmt) renderSelect(w *sqlWriter) {
 	}
 	w.write(" FROM ")
 	c.renderFrom(w)
-	if !c.where.empty() {
+	switch {
+	case s.never:
+		w.write(" WHERE 0 = 1")
+	case !c.where.empty():
 		w.write(" WHERE ")
 		c.where.render(w)
 	}
@@ -1130,6 +1148,8 @@ func (s *selectStmt) renderOrder(w *sqlWriter) {
 		case o.random:
 			w.write("RANDOM()")
 			continue
+		case o.pos > 0:
+			w.write(strconv.Itoa(o.pos))
 		case o.alias != "" && s.position(o.alias) > 0:
 			// Django orders by the position (PositionRef): a column
 			// of SelectRelated can share the alias.
@@ -1260,6 +1280,16 @@ func (q *query) sliced() bool { return q.limit >= 0 || q.offset > 0 }
 // and is empty for a Subquery. A query that can match no row returns its
 // statement with errEmptyResultSet.
 func (q *query) subselect(parent *compiler, lookup string) (*selectStmt, []outerRef, error) {
+	if q.combinator != "" {
+		cs, err := q.compound(parent, partSubquery, q.sliced())
+		if cs == nil {
+			return nil, nil, err
+		}
+		if err := checkSelected(lookup, cs.visible); err != nil {
+			return nil, nil, err
+		}
+		return cs.stmt, cs.refs, err
+	}
 	c, err := q.compileIn(parent)
 	if err != nil {
 		return nil, nil, err
@@ -1268,14 +1298,8 @@ func (q *query) subselect(parent *compiler, lookup string) (*selectStmt, []outer
 	if err != nil {
 		return nil, nil, err
 	}
-	if len(items) != 1 {
-		if lookup == "" {
-			return nil, nil, fmt.Errorf("orm: the QuerySet of a Subquery must have 1 selected field (received %d)",
-				len(items))
-		}
-		return nil, nil, fmt.Errorf(
-			"orm: the QuerySet value for the %s lookup must have 1 selected fields (received %d)",
-			lookup, len(items))
+	if err := checkSelected(lookup, len(items)); err != nil {
+		return nil, nil, err
 	}
 	// The order of a subquery only matters when it is sliced.
 	s, err := c.build(items, q.sliced())
@@ -1286,6 +1310,20 @@ func (q *query) subselect(parent *compiler, lookup string) (*selectStmt, []outer
 		return s, c.outerRefs, errEmptyResultSet
 	}
 	return s, c.outerRefs, nil
+}
+
+// checkSelected refuses a subquery that selects n columns, not one. lookup is
+// as for subselect.
+func checkSelected(lookup string, n int) error {
+	switch {
+	case n == 1:
+		return nil
+	case lookup == "":
+		return fmt.Errorf("orm: the QuerySet of a Subquery must have 1 selected field (received %d)", n)
+	default:
+		return fmt.Errorf("orm: the QuerySet value for the %s lookup must have 1 selected fields (received %d)",
+			lookup, n)
+	}
 }
 
 // existsSQL returns the statement that reports whether q matches any row.

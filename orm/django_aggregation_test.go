@@ -2703,7 +2703,18 @@ func TestAggregateAnnotationPruningAggregateReferenceLookupRhsIter(t *testing.T)
 
 // Ported from Django: tests/aggregation/tests.py::AggregateAnnotationPruningTests.test_aggregate_combined_queries
 func TestAggregateAnnotationPruningAggregateCombinedQueries(t *testing.T) {
-	t.Skip("needs union(), which the ORM does not have")
+	djangotest.EachDB(t, agModels(), func(t *testing.T, db *orm.DB) {
+		agPruningSetUp(t, db)
+		qs := orm.Query[agAuthor](db).Annotate("other", orm.Value(0)).Values("age", "other").Union(
+			orm.Query[agBook](db).Annotate("age", orm.Value(0), "other", orm.Value(0)).Values("age", "other"))
+		n, err := qs.Count(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n != 3 {
+			t.Errorf("Count = %d, want 3", n)
+		}
+	})
 }
 
 // No Django test exists: the Go types of Min and Max over a date, a text and

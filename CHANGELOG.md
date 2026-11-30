@@ -1655,6 +1655,16 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   that name. `SelectRelated` loads the related object of the name into
   `orm.RelCache`, where `orm.PrefetchedOne` reads it, and `Defer` defers
   its fields. `Only` and `PrefetchRelated` refuse the name, as Django does.
+- `Union`, `UnionAll`, `Intersection` and `Difference` on `QuerySet`,
+  `Values` and `ValuesList` querysets, Django's `union()`,
+  `intersection()` and `difference()`: the rows of several querysets, of
+  one model or of several, combined with UNION, INTERSECT or EXCEPT.
+  `OrderBy`, `Limit`, `Offset`, `Values`, `ValuesList`, `Count`,
+  `Exists`, `Get` and `First` work on the result, and it can be a
+  subquery. `Filter`, `Annotate` and the other builders that would change
+  the combined querysets return an error, as in Django.
+- The `in` lookup takes an expression, such as `OuterRef("pk")`, as the
+  single value of its list.
 
 ### Changed
 
@@ -1928,6 +1938,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 
 ### Fixed
 
+- ORM: `Annotate` on a `Values` queryset refused the name of a model field
+  that the `Values` call did not select, such as `Values("pk")` and then
+  `Annotate("num", ...)`. It now refuses only the keys of `Values`, as
+  Django does.
 - Auth: with a custom user model, the login page labeled the username field
   "Username", cut it at 150 characters and said "username" in the invalid
   login error. It now uses the verbose name and the maximum length of the
