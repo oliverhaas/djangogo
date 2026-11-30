@@ -1,8 +1,12 @@
 package files
 
 import (
+	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"mime/multipart"
+	"os"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -200,5 +204,46 @@ func TestNewUploadedFileContentType(t *testing.T) {
 	n, _ := r.Read(buf)
 	if string(buf[:n]) != "hello" {
 		t.Errorf("content = %q", buf[:n])
+	}
+}
+
+// No Django test exists: a part that the multipart reader writes to a
+// temporary file of its own gives an upload with a TemporaryFilePath, which
+// a FileSystemStorage moves into place.
+func TestNewUploadedFileOnDisk(t *testing.T) {
+	body := "--" + uploadBoundary + "\r\n" +
+		`Content-Disposition: form-data; name="doc"; filename="a.txt"` + "\r\n" +
+		"Content-Type: text/plain\r\n\r\nhello\r\n" +
+		"--" + uploadBoundary + "--\r\n"
+	form, err := multipart.NewReader(strings.NewReader(body), uploadBoundary).ReadForm(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = form.RemoveAll() }()
+	f := NewUploadedFiles(form).Get("doc")
+	tmp := f.TemporaryFilePath()
+	if tmp == "" {
+		t.Fatal("no temporary file")
+	}
+	r, err := f.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Close() }()
+	s := &FileSystemStorage{Location: t.TempDir()}
+	name, err := s.Save(f.Name, r, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(tmp); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the temporary file is still there: %v", err)
+	}
+	stored, err := s.Open(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = stored.Close() }()
+	if content, err := io.ReadAll(stored); err != nil || string(content) != "hello" {
+		t.Errorf("content = %q, %v", content, err)
 	}
 }

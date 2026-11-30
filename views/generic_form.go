@@ -1,7 +1,6 @@
 package views
 
 import (
-	"errors"
 	"maps"
 	"net/http"
 	"net/url"
@@ -13,25 +12,21 @@ import (
 	"github.com/oliverhaas/djangogo/validators"
 )
 
-// maxFormMemory is the part of a multipart body that is held in memory while
-// it is parsed, the default of net/http.
-const maxFormMemory = 32 << 20
-
 // formData returns the submitted data and the uploaded files of r, which
 // Django's FormMixin.get_form_kwargs passes to the form: the url-encoded or
-// multipart body of a POST or PUT request. It reports false for any other
-// method. A body that cannot be parsed is a bad request. Unlike Django, which
-// reads no form data from the body of a PUT, the body of a PUT is read like
-// that of a POST.
+// multipart body of a POST or PUT request, read by files.ParseForm. It
+// reports false for any other method. A body that cannot be parsed is a bad
+// request. Unlike Django, which reads no form data from the body of a PUT,
+// the body of a PUT is read like that of a POST.
 func formData(r *http.Request) (url.Values, files.UploadedFiles, bool, error) {
 	if r.Method != http.MethodPost && r.Method != http.MethodPut {
 		return nil, nil, false, nil
 	}
-	err := r.ParseMultipartForm(maxFormMemory)
-	if err != nil && !errors.Is(err, http.ErrNotMultipart) {
+	data, uploads, err := files.ParseForm(r)
+	if err != nil {
 		return nil, nil, false, BadRequest("the form data cannot be parsed: " + err.Error())
 	}
-	return r.PostForm, files.NewUploadedFiles(r.MultipartForm), true, nil
+	return data, uploads, true, nil
 }
 
 // prepareForm applies the initial values and the prefix of a view to form and

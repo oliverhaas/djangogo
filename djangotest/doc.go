@@ -11,6 +11,7 @@
 //	self.client.get("/x/")                    c := djangotest.NewClient(t, handler); c.Get("/x/")
 //	self.client.get("/x/", {"a": "b"})        c.Get("/x/", djangotest.Query(url.Values{"a": {"b"}}))
 //	self.client.post("/x/", {"a": "b"})       c.Post("/x/", url.Values{"a": {"b"}})
+//	self.client.post("/x/", {"f": fp})        c.Post("/x/", djangotest.Multipart{Files: files.UploadedFiles{"f": {upload}}})
 //	self.client.get("/x/", follow=True)       c.Get("/x/", djangotest.Follow())
 //	self.client.get("/x/", secure=True)       c.Get("/x/", djangotest.Secure())
 //	self.client.get("/x/", headers={...})     c.Get("/x/", djangotest.Header("X-Name", "value"))

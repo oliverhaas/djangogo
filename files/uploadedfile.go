@@ -81,8 +81,13 @@ func (f *UploadedFile) Close() error {
 // name. A FileSystemStorage moves the temporary file when it saves the
 // upload, an InMemoryStorage removes it; Close removes it otherwise. The
 // name keeps its last element, cut to 255 characters, as for
-// NewUploadedFile. A nil content gives an empty file.
+// NewUploadedFile; a last element that is empty, "." or ".." gives an error
+// that matches ErrSuspiciousFileOperation, as Django's UploadedFile rejects
+// it. A nil content gives an empty file.
 func NewTemporaryUploadedFile(name string, content io.Reader, contentType string) (*UploadedFile, error) {
+	if err := ValidateFileName(name[strings.LastIndexByte(name, '/')+1:], false); err != nil {
+		return nil, err
+	}
 	name = uploadName(name)
 	tmp, err := os.CreateTemp(CurrentConfig().FileUploadTempDir, "*.upload"+pythonExt(name))
 	if err != nil {
@@ -171,11 +176,30 @@ func NewSimpleUploadedFile(name string, content []byte, contentType string) *Upl
 // NewUploadedFile returns the uploaded file of a part of a multipart form.
 // The name keeps its last element, cut to 255 characters with its
 // extension kept, as Django's UploadedFile does. The content type and its
-// parameters come from the Content-Type header of the part.
+// parameters come from the Content-Type header of the part. A part that the
+// multipart reader wrote to a temporary file of its own gives a file with a
+// TemporaryFilePath, Django's TemporaryUploadedFile, which a
+// FileSystemStorage moves into place. (When more than one part of a form
+// goes to disk, the reader keeps them in one shared file, and their content
+// is copied.)
 func NewUploadedFile(h *multipart.FileHeader) *UploadedFile {
-	f := &UploadedFile{Name: uploadName(h.Filename), Size: h.Size, open: func() (io.ReadSeekCloser, error) {
-		return h.Open()
-	}}
+	f := &UploadedFile{Name: uploadName(h.Filename), Size: h.Size}
+	f.open = func() (io.ReadSeekCloser, error) {
+		file, err := h.Open()
+		if err != nil {
+			return nil, err
+		}
+		if osFile, ok := file.(*os.File); ok {
+			return &tempFileReader{file: osFile, name: f.Name, path: osFile.Name()}, nil
+		}
+		return file, nil
+	}
+	if file, err := h.Open(); err == nil {
+		if osFile, ok := file.(*os.File); ok {
+			f.tempPath = osFile.Name()
+		}
+		_ = file.Close()
+	}
 	if header := h.Header.Get("Content-Type"); header != "" {
 		mediaType, params, err := mime.ParseMediaType(header)
 		if err == nil {

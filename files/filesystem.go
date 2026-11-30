@@ -2,6 +2,7 @@ package files
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -95,8 +96,9 @@ func (s *FileSystemStorage) Save(name string, content io.Reader, maxLength int) 
 // returns the name relative to the location (Django's _save). Content in a
 // temporary file, such as that of a TemporaryUploadedFile, is moved with
 // MoveSafe instead. Without AllowOverwrite a file that exists gives an
-// error that matches fs.ErrExist. A file that SaveFile created and could
-// not fill is removed.
+// error that matches fs.ErrExist; a file in place of the directory of the
+// new file gives one that matches syscall.ENOTDIR. A file that SaveFile
+// created and could not fill is removed.
 func (s *FileSystemStorage) SaveFile(name string, content io.Reader) (string, error) {
 	full, err := s.Path(name)
 	if err != nil {
@@ -109,6 +111,11 @@ func (s *FileSystemStorage) SaveFile(name string, content io.Reader) (string, er
 		err = os.MkdirAll(dir, 0o777)
 	}
 	if err != nil {
+		if info, statErr := os.Stat(dir); statErr == nil && !info.IsDir() {
+			// Django raises a FileExistsError; fs.ErrExist would tell Save
+			// that another file took the name.
+			return "", &messageError{msg: fmt.Sprintf("%s exists and is not a directory.", dir), kind: syscall.ENOTDIR}
+		}
 		return "", err
 	}
 	if tmp := temporaryFilePath(content); tmp != "" {

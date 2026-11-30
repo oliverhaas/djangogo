@@ -245,6 +245,11 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
   renderers. The widget options of `ModelChoiceField` and `ModelMultipleChoiceField` do
   not carry the model instance, and a `limit_choices_to` function runs on each
   query of the options, where Django runs it once per form.
+- **File uploads:** net/http parses multipart bodies. A request keeps up to
+  32 MiB of files in memory and writes the rest to temporary files; there is
+  no `FILE_UPLOAD_MAX_MEMORY_SIZE` and there are no upload handlers. A part
+  with `Content-Transfer-Encoding: base64` is not decoded, and the headers
+  of the parts are limited to 10 MiB together, not to 1024 bytes per part.
 - **Admin:** an
   inline cannot edit the auto-created through model of a many-to-many field.
   The `FormClass` of `FormfieldOverrides` does not apply to a relation, which

@@ -1508,7 +1508,18 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   it, `files.InMemoryStorage` removes it after the copy, and
   `UploadedFile.Close` removes it otherwise. `files.MoveSafe` moves a file
   and copies it when the rename fails across file systems (Django's
-  `file_move_safe`).
+  `file_move_safe`). A name whose last element is empty, "." or ".." gives
+  an error that matches `files.ErrSuspiciousFileOperation`.
+- The test client posts files: `Client.Post` encodes a `djangotest.Multipart`
+  of form values and uploaded files as `multipart/form-data` with Django's
+  boundary (`djangotest.Boundary`, `djangotest.MultipartContentType`), or
+  with the boundary of a multipart `ContentType` option.
+  `djangotest.EncodeMultipart` is Django's `encode_multipart`.
+- `files.ParseForm` returns the form values and the uploaded files of a
+  request, Django's `request.POST` and `request.FILES`. A large file that
+  net/http keeps in a temporary file of its own is an upload with a
+  `TemporaryFilePath`, which `files.FileSystemStorage` moves into place
+  instead of copying it.
 
 ### Changed
 
@@ -1940,6 +1951,13 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - Admin: with a custom user model, the page that sets the password of a
   user answered 404. It now sets the password of a user of any user model
   and redirects to the change page of that user.
+- Generic form views answered an empty or truncated multipart body with 400
+  Bad Request. They now see no values and no files, as Django's
+  `MultiPartParser` does.
+- `files.FileSystemStorage` failed with Go's "not a directory" error when a
+  file had the name of the directory of a new file. The error now has
+  Django's message, "<directory> exists and is not a directory.", and still
+  matches `syscall.ENOTDIR`.
 
 ### Security
 

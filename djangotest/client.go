@@ -214,8 +214,9 @@ func (c *Client) Trace(path string, opts ...RequestOption) *Response {
 }
 
 // Post sends a POST request. data is encoded as described on Request; the
-// default content type is FormContentType. (Django defaults to multipart form
-// data; file uploads are not supported by this client.)
+// default content type is FormContentType, and MultipartContentType for a
+// Multipart body, which carries files. (Django defaults to multipart form
+// data.)
 func (c *Client) Post(path string, data any, opts ...RequestOption) *Response {
 	c.t.Helper()
 	return c.do(http.MethodPost, path, data, FormContentType, opts)
@@ -244,9 +245,11 @@ func (c *Client) Delete(path string, data any, opts ...RequestOption) *Response 
 
 // Request sends a request with an arbitrary method (Django's generic). The body
 // is built from data: nil sends no body; url.Values and map[string]string are
-// form-encoded; string, []byte, and io.Reader are sent as they are; any other
-// value is JSON-encoded when the content type is JSON and rejected otherwise.
-// Use the ContentType option to choose the content type.
+// form-encoded; a Multipart is encoded as multipart/form-data, with
+// MultipartContentType unless the content type names another boundary;
+// string, []byte, and io.Reader are sent as they are; any other value is
+// JSON-encoded when the content type is JSON and rejected otherwise. Use the
+// ContentType option to choose the content type.
 func (c *Client) Request(method, path string, data any, opts ...RequestOption) *Response {
 	c.t.Helper()
 	return c.do(method, path, data, octetStream, opts)
@@ -257,6 +260,9 @@ func (c *Client) do(method, path string, data any, defaultContentType string, op
 	c.t.Helper()
 	rc := newRequestConfig(opts)
 	contentType := rc.contentType
+	if _, ok := data.(Multipart); ok && contentType == "" {
+		contentType = MultipartContentType
+	}
 	if contentType == "" {
 		contentType = defaultContentType
 	}
@@ -322,6 +328,11 @@ func (c *Client) send(method, path string, body []byte, contentType string, rc *
 
 	rec := httptest.NewRecorder()
 	c.handler.ServeHTTP(rec, req)
+	// The server of net/http removes the temporary files of a parsed multipart
+	// form after the request; do the same.
+	if req.MultipartForm != nil {
+		_ = req.MultipartForm.RemoveAll()
+	}
 
 	result := rec.Result()
 	defer func() { _ = result.Body.Close() }()
@@ -486,6 +497,8 @@ func encodeBody(data any, contentType string) ([]byte, error) {
 		return v, nil
 	case io.Reader:
 		return io.ReadAll(v)
+	case Multipart:
+		return EncodeMultipart(multipartBoundary(contentType), v)
 	}
 	if isJSONContentType(contentType) {
 		b, err := json.Marshal(data)
