@@ -308,6 +308,10 @@ func (g sourceWriter) expr(e Expr) (string, error) {
 		return "orm.ExpressionWrapper(" + arg + ", " + castFieldSource(e.castTo) + ")", nil
 	case exprCase:
 		return g.caseExpr(e)
+	case exprLookup:
+		return g.lookupExpr(e)
+	case exprCond:
+		return g.cond(*e.filter)
 	case exprNot:
 		arg, err := g.expr(*e.arg)
 		if err != nil {
@@ -326,6 +330,32 @@ func (g sourceWriter) expr(e Expr) (string, error) {
 		return "orm." + name + "(" + strconv.Quote(e.key) + ", " + arg + ")", nil
 	}
 	return "", fmt.Errorf("orm: an aggregate or bound expression (kind %d) has no Go source", e.kind)
+}
+
+// lookupExpr renders a lookup expression, such as
+// orm.GreaterThan(orm.Value(2), 1).
+func (g sourceWriter) lookupExpr(e Expr) (string, error) {
+	lhs, err := g.expr(*e.arg)
+	if err != nil {
+		return "", err
+	}
+	var rhs string
+	switch keys, ok := e.value.([]string); {
+	case e.right != nil:
+		rhs, err = g.expr(*e.right)
+	case ok:
+		quoted := make([]string, len(keys))
+		for i, k := range keys {
+			quoted[i] = strconv.Quote(k)
+		}
+		rhs = "[]string{" + strings.Join(quoted, ", ") + "}"
+	default:
+		rhs, err = g.value(e.value)
+	}
+	if err != nil {
+		return "", err
+	}
+	return "orm." + lookupFuncs[e.op] + "(" + lhs + ", " + rhs + ")", nil
 }
 
 // caseExpr renders a Case with its branches and its Default.

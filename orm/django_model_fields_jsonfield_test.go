@@ -497,8 +497,16 @@ func TestJSONFieldQueryingHasKeyDeep(t *testing.T) {
 }
 
 // Ported from Django: tests/model_fields/test_jsonfield.py::TestQuerying.test_has_key_literal_lookup
+//
+// Go: an ExpressionWrapper gives the Value its JSON field, Django's
+// Value({"foo": "bar"}, JSONField()).
 func TestJSONFieldQueryingHasKeyLiteralLookup(t *testing.T) {
-	t.Skip("FIXME-PORT: lookup expressions such as HasKey(lhs, rhs) as filter conditions")
+	jfEachQuerying(t, func(t *testing.T, db *orm.DB, objs []*jfNullableJSONModel) {
+		value := orm.ExpressionWrapper(orm.Value(map[string]any{"foo": "bar"}), orm.Field{Kind: orm.KindJSON})
+		djangotest.AssertQuerySetEqual(t,
+			orm.Query[jfNullableJSONModel](db).Filter(orm.HasKey(value, "foo")).OrderBy("id"),
+			jfIDs(objs...), jfID)
+	})
 }
 
 // Ported from Django: tests/model_fields/test_jsonfield.py::TestQuerying.test_has_key_list

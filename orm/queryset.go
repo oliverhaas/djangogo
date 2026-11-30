@@ -366,6 +366,10 @@ func (qs *QuerySet[T]) SelectForUpdate() *QuerySet[T] {
 //	Annotate(orm.Max("age"))               named "age__max"
 //	Annotate("total", orm.F("a").Add(orm.F("b")))
 //
+// A condition is a boolean value: a Cond or a lookup expression, such as
+// Annotate("recent", orm.Q("year__gte", 2000)) or Annotate("recent",
+// orm.GreaterThanOrEqual("year", 2000)).
+//
 // An annotation can be used as a key in Filter, Exclude, OrderBy, Values, and
 // ValuesList. An aggregate annotation groups the rows: by the row itself, or
 // by the Values keys when Values was called first, which is Django's

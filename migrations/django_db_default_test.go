@@ -468,6 +468,11 @@ func TestWriteFieldDBDefault(t *testing.T) {
 		migrations.AlterField{Model: "Pony", Field: migrations.FieldState{
 			Name: "Yellow", Column: "yellow", Kind: orm.KindChar, MaxLength: 20, DBDefault: new(orm.Value("Yellow")),
 		}},
+		migrations.AddField{Model: "Pony", Field: migrations.FieldState{
+			Name: "CaseWhen", Column: "case_when", Kind: orm.KindInt, DBDefault: new(orm.Case(
+				orm.When{Cond: orm.Q(orm.GreaterThan(2, 1), orm.In(1, []int{1, 2}), orm.HasKeys(orm.F("data"), []string{"a"})), Then: 3},
+			).Default(4)),
+		}},
 	}}
 	src, _, err := migrations.RenderMigrationWith("testapp", m, migrations.RenderOptions{})
 	if err != nil {
@@ -475,4 +480,8 @@ func TestWriteFieldDBDefault(t *testing.T) {
 	}
 	assertContains(t, src, `DBDefault: new(orm.Pi().Add(orm.Value(float64(4.5))))`)
 	assertContains(t, src, `DBDefault: new(orm.Value("Yellow"))`)
+	assertContains(t, src, `DBDefault: new(orm.Case(orm.When{Cond: orm.Q(`+
+		`orm.GreaterThan(orm.Value(int64(2)), int64(1)), `+
+		`orm.In(orm.Value(int64(1)), []any{int64(1), int64(2)}), `+
+		`orm.HasKeys(orm.F("data"), []string{"a"})), Then: orm.Value(int64(3))}).Default(orm.Value(int64(4))))`)
 }

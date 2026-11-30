@@ -195,8 +195,11 @@ func valueHasQuerySet(v any) bool {
 }
 
 // exprHasQuerySet is condHasQuerySet for the conditions of the When terms
-// in e.
+// in e and for the values of its lookup expressions.
 func exprHasQuerySet(e Expr) bool {
+	if e.kind == exprLookup && valueHasQuerySet(e.value) {
+		return true
+	}
 	for _, x := range []*Expr{e.left, e.right, e.arg, e.def} {
 		if x != nil && exprHasQuerySet(*x) {
 			return true

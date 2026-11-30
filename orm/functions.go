@@ -296,7 +296,11 @@ func Cast(arg any, to Field) Expr {
 //	orm.ExpressionWrapper(orm.Value(nil), orm.Field{Kind: orm.KindDate})
 //
 // The second is Django's Value(None, output_field=DateField()). Unlike Cast,
-// the wrapper converts nothing: the SQL is that of expr.
+// the wrapper converts nothing: the SQL is that of expr. A Value wrapped as
+// KindJSON is bound as its JSON text, Django's Value(v,
+// output_field=JSONField()):
+//
+//	orm.ExpressionWrapper(orm.Value(map[string]any{"foo": "bar"}), orm.Field{Kind: orm.KindJSON})
 func ExpressionWrapper(expr Expr, output Field) Expr {
 	f := Field{Kind: output.Kind}
 	return Expr{kind: exprWrap, arg: &expr, castTo: &f}
@@ -328,7 +332,7 @@ func (e Expr) outputKind(input Kind) Kind {
 		return k
 	case exprCast, exprWrap:
 		return e.castTo.Kind
-	case exprNot:
+	case exprNot, exprLookup, exprCond:
 		return KindBool
 	case exprCall:
 		switch e.fn {

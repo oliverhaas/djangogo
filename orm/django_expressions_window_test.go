@@ -776,22 +776,30 @@ func TestWindowFilter(t *testing.T) {
 }
 
 // Ported from Django: tests/expressions_window/tests.py::WindowFunctionTests.test_filter_conditional_annotation
-// Django also annotates q_first_rank=Q(rank=1). Annotate takes an Expr, not
-// a Cond, so the port has only the Case annotation.
 func TestWindowFilterConditionalAnnotation(t *testing.T) {
 	ewEach(t, func(t *testing.T, db *orm.DB) {
 		qs := ewQS(db).Annotate(
 			"rank", orm.Window(orm.Rank()).PartitionBy("department").OrderBy("-salary"),
 			"case_first_rank", orm.Case(orm.When{Cond: orm.Q("rank", 1), Then: true}).Default(false),
+			"q_first_rank", orm.Q("rank", 1),
 		).OrderBy("name").ValuesList("name")
-		djangotest.AssertSequenceEqual(t, ewFlat(t, qs.Filter("case_first_rank", true)),
-			[]any{"Adams", "Johnson", "Miller", "Smith", "Wilkinson"})
+		for _, annotation := range []string{"case_first_rank", "q_first_rank"} {
+			t.Run(annotation, func(t *testing.T) {
+				djangotest.AssertSequenceEqual(t, ewFlat(t, qs.Filter(annotation, true)),
+					[]any{"Adams", "Johnson", "Miller", "Smith", "Wilkinson"})
+			})
+		}
 	})
 }
 
 // Ported from Django: tests/expressions_window/tests.py::WindowFunctionTests.test_filter_conditional_expression
 func TestWindowFilterConditionalExpression(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: lookup expressions such as Exact(lhs, rhs) as filter conditions, Django: test_filter_conditional_expression filters on Exact(Window(...), 1)")
+	ewEach(t, func(t *testing.T, db *orm.DB) {
+		qs := ewQS(db).Filter(orm.Exact(orm.Window(orm.Rank()).PartitionBy("department").OrderBy("-salary"), 1)).
+			OrderBy("name").ValuesList("name")
+		djangotest.AssertSequenceEqual(t, ewFlat(t, qs),
+			[]any{"Adams", "Johnson", "Miller", "Smith", "Wilkinson"})
+	})
 }
 
 // Ported from Django: tests/expressions_window/tests.py::WindowFunctionTests.test_filter_column_ref_rhs

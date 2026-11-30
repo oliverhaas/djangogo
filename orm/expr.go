@@ -57,6 +57,12 @@ const (
 	// filter, FilteredRelation, which Annotate and Alias take in place of a
 	// value.
 	exprFilteredRelation
+	// exprLookup is the lookup op of arg as a boolean expression, such as
+	// Exact. Its value is right when that is an Expr and value otherwise.
+	exprLookup
+	// exprCond is the condition filter as a boolean expression, which a
+	// Cond in Annotate or in the arguments of a function becomes.
+	exprCond
 )
 
 // Expr is an SQL value expression: a field reference (F), a literal (Value),
@@ -66,8 +72,10 @@ const (
 // Greatest, Least, Cast, a conditional expression (Case), the negation of a
 // boolean expression (Not), an expression of a given type
 // (ExpressionWrapper), the value of a query (Subquery, Exists), a field of
-// the query a subquery is part of (OuterRef) or an expression over a window
-// of rows (Window). It is immutable; every method returns a new Expr.
+// the query a subquery is part of (OuterRef), an expression over a window
+// of rows (Window) or a lookup as a boolean value (Exact, GreaterThan and
+// the other lookup expressions). It is immutable; every method returns a
+// new Expr.
 //
 // An Expr can be the value of a filter, so a column is compared with another
 // column or with a computed value:
@@ -97,7 +105,8 @@ type Expr struct {
 	fn       string
 	arg      *Expr
 	distinct bool
-	// filter is the condition of an aggregate's Filter, nil without one.
+	// filter is the condition of an aggregate's Filter, nil without one,
+	// and the condition of an exprCond.
 	filter *Cond
 	// output is the kind of the result of a function when typed is set.
 	// Without typed the result has the kind of the argument. hasOutput
@@ -147,8 +156,9 @@ func F(key string) Expr { return Expr{kind: exprField, key: key} }
 // wrapped automatically.
 func Value(v any) Expr { return Expr{kind: exprValue, value: v} }
 
-// toExpr returns x as an expression: an Expr unchanged, a queryset as its
-// Subquery, as Django resolves a QuerySet, and any other value as a literal.
+// toExpr returns x as an expression: an Expr unchanged, a Cond as its
+// boolean value and a queryset as its Subquery, as Django resolves a Q and
+// a QuerySet, and any other value as a literal.
 func toExpr(x any) Expr {
 	switch e := x.(type) {
 	case Expr:
@@ -157,6 +167,8 @@ func toExpr(x any) Expr {
 		if e != nil {
 			return *e
 		}
+	case Cond:
+		return condExpr(e)
 	case AnyQuerySet:
 		return Subquery(e)
 	}
@@ -396,6 +408,8 @@ func (e Expr) containsAggregate() bool {
 		return e.left.containsAggregate() || e.right.containsAggregate()
 	case exprFunc, exprCast, exprNot, exprWrap:
 		return e.arg.containsAggregate()
+	case exprLookup:
+		return e.arg.containsAggregate() || e.right != nil && e.right.containsAggregate()
 	case exprNode:
 		return e.node.aggregate()
 	case exprCall:

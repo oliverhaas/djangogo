@@ -150,6 +150,12 @@ func exprLabel(e Expr) string {
 		return "ExpressionWrapper(" + exprLabel(*e.arg) + ")"
 	case exprCase:
 		return "Case()"
+	case exprValue:
+		return "Value(" + formatCondValue(e.value) + ")"
+	case exprLookup:
+		return lookupLabel(e)
+	case exprCond:
+		return e.filter.String()
 	default:
 		return "Expr"
 	}

@@ -11,9 +11,7 @@ import (
 	"github.com/oliverhaas/djangogo/orm"
 )
 
-// Models ported from Django's tests/field_defaults/models.py. A field of
-// DBDefaultsFunction is left out: case_when needs the lookup expression
-// GreaterThan(2, 1), which the ORM does not have.
+// Models ported from Django's tests/field_defaults/models.py.
 
 // fdArticle is tests/field_defaults/models.py::Article.
 type fdArticle struct {
@@ -50,14 +48,14 @@ type fdDBDefaults struct {
 	Null *float64 `orm:"null;db_default=1.1"`
 }
 
-// fdDBDefaultsFunction is tests/field_defaults/models.py::DBDefaultsFunction
-// without case_when.
+// fdDBDefaultsFunction is tests/field_defaults/models.py::DBDefaultsFunction.
 type fdDBDefaultsFunction struct {
 	ID                   int64
 	Number               float64
 	Year                 int
 	Added                float64
 	MultipleSubfunctions float64
+	CaseWhen             int
 }
 
 // Meta sets the database defaults, which are expressions.
@@ -67,6 +65,8 @@ func (fdDBDefaultsFunction) Meta() orm.Meta {
 		"year":                  orm.ExtractYear(orm.Now()),
 		"added":                 orm.Pi().Add(4.5),
 		"multiple_subfunctions": orm.Coalesce(4.5, orm.Pi()),
+		"case_when": orm.Case(orm.When{Cond: orm.Q(orm.GreaterThan(2, 1)), Then: 3}).
+			Default(4),
 	}}
 }
 
@@ -225,13 +225,23 @@ func TestFieldDefaultsForeignKeyDBDefault(t *testing.T) {
 }
 
 // Ported from Django: tests/field_defaults/tests.py::DefaultTests.test_case_when_db_default_returning
+//
+// Go: both databases return the defaults from the INSERT, so reading
+// case_when runs no query; a struct field never does.
 func TestFieldDefaultsCaseWhenDBDefaultReturning(t *testing.T) {
-	t.Skip("FIXME-PORT: needs the lookup expression GreaterThan(2, 1), which the ORM does not have")
+	djangotest.EachDB(t, fieldDefaultsModels(), func(t *testing.T, db *orm.DB) {
+		m := create(t, db, &fdDBDefaultsFunction{})
+		djangotest.AssertEqual(t, m.CaseWhen, 3)
+	})
 }
 
 // Ported from Django: tests/field_defaults/tests.py::DefaultTests.test_case_when_db_default_no_returning
 func TestFieldDefaultsCaseWhenDBDefaultNoReturning(t *testing.T) {
-	t.Skip("FIXME-PORT: needs the lookup expression GreaterThan(2, 1), which the ORM does not have")
+	djangotest.EachDB(t, fieldDefaultsModels(), func(t *testing.T, db *orm.DB) {
+		m := create(t, db, &fdDBDefaultsFunction{})
+		must(t, orm.Query[fdDBDefaultsFunction](db).RefreshFromDB(context.Background(), m))
+		djangotest.AssertEqual(t, m.CaseWhen, 3)
+	})
 }
 
 // dbArticleHeadlines returns the headlines of the fdDBArticle rows.

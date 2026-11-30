@@ -380,6 +380,9 @@ func (c *compiler) addQ(cond Cond, currentNegated bool) (*whereNode, []*join, er
 // Exists. It casts no vote on the joins, as Django's build_filter returns no
 // used joins for one.
 func (c *compiler) buildExprFilter(e Expr) (*whereNode, error) {
+	if e.kind == exprLookup && e.err == nil {
+		return c.lookupWhere(e)
+	}
 	n, err := c.resolveExpr(e)
 	if err != nil {
 		return nil, err

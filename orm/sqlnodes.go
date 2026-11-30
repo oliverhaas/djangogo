@@ -840,14 +840,27 @@ func (n emptyAggNode) vtype() valueType { return n.agg.vtype() }
 // aggregate is true: the query still groups as for the aggregate.
 func (emptyAggNode) aggregate() bool { return true }
 
-// condNode is a condition used as a value: the filter of an aggregate, or the
-// column that an aggregate over a subquery filters on.
+// condNode is a condition used as a value: the filter of an aggregate, the
+// column that an aggregate over a subquery filters on, or a lookup
+// expression or a Cond in a value, which paren marks.
 type condNode struct {
 	where *whereNode
+	// paren parenthesizes the condition, which is then an operand, as
+	// Django wraps a lookup in parentheses.
+	paren bool
 }
 
-// render writes the condition.
-func (n condNode) render(w *sqlWriter) { n.where.render(w) }
+// render writes the condition, in parentheses with paren unless the
+// condition writes them itself.
+func (n condNode) render(w *sqlWriter) {
+	if !n.paren || n.where.negated || len(n.where.children) > 1 {
+		n.where.render(w)
+		return
+	}
+	w.write("(")
+	n.where.render(w)
+	w.write(")")
+}
 
 // vtype is bool.
 func (condNode) vtype() valueType { return typeBool }

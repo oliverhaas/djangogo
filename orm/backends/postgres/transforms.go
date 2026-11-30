@@ -88,6 +88,10 @@ func (Dialect) CastSQL(input, output orm.Kind, typ, tzname string) (string, []an
 		return "(({}) AT TIME ZONE %s)::" + typ, []any{tzname}, true
 	case input == orm.KindDate && output == orm.KindDateTime:
 		return "(({})::timestamp AT TIME ZONE %s)", []any{tzname}, true
+	case input == orm.KindBool && (strings.HasPrefix(typ, "BIGINT") || strings.HasPrefix(typ, "SMALLINT")):
+		// PostgreSQL casts a boolean to integer only, which Django's
+		// IntegerField is.
+		return "(({})::integer)::" + typ, nil, true
 	}
 	return "({})::" + typ, nil, true
 }

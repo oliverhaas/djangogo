@@ -1686,6 +1686,20 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   column default and fills the NULL rows with it when a field becomes
   NOT NULL. `checks` reports `fields.E012` for a database default that
   reads a field, such as `F("name")`, and for an aggregate.
+- Lookup expressions, Django's lookup classes as expressions: `Exact`,
+  `IExact`, `GreaterThan`, `GreaterThanOrEqual`, `LessThan`,
+  `LessThanOrEqual`, `In`, `Contains`, `IContains`, `StartsWith`,
+  `IStartsWith`, `EndsWith`, `IEndsWith`, `Range`, `IsNull`, `Regex`,
+  `IRegex`, `HasKey`, `HasKeys`, `HasAnyKeys` and `ContainedBy`. Each takes
+  a field name or an expression on the left and a value or an expression on
+  the right, such as `orm.GreaterThan(orm.F("year"), 1900)`. A lookup
+  expression is a condition of `Filter`, `Exclude`, `Q`, `When` and
+  `FilteredRelation`, and a boolean value of `Annotate`, `OrderBy`, the
+  functions and a database default. A `Cond` is a boolean value too:
+  `Annotate("recent", orm.Q("year__gte", 2000))`. A migration writes both
+  as Go code.
+- `ExpressionWrapper` of a `Value` with `orm.KindJSON` binds the value as
+  its JSON text, Django's `Value(v, output_field=JSONField())`.
 
 ### Changed
 
@@ -2136,6 +2150,12 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `multipart/form-data` when the form or an inline has a file input (the
   `has_file_field` context variable), and the admin binds the uploaded files
   of all these forms, as Django passes `request.FILES`.
+- On PostgreSQL, `lt` and `gte` with a float on an integer field truncated
+  the float, so `Filter("year__lt", 1942.5)` left out 1942. The float now
+  rounds up, as in Django.
+- On PostgreSQL, `Cast` of a boolean to `KindInt` or `KindSmallInt` failed
+  with "cannot cast type boolean to bigint". It now casts through
+  `integer`.
 
 ### Security
 

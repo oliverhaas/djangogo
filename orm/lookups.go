@@ -4,6 +4,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"math"
 	"reflect"
 	"slices"
 	"sort"
@@ -382,6 +383,16 @@ func (c *compiler) buildPredicate(lookup string, lhs sqlNode, field *Field, valu
 		return p, nil
 	}
 
+	// A float rounds up against an integer field under lt and gte, so that
+	// its fraction counts, as Django's IntegerFieldFloatRounding does.
+	if field != nil && isIntegerKind(field.Kind) && (lookup == lookupLt || lookup == lookupGte) {
+		switch f := value.(type) {
+		case float64:
+			value = math.Ceil(f)
+		case float32:
+			value = math.Ceil(float64(f))
+		}
+	}
 	rhs, err := c.prepValue(field, value, expectedModel)
 	if err != nil {
 		return nil, err
@@ -566,6 +577,8 @@ func (c *compiler) prepValue(field *Field, value any, expectedModel *Model) (sql
 			return nil, nil
 		}
 		return c.resolveExpr(*e)
+	case Cond:
+		return c.resolveExpr(condExpr(e))
 	}
 	v, err := plainValueForModel(c.q.db.Registry(), field, expectedModel, value)
 	if err != nil || v == nil {
@@ -591,6 +604,8 @@ func (c *compiler) prepPatternValue(field *Field, value any, expectedModel *Mode
 			return nil, nil
 		}
 		return c.resolveExpr(*e)
+	case Cond:
+		return c.resolveExpr(condExpr(e))
 	}
 	v, err := plainValueForModel(c.q.db.Registry(), field, expectedModel, value)
 	if err != nil || v == nil {

@@ -10,7 +10,8 @@ import (
 // Django's allowed_default: a literal, or a function or a computation of
 // literals, such as Now(), Pi().Add(4.5) or Coalesce(4.5, Pi()). An
 // expression that reads a field, an aggregate, a window, a query, a
-// collation or a condition on fields cannot.
+// collation or a condition on fields cannot. A lookup expression of
+// literals, such as GreaterThan(2, 1), can.
 func (e Expr) AllowedDefault() bool {
 	if e.err != nil {
 		return false
@@ -24,6 +25,13 @@ func (e Expr) AllowedDefault() bool {
 		return e.arg.AllowedDefault()
 	case exprCall:
 		return e.fn != fnCollate && !slices.ContainsFunc(e.args, func(a Expr) bool { return !a.AllowedDefault() })
+	case exprLookup:
+		if e.right != nil {
+			return e.arg.AllowedDefault() && e.right.AllowedDefault()
+		}
+		return e.arg.AllowedDefault() && !valueHasQuerySet(e.value)
+	case exprCond:
+		return e.filter.allowedDefault()
 	case exprCase:
 		for _, w := range e.whens {
 			if !w.Cond.allowedDefault() || !fieldOrExpr(w.Then).AllowedDefault() {

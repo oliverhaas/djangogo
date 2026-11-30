@@ -3,6 +3,7 @@ package orm_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -48,12 +49,37 @@ type lkTag struct {
 // Meta orders the tags as Django's Tag.Meta does.
 func (lkTag) Meta() orm.Meta { return orm.Meta{Ordering: []string{"name"}} }
 
-// lkSeason is Season of Django's tests/lookup/models.py, without the fields
-// that only its custom lookups use.
+// lkSeason is Season of Django's tests/lookup/models.py. NulledTextField is
+// a plain nullable text field: Django's NulledTextField only stores "" as
+// NULL, which a nil pointer does here.
 type lkSeason struct {
-	ID   int64
-	Year int64
-	Gt   int64 `orm:"null;blank"`
+	ID              int64
+	Year            int64
+	Gt              int64   `orm:"null;blank"`
+	NulledTextField *string `orm:"type=text;null"`
+}
+
+// lkGame is Game of Django's tests/lookup/models.py.
+type lkGame struct {
+	ID     int64
+	Season orm.FK[lkSeason] `orm:"on_delete=cascade;related_name=games"`
+	Home   string           `orm:"max_length=100"`
+	Away   string           `orm:"max_length=100"`
+}
+
+// lkProduct is Product of Django's tests/lookup/models.py.
+type lkProduct struct {
+	ID        int64
+	Name      string      `orm:"max_length=80"`
+	QtyTarget orm.Decimal `orm:"max_digits=6;decimal_places=2"`
+}
+
+// lkStock is Stock of Django's tests/lookup/models.py.
+type lkStock struct {
+	ID           int64
+	Product      orm.FK[lkProduct] `orm:"on_delete=cascade"`
+	Short        bool              `orm:"default=false"`
+	QtyAvailable orm.Decimal       `orm:"max_digits=6;decimal_places=2"`
 }
 
 // lkPlayer is Player of Django's tests/lookup/models.py.
@@ -71,7 +97,8 @@ type lkFixture struct {
 
 // lkModels returns the models of the lookup app.
 func lkModels() []any {
-	return []any{djangotest.App("lookup", &lkAuthor{}, &lkArticle{}, &lkTag{}, &lkSeason{}, &lkPlayer{})}
+	return []any{djangotest.App("lookup", &lkAuthor{}, &lkArticle{}, &lkTag{}, &lkSeason{}, &lkGame{},
+		&lkPlayer{}, &lkProduct{}, &lkStock{})}
 }
 
 // lkSetNull stores NULL in one column of one row. A plain Go field cannot
@@ -1063,5 +1090,367 @@ func TestLookupChainDateTimeLookups(t *testing.T) {
 			qs := orm.Query[lkArticle](db).Filter(tc.key, tc.value)
 			djangotest.AssertQuerySetEqual(t, qs, lkIDs(tc.want...), lkID, djangotest.Unordered())
 		}
+	})
+}
+
+// Ported from Django: tests/lookup/tests.py::LookupTests.test_lookup_rhs
+//
+// Go: a Cond is a boolean value as it is, so the second query of the Django
+// test, which wraps the Q in an ExpressionWrapper, is the first.
+func TestLookupLookupRHS(t *testing.T) {
+	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
+		product := create(t, db, &lkProduct{Name: "GME", QtyTarget: orm.MustDecimal("5000")})
+		stock1 := create(t, db, &lkStock{Product: fkOf(product), Short: true, QtyAvailable: orm.MustDecimal("180")})
+		stock2 := create(t, db, &lkStock{Product: fkOf(product), Short: false, QtyAvailable: orm.MustDecimal("5100")})
+		create(t, db, &lkStock{Product: fkOf(product), Short: false, QtyAvailable: orm.MustDecimal("4000")})
+
+		djangotest.AssertQuerySetEqual(t,
+			orm.Query[lkStock](db).Filter("short", orm.Q("qty_available__lt", orm.F("product__qty_target"))),
+			[]int64{stock1.ID, stock2.ID}, func(s lkStock) int64 { return s.ID }, djangotest.Unordered())
+	})
+}
+
+// Ported from Django: tests/lookup/tests.py::LookupTests.test_lookup_direct_value_rhs_unwrapped
+//
+// Go: the values are bound parameters, so the port checks that the right
+// side is a plain placeholder.
+func TestLookupLookupDirectValueRHSUnwrapped(t *testing.T) {
+	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
+		lkSetUp(t, db)
+		qc := djangotest.CaptureQueries(db)
+		djangotest.AssertEqual(t, mustExists(t, orm.Query[lkAuthor](db).Filter(orm.GreaterThan(2, 1))), true)
+		qc.Stop()
+		queries := qc.Queries()
+		if len(queries) != 1 {
+			t.Fatalf("%d queries executed, 1 expected", len(queries))
+		}
+		if !strings.Contains(queries[0].SQL, " > ? ") && !strings.Contains(queries[0].SQL, " > $2 ") {
+			t.Errorf("SQL %q does not compare with a plain parameter", queries[0].SQL)
+		}
+		djangotest.AssertSequenceEqual(t, queries[0].Args, []any{2, 1})
+	})
+}
+
+// lqFixture is the data of LookupQueryingTests.setUpTestData.
+type lqFixture struct {
+	s1, s2, s3 *lkSeason
+}
+
+// lqSetUp creates the seasons and games of LookupQueryingTests.
+func lqSetUp(t *testing.T, db *orm.DB) lqFixture {
+	t.Helper()
+	var f lqFixture
+	f.s1 = create(t, db, &lkSeason{Year: 1942, Gt: 1942})
+	f.s2 = create(t, db, &lkSeason{Year: 1842, Gt: 1942, NulledTextField: new("text")})
+	f.s3 = create(t, db, &lkSeason{Year: 2042, Gt: 1942})
+	create(t, db, &lkGame{Season: fkOf(f.s1), Home: "NY", Away: "Boston"})
+	create(t, db, &lkGame{Season: fkOf(f.s1), Home: "NY", Away: "Tampa"})
+	create(t, db, &lkGame{Season: fkOf(f.s3), Home: "Boston", Away: "Tampa"})
+	return f
+}
+
+// lqSeasons returns the seasons ordered by year, which the ports use where
+// Django compares the rows in any order.
+func lqSeasons(db *orm.DB) *orm.QuerySet[lkSeason] { return orm.Query[lkSeason](db).OrderBy("year") }
+
+// lqID returns the primary key of a season.
+func lqID(s lkSeason) int64 { return s.ID }
+
+// lqIDs returns the primary keys of seasons.
+func lqIDs(seasons ...*lkSeason) []int64 {
+	out := make([]int64, len(seasons))
+	for i, s := range seasons {
+		out[i] = s.ID
+	}
+	return out
+}
+
+// lqYearPairs checks the year and the annotation name of each season,
+// ordered by year.
+func lqYearPairs(t *testing.T, qs *orm.QuerySet[lkSeason], name string, want map[int64]bool) {
+	t.Helper()
+	rows := make([][]any, 0, 3)
+	for _, year := range []int64{1842, 1942, 2042} {
+		rows = append(rows, []any{year, want[year]})
+	}
+	assertValuesList(t, qs.OrderBy("year").ValuesList("year", name), rows)
+}
+
+// Ported from Django: tests/lookup/tests.py::LookupQueryingTests.test_annotate
+func TestLookupQueryingAnnotate(t *testing.T) {
+	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
+		lqSetUp(t, db)
+		qs := orm.Query[lkSeason](db).Annotate("equal", orm.Exact(orm.F("year"), 1942))
+		lqYearPairs(t, qs, "equal", map[int64]bool{1942: true, 1842: false, 2042: false})
+	})
+}
+
+// Ported from Django: tests/lookup/tests.py::LookupQueryingTests.test_alias
+func TestLookupQueryingAlias(t *testing.T) {
+	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
+		f := lqSetUp(t, db)
+		qs := lqSeasons(db).Alias("greater", orm.GreaterThan(orm.F("year"), 1910))
+		djangotest.AssertQuerySetEqual(t, qs.Filter("greater", true), lqIDs(f.s1, f.s3), lqID)
+	})
+}
+
+// Ported from Django: tests/lookup/tests.py::LookupQueryingTests.test_annotate_value_greater_than_value
+func TestLookupQueryingAnnotateValueGreaterThanValue(t *testing.T) {
+	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
+		lqSetUp(t, db)
+		qs := orm.Query[lkSeason](db).Annotate("greater", orm.GreaterThan(orm.Value(40), orm.Value(30)))
+		lqYearPairs(t, qs, "greater", map[int64]bool{1942: true, 1842: true, 2042: true})
+	})
+}
+
+// Ported from Django: tests/lookup/tests.py::LookupQueryingTests.test_annotate_field_greater_than_field
+func TestLookupQueryingAnnotateFieldGreaterThanField(t *testing.T) {
+	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
+		lqSetUp(t, db)
+		qs := orm.Query[lkSeason](db).Annotate("greater", orm.GreaterThan(orm.F("year"), orm.F("gt")))
+		lqYearPairs(t, qs, "greater", map[int64]bool{1942: false, 1842: false, 2042: true})
+	})
+}
+
+// Ported from Django: tests/lookup/tests.py::LookupQueryingTests.test_annotate_field_greater_than_value
+func TestLookupQueryingAnnotateFieldGreaterThanValue(t *testing.T) {
+	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
+		lqSetUp(t, db)
+		qs := orm.Query[lkSeason](db).Annotate("greater", orm.GreaterThan(orm.F("year"), orm.Value(1930)))
+		lqYearPairs(t, qs, "greater", map[int64]bool{1942: true, 1842: false, 2042: true})
+	})
+}
+
+// Ported from Django: tests/lookup/tests.py::LookupQueryingTests.test_annotate_field_greater_than_literal
+func TestLookupQueryingAnnotateFieldGreaterThanLiteral(t *testing.T) {
+	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
+		lqSetUp(t, db)
+		qs := orm.Query[lkSeason](db).Annotate("greater", orm.GreaterThan(orm.F("year"), 1930))
+		lqYearPairs(t, qs, "greater", map[int64]bool{1942: true, 1842: false, 2042: true})
+	})
+}
+
+// Ported from Django: tests/lookup/tests.py::LookupQueryingTests.test_annotate_literal_greater_than_field
+func TestLookupQueryingAnnotateLiteralGreaterThanField(t *testing.T) {
+	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
+		lqSetUp(t, db)
+		qs := orm.Query[lkSeason](db).Annotate("greater", orm.GreaterThan(1930, orm.F("year")))
+		lqYearPairs(t, qs, "greater", map[int64]bool{1942: false, 1842: true, 2042: false})
+	})
+}
+
+// Ported from Django: tests/lookup/tests.py::LookupQueryingTests.test_annotate_less_than_float
+func TestLookupQueryingAnnotateLessThanFloat(t *testing.T) {
+	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
+		lqSetUp(t, db)
+		qs := orm.Query[lkSeason](db).Annotate("lesser", orm.LessThan(orm.F("year"), 1942.1))
+		lqYearPairs(t, qs, "lesser", map[int64]bool{1942: true, 1842: true, 2042: false})
+	})
+}
+
+// Ported from Django: tests/lookup/tests.py::LookupQueryingTests.test_annotate_greater_than_or_equal
+func TestLookupQueryingAnnotateGreaterThanOrEqual(t *testing.T) {
+	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
+		lqSetUp(t, db)
+		qs := orm.Query[lkSeason](db).Annotate("greater", orm.GreaterThanOrEqual(orm.F("year"), 1942))
+		lqYearPairs(t, qs, "greater", map[int64]bool{1942: true, 1842: false, 2042: true})
+	})
+}
+
+// Ported from Django: tests/lookup/tests.py::LookupQueryingTests.test_annotate_greater_than_or_equal_float
+func TestLookupQueryingAnnotateGreaterThanOrEqualFloat(t *testing.T) {
+	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
+		lqSetUp(t, db)
+		qs := orm.Query[lkSeason](db).Annotate("greater", orm.GreaterThanOrEqual(orm.F("year"), 1942.1))
+		lqYearPairs(t, qs, "greater", map[int64]bool{1942: false, 1842: false, 2042: true})
+	})
+}
+
+// lqGte is Exact(F("year"), 1942) | GreaterThan(F("year"), 1942) of the
+// Django tests. Go: Django's | of two lookups builds a Q, which Q and Or
+// build here.
+func lqGte() orm.Cond {
+	return orm.Q(orm.Exact(orm.F("year"), 1942)).Or(orm.Q(orm.GreaterThan(orm.F("year"), 1942)))
+}
+
+// Ported from Django: tests/lookup/tests.py::LookupQueryingTests.test_combined_lookups
+func TestLookupQueryingCombinedLookups(t *testing.T) {
+	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
+		lqSetUp(t, db)
+		qs := orm.Query[lkSeason](db).Annotate("gte", lqGte())
+		lqYearPairs(t, qs, "gte", map[int64]bool{1942: true, 1842: false, 2042: true})
+	})
+}
+
+// Ported from Django: tests/lookup/tests.py::LookupQueryingTests.test_lookup_in_filter
+func TestLookupQueryingLookupInFilter(t *testing.T) {
+	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
+		f := lqSetUp(t, db)
+		djangotest.AssertQuerySetEqual(t, lqSeasons(db).Filter(orm.GreaterThan(orm.F("year"), 1910)),
+			lqIDs(f.s1, f.s3), lqID)
+	})
+}
+
+// Ported from Django: tests/lookup/tests.py::LookupQueryingTests.test_isnull_lookup_in_filter
+func TestLookupQueryingIsnullLookupInFilter(t *testing.T) {
+	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
+		f := lqSetUp(t, db)
+		djangotest.AssertQuerySetEqual(t, lqSeasons(db).Filter(orm.IsNull(orm.F("nulled_text_field"), false)),
+			lqIDs(f.s2), lqID)
+		djangotest.AssertQuerySetEqual(t, lqSeasons(db).Filter(orm.IsNull(orm.F("nulled_text_field"), true)),
+			lqIDs(f.s1, f.s3), lqID)
+	})
+}
+
+// Ported from Django: tests/lookup/tests.py::LookupQueryingTests.test_in_lookup_in_filter
+func TestLookupQueryingInLookupInFilter(t *testing.T) {
+	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
+		f := lqSetUp(t, db)
+		tests := []struct {
+			years   []int64
+			seasons []*lkSeason
+		}{
+			{[]int64{}, nil},
+			{[]int64{1942}, []*lkSeason{f.s1}},
+			{[]int64{1842}, []*lkSeason{f.s2}},
+			{[]int64{2042}, []*lkSeason{f.s3}},
+			{[]int64{1942, 1842}, []*lkSeason{f.s1, f.s2}},
+			{[]int64{1942, 2042}, []*lkSeason{f.s1, f.s3}},
+			{[]int64{1842, 2042}, []*lkSeason{f.s2, f.s3}},
+			{[]int64{1942, 1942, 1942}, []*lkSeason{f.s1}},
+			{[]int64{1942, 2042, 1842}, []*lkSeason{f.s1, f.s2, f.s3}},
+		}
+		for _, tt := range tests {
+			t.Run(fmt.Sprint(tt.years), func(t *testing.T) {
+				qs := orm.Query[lkSeason](db).Filter(orm.In(orm.F("year"), tt.years)).OrderBy("pk")
+				djangotest.AssertQuerySetEqual(t, qs, lqIDs(tt.seasons...), lqID)
+			})
+		}
+	})
+}
+
+// Ported from Django: tests/lookup/tests.py::LookupQueryingTests.test_filter_lookup_lhs
+func TestLookupQueryingFilterLookupLHS(t *testing.T) {
+	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
+		f := lqSetUp(t, db)
+		qs := lqSeasons(db).Annotate("before_20", orm.LessThan(orm.F("year"), 2000)).
+			Filter("before_20", orm.LessThan(orm.F("year"), 1900))
+		djangotest.AssertQuerySetEqual(t, qs, lqIDs(f.s2, f.s3), lqID)
+	})
+}
+
+// Ported from Django: tests/lookup/tests.py::LookupQueryingTests.test_filter_wrapped_lookup_lhs
+//
+// Go: a Cond is a boolean value as it is, without Django's ExpressionWrapper.
+func TestLookupQueryingFilterWrappedLookupLHS(t *testing.T) {
+	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
+		lqSetUp(t, db)
+		qs := lqSeasons(db).Annotate("before_20", orm.Q("year__lt", 2000)).
+			Filter("before_20", orm.LessThan(orm.F("year"), 1900)).ValuesList("year")
+		assertFlat(t, qs, []any{int64(1842), int64(2042)})
+	})
+}
+
+// Ported from Django: tests/lookup/tests.py::LookupQueryingTests.test_filter_exists_lhs
+func TestLookupQueryingFilterExistsLHS(t *testing.T) {
+	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
+		f := lqSetUp(t, db)
+		qs := lqSeasons(db).Annotate("before_20", orm.Exists(
+			orm.Query[lkSeason](db).Filter("pk", orm.OuterRef("pk"), "year__lt", 2000),
+		)).Filter("before_20", orm.LessThan(orm.F("year"), 1900))
+		djangotest.AssertQuerySetEqual(t, qs, lqIDs(f.s2, f.s3), lqID)
+	})
+}
+
+// Ported from Django: tests/lookup/tests.py::LookupQueryingTests.test_filter_subquery_lhs
+//
+// Go: Values takes keys, so the inner query annotates the lookup first.
+func TestLookupQueryingFilterSubqueryLHS(t *testing.T) {
+	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
+		f := lqSetUp(t, db)
+		qs := lqSeasons(db).Annotate("before_20", orm.Subquery(
+			orm.Query[lkSeason](db).Filter("pk", orm.OuterRef("pk")).
+				Annotate("lesser", orm.LessThan(orm.F("year"), 2000)).Values("lesser"),
+		)).Filter("before_20", orm.LessThan(orm.F("year"), 1900))
+		djangotest.AssertQuerySetEqual(t, qs, lqIDs(f.s2, f.s3), lqID)
+	})
+}
+
+// Ported from Django: tests/lookup/tests.py::LookupQueryingTests.test_combined_lookups_in_filter
+func TestLookupQueryingCombinedLookupsInFilter(t *testing.T) {
+	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
+		f := lqSetUp(t, db)
+		djangotest.AssertQuerySetEqual(t, lqSeasons(db).Filter(lqGte()), lqIDs(f.s1, f.s3), lqID)
+	})
+}
+
+// Ported from Django: tests/lookup/tests.py::LookupQueryingTests.test_combined_annotated_lookups_in_filter
+func TestLookupQueryingCombinedAnnotatedLookupsInFilter(t *testing.T) {
+	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
+		f := lqSetUp(t, db)
+		qs := lqSeasons(db).Annotate("gte", lqGte()).Filter("gte", true)
+		djangotest.AssertQuerySetEqual(t, qs, lqIDs(f.s1, f.s3), lqID)
+	})
+}
+
+// Ported from Django: tests/lookup/tests.py::LookupQueryingTests.test_combined_annotated_lookups_in_filter_false
+func TestLookupQueryingCombinedAnnotatedLookupsInFilterFalse(t *testing.T) {
+	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
+		f := lqSetUp(t, db)
+		qs := lqSeasons(db).Annotate("gte", lqGte()).Filter("gte", false)
+		djangotest.AssertQuerySetEqual(t, qs, lqIDs(f.s2), lqID)
+	})
+}
+
+// Ported from Django: tests/lookup/tests.py::LookupQueryingTests.test_lookup_in_order_by
+func TestLookupQueryingLookupInOrderBy(t *testing.T) {
+	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
+		f := lqSetUp(t, db)
+		qs := orm.Query[lkSeason](db).OrderBy(orm.LessThan(orm.F("year"), 1910), orm.F("year"))
+		djangotest.AssertQuerySetEqual(t, qs, lqIDs(f.s1, f.s3, f.s2), lqID)
+	})
+}
+
+// Ported from Django: tests/lookup/tests.py::LookupQueryingTests.test_aggregate_combined_lookup
+func TestLookupQueryingAggregateCombinedLookup(t *testing.T) {
+	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
+		lqSetUp(t, db)
+		expression := orm.Cast(orm.GreaterThan(orm.F("year"), 1900), orm.Field{Kind: orm.KindInt})
+		got, err := orm.Query[lkSeason](db).Aggregate(context.Background(), "modern", orm.Sum(expression))
+		if err != nil {
+			t.Fatalf("Aggregate: %v", err)
+		}
+		djangotest.AssertEqual(t, got["modern"], any(int64(2)))
+	})
+}
+
+// Ported from Django: tests/lookup/tests.py::LookupQueryingTests.test_conditional_expression
+func TestLookupQueryingConditionalExpression(t *testing.T) {
+	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
+		lqSetUp(t, db)
+		qs := lqSeasons(db).Annotate("century", orm.Case(orm.When{
+			Cond: orm.Q(orm.GreaterThan(orm.F("year"), 1900), orm.LessThanOrEqual(orm.F("year"), 2000)),
+			Then: orm.Value("20th"),
+		}).Default(orm.Value("other"))).Values("year", "century")
+		assertValues(t, qs, []map[string]any{
+			{"year": int64(1842), "century": "other"},
+			{"year": int64(1942), "century": "20th"},
+			{"year": int64(2042), "century": "other"},
+		})
+	})
+}
+
+// Ported from Django: tests/lookup/tests.py::LookupQueryingTests.test_multivalued_join_reuse
+//
+// Go: Django's & of a lookup and a Q builds a Q, which Q builds here, so
+// the second query of the Django test is the first.
+func TestLookupQueryingMultivaluedJoinReuse(t *testing.T) {
+	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
+		f := lqSetUp(t, db)
+		got := mustGet(t, orm.Query[lkSeason](db), orm.Exact(orm.F("games__home"), "NY"), "games__away", "Boston")
+		djangotest.AssertEqual(t, got.ID, f.s1.ID)
+		got = mustGet(t, orm.Query[lkSeason](db),
+			orm.Q(orm.Exact(orm.F("games__home"), "NY"), orm.Exact(orm.F("games__away"), "Boston")))
+		djangotest.AssertEqual(t, got.ID, f.s1.ID)
 	})
 }

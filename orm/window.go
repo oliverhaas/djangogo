@@ -346,6 +346,10 @@ func exprClassName(e Expr) string {
 			return "KeyTextTransform"
 		}
 		return "KeyTransform"
+	case exprLookup:
+		return lookupFuncs[e.op]
+	case exprCond:
+		return "Q"
 	default:
 		return "Expression"
 	}

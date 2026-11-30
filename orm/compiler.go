@@ -210,7 +210,7 @@ func (c *compiler) resolveExpr(e Expr) (sqlNode, error) {
 	if e.distinct && e.kind != exprAggregate {
 		return nil, errors.New("orm: Distinct applies to aggregates only")
 	}
-	if e.filter != nil && e.kind != exprAggregate {
+	if e.filter != nil && e.kind != exprAggregate && e.kind != exprCond {
 		return nil, errors.New("orm: Filter applies to aggregates only")
 	}
 	if e.def != nil && e.kind != exprCase && e.kind != exprAggregate &&
@@ -297,13 +297,34 @@ func (c *compiler) resolveExpr(e Expr) (sqlNode, error) {
 		}
 		return convertNode{inner: arg, to: e.castTo, input: valueKind(arg.vtype())}, nil
 	case exprWrap:
-		arg, err := c.resolveExpr(*e.arg)
+		var arg sqlNode
+		var err error
+		if e.castTo.Kind == KindJSON && e.arg.kind == exprValue {
+			arg, err = c.prepValue(jsonField, e.arg.value, nil)
+			if err == nil && arg == nil {
+				arg = paramNode{}
+			}
+		} else {
+			arg, err = c.resolveExpr(*e.arg)
+		}
 		if err != nil {
 			return nil, err
 		}
 		return typedNode{node: arg, typ: fieldValueType(e.castTo)}, nil
 	case exprCase:
 		return c.resolveCase(e)
+	case exprLookup:
+		where, err := c.lookupWhere(e)
+		if err != nil {
+			return nil, err
+		}
+		return condValue(where, where.simplify()), nil
+	case exprCond:
+		where, match, err := c.condition(e.filter)
+		if err != nil {
+			return nil, err
+		}
+		return condValue(where, match), nil
 	case exprNot:
 		arg, err := c.resolveExpr(*e.arg)
 		if err != nil {

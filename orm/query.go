@@ -431,9 +431,9 @@ func checkAlias(name string) error {
 }
 
 // parseAnnotations reads the arguments of Annotate and Aggregate: a string
-// name followed by its Expr, or a bare aggregate that takes Django's default
-// alias "<key>__<function>". what names the arguments in an error:
-// "annotations" or "aggregates".
+// name followed by its Expr or a Cond, the boolean value of the condition,
+// or a bare aggregate that takes Django's default alias "<key>__<function>".
+// what names the arguments in an error: "annotations" or "aggregates".
 func parseAnnotations(args []any, what string) ([]annotation, error) {
 	var out []annotation
 	for i := 0; i < len(args); i++ {
@@ -443,8 +443,13 @@ func parseAnnotations(args []any, what string) ([]annotation, error) {
 				return nil, fmt.Errorf("orm: annotation %q has no expression", a)
 			}
 			i++
-			e, ok := args[i].(Expr)
-			if !ok {
+			var e Expr
+			switch v := args[i].(type) {
+			case Expr:
+				e = v
+			case Cond:
+				e = condExpr(v)
+			default:
 				return nil, fmt.Errorf("orm: annotation %q requires an orm.Expr, got %T", a, args[i])
 			}
 			if a == "" {

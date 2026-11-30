@@ -805,7 +805,14 @@ func TestFilteredRelationConditionalExpression(t *testing.T) {
 
 // Ported from Django: tests/filtered_relation/tests.py::FilteredRelationTests.test_expression_outside_relation_name
 func TestFilteredRelationExpressionOutsideRelationName(t *testing.T) {
-	t.Skip("needs lookup expressions such as Exact(lhs, rhs), which the ORM does not have yet")
+	frEach(t, func(t *testing.T, db *orm.DB, _ frFixture) {
+		qs := orm.Query[frAuthor](db).Annotate("book_editor", orm.FilteredRelation("book__editor", orm.Q(
+			orm.Exact(orm.F("book__author__name"), "Alice"),
+			orm.Value(true),
+			"book__title__startswith", "Poem",
+		))).Filter("book_editor__isnull", false)
+		djangotest.AssertQuerySetEqual(t, qs, []string{"Alice"}, frName)
+	})
 }
 
 // Ported from Django: tests/filtered_relation/tests.py::FilteredRelationTests.test_conditional_expression_with_case
@@ -819,41 +826,64 @@ func TestFilteredRelationConditionalExpressionWithCase(t *testing.T) {
 	})
 }
 
-// The second condition of the Django test, an ExpressionWrapper of a Q
-// with Exact(F("book__author__name"), "Alice"), needs lookup expressions,
-// which the ORM does not have yet.
-//
 // Ported from Django: tests/filtered_relation/tests.py::FilteredRelationTests.test_conditional_expression_outside_relation_name
+//
+// Go: a Cond is a boolean value as it is, so the second condition nests the
+// Q in a Q where Django wraps it in an ExpressionWrapper.
 func TestFilteredRelationConditionalExpressionOutsideRelationName(t *testing.T) {
 	frEach(t, func(t *testing.T, db *orm.DB, _ frFixture) {
-		condition := orm.Q(orm.Case(orm.When{Cond: orm.Q("book__author__name", "Alice"), Then: orm.Value(true)}).
-			Default(orm.Value(false)))
-		qs := orm.Query[frAuthor](db).Annotate("book_editor", orm.FilteredRelation("book__editor", condition)).
-			Filter("book_editor__isnull", true)
-		djangotest.AssertQuerySetEqual(t, qs, []string{"Jane", "Jane"}, frName)
+		tests := []orm.Cond{
+			orm.Q(orm.Case(orm.When{Cond: orm.Q("book__author__name", "Alice"), Then: orm.Value(true)}).
+				Default(orm.Value(false))),
+			orm.Q(orm.Q(orm.Value(true), orm.Exact(orm.F("book__author__name"), "Alice"))),
+		}
+		for _, condition := range tests {
+			t.Run(condition.String(), func(t *testing.T) {
+				qs := orm.Query[frAuthor](db).Annotate("book_editor", orm.FilteredRelation("book__editor", condition)).
+					Filter("book_editor__isnull", true)
+				djangotest.AssertQuerySetEqual(t, qs, []string{"Jane", "Jane"}, frName)
+			})
+		}
 	})
 }
 
-// The second condition of the Django test, IStartsWith(F("book__title"),
-// "poem"), needs lookup expressions, which the ORM does not have yet.
-//
 // Ported from Django: tests/filtered_relation/tests.py::FilteredRelationTests.test_conditional_expression_with_lookup
 func TestFilteredRelationConditionalExpressionWithLookup(t *testing.T) {
 	frEach(t, func(t *testing.T, db *orm.DB, _ frFixture) {
-		qs := orm.Query[frAuthor](db).Annotate("poem_book", orm.FilteredRelation("book",
-			orm.Q("book__title__istartswith", "poem"))).Filter("poem_book__isnull", false)
-		djangotest.AssertQuerySetEqual(t, qs, []string{"Alice"}, frName)
+		lookups := []orm.Cond{
+			orm.Q("book__title__istartswith", "poem"),
+			orm.Q(orm.IStartsWith(orm.F("book__title"), "poem")),
+		}
+		for _, condition := range lookups {
+			t.Run(condition.String(), func(t *testing.T) {
+				qs := orm.Query[frAuthor](db).Annotate("poem_book", orm.FilteredRelation("book", condition)).
+					Filter("poem_book__isnull", false)
+				djangotest.AssertQuerySetEqual(t, qs, []string{"Alice"}, frName)
+			})
+		}
 	})
 }
 
 // Ported from Django: tests/filtered_relation/tests.py::FilteredRelationTests.test_conditional_expression_with_expressionwrapper
+//
+// Go: a Cond is a boolean value as it is, so the condition nests the Q in a
+// Q where Django wraps it in an ExpressionWrapper.
 func TestFilteredRelationConditionalExpressionWithExpressionWrapper(t *testing.T) {
-	t.Skip("needs lookup expressions such as Exact(lhs, rhs), which the ORM does not have yet")
+	frEach(t, func(t *testing.T, db *orm.DB, _ frFixture) {
+		qs := orm.Query[frAuthor](db).Annotate("poem_book", orm.FilteredRelation("book",
+			orm.Q(orm.Q(orm.Exact(orm.F("book__title"), "Poem by Alice"))))).Filter("poem_book__isnull", false)
+		djangotest.AssertQuerySetEqual(t, qs, []string{"Alice"}, frName)
+	})
 }
 
 // Ported from Django: tests/filtered_relation/tests.py::FilteredRelationTests.test_conditional_expression_with_multiple_fields
 func TestFilteredRelationConditionalExpressionWithMultipleFields(t *testing.T) {
-	t.Skip("needs lookup expressions such as Exact(lhs, rhs), which the ORM does not have yet")
+	frEach(t, func(t *testing.T, db *orm.DB, _ frFixture) {
+		qs := orm.Query[frAuthor](db).Annotate("my_books", orm.FilteredRelation("book__author",
+			orm.Q(orm.Exact(orm.F("book__author__name"), orm.F("book__author__name"))))).
+			Filter("my_books__isnull", true)
+		djangotest.AssertQuerySetEqual(t, qs, []string{}, frName)
+	})
 }
 
 // Ported from Django: tests/filtered_relation/tests.py::FilteredRelationTests.test_conditional_expression_rhs_contains_relation_name
