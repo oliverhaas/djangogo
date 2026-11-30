@@ -14,6 +14,7 @@ import (
 	"unicode"
 
 	"github.com/oliverhaas/djangogo/internal/duration"
+	"github.com/oliverhaas/djangogo/timezone"
 	"github.com/oliverhaas/djangogo/validators"
 )
 
@@ -388,13 +389,13 @@ func toPythonDateTime(f *Field, value any) (any, error) {
 	}
 	switch v := value.(type) {
 	case time.Time:
-		return v.UTC(), nil
+		return v, nil
 	case Date:
-		return v.Time(), nil
+		return naiveDateTime(v.Time()), nil
 	case string:
 		if t, wellFormatted, validDT := parseDateTimeString(v); wellFormatted {
 			if validDT {
-				return t.UTC(), nil
+				return t, nil
 			}
 			return nil, fieldInvalidError(
 				f,
@@ -405,7 +406,7 @@ func toPythonDateTime(f *Field, value any) (any, error) {
 		}
 		if d, wellFormatted, validDate := parseDateString(v); wellFormatted {
 			if validDate {
-				return d.Time(), nil
+				return naiveDateTime(d.Time()), nil
 			}
 			return nil, fieldInvalidError(
 				f,
@@ -430,8 +431,20 @@ func toPythonDateTime(f *Field, value any) (any, error) {
 	}
 }
 
+// naiveDateTime returns the time that the date and the clock time of t, a
+// value without an offset, name: in the default time zone with
+// Settings.UseTZ, as Django's get_prep_value makes a naive datetime aware,
+// and in UTC, the time zone the ORM writes, without it.
+func naiveDateTime(t time.Time) time.Time {
+	if !timezone.CurrentConfig().UseTZ {
+		return t
+	}
+	return timezone.MakeAware(t, timezone.Default())
+}
+
 // parseDateTimeString parses s with Django's datetime_re, distinguishing format
-// errors from out-of-range calendar or clock components.
+// errors from out-of-range calendar or clock components. A value with an
+// offset keeps it, and one without is read by naiveDateTime.
 func parseDateTimeString(s string) (t time.Time, wellFormatted, validDT bool) {
 	m := dateTimeRE.FindStringSubmatch(s)
 	if m == nil {
@@ -470,11 +483,16 @@ func parseDateTimeString(s string) (t time.Time, wellFormatted, validDT bool) {
 		if tz[0] == '-' {
 			offset = -offset
 		}
-		loc = time.FixedZone("", offset)
+		if offset != 0 {
+			loc = timezone.Fixed(time.Duration(offset) * time.Second)
+		}
 	}
 	constructed := time.Date(year, time.Month(month), day, hour, minute, second, nanos, loc)
 	if constructed.Year() != year || int(constructed.Month()) != month || constructed.Day() != day {
 		return time.Time{}, true, false
+	}
+	if m[8] == "" {
+		constructed = naiveDateTime(constructed)
 	}
 	return constructed, true, true
 }

@@ -221,7 +221,9 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
 - **Querying:** the SQL of a constraint or an index reads a datetime in UTC
   in the date and time transforms (`__year`, `__date`, `__hour` and the
   others), `Extract` and `Trunc`, where Django uses the current time zone.
-  Without `UseTZ` a query also reads a datetime in UTC, as it is stored.
+  Without `UseTZ` a query also reads a datetime in UTC, as it is stored,
+  and the serializers write it with the offset of UTC, where Django writes
+  a naive datetime.
   A transform of `RegisterTransform` applies to one
   field kind, where Django's registration on `CharField` also covers its
   subclasses. There is no `extra()`, no fetch modes, no `Alias`, no

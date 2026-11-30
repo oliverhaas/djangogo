@@ -1591,6 +1591,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - The admin showed and filtered a datetime in UTC. With `Settings.UseTZ`
   the changelist, the change form, read-only fields, the date hierarchy and
   the date filter now use the current time zone of the request.
+- The serializers wrote every datetime in UTC, and a fixture or a query
+  read a datetime without an offset in UTC. The serializers now keep the
+  offset of a datetime, such as `+07:00`. With `Settings.UseTZ` a datetime
+  without an offset now reads in `Settings.TimeZone`, as Django makes a
+  naive datetime aware in the default time zone.
 - Flat pages in the admin: `flatpages.Admin` and `flatpages.NewForm` reject
   a URL without its slashes or with the URL of another page of the same
   site. `flatpages.Sitemap` lists the public pages of a site, and the

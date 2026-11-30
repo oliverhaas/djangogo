@@ -502,7 +502,9 @@ func kindValue(f *orm.Field, fv reflect.Value) (any, error) {
 			if t.IsZero() && f.Null {
 				return nil, nil
 			}
-			return t.UTC(), nil
+			// Keep the offset of the time, as Django keeps the time zone of
+			// an aware datetime.
+			return t, nil
 		}
 	case orm.KindDate:
 		switch v := fv.Interface().(type) {
