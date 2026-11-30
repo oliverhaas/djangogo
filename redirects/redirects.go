@@ -28,16 +28,15 @@
 package redirects
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
-	"maps"
 	"net/http"
 	"strings"
 
 	"github.com/oliverhaas/djangogo/admin"
 	"github.com/oliverhaas/djangogo/apps"
 	"github.com/oliverhaas/djangogo/conf"
+	"github.com/oliverhaas/djangogo/internal/fallback"
 	"github.com/oliverhaas/djangogo/orm"
 	"github.com/oliverhaas/djangogo/sites"
 	"github.com/oliverhaas/djangogo/views"
@@ -117,33 +116,19 @@ func FallbackMiddleware(reg *apps.Registry, opts Options) (func(http.Handler) ht
 	if reg == nil || !reg.IsInstalled(sites.App{}.Name()) {
 		return nil, &conf.ImproperlyConfigured{Msg: errSitesNotInstalled}
 	}
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			before := w.Header().Clone()
-			hw := &holdWriter{ResponseWriter: w}
-			next.ServeHTTP(hw, r)
-			if !hw.held {
-				return
-			}
-			rd, err := opts.lookup(r)
-			if err == nil && rd == nil {
-				// No redirect was found: send the 404.
-				w.WriteHeader(http.StatusNotFound)
-				_, _ = w.Write(hw.body.Bytes())
-				return
-			}
-			// Drop the headers of the 404.
-			h := w.Header()
-			clear(h)
-			maps.Copy(h, before)
-			if err == nil {
-				err = opts.answer(w, r, rd)
-			}
-			if err != nil {
-				views.ServeError(w, r, nil, err)
-			}
-		})
-	}, nil
+	return fallback.Middleware(func(w http.ResponseWriter, r *http.Request) bool {
+		rd, err := opts.lookup(r)
+		if err == nil && rd == nil {
+			return false
+		}
+		if err == nil {
+			err = opts.answer(w, r, rd)
+		}
+		if err != nil {
+			views.ServeError(w, r, nil, err)
+		}
+		return true
+	}), nil
 }
 
 // lookup returns the Redirect of the path of r on the current site, or nil
@@ -200,56 +185,3 @@ func (o Options) answer(w http.ResponseWriter, r *http.Request, rd *Redirect) er
 	}
 	return views.Redirector{Permanent: true}.ToURL(w, r, rd.NewPath)
 }
-
-// holdWriter passes a response through, except a 404: it holds the status
-// and the body of a 404 back until FallbackMiddleware has looked for a
-// redirect.
-type holdWriter struct {
-	http.ResponseWriter
-	// wrote is set once the status is sent or held.
-	wrote bool
-	// held is set when the status is a held 404.
-	held bool
-	// body is the body of the held 404.
-	body bytes.Buffer
-}
-
-// WriteHeader holds a 404 back and sends any other status.
-func (w *holdWriter) WriteHeader(code int) {
-	informational := code >= 100 && code < 200 && code != http.StatusSwitchingProtocols
-	switch {
-	case w.held:
-		return
-	case !w.wrote && code == http.StatusNotFound:
-		w.wrote, w.held = true, true
-		return
-	case !informational:
-		w.wrote = true
-	}
-	w.ResponseWriter.WriteHeader(code)
-}
-
-// Write keeps the body of a held 404 and sends any other body.
-func (w *holdWriter) Write(b []byte) (int, error) {
-	if !w.wrote {
-		w.WriteHeader(http.StatusOK)
-	}
-	if w.held {
-		return w.body.Write(b)
-	}
-	return w.ResponseWriter.Write(b)
-}
-
-// Flush sends what was written so far, except a held 404.
-func (w *holdWriter) Flush() {
-	if w.held {
-		return
-	}
-	if !w.wrote {
-		w.WriteHeader(http.StatusOK)
-	}
-	_ = http.NewResponseController(w.ResponseWriter).Flush()
-}
-
-// Unwrap returns the wrapped writer, for http.ResponseController.
-func (w *holdWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }

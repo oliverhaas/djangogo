@@ -147,6 +147,7 @@ go run . startproject --template https://example.com/blog_template.tgz blog
 | `feedgenerator`   | RSS 2.0, RSS 0.91 and Atom 1.0 feed documents.                             |
 | `syndication`     | Views that serve the RSS or Atom feed of a channel and its items.          |
 | `redirects`       | Redirects of the old paths of a site, for the pages that are not found.    |
+| `flatpages`       | Simple HTML pages of a site, stored in the database.                       |
 | `messages`        | One-time messages for the next page, in a signed cookie or the session.    |
 | `mail`            | Email messages and the SMTP, console, file, locmem and dummy backends.     |
 | `files`           | File storages on disk or in memory, uploaded files and `STORAGES` aliases. |
@@ -285,6 +286,11 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
   publication or update date.
 - **Redirects:** the redirects app does not register its admin. Register
   `redirects.Admin()` with the admin site from an app of the project.
+- **Flat pages:** without `Options.Debug`, an error of the fallback
+  middleware sends the 404 and logs the error. A POST without a CSRF token
+  answers 403 also for a page that does not exist, because the CSRF
+  middleware checks every unsafe request before the URL resolves. There is
+  no admin, form, template tag or sitemap of the flat pages yet.
 - **Sessions and messages:** no cache or cache_db session stores. The
   database store needs a database and the installed `sessions` app; without
   them, sessions use signed cookies. A message added after the response

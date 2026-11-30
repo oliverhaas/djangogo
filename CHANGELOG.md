@@ -1560,6 +1560,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - Redirects of old paths: `redirects.FallbackMiddleware` answers a page that
   is not found with the `redirects.Redirect` of its path on the current site.
 - `views.Redirector.ToURL` redirects to a URL without resolving a URL name.
+- Flat pages: `flatpages.View` serves the `flatpages.FlatPage` of a URL on
+  the current site, and `flatpages.FallbackMiddleware` serves it for a page
+  that is not found.
 
 ### Changed
 
