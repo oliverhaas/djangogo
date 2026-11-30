@@ -37,7 +37,10 @@ type query struct {
 	// distinctFields are the keys of Distinct(fields...): the statement
 	// keeps one row for each value of them (DISTINCT ON).
 	distinctFields []string
-	forUpdate      bool
+	// forUpdate locks the selected rows (SELECT ... FOR UPDATE) with the
+	// options of lock.
+	forUpdate bool
+	lock      lockConfig
 	// none reports a queryset of None, which matches no row and runs no
 	// statement.
 	none bool

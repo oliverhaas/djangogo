@@ -204,10 +204,15 @@ func (q *query) rowsStmt() (*selectStmt, *rowPlan, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	lockOf, err := c.lockTables(plan.rels)
+	if err != nil {
+		return nil, nil, err
+	}
 	stmt, err := c.build(items, true)
 	if err != nil {
 		return nil, nil, err
 	}
+	stmt.lockOf = lockOf
 	if c.empty {
 		return nil, nil, errEmptyResultSet
 	}

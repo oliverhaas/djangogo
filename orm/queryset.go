@@ -350,11 +350,32 @@ func (qs *QuerySet[T]) Distinct(fields ...string) *QuerySet[T] {
 }
 
 // SelectForUpdate returns a clone whose rows are locked until the end of the
-// transaction (SELECT ... FOR UPDATE). It only has an effect inside Atomic,
-// and none on a dialect without row locks, such as SQLite.
-func (qs *QuerySet[T]) SelectForUpdate() *QuerySet[T] {
+// transaction (SELECT ... FOR UPDATE), as Django's select_for_update. The
+// options NoWait, SkipLocked, NoKey and LockOf change the lock; a later call
+// replaces the options of an earlier one.
+//
+// On a dialect with row locks, such as PostgreSQL, a query of rows or values
+// that locks runs inside Atomic only: outside it returns an error matched by
+// ErrTransactionManagement. A dialect without row locks, such as SQLite,
+// ignores SelectForUpdate. Count, Exists and Aggregate lock nothing. In the
+// value of an "in" lookup the subquery keeps its lock and its ordering, which
+// decides the order in which the rows are locked.
+//
+//	err := db.Atomic(ctx, func(ctx context.Context) error {
+//		entries, err := orm.Query[Entry](db).Filter("author", author).
+//			SelectForUpdate(orm.SkipLocked()).All(ctx)
+//		...
+//	})
+func (qs *QuerySet[T]) SelectForUpdate(opts ...LockOption) *QuerySet[T] {
 	cp := qs.q.forWrite().clone()
 	cp.forUpdate = true
+	cp.lock = lockConfig{}
+	for _, opt := range opts {
+		opt(&cp.lock)
+	}
+	if cp.lock.noWait && cp.lock.skipLocked {
+		cp.setErr(errors.New("orm: the nowait option cannot be used with skip_locked.")) //nolint:revive,staticcheck // Django's message
+	}
 	return &QuerySet[T]{q: cp}
 }
 

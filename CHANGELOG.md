@@ -1700,9 +1700,22 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   as Go code.
 - `ExpressionWrapper` of a `Value` with `orm.KindJSON` binds the value as
   its JSON text, Django's `Value(v, output_field=JSONField())`.
+- `SelectForUpdate` takes the lock options of Django's `select_for_update`:
+  `orm.NoWait()` fails at once on a locked row, `orm.SkipLocked()` leaves
+  locked rows out, `orm.NoKey()` takes `FOR NO KEY UPDATE`, and
+  `orm.LockOf("self", "author")` locks only the rows of the named tables,
+  the query's own, those of `SelectRelated` relations and those of parent
+  links. A name that the query does not follow returns a field error that
+  lists the choices. In the value of an `in` lookup, a subquery with
+  `SelectForUpdate` keeps its ordering, which sets the lock order.
 
 ### Changed
 
+- **BREAKING**: on PostgreSQL, a query of rows or values with
+  `SelectForUpdate` outside `Atomic` returns an error matched by
+  `orm.ErrTransactionManagement`, as in Django. Before, it ran in autocommit
+  and its lock ended with the statement. Run such queries inside
+  `db.Atomic`.
 - `Distinct` on a queryset with `Limit` or `Offset` returns an error, as in
   Django. Call `Distinct` before slicing.
 - **BREAKING**: `auth.PasswordChangeView` has no `Validators` field. The

@@ -616,7 +616,11 @@ type selectStmt struct {
 	order      []orderItem
 	limit      int // -1 means no limit
 	offset     int
-	forUpdate  bool
+	// forUpdate locks the rows with the options of lock, and lockOf are
+	// the aliases of the tables of LockOf.
+	forUpdate bool
+	lock      lockConfig
+	lockOf    []string
 	// parts are the statements of the queries that a combined query
 	// combines with the set operator op, such as "UNION ALL". items are
 	// then those of the first part.
@@ -639,6 +643,7 @@ func (c *compiler) build(items []selectItem, ordered bool) (*selectStmt, error) 
 		limit:     c.q.limit,
 		offset:    c.q.offset,
 		forUpdate: c.q.forUpdate,
+		lock:      c.q.lock,
 	}
 	if ordered {
 		order, err := c.resolveOrder(items)
@@ -1213,7 +1218,7 @@ func (s *selectStmt) renderSelect(w *sqlWriter) {
 	s.renderOrder(w)
 	renderLimit(w, s.limit, s.offset)
 	if s.forUpdate && dialectFeatures(c.d).SelectForUpdate {
-		w.write(" FOR UPDATE")
+		s.renderLock(w)
 	}
 }
 
@@ -1394,12 +1399,18 @@ func (q *query) subselect(parent *compiler, lookup string) (*selectStmt, []outer
 	if err := checkSelected(lookup, len(items)); err != nil {
 		return nil, nil, err
 	}
-	// The order of a subquery only matters when it is sliced, or when it
-	// decides which row of each value of the fields of Distinct is kept.
-	s, err := c.build(items, q.sliced() || len(q.distinctFields) > 0)
+	// The order of a subquery only matters when it is sliced, when it
+	// decides which row of each value of the fields of Distinct is kept, or
+	// when it decides the order in which SelectForUpdate locks the rows.
+	lockOf, err := c.lockTables(nil)
 	if err != nil {
 		return nil, nil, err
 	}
+	s, err := c.build(items, q.sliced() || len(q.distinctFields) > 0 || q.forUpdate)
+	if err != nil {
+		return nil, nil, err
+	}
+	s.lockOf = lockOf
 	if c.empty {
 		return s, c.outerRefs, errEmptyResultSet
 	}

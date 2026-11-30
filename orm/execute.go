@@ -179,6 +179,9 @@ func (q *query) fetchWithParent(ctx context.Context, each func(row reflect.Value
 	if err != nil {
 		return err
 	}
+	if err := q.lockErr(ctx); err != nil {
+		return err
+	}
 	rows, err := q.db.conn(ctx).QueryContext(ctx, query, args...)
 	if err != nil {
 		return fmt.Errorf("orm: query %s: %w", q.model.Name(), err)

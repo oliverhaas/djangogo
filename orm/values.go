@@ -89,6 +89,9 @@ func (q *query) valuesRows(ctx context.Context) ([]string, [][]any, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	if err := q.lockErr(ctx); err != nil {
+		return nil, nil, err
+	}
 	w := newSQLWriter(q.db.Dialect())
 	stmt.render(w)
 	rows, err := q.db.conn(ctx).QueryContext(ctx, w.String(), w.args...)
@@ -142,10 +145,15 @@ func (q *query) valuesStmt() ([]string, *selectStmt, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	lockOf, err := c.lockTables(nil)
+	if err != nil {
+		return nil, nil, err
+	}
 	stmt, err := c.build(items, true)
 	if err != nil {
 		return nil, nil, err
 	}
+	stmt.lockOf = lockOf
 	if c.empty {
 		return keys, stmt, errEmptyResultSet
 	}

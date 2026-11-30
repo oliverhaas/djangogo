@@ -278,8 +278,34 @@ func TestFilteredRelationSelectRelatedForeignKey(t *testing.T) {
 }
 
 // Ported from Django: tests/filtered_relation/tests.py::FilteredRelationTests.test_select_related_foreign_key_for_update_of
+//
+// Go: SQLite ignores SelectForUpdate, so the test runs on every dialect.
 func TestFilteredRelationSelectRelatedForeignKeyForUpdateOf(t *testing.T) {
-	t.Skip("needs SelectForUpdate(of=...), which the ORM does not have yet")
+	frEach(t, func(t *testing.T, db *orm.DB, f frFixture) {
+		qs := orm.Query[frBook](db).Annotate("author_join", orm.FilteredRelation("author")).
+			SelectRelated("author_join").SelectForUpdate(orm.LockOf("self")).OrderBy("pk")
+		var got [][2]int64
+		err := db.Atomic(context.Background(), func(ctx context.Context) error {
+			var books []frBook
+			var err error
+			djangotest.AssertNumQueries(t, db, 1, func() {
+				books, err = qs.All(ctx)
+				for _, b := range books {
+					got = append(got, [2]int64{b.ID, frJoined[frAuthor](t, &b, "author_join").ID})
+				}
+			})
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, got, [][2]int64{
+			{f.book1.ID, f.author1.ID},
+			{f.book2.ID, f.author2.ID},
+			{f.book3.ID, f.author2.ID},
+			{f.book4.ID, f.author1.ID},
+		})
+	})
 }
 
 // Ported from Django: tests/filtered_relation/tests.py::FilteredRelationTests.test_without_join
