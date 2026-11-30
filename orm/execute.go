@@ -319,6 +319,61 @@ func (qs *QuerySet[T]) Last(ctx context.Context) (T, error) {
 	return first[T](ctx, qs.q.reversed())
 }
 
+// errNoLatestBy is the error of Earliest and Latest without fields on a
+// model without Meta.GetLatestBy, Django's ValueError.
+var errNoLatestBy = errors.New("orm: Earliest and Latest require either fields as arguments " +
+	"or GetLatestBy in the Meta of the model")
+
+// errChangeSliced refuses to change the ordering of a sliced query, as
+// Django raises a TypeError.
+var errChangeSliced = errors.New("orm: cannot change a query once a slice has been taken")
+
+// Earliest returns the first row in the order of fields, Django's
+// earliest(): keys, "-" and a key, or expressions, as OrderBy takes them.
+// Without fields it orders by the fields of Meta.GetLatestBy. The ordering
+// replaces the one of the queryset. The error matches ErrDoesNotExist when
+// the queryset is empty. A sliced queryset is an error.
+func (qs *QuerySet[T]) Earliest(ctx context.Context, fields ...any) (T, error) {
+	q, err := qs.q.earliest(fields)
+	if err != nil {
+		var zero T
+		return zero, err
+	}
+	return first[T](ctx, q)
+}
+
+// Latest returns the last row in the order of fields, Django's latest():
+// the first row in the reverse order. It takes the fields of Earliest and
+// orders by Meta.GetLatestBy without them.
+func (qs *QuerySet[T]) Latest(ctx context.Context, fields ...any) (T, error) {
+	q, err := qs.q.earliest(fields)
+	if err != nil {
+		var zero T
+		return zero, err
+	}
+	return first[T](ctx, q.reversed())
+}
+
+// earliest returns q ordered for Earliest: by fields, or else by the
+// GetLatestBy fields of the model.
+func (q *query) earliest(fields []any) (*query, error) {
+	if q.err != nil {
+		return nil, q.err
+	}
+	if q.sliced() {
+		return nil, errChangeSliced
+	}
+	if len(fields) == 0 {
+		if len(q.model.getLatestBy) == 0 {
+			return nil, errNoLatestBy
+		}
+		for _, name := range q.model.getLatestBy {
+			fields = append(fields, name)
+		}
+	}
+	return q.orderByArgs(nil).orderByArgs(fields), nil
+}
+
 // first returns the first row of q.
 func first[T any](ctx context.Context, q *query) (T, error) {
 	var zero T

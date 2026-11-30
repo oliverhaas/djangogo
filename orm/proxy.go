@@ -90,6 +90,9 @@ func (r *Registry) registerProxy(app, label string, st reflect.Type, meta Meta) 
 	if m.ordering == nil {
 		m.ordering = base.ordering
 	}
+	if m.getLatestBy == nil {
+		m.getLatestBy = base.getLatestBy
+	}
 	m.uniqueTogether = base.uniqueTogether
 	m.indexes = base.indexes
 	m.constraints = base.constraints

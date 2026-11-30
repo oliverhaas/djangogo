@@ -36,6 +36,11 @@ type Meta struct {
 	// orm.Lower("name") or orm.F("author").Asc().NullsFirst(). Set it
 	// instead of Ordering.
 	OrderingExprs []any
+	// GetLatestBy names the fields that QuerySet.Earliest and Latest order
+	// by when they are called without fields (Django's Meta.get_latest_by).
+	// A name with a leading "-" orders descending. A proxy or a child model
+	// that does not set it takes the one of the model it embeds.
+	GetLatestBy []string
 	// UniqueTogether declares sets of fields that must be unique together
 	// (Django's Meta.unique_together).
 	UniqueTogether [][]string

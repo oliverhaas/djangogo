@@ -280,10 +280,13 @@ func (r *Registry) RegisterApp(app string, model any) (*Model, error) {
 		return nil, err
 	}
 	if parentLink != nil {
-		// A child takes the ordering of its parent unless it declares one,
-		// as Django's ModelBase.__new__ does.
+		// A child takes the ordering and the get_latest_by of its parent
+		// unless it declares them, as Django's ModelBase.__new__ does.
 		if m.ordering == nil {
 			m.ordering = lay.parent.ordering
+		}
+		if m.getLatestBy == nil {
+			m.getLatestBy = lay.parent.getLatestBy
 		}
 		m.buildParts()
 	}

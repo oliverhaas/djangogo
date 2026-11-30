@@ -230,7 +230,40 @@ func TestIssue7853(t *testing.T) {
 
 // Ported from Django: tests/model_inheritance_regress/tests.py::ModelInheritanceTest.test_get_next_previous_by_date
 func TestGetNextPreviousByDate(t *testing.T) {
-	t.Skip("FIXME-PORT: Django's get_next_by_FOO and get_previous_by_FOO are not ported")
+	djangotest.EachDB(t, regressModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		// Regression tests for #8076: GetNextBy and GetPreviousBy work on
+		// a date field of the parent.
+		c1 := mustCreate(t, db, &ArticleWithAuthor{
+			Article: Article{Headline: "ArticleWithAuthor 1", PubDate: time.Date(2005, 8, 1, 3, 0, 0, 0, time.UTC)},
+			Author:  "Person 1",
+		})
+		c2 := mustCreate(t, db, &ArticleWithAuthor{
+			Article: Article{Headline: "ArticleWithAuthor 2", PubDate: time.Date(2005, 8, 1, 10, 0, 0, 0, time.UTC)},
+			Author:  "Person 2",
+		})
+		c3 := mustCreate(t, db, &ArticleWithAuthor{
+			Article: Article{Headline: "ArticleWithAuthor 3", PubDate: time.Date(2005, 8, 2, 0, 0, 0, 0, time.UTC)},
+			Author:  "Person 3",
+		})
+		id := func(a ArticleWithAuthor, err error) int64 {
+			t.Helper()
+			if err != nil {
+				t.Fatal(err)
+			}
+			return a.ID
+		}
+		djangotest.AssertEqual(t, id(orm.GetNextBy(ctx, db, c1, "pub_date")), c2.ID)
+		djangotest.AssertEqual(t, id(orm.GetNextBy(ctx, db, c2, "pub_date")), c3.ID)
+		if _, err := orm.GetNextBy(ctx, db, c3, "pub_date"); !errors.Is(err, orm.ErrDoesNotExist) {
+			t.Fatalf("GetNextBy of the last child: got %v, want ErrDoesNotExist", err)
+		}
+		djangotest.AssertEqual(t, id(orm.GetPreviousBy(ctx, db, c3, "pub_date")), c2.ID)
+		djangotest.AssertEqual(t, id(orm.GetPreviousBy(ctx, db, c2, "pub_date")), c1.ID)
+		if _, err := orm.GetPreviousBy(ctx, db, c1, "pub_date"); !errors.Is(err, orm.ErrDoesNotExist) {
+			t.Fatalf("GetPreviousBy of the first child: got %v, want ErrDoesNotExist", err)
+		}
+	})
 }
 
 // Ported from Django: tests/model_inheritance_regress/tests.py::ModelInheritanceTest.test_inherited_fields

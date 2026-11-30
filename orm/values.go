@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 )
 
 // valuesItems returns the SELECT list of a Values or ValuesList query and the
@@ -214,6 +215,34 @@ func (vs *ValuesQuerySet) All(ctx context.Context) ([]map[string]any, error) {
 	return out, nil
 }
 
+// First returns the first row of the queryset, ordered by primary key when
+// the queryset has no ordering; see QuerySet.First. An unordered queryset
+// that groups by keys without the primary key for an aggregate is an
+// error, as Django's first() raises a TypeError: its first row is not
+// defined.
+func (vs *ValuesQuerySet) First(ctx context.Context) (map[string]any, error) {
+	return vs.firstRow(ctx, "First", false)
+}
+
+// Last returns the last row of the queryset, the first row of the reversed
+// ordering; see QuerySet.Last. It refuses an unordered queryset that
+// groups as First does.
+func (vs *ValuesQuerySet) Last(ctx context.Context) (map[string]any, error) {
+	return vs.firstRow(ctx, "Last", true)
+}
+
+// firstRow implements First and Last.
+func (vs *ValuesQuerySet) firstRow(ctx context.Context, method string, last bool) (map[string]any, error) {
+	rows, err := (&ValuesQuerySet{q: vs.q.firstQuery(method, last)}).All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 {
+		return nil, doesNotExist(vs.q.model)
+	}
+	return rows[0], nil
+}
+
 // Count returns the number of rows the query yields.
 func (vs *ValuesQuerySet) Count(ctx context.Context) (int64, error) {
 	return vs.q.count(ctx)
@@ -312,6 +341,70 @@ func (vl *ValuesListQuerySet) Flat(ctx context.Context) ([]any, error) {
 		out[i] = row[0]
 	}
 	return out, nil
+}
+
+// First returns the first row of the queryset, with the ordering of
+// ValuesQuerySet.First.
+func (vl *ValuesListQuerySet) First(ctx context.Context) ([]any, error) {
+	return vl.firstRow(ctx, "First", false)
+}
+
+// Last returns the last row of the queryset, with the ordering of
+// ValuesQuerySet.Last.
+func (vl *ValuesListQuerySet) Last(ctx context.Context) ([]any, error) {
+	return vl.firstRow(ctx, "Last", true)
+}
+
+// firstRow implements First and Last.
+func (vl *ValuesListQuerySet) firstRow(ctx context.Context, method string, last bool) ([]any, error) {
+	rows, err := (&ValuesListQuerySet{q: vl.q.firstQuery(method, last)}).All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 {
+		return nil, doesNotExist(vl.q.model)
+	}
+	return rows[0], nil
+}
+
+// firstQuery returns q ordered and limited to the row that First returns,
+// or Last when last is set: q in its ordering, or by primary key when it
+// has none. An unordered query that groups by Values keys without the
+// primary key gets an error that names method, as Django's
+// _check_ordering_first_last_queryset_aggregation raises one.
+func (q *query) firstQuery(method string, last bool) *query {
+	cp := q
+	if !q.ordered() {
+		if q.groupsWithoutPK() {
+			cp = q.clone()
+			cp.setErr(fmt.Errorf("orm: cannot use %s on an unordered queryset performing aggregation; "+
+				"add an ordering with OrderBy", method))
+			return cp
+		}
+		cp = q.orderBy([]string{"pk"})
+	}
+	if last {
+		cp = cp.reversed()
+	}
+	cp = cp.clone()
+	cp.limit = 1
+	return cp
+}
+
+// groupsWithoutPK reports whether q groups its rows for an aggregate by the
+// keys of Values and none of them is the primary key, Django's group_by
+// tuple without the primary key.
+func (q *query) groupsWithoutPK() bool {
+	v := q.values
+	if v == nil || !v.groups || len(v.keys) == 0 || !q.hasAggregates() {
+		return false
+	}
+	for _, key := range slices.Concat(v.groupKeys, v.keys) {
+		if f, ok := lookupField(q.model, key); ok && f == q.model.pk {
+			return false
+		}
+	}
+	return true
 }
 
 // Count returns the number of rows the query yields.

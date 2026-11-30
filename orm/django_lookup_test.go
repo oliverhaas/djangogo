@@ -2,6 +2,7 @@ package orm_test
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"strings"
 	"testing"
@@ -523,6 +524,50 @@ func TestLookupValuesListFlatMoreThanOneField(t *testing.T) {
 
 		_, err := orm.Query[lkArticle](db).ValuesList("id", "headline").Flat(context.Background())
 		assertErrorContains(t, err, "Flat is not valid when ValuesList is called with more than one field")
+	})
+}
+
+// Ported from Django: tests/lookup/tests.py::LookupTests.test_get_next_previous_by
+func TestLookupGetNextPreviousBy(t *testing.T) {
+	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		f := lkSetUp(t, db)
+		next := func(a *lkArticle, filters ...any) string {
+			t.Helper()
+			got, err := orm.GetNextBy(ctx, db, a, "pub_date", filters...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return got.Headline
+		}
+		previous := func(a *lkArticle) string {
+			t.Helper()
+			got, err := orm.GetPreviousBy(ctx, db, a, "pub_date")
+			if err != nil {
+				t.Fatal(err)
+			}
+			return got.Headline
+		}
+		// Every date and datetime field has GetNextBy and GetPreviousBy. In
+		// the case of identical date values, they use the ID as a fallback
+		// check. This guarantees that no records are skipped or duplicated.
+		djangotest.AssertEqual(t, next(f.a1), "Article 2")
+		djangotest.AssertEqual(t, next(f.a2), "Article 3")
+		djangotest.AssertEqual(t, next(f.a2, "headline__endswith", "6"), "Article 6")
+		djangotest.AssertEqual(t, next(f.a3), "Article 7")
+		djangotest.AssertEqual(t, next(f.a4), "Article 6")
+		if _, err := orm.GetNextBy(ctx, db, f.a5, "pub_date"); !errors.Is(err, orm.ErrDoesNotExist) {
+			t.Fatalf("GetNextBy of the last article: got %v, want ErrDoesNotExist", err)
+		}
+		djangotest.AssertEqual(t, next(f.a6), "Article 5")
+		djangotest.AssertEqual(t, next(f.a7), "Article 4")
+
+		djangotest.AssertEqual(t, previous(f.a7), "Article 3")
+		djangotest.AssertEqual(t, previous(f.a6), "Article 4")
+		djangotest.AssertEqual(t, previous(f.a5), "Article 6")
+		djangotest.AssertEqual(t, previous(f.a4), "Article 7")
+		djangotest.AssertEqual(t, previous(f.a3), "Article 2")
+		djangotest.AssertEqual(t, previous(f.a2), "Article 1")
 	})
 }
 

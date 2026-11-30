@@ -33,6 +33,7 @@ type Model struct {
 	genericRels           []*GenericRelation
 	byGenericQuery        map[string]*GenericRelation
 	ordering              []orderTerm
+	getLatestBy           []string
 	uniqueTogether        [][]string
 	indexes               []Index
 	constraints           []Constraint

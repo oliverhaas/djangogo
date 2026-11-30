@@ -1632,6 +1632,14 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   the lock of the caller. `ExecuteContext(ctx, args)` runs the command in
   the transaction of `ctx`, as Django's `call_command` runs in the atomic
   block around it.
+- `QuerySet.Earliest` and `Latest` with `Meta.GetLatestBy`, Django's
+  `earliest()`, `latest()` and `get_latest_by`. A proxy or a child model
+  takes the `GetLatestBy` of its parent.
+- `orm.GetNextBy` and `orm.GetPreviousBy`, Django's `get_next_by_FOO()` and
+  `get_previous_by_FOO()` for a date or datetime field.
+- `First` and `Last` on `Values` and `ValuesList` querysets. On an unordered
+  queryset that groups for an aggregate they return an error, as Django's
+  `first()` and `last()` raise one.
 
 ### Changed
 
