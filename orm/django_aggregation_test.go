@@ -2495,7 +2495,20 @@ func agOnlySQL(t *testing.T, db *orm.DB, fn func()) string {
 
 // Ported from Django: tests/aggregation/tests.py::AggregateAnnotationPruningTests.test_unused_aliased_aggregate_pruned
 func TestAggregateAnnotationPruningUnusedAliasedAggregatePruned(t *testing.T) {
-	t.Skip("needs alias(), which the ORM does not have")
+	djangotest.EachDB(t, agModels(), func(t *testing.T, db *orm.DB) {
+		agPruningSetUp(t, db)
+		var cnt int64
+		sql := agOnlySQL(t, db, func() {
+			cnt = agCount(t, orm.Query[agBook](db).Alias("authors_count", orm.Count("authors")))
+		})
+		djangotest.AssertEqual(t, cnt, int64(2))
+		if n := strings.Count(sql, "select"); n != 2 {
+			t.Errorf("SQL has %d SELECTs, want 2 (subquery wrapping required): %s", n, sql)
+		}
+		if strings.Contains(sql, "authors_count") {
+			t.Errorf("SQL names the unused alias: %s", sql)
+		}
+	})
 }
 
 // agGoodBook is the Case of the reverse foreign key pruning tests: whether a

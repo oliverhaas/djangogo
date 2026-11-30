@@ -479,37 +479,30 @@ func TestTotallyOrderedConditionalConstraints(t *testing.T) {
 	})
 }
 
-// The ORM has no alias(), so Annotate stands in for it: Django's
-// totally_ordered reads annotations and aliases the same way.
-//
 // Ported from Django: tests/ordering/tests.py::TotallyOrderedTests.test_alias
 func TestTotallyOrderedAlias(t *testing.T) {
 	djangotest.EachDB(t, ordTotallyOrderedModels(), func(t *testing.T, db *orm.DB) {
 		authors := orm.Query[ordAuthor](db)
-		djangotest.AssertEqual(t, authors.Annotate("my_pk", orm.F("pk")).OrderBy("my_pk").TotallyOrdered(), true)
-		djangotest.AssertEqual(t, authors.Annotate("my_pk", orm.F("name")).OrderBy("my_pk").TotallyOrdered(), false)
+		djangotest.AssertEqual(t, authors.Alias("my_pk", orm.F("pk")).OrderBy("my_pk").TotallyOrdered(), true)
+		djangotest.AssertEqual(t, authors.Alias("my_pk", orm.F("name")).OrderBy("my_pk").TotallyOrdered(), false)
 	})
 }
 
-// Annotate stands in for alias(); see TestTotallyOrderedAlias.
-//
 // Ported from Django: tests/ordering/tests.py::TotallyOrderedTests.test_alias_relation
 func TestTotallyOrderedAliasRelation(t *testing.T) {
 	djangotest.EachDB(t, ordTotallyOrderedModels(), func(t *testing.T, db *orm.DB) {
-		qs := orm.Query[ordAuthor](db).Annotate("my_editor", orm.F("editor__pk")).OrderBy("my_editor")
+		qs := orm.Query[ordAuthor](db).Alias("my_editor", orm.F("editor__pk")).OrderBy("my_editor")
 		djangotest.AssertEqual(t, qs.TotallyOrdered(), false)
 	})
 }
 
-// Annotate stands in for alias(); see TestTotallyOrderedAlias.
-//
 // Ported from Django: tests/ordering/tests.py::TotallyOrderedTests.test_alias_self_relation
 func TestTotallyOrderedAliasSelfRelation(t *testing.T) {
 	djangotest.EachDB(t, ordTotallyOrderedModels(), func(t *testing.T, db *orm.DB) {
 		articles := orm.Query[ordBarcodedArticle](db)
-		qs := articles.Annotate("my_unique_rank", orm.F("unique_rank")).OrderBy("my_unique_rank")
+		qs := articles.Alias("my_unique_rank", orm.F("unique_rank")).OrderBy("my_unique_rank")
 		djangotest.AssertEqual(t, qs.TotallyOrdered(), true)
-		qs = articles.Annotate("parent_unique_rank", orm.F("parent__unique_rank")).OrderBy("parent_unique_rank")
+		qs = articles.Alias("parent_unique_rank", orm.F("parent__unique_rank")).OrderBy("parent_unique_rank")
 		djangotest.AssertEqual(t, qs.TotallyOrdered(), false)
 	})
 }

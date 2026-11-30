@@ -819,14 +819,19 @@ func TestWindowFilterValues(t *testing.T) {
 
 // Ported from Django: tests/expressions_window/tests.py::WindowFunctionTests.test_filter_alias
 func TestWindowFilterAlias(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: QuerySet.Alias, Django: test_filter_alias filters on an alias() of a window expression")
+	ewEach(t, func(t *testing.T, db *orm.DB) {
+		qs := ewQS(db).Alias("department_avg_age_diff",
+			orm.Window(orm.Avg("age")).PartitionBy("department").Sub(orm.F("age"))).
+			OrderBy("department", "name")
+		djangotest.AssertQuerySetEqual(t, qs.Filter("department_avg_age_diff__gt", 0),
+			[]string{"Jenson", "Jones", "Williams", "Miller", "Smith"}, ewName)
+	})
 }
 
 // Ported from Django: tests/expressions_window/tests.py::WindowFunctionTests.test_filter_select_related
-// Django uses alias(). The port uses Annotate, as the ORM has no Alias.
 func TestWindowFilterSelectRelated(t *testing.T) {
 	ewEach(t, func(t *testing.T, db *orm.DB) {
-		qs := ewQS(db).Annotate("department_avg_age_diff",
+		qs := ewQS(db).Alias("department_avg_age_diff",
 			orm.Window(orm.Avg("age")).PartitionBy("department").Sub(orm.F("age"))).
 			SelectRelated("classification").Filter("department_avg_age_diff__gt", 0).
 			OrderBy("department", "name")
