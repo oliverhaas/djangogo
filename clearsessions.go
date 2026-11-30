@@ -1,7 +1,6 @@
 package djangogo
 
 import (
-	"context"
 	"flag"
 	"fmt"
 	"strings"
@@ -48,5 +47,5 @@ func (c *clearsessionsCommand) Run(args []string) error {
 	if !ok {
 		return &manage.CommandError{Msg: fmt.Sprintf("Session engine '%T' doesn't support clearing expired sessions.", store)}
 	}
-	return clearer.ClearExpired(context.Background())
+	return clearer.ClearExpired(c.app.cmdContext())
 }

@@ -112,7 +112,7 @@ func (c *dumpdataCommand) Run(appLabels []string) error {
 		return manage.Errorf("Unknown serialization format: %s", c.format)
 	}
 
-	ctx := context.Background()
+	ctx := c.app.cmdContext()
 	var progressOutput io.Writer
 	objectCount := 0
 	if c.output != "" && isTTY(a.out()) && c.verbosity > 0 {

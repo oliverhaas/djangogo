@@ -1,7 +1,6 @@
 package djangogo
 
 import (
-	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -47,7 +46,7 @@ func (c *sqlmigrateCommand) Run(args []string) error {
 		return err
 	}
 
-	ctx := context.Background()
+	ctx := c.app.cmdContext()
 	loader, err := migrations.NewLoader(ctx, app.Migrations, db, app.Apps.Names())
 	if err != nil {
 		return err

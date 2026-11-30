@@ -168,7 +168,7 @@ func (c *migrateCommand) Run(args []string) error {
 		return err
 	}
 
-	ctx := context.Background()
+	ctx := c.app.cmdContext()
 	executor, err := migrations.NewExecutor(ctx, db, app.Migrations, app.Apps.Names())
 	if err != nil {
 		return err

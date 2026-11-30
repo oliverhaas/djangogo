@@ -207,7 +207,7 @@ func (c *createsuperuserCommand) Run(args []string) error {
 		return err
 	}
 
-	ctx := context.Background()
+	ctx := c.app.cmdContext()
 	var data map[string]any
 	if noInput {
 		data, err = c.collectNoInput(ctx, sm, username, options)

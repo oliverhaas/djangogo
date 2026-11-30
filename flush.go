@@ -84,7 +84,7 @@ func (c *flushCommand) Run(_ []string) error {
 	}
 
 	tables := installedModelTables(a.Models, db)
-	ctx := context.Background()
+	ctx := c.app.cmdContext()
 	if len(tables) > 0 {
 		err := db.Atomic(ctx, func(txCtx context.Context) error {
 			return orm.Flush(txCtx, db, tables...)

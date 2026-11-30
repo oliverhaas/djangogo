@@ -76,6 +76,9 @@ type Application struct {
 
 	postMigrate []func(ctx context.Context, db *orm.DB) error // hooks run after a successful migrate
 
+	// cmdCtx is the context of the command that ExecuteContext runs.
+	cmdCtx context.Context
+
 	// databases holds the open databases of the aliases of
 	// Settings.Databases other than "default".
 	databases map[string]*orm.DB
@@ -619,6 +622,24 @@ func adminRegistrars(appConfigs []apps.Config) []adminRegistrar {
 func (a *Application) Execute(args []string) error {
 	a.syncStreams()
 	return a.Commands.Execute(args)
+}
+
+// ExecuteContext is Execute with ctx as the context of the command, so that
+// the command runs in the transaction of ctx, as Django's call_command runs
+// in the atomic block around it.
+func (a *Application) ExecuteContext(ctx context.Context, args []string) error {
+	a.cmdCtx = ctx
+	defer func() { a.cmdCtx = nil }()
+	return a.Execute(args)
+}
+
+// cmdContext returns the context of the running command: the one of
+// ExecuteContext, or the background context.
+func (a *Application) cmdContext() context.Context {
+	if a.cmdCtx != nil {
+		return a.cmdCtx
+	}
+	return context.Background()
 }
 
 // Run is Execute for a main function, Django's execute_from_command_line: it

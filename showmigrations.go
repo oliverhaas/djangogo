@@ -1,7 +1,6 @@
 package djangogo
 
 import (
-	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -55,7 +54,7 @@ func (c *showmigrationsCommand) Run(args []string) error {
 	}
 	// Without a database nothing counts as applied.
 	db := app.Database(*database)
-	ctx := context.Background()
+	ctx := c.app.cmdContext()
 	loader, err := migrations.NewLoader(ctx, app.Migrations, db, app.Apps.Names())
 	if err != nil {
 		return err

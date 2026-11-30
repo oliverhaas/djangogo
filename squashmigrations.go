@@ -3,7 +3,6 @@ package djangogo
 import (
 	"bufio"
 	"cmp"
-	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -78,7 +77,7 @@ func (c *squashmigrationsCommand) Run(args []string) error {
 	if err != nil || !ok {
 		return err
 	}
-	ctx := context.Background()
+	ctx := c.app.cmdContext()
 	// Like Django, load the migrations without the database: a squashed
 	// migration counts as applied by nobody and stands for the migrations
 	// it replaces.

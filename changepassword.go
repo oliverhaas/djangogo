@@ -1,7 +1,6 @@
 package djangogo
 
 import (
-	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -69,7 +68,7 @@ func (c *changepasswordCommand) Run(args []string) error {
 		username = system()
 	}
 
-	ctx := context.Background()
+	ctx := c.app.cmdContext()
 	u, err := orm.Query[auth.User](db).Get(ctx, "username", username)
 	if errors.Is(err, orm.ErrDoesNotExist) {
 		return &manage.CommandError{Msg: fmt.Sprintf("user '%s' does not exist", username)}

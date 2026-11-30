@@ -114,7 +114,7 @@ func (c *loaddataCommand) Run(fixtureLabels []string) error {
 		return nil
 	}
 
-	ctx := context.Background()
+	ctx := c.app.cmdContext()
 	err = db.Atomic(ctx, func(txCtx context.Context) error {
 		for _, label := range fixtureLabels {
 			if err := state.loadLabel(txCtx, label); err != nil {

@@ -103,7 +103,7 @@ func (c *makemigrationsCommand) Run(args []string) error {
 		return commandError(1, "The migration name must be a valid Go identifier.")
 	}
 
-	ctx := context.Background()
+	ctx := c.app.cmdContext()
 	// Like Django, build the graph without the database, so migrations can
 	// be made before the database exists.
 	loader, err := migrations.NewLoader(ctx, app.Migrations, nil, app.Apps.Names())

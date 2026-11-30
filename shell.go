@@ -70,7 +70,7 @@ func (c *shellCommand) Flags(fs *flag.FlagSet) {
 // Run runs the statements of --command, or reads statements from the input
 // until exit or the end of the input.
 func (c *shellCommand) Run(_ []string) error {
-	ctx := context.Background()
+	ctx := c.app.cmdContext()
 	if c.command != "" {
 		for line := range strings.SplitSeq(c.command, "\n") {
 			if done := c.exec(ctx, line); done {

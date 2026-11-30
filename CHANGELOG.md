@@ -1626,6 +1626,12 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   not route, and `QuerySet.DB` is Django's `QuerySet.db`. A router that
   names an unknown alias fails the query with
   `orm.ConnectionDoesNotExistError`.
+- `Application.ExecuteContext`: a command such as `loaddata`, run from code
+  inside a transaction, started a transaction of its own, so a rollback of
+  the caller kept the loaded fixtures, and on SQLite the command waited for
+  the lock of the caller. `ExecuteContext(ctx, args)` runs the command in
+  the transaction of `ctx`, as Django's `call_command` runs in the atomic
+  block around it.
 
 ### Changed
 
