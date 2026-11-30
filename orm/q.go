@@ -18,12 +18,17 @@ const (
 	connAnd connector = iota
 	// connOr requires at least one child to hold.
 	connOr
+	// connXor requires an odd number of children to hold.
+	connXor
 )
 
 // String returns the SQL keyword of the connector.
 func (c connector) String() string {
-	if c == connOr {
+	switch c {
+	case connOr:
 		return "OR"
+	case connXor:
+		return "XOR"
 	}
 	return "AND"
 }
@@ -32,6 +37,7 @@ func (c connector) String() string {
 // Build one with Q and combine conditions with And, Or, and Not:
 //
 //	Q(name="x") | Q(age__gt=3)     orm.Q("name", "x").Or(orm.Q("age__gt", 3))
+//	Q(a=1) ^ Q(b=2)                orm.Q("a", 1).Xor(orm.Q("b", 2))
 //	Q(a=1) & Q(b=2)                orm.Q("a", 1).And(orm.Q("b", 2)) or orm.Q("a", 1, "b", 2)
 //	~Q(name="x")                   orm.Not(orm.Q("name", "x")) or orm.Q("name", "x").Not()
 //
@@ -89,6 +95,19 @@ func (c Cond) Or(others ...Cond) Cond {
 	out := c
 	for _, o := range others {
 		out = combine(connOr, out, o)
+	}
+	return out
+}
+
+// Xor returns the exclusive disjunction of c and the given conditions
+// (Django's ^): it holds where an odd number of them hold. Neither backend
+// has a logical XOR, so it is written as Django writes it for such a
+// database: (a OR b OR ...) AND MOD(CASE WHEN a THEN 1 ELSE 0 END + ..., 2)
+// = 1.
+func (c Cond) Xor(others ...Cond) Cond {
+	out := c
+	for _, o := range others {
+		out = combine(connXor, out, o)
 	}
 	return out
 }

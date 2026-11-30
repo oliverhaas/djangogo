@@ -194,7 +194,11 @@ func (g sourceWriter) condInner(c Cond) (string, error) {
 			return "", err
 		}
 	}
-	return parts[0] + ".Or(" + strings.Join(parts[1:], ", ") + ")", nil
+	method := ".Or("
+	if c.conn == connXor {
+		method = ".Xor("
+	}
+	return parts[0] + method + strings.Join(parts[1:], ", ") + ")", nil
 }
 
 // value renders the value of a condition: an expression, a slice as []any,

@@ -335,7 +335,7 @@ func (c *compiler) outerAggregate(e Expr, named map[string]sqlNode, innerColumn 
 // annotation, is not computed twice. A condition with a subquery of its own
 // is selected by the subquery as a whole.
 func outerWhere(n *whereNode, innerColumn func(sqlNode) subColNode) *whereNode {
-	out := &whereNode{conn: n.conn, negated: n.negated, children: make([]whereChild, len(n.children))}
+	out := &whereNode{conn: n.conn, negated: n.negated, children: make([]whereChild, len(n.children)), trues: n.trues}
 	for i, ch := range n.children {
 		switch {
 		case ch.node != nil:

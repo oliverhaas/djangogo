@@ -3,6 +3,7 @@ package orm
 import (
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -12,6 +13,9 @@ type whereNode struct {
 	conn     connector
 	negated  bool
 	children []whereChild
+	// trues counts the children of an XOR node that simplify removed
+	// because every row meets them.
+	trues int
 }
 
 // whereChild is one child of a whereNode: a predicate, or a nested node when
@@ -51,6 +55,9 @@ func (n *whereNode) simplify() matchKind {
 	if len(n.children) == 0 {
 		return matchAll
 	}
+	if n.conn == connXor {
+		return n.simplifyXor()
+	}
 	fullNeeded, emptyNeeded := len(n.children), 1
 	if n.conn == connOr {
 		fullNeeded, emptyNeeded = 1, len(n.children)
@@ -83,6 +90,38 @@ func (n *whereNode) simplify() matchKind {
 	return matchSome
 }
 
+// simplifyXor is simplify for an XOR node. A child that no row meets adds
+// nothing; one that every row meets counts in trues. Without other children
+// the node is known by the parity of trues, as Django's rewrite of XOR
+// gives.
+func (n *whereNode) simplifyXor() matchKind {
+	kept := make([]whereChild, 0, len(n.children))
+	for _, ch := range n.children {
+		kind := matchSome
+		switch {
+		case ch.node != nil:
+			kind = ch.node.simplify()
+		case ch.pred.empty:
+			kind = matchNone
+		}
+		switch kind {
+		case matchNone:
+		case matchAll:
+			n.trues++
+		default:
+			kept = append(kept, ch)
+		}
+	}
+	n.children = kept
+	switch {
+	case len(kept) > 0:
+		return matchSome
+	case n.trues%2 == 1:
+		return n.outcome(matchAll)
+	}
+	return n.outcome(matchNone)
+}
+
 // outcome returns kind as seen from outside the node: swapped when the node
 // is negated.
 func (n *whereNode) outcome(kind matchKind) matchKind {
@@ -102,7 +141,7 @@ func (n *whereNode) add(child *whereNode) {
 	if child.empty() {
 		return
 	}
-	if !child.negated && (child.conn == n.conn || len(child.children) == 1) {
+	if !child.negated && child.trues == 0 && (child.conn == n.conn || len(child.children) == 1 && child.conn != connXor) {
 		n.children = append(n.children, child.children...)
 		return
 	}
@@ -113,6 +152,10 @@ func (n *whereNode) add(child *whereNode) {
 // node with several children is parenthesized, as Django's WhereNode.as_sql
 // renders them. The node must not be empty.
 func (n *whereNode) render(w *sqlWriter) {
+	if n.conn == connXor {
+		n.renderXor(w)
+		return
+	}
 	wrap := n.negated || len(n.children) > 1
 	switch {
 	case n.negated:
@@ -133,6 +176,47 @@ func (n *whereNode) render(w *sqlWriter) {
 	if wrap {
 		w.write(")")
 	}
+}
+
+// renderXor writes an XOR node as Django's WhereNode.as_sql rewrites it for
+// a database without a logical XOR: "(a OR b) AND 1 = (CASE WHEN a THEN 1
+// ELSE 0 END + CASE WHEN b THEN 1 ELSE 0 END)", with MOD(..., 2) around the
+// sum of more than two terms. A child that every row meets turns the OR
+// into TRUE, which is left out, and adds 1 to the sum.
+func (n *whereNode) renderXor(w *sqlWriter) {
+	if n.negated {
+		w.write("NOT ")
+	}
+	w.write("(")
+	if n.trues == 0 {
+		(&whereNode{conn: connOr, children: n.children}).render(w)
+		w.write(" AND ")
+	}
+	mod := len(n.children)+n.trues > 2
+	if mod {
+		w.write("1 = MOD(")
+	} else {
+		w.write("1 = (")
+	}
+	if n.trues > 0 {
+		w.write(strconv.Itoa(n.trues) + " + ")
+	}
+	for i, ch := range n.children {
+		if i > 0 {
+			w.write(" + ")
+		}
+		w.write("CASE WHEN ")
+		if ch.node != nil {
+			ch.node.render(w)
+		} else {
+			ch.pred.render(w)
+		}
+		w.write(" THEN 1 ELSE 0 END")
+	}
+	if mod {
+		w.write(", 2")
+	}
+	w.write("))")
 }
 
 // operands returns the expressions that the predicates of the tree compare.
@@ -208,7 +292,7 @@ func (n *whereNode) split(negated, mustGroupBy bool) (where, having, qualify *wh
 		return n, nil, nil, nil
 	}
 	inNegated := negated != n.negated
-	connected := (inNegated && n.conn == connAnd) || (!inNegated && n.conn == connOr)
+	connected := (inNegated && n.conn == connAnd) || (!inNegated && n.conn == connOr) || n.conn == connXor
 	if connected && !over {
 		return nil, n, nil, nil
 	}
@@ -247,7 +331,7 @@ func (n *whereNode) split(negated, mustGroupBy bool) (where, having, qualify *wh
 		if len(children) == 0 {
 			return nil
 		}
-		return &whereNode{conn: n.conn, negated: n.negated, children: children}
+		return &whereNode{conn: n.conn, negated: n.negated, children: children, trues: n.trues}
 	}
 	return part(whereParts), part(havingParts), part(qualifyParts), nil
 }

@@ -115,7 +115,7 @@ func groupAdded(d Dialect, groupBy []sqlNode, added []selectItem) []sqlNode {
 // withOperands returns a copy of the tree with each operand of its
 // predicates replaced by ref of it. A bound value stays.
 func (n *whereNode) withOperands(ref func(sqlNode) sqlNode) *whereNode {
-	out := &whereNode{conn: n.conn, negated: n.negated, children: make([]whereChild, len(n.children))}
+	out := &whereNode{conn: n.conn, negated: n.negated, children: make([]whereChild, len(n.children)), trues: n.trues}
 	for i, ch := range n.children {
 		if ch.node != nil {
 			out.children[i] = whereChild{node: ch.node.withOperands(ref)}

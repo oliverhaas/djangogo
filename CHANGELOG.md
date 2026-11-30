@@ -1730,6 +1730,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   check it, as in Django, and the model checks warn about it
   (`models.W045`). `CheckConstraint.ContainsRawSQL` reports such a
   condition.
+- `Cond.Xor` combines conditions by exclusive or, as Django's `Q(a=1) ^
+  Q(b=2)`: `orm.Q("a", 1).Xor(orm.Q("b", 2))` holds where an odd number of
+  them hold, in `Filter`, `Exclude` and check constraints. Neither backend has
+  a logical XOR, so it is written as Django writes it for such a database.
 
 ### Changed
 

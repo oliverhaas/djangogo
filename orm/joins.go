@@ -288,22 +288,27 @@ func (js *joinSet) demote(joins []*join) {
 // condition node, porting Django's JoinPromoter. Each child votes for the
 // joins it needs to be INNER. Under AND a single vote is enough; under OR a
 // join may only be INNER when every child needs it, because a row must still
-// be found through the other branch when the join matches nothing.
+// be found through the other branch when the join matches nothing. Under
+// XOR the votes change no join.
 type joinPromoter struct {
-	effectiveOr bool
-	children    int
-	votes       map[*join]int
-	order       []*join // voted joins in first-vote order, for determinism
+	effective connector
+	children  int
+	votes     map[*join]int
+	order     []*join // voted joins in first-vote order, for determinism
 }
 
 // newJoinPromoter returns the promoter for a node with n children combined by
-// conn. A negated node swaps the connector, by De Morgan's laws.
+// conn. A negated node swaps AND and OR, by De Morgan's laws, and counts a
+// negated XOR as AND, as Django does.
 func newJoinPromoter(conn connector, n int, negated bool) *joinPromoter {
-	or := conn == connOr
+	effective := conn
 	if negated {
-		or = !or
+		effective = connAnd
+		if conn == connAnd {
+			effective = connOr
+		}
 	}
-	return &joinPromoter{effectiveOr: or, children: n, votes: make(map[*join]int)}
+	return &joinPromoter{effective: effective, children: n, votes: make(map[*join]int)}
 }
 
 // addVotes records that one child needs each of joins to be INNER.
@@ -327,10 +332,11 @@ func (p *joinPromoter) update(js *joinSet) []*join {
 	var toPromote, toDemote []*join
 	for _, j := range p.order {
 		votes := p.votes[j]
-		if p.effectiveOr && votes < p.children {
+		or := p.effective == connOr
+		if or && votes < p.children {
 			toPromote = append(toPromote, j)
 		}
-		if !p.effectiveOr || votes == p.children {
+		if p.effective == connAnd || or && votes == p.children {
 			toDemote = append(toDemote, j)
 		}
 	}
