@@ -3,6 +3,8 @@ package orm_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +21,7 @@ type anDepartmentStore struct {
 
 // anEmployee is tests/annotations/models.py::Employee.
 type anEmployee struct {
+	orm.RelCache
 	ID        int64
 	FirstName string          `orm:"max_length=20"`
 	Manager   bool            `orm:"default=false"`
@@ -969,5 +972,368 @@ func TestAnnotationsOrderByAggregate(t *testing.T) {
 			want = append(want, map[string]any{"age": r[0], "age_count": r[1]})
 		}
 		assertValues(t, authors, want)
+	})
+}
+
+// Ported from Django: tests/annotations/tests.py::NonAggregateAnnotationTestCase.test_annotate_exists
+func TestAnnotationsAnnotateExists(t *testing.T) {
+	djangotest.EachDB(t, anAllModels(), func(t *testing.T, db *orm.DB) {
+		anSetUp(t, db)
+		ok, err := orm.Query[anAuthor](db).Annotate("c", orm.Count("id")).Filter("c__gt", 1).Exists(context.Background())
+		if err != nil {
+			t.Fatalf("Exists: %v", err)
+		}
+		djangotest.AssertEqual(t, ok, false)
+	})
+}
+
+// anColumnOrderingRows creates the employees of the column ordering tests
+// and returns the rows of qs as tuples, with the deferred fields loaded by
+// RefreshFromDB.
+func anColumnOrderingRows(t *testing.T, db *orm.DB, store *anStore, qs *orm.QuerySet[anEmployee]) [][]any {
+	t.Helper()
+	ctx := context.Background()
+	create(t, db, &anEmployee{
+		ID: 1, FirstName: "Max", Manager: true, LastName: "Paine", Store: fkOf(store), Age: 23,
+		Salary: orm.MustDecimal("50000.00"),
+	})
+	create(t, db, &anEmployee{
+		ID: 2, FirstName: "Buffy", Manager: false, LastName: "Summers", Store: fkOf(store), Age: 18,
+		Salary: orm.MustDecimal("40000.00"),
+	})
+	rows := anAnnotated(t, qs.OrderBy("id"))
+	out := make([][]any, len(rows))
+	for i := range rows {
+		e := &rows[i].Object
+		if len(orm.DeferredFields(e)) > 0 {
+			if err := orm.Query[anEmployee](db).RefreshFromDB(ctx, e, orm.DeferredFields(e)...); err != nil {
+				t.Fatalf("RefreshFromDB: %v", err)
+			}
+		}
+		s, ok := e.Store.Object()
+		if !ok {
+			t.Fatal("the store is not loaded")
+		}
+		a := rows[i].Annotations
+		out[i] = []any{
+			e.ID, e.FirstName, e.Manager, a["random_value"], e.LastName, e.Age,
+			e.Salary.Quantize(2).FixedString(), s.Name, a["annotated_value"],
+		}
+	}
+	return out
+}
+
+// Ported from Django: tests/annotations/tests.py::NonAggregateAnnotationTestCase.test_column_field_ordering
+//
+// Go: there is no extra(); RawSQL in Annotate selects the SQL.
+func TestAnnotationsColumnFieldOrdering(t *testing.T) {
+	djangotest.EachDB(t, anAllModels(), func(t *testing.T, db *orm.DB) {
+		f := anSetUp(t, db)
+		qs := orm.Query[anEmployee](db).Annotate("random_value", orm.RawSQL("42")).SelectRelated("store").
+			Annotate("annotated_value", orm.Value(17))
+		djangotest.AssertEqual(t, anColumnOrderingRows(t, db, f.s1, qs), [][]any{
+			{int64(1), "Max", true, int64(42), "Paine", int64(23), "50000.00", f.s1.Name, int64(17)},
+			{int64(2), "Buffy", false, int64(42), "Summers", int64(18), "40000.00", f.s1.Name, int64(17)},
+		})
+	})
+}
+
+// Ported from Django: tests/annotations/tests.py::NonAggregateAnnotationTestCase.test_column_field_ordering_with_deferred
+//
+// Go: there is no extra(); RawSQL in Annotate selects the SQL.
+func TestAnnotationsColumnFieldOrderingWithDeferred(t *testing.T) {
+	djangotest.EachDB(t, anAllModels(), func(t *testing.T, db *orm.DB) {
+		f := anSetUp(t, db)
+		qs := orm.Query[anEmployee](db).Annotate("random_value", orm.RawSQL("42")).SelectRelated("store").
+			Annotate("annotated_value", orm.Value(17))
+		// The deferred columns are respected.
+		djangotest.AssertEqual(t, anColumnOrderingRows(t, db, f.s1, qs.Defer("age")), [][]any{
+			{int64(1), "Max", true, int64(42), "Paine", int64(23), "50000.00", f.s1.Name, int64(17)},
+			{int64(2), "Buffy", false, int64(42), "Summers", int64(18), "40000.00", f.s1.Name, int64(17)},
+		})
+	})
+}
+
+// Ported from Django: tests/annotations/tests.py::NonAggregateAnnotationTestCase.test_boolean_value_annotation
+func TestAnnotationsBooleanValueAnnotation(t *testing.T) {
+	djangotest.EachDB(t, anAllModels(), func(t *testing.T, db *orm.DB) {
+		anSetUp(t, db)
+		books := anAnnotated(t, orm.Query[anBook](db).Annotate(
+			"is_book", orm.Value(true),
+			"is_pony", orm.Value(false),
+			"is_none", orm.ExpressionWrapper(orm.Value(nil), orm.Field{Kind: orm.KindBool, Null: true}),
+		))
+		if len(books) == 0 {
+			t.Fatal("no books")
+		}
+		for _, b := range books {
+			djangotest.AssertEqual(t, b.Annotations["is_book"], any(true))
+			djangotest.AssertEqual(t, b.Annotations["is_pony"], any(false))
+			djangotest.AssertEqual(t, b.Annotations["is_none"], nil)
+		}
+	})
+}
+
+// Ported from Django: tests/annotations/tests.py::NonAggregateAnnotationTestCase.test_annotation_in_f_grouped_by_annotation
+func TestAnnotationsAnnotationInFGroupedByAnnotation(t *testing.T) {
+	djangotest.EachDB(t, anAllModels(), func(t *testing.T, db *orm.DB) {
+		anSetUp(t, db)
+		// Grouped by name: the sum of value times multiplier.
+		qs := orm.Query[anPublisher](db).Annotate("multiplier", orm.Value(3)).
+			Values("name").
+			Annotate("multiplied_value_sum", orm.Sum(orm.F("multiplier").Mul(orm.F("num_awards")))).
+			OrderBy()
+		assertValues(t, qs.OrderBy("name"), []map[string]any{
+			{"multiplied_value_sum": int64(9), "name": "Apress"},
+			{"multiplied_value_sum": int64(0), "name": "Jonno's House of Books"},
+			{"multiplied_value_sum": int64(27), "name": "Morgan Kaufmann"},
+			{"multiplied_value_sum": int64(21), "name": "Prentice Hall"},
+			{"multiplied_value_sum": int64(3), "name": "Sams"},
+		})
+	})
+}
+
+// Ported from Django: tests/annotations/tests.py::NonAggregateAnnotationTestCase.test_arguments_must_be_expressions
+//
+// Go: Annotate takes names followed by an orm.Expr, and the query fails with
+// an error where Django raises a TypeError.
+func TestAnnotationsArgumentsMustBeExpressions(t *testing.T) {
+	djangotest.EachDB(t, anAllModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		_, err := orm.Query[anBook](db).Annotate(orm.Field{Kind: orm.KindBool}).All(ctx)
+		assertErrorContains(t, err, "annotations are names followed by an orm.Expr, got orm.Field")
+		_, err = orm.Query[anBook](db).Annotate("is_book", true).All(ctx)
+		assertErrorContains(t, err, `annotation "is_book" requires an orm.Expr, got bool`)
+		_, err = orm.Query[anBook](db).Annotate(orm.Field{Kind: orm.KindBool}, orm.Value(false), "is_book", true).All(ctx)
+		assertErrorContains(t, err, "annotations are names followed by an orm.Expr, got orm.Field")
+	})
+}
+
+// Ported from Django: tests/annotations/tests.py::NonAggregateAnnotationTestCase.test_complex_annotations_must_have_an_alias
+func TestAnnotationsComplexAnnotationsMustHaveAnAlias(t *testing.T) {
+	djangotest.EachDB(t, anAllModels(), func(t *testing.T, db *orm.DB) {
+		books := orm.Query[anBook](db)
+		for name, annotation := range map[string]orm.Expr{
+			"combined": orm.F("rating").Mul(orm.F("price")),
+			"value":    orm.Value("title"),
+			"case": orm.Case(orm.When{Cond: orm.Q("pages__gte", 400), Then: orm.Value("Long")}).
+				Default(orm.Value("Short")),
+			"subquery": orm.Subquery(books.Filter("publisher_id", orm.OuterRef("pk")).
+				OrderBy("-pubdate").Values("name").Limit(1)),
+			"exists": orm.Exists(books.Filter("publisher_id", orm.OuterRef("pk"))),
+		} {
+			t.Run(name, func(t *testing.T) {
+				_, err := books.Annotate(annotation).All(context.Background())
+				assertErrorContains(t, err, "complex annotations require an alias")
+			})
+		}
+	})
+}
+
+// Ported from Django: tests/annotations/tests.py::NonAggregateAnnotationTestCase.test_chaining_annotation_filter_with_m2m
+func TestAnnotationsChainingAnnotationFilterWithM2M(t *testing.T) {
+	djangotest.EachDB(t, anAllModels(), func(t *testing.T, db *orm.DB) {
+		anSetUp(t, db)
+		qs := orm.Query[anAuthor](db).Filter("name", "Adrian Holovaty", "friends__age", 35).
+			Annotate("jacob_name", orm.F("friends__name")).
+			Filter("friends__age", 29).
+			Annotate("james_name", orm.F("friends__name")).
+			Values("jacob_name", "james_name")
+		assertValues(t, qs, []map[string]any{{"jacob_name": "Jacob Kaplan-Moss", "james_name": "James Bennett"}})
+	})
+}
+
+// anAssertValuesUnordered runs a Values queryset and checks its rows in any
+// order, Django's assertCountEqual.
+func anAssertValuesUnordered(t *testing.T, vs *orm.ValuesQuerySet, want []map[string]any) {
+	t.Helper()
+	got, err := vs.All(context.Background())
+	if err != nil {
+		t.Fatalf("Values: %v", err)
+	}
+	key := func(rows []map[string]any) []string {
+		out := make([]string, len(rows))
+		for i, r := range rows {
+			out[i] = fmt.Sprintf("%#v", r)
+		}
+		slices.Sort(out)
+		return out
+	}
+	djangotest.AssertEqual(t, key(got), key(want))
+}
+
+// Ported from Django: tests/annotations/tests.py::NonAggregateAnnotationTestCase.test_annotation_filter_with_subquery
+func TestAnnotationsAnnotationFilterWithSubquery(t *testing.T) {
+	djangotest.EachDB(t, anAllModels(), func(t *testing.T, db *orm.DB) {
+		anSetUp(t, db)
+		longBooks := orm.Query[anBook](db).Filter("publisher", orm.OuterRef("pk"), "pages__gt", 400).
+			Values("publisher").Annotate("count", orm.Count("pk")).Values("count").Limit(1)
+		publisherBooks := orm.Query[anPublisher](db).Annotate("total_books", orm.Count("book")).
+			Filter("total_books", orm.ExpressionWrapper(orm.Subquery(longBooks), orm.Field{Kind: orm.KindInt})).
+			Values("name")
+		anAssertValuesUnordered(t, publisherBooks, []map[string]any{{"name": "Sams"}, {"name": "Morgan Kaufmann"}})
+	})
+}
+
+// Ported from Django: tests/annotations/tests.py::NonAggregateAnnotationTestCase.test_annotation_and_alias_filter_in_subquery
+func TestAnnotationsAnnotationAndAliasFilterInSubquery(t *testing.T) {
+	djangotest.EachDB(t, anAllModels(), func(t *testing.T, db *orm.DB) {
+		f := anSetUp(t, db)
+		awarded := orm.Query[anPublisher](db).Filter("num_awards__gt", 4).
+			Annotate("publisher_annotate", orm.Value(1)).Alias("publisher_alias", orm.Value(1))
+		djangotest.AssertQuerySetEqual(t, orm.Query[anPublisher](db).Filter("pk__in", awarded),
+			[]int64{f.p3.ID, f.p4.ID}, func(p anPublisher) int64 { return p.ID }, djangotest.Unordered())
+	})
+}
+
+// Ported from Django: tests/annotations/tests.py::NonAggregateAnnotationTestCase.test_annotation_and_alias_filter_related_in_subquery
+func TestAnnotationsAnnotationAndAliasFilterRelatedInSubquery(t *testing.T) {
+	djangotest.EachDB(t, anAllModels(), func(t *testing.T, db *orm.DB) {
+		anSetUp(t, db)
+		longBooks := orm.Query[anBook](db).Filter("pages__gt", 400).
+			Annotate("book_annotate", orm.Value(1)).Alias("book_alias", orm.Value(1))
+		anAssertValuesUnordered(t, orm.Query[anPublisher](db).Filter("book__in", longBooks).Values("name"),
+			[]map[string]any{{"name": "Apress"}, {"name": "Sams"}, {"name": "Prentice Hall"}, {"name": "Morgan Kaufmann"}})
+	})
+}
+
+// Ported from Django: tests/annotations/tests.py::NonAggregateAnnotationTestCase.test_annotation_exists_none_query
+func TestAnnotationsAnnotationExistsNoneQuery(t *testing.T) {
+	djangotest.EachDB(t, anAllModels(), func(t *testing.T, db *orm.DB) {
+		f := anSetUp(t, db)
+		rows := anAnnotated(t, orm.Query[anAuthor](db).
+			Annotate("exists", orm.Exists(orm.Query[anCompany](db).None())).Filter("pk", f.a1.ID))
+		if len(rows) != 1 {
+			t.Fatalf("got %d rows, want 1", len(rows))
+		}
+		djangotest.AssertEqual(t, rows[0].Annotations["exists"], any(false))
+	})
+}
+
+// Ported from Django: tests/annotations/tests.py::NonAggregateAnnotationTestCase.test_annotation_exists_aggregate_values_chaining
+//
+// Go: a ValuesQuerySet has no ValuesList, so Values selects the one key. The
+// field of the through model is named after the Go model, anbook.
+func TestAnnotationsAnnotationExistsAggregateValuesChaining(t *testing.T) {
+	djangotest.EachDB(t, anAllModels(), func(t *testing.T, db *orm.DB) {
+		anSetUp(t, db)
+		book, _ := db.Registry().ModelOf(&anBook{})
+		authors, _ := book.ManyToManyField("authors")
+		qs := orm.Query[anBook](db).Values("publisher").Annotate(
+			"has_authors", orm.Exists(orm.QueryModel(db, authors.Rel.Through).Filter("anbook", orm.OuterRef("pk"))),
+			"max_pubdate", orm.Max("pubdate"),
+		).Values("max_pubdate").OrderBy("max_pubdate")
+		anAssertValuesUnordered(t, qs, []map[string]any{
+			{"max_pubdate": orm.Date{Year: 1991, Month: 10, Day: 15}},
+			{"max_pubdate": orm.Date{Year: 2008, Month: 3, Day: 3}},
+			{"max_pubdate": orm.Date{Year: 2008, Month: 6, Day: 23}},
+			{"max_pubdate": orm.Date{Year: 2008, Month: 11, Day: 3}},
+		})
+	})
+}
+
+// Ported from Django: tests/annotations/tests.py::NonAggregateAnnotationTestCase.test_annotation_subquery_and_aggregate_values_chaining
+func TestAnnotationsAnnotationSubqueryAndAggregateValuesChaining(t *testing.T) {
+	djangotest.EachDB(t, anAllModels(), func(t *testing.T, db *orm.DB) {
+		anSetUp(t, db)
+		qs := orm.Query[anBook](db).Annotate("pub_year", orm.ExtractYear("pubdate")).
+			Values("pub_year").
+			Annotate(
+				"top_rating", orm.Subquery(orm.Query[anBook](db).Filter("pubdate__year", orm.OuterRef("pub_year")).
+					OrderBy("-rating").Values("rating").Limit(1)),
+				"total_pages", orm.Sum("pages"),
+			).
+			Values("pub_year", "total_pages", "top_rating")
+		anAssertValuesUnordered(t, qs, []map[string]any{
+			{"pub_year": int64(1991), "top_rating": 5.0, "total_pages": int64(946)},
+			{"pub_year": int64(1995), "top_rating": 4.0, "total_pages": int64(1132)},
+			{"pub_year": int64(2007), "top_rating": 4.5, "total_pages": int64(447)},
+			{"pub_year": int64(2008), "top_rating": 4.0, "total_pages": int64(1178)},
+		})
+	})
+}
+
+// Ported from Django: tests/annotations/tests.py::NonAggregateAnnotationTestCase.test_annotation_subquery_outerref_transform
+func TestAnnotationsAnnotationSubqueryOuterRefTransform(t *testing.T) {
+	djangotest.EachDB(t, anAllModels(), func(t *testing.T, db *orm.DB) {
+		anSetUp(t, db)
+		qs := orm.Query[anBook](db).Annotate(
+			"top_rating_year", orm.Subquery(orm.Query[anBook](db).Filter("pubdate__year", orm.OuterRef("pubdate__year")).
+				OrderBy("-rating").Values("rating").Limit(1)),
+		).Values("pubdate__year", "top_rating_year")
+		anAssertValuesUnordered(t, qs, []map[string]any{
+			{"pubdate__year": int64(1991), "top_rating_year": 5.0},
+			{"pubdate__year": int64(1995), "top_rating_year": 4.0},
+			{"pubdate__year": int64(2007), "top_rating_year": 4.5},
+			{"pubdate__year": int64(2008), "top_rating_year": 4.0},
+			{"pubdate__year": int64(2008), "top_rating_year": 4.0},
+			{"pubdate__year": int64(2008), "top_rating_year": 4.0},
+		})
+	})
+}
+
+// Ported from Django: tests/annotations/tests.py::NonAggregateAnnotationTestCase.test_annotation_aggregate_with_m2o
+func TestAnnotationsAnnotationAggregateWithM2O(t *testing.T) {
+	djangotest.EachDB(t, anAllModels(), func(t *testing.T, db *orm.DB) {
+		anSetUp(t, db)
+		qs := orm.Query[anAuthor](db).Filter("age__lt", 30).Annotate("max_pages", orm.Case(
+			orm.When{Cond: orm.Q("book_contact_set__isnull", true), Then: orm.Value(0)},
+		).Default(orm.Max(orm.F("book__pages")))).Values("name", "max_pages")
+		anAssertValuesUnordered(t, qs, []map[string]any{
+			{"name": "James Bennett", "max_pages": int64(300)},
+			{"name": "Paul Bissex", "max_pages": int64(0)},
+			{"name": "Wesley J. Chun", "max_pages": int64(0)},
+		})
+	})
+}
+
+// Ported from Django: tests/annotations/tests.py::NonAggregateAnnotationTestCase.test_alias_sql_injection
+func TestAnnotationsAnnotateAliasSQLInjection(t *testing.T) {
+	djangotest.EachDB(t, anAllModels(), func(t *testing.T, db *orm.DB) {
+		for _, name := range anCraftedAliases() {
+			_, err := orm.Query[anBook](db).Annotate(name, orm.Value(1)).All(context.Background())
+			assertErrorContains(t, err, anAliasInjectionMsg)
+		}
+	})
+}
+
+// Ported from Django: tests/annotations/tests.py::NonAggregateAnnotationTestCase.test_alias_filtered_relation_sql_injection
+func TestAnnotationsAnnotateFilteredRelationSQLInjection(t *testing.T) {
+	djangotest.EachDB(t, anAllModels(), func(t *testing.T, db *orm.DB) {
+		for _, name := range anCraftedAliases() {
+			_, err := orm.Query[anBook](db).Annotate(name, orm.FilteredRelation("author")).All(context.Background())
+			assertErrorContains(t, err, anAliasInjectionMsg)
+		}
+	})
+}
+
+// Ported from Django: tests/annotations/tests.py::NonAggregateAnnotationTestCase.test_alias_forbidden_chars
+func TestAnnotationsAliasForbiddenChars(t *testing.T) {
+	djangotest.EachDB(t, anAllModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		for _, name := range []string{
+			`al"ias`, "a'lias", "ali`as", "alia s", "alias\t", "ali\nas", "alias--", "ali/*as", "alias*/", "alias;",
+			// [] and # are used by MSSQL.
+			"alias[", "alias]", "ali#as", "ali\x00as",
+		} {
+			t.Run(name, func(t *testing.T) {
+				_, err := orm.Query[anBook](db).Annotate(name, orm.Value(1)).All(ctx)
+				assertErrorContains(t, err, anAliasInjectionMsg)
+				_, err = orm.Query[anBook](db).Annotate(name, orm.FilteredRelation("authors")).All(ctx)
+				assertErrorContains(t, err, anAliasInjectionMsg)
+			})
+		}
+	})
+}
+
+// Ported from Django: tests/annotations/tests.py::NonAggregateAnnotationTestCase.test_alias_containing_percent_sign_deprecation
+//
+// Go: Django deprecates a percent sign in an alias because its SQL is built
+// with percent formatting. The ORM binds "?" placeholders and quotes every
+// alias, so the alias works.
+func TestAnnotationsAliasContainingPercentSign(t *testing.T) {
+	djangotest.EachDB(t, anAllModels(), func(t *testing.T, db *orm.DB) {
+		anSetUp(t, db)
+		anAssertEachAnnotation(t, orm.Query[anBook](db).Annotate("alias%", orm.Value(1)), "alias%", anOne[anBook])
 	})
 }

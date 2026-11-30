@@ -192,9 +192,12 @@ func (js *joinSet) fieldColumn(j *join, f *Field, canReuse map[*join]bool) (colN
 
 // find returns the existing join for hop h from parent, or nil. A multi-valued
 // hop is only reused when canReuse is nil (e.g. OrderBy/Values/Annotate) or
-// contains that join (same Filter call).
+// contains that join (same Filter call). Of several joins it returns the most
+// recent, as Django's Query.join does: an annotation after a second Filter
+// on a many-to-many relation reads the join of that Filter.
 func (js *joinSet) find(parent *join, h hop, canReuse map[*join]bool) *join {
-	for _, j := range js.joins {
+	for i := len(js.joins) - 1; i >= 0; i-- {
+		j := js.joins[i]
 		if j.parent == parent && j.model == h.target && j.fromColumn == h.fromColumn && j.toColumn == h.toColumn &&
 			j.generic == h.generic && j.genericOnParent == h.genericOnParent && j.filtered == h.filtered {
 			if h.many && canReuse != nil && !canReuse[j] {

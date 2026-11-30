@@ -2188,6 +2188,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - On SQLite, a filter of decimal arithmetic against a decimal, such as an
   annotation `orm.F("price").Add(1)` filtered on `orm.MustDecimal("31")`,
   matched no row. The arithmetic is now cast to `NUMERIC`, as Django does.
+- An annotation of a many-to-many field after a second `Filter` on that
+  relation, such as `F("friends__name")` after `Filter("friends__age", 29)`,
+  read the join of the first `Filter`. It now reads the join of the most
+  recent one, as in Django.
 
 ### Security
 
