@@ -1652,7 +1652,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `Alias` give a name to a relation whose join holds a condition in its ON
   clause, such as the books of an author with a given title. `Filter`,
   `Exclude`, `OrderBy`, `Values` and expressions follow the relation by
-  that name. `PrefetchRelated` refuses the name, as Django does.
+  that name. `SelectRelated` loads the related object of the name into
+  `orm.RelCache`, where `orm.PrefetchedOne` reads it, and `Defer` defers
+  its fields. `Only` and `PrefetchRelated` refuse the name, as Django does.
 
 ### Changed
 

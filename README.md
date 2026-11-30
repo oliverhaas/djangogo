@@ -233,8 +233,7 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
   a naive datetime.
   A transform of `RegisterTransform` applies to one
   field kind, where Django's registration on `CharField` also covers its
-  subclasses. There is no `extra()` and no fetch modes. `SelectRelated`,
-  `Defer` and `Only` do not follow a `FilteredRelation`.
+  subclasses. There is no `extra()` and no fetch modes.
   `Distinct` takes no field names, so there is no `DISTINCT ON`.
   `SelectRelated` needs field names: Django 6.1 deprecates `select_related()`
   without arguments. A model keeps prefetched reverse and many-to-many sets

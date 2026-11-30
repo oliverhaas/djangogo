@@ -2,6 +2,7 @@ package orm
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -29,7 +30,8 @@ func (qs *QuerySet[T]) Defer(keys ...string) *QuerySet[T] {
 // Django's only(). The keys are those of Defer, and "pk" names the primary
 // key. Only replaces the keys of an earlier Only, and the fields of an
 // earlier Defer stay deferred. Only without keys loads every field. Defer
-// describes how the objects record their deferred fields.
+// describes how the objects record their deferred fields. As in Django, a key
+// cannot start with the name of a FilteredRelation.
 func (qs *QuerySet[T]) Only(keys ...string) *QuerySet[T] {
 	return &QuerySet[T]{q: qs.q.onlyFields(keys)}
 }
@@ -52,9 +54,17 @@ func (q *query) deferFields(names []string) *query {
 	return cp
 }
 
-// onlyFields implements QuerySet.Only, Django's add_immediate_loading.
+// onlyFields implements QuerySet.Only, Django's add_immediate_loading. As in
+// Django, a key cannot start with the name of a filtered relation.
 func (q *query) onlyFields(names []string) *query {
 	cp := q.clone()
+	for _, name := range names {
+		root, _, _ := strings.Cut(name, lookupSep)
+		if (pathNames{filtered: q.filtered}).filteredRelation(root) != nil {
+			cp.setErr(errors.New("orm: only() is not supported with FilteredRelation"))
+			return cp
+		}
+	}
 	names = slices.Clone(names)
 	if q.model != nil && q.model.pk != nil {
 		for i, name := range names {
@@ -156,7 +166,28 @@ func (q *query) selectMask() (selectMask, error) {
 	if q.only {
 		return mask, onlyMask(q.model, tree, mask)
 	}
-	return mask, deferMask(q.model, tree, mask)
+	// The names of the filtered relations come off the tree: as in Django,
+	// the mask of a filtered relation is keyed by the relation and holds the
+	// fields of its related model that the names below it do not defer.
+	names := pathNames{filtered: q.filtered}
+	fields := &nameTree{}
+	var filtered []*filteredRelation
+	for _, name := range tree.names {
+		if fr := names.filteredRelation(name); fr != nil {
+			filtered = append(filtered, fr)
+			continue
+		}
+		graft(fields.child(name), tree.subs[name])
+	}
+	if err := deferMask(q.model, fields, mask); err != nil {
+		return nil, err
+	}
+	for _, fr := range filtered {
+		if err := deferMask(fr.target(), tree.subs[fr.name], mask.at(fr)); err != nil {
+			return nil, err
+		}
+	}
+	return mask, nil
 }
 
 // maskKey resolves name on m to the key of a select mask: the field, or the

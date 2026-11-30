@@ -44,11 +44,16 @@ type filteredRelation struct {
 	reverse *ReverseRelation
 }
 
+// target returns the related model of fr.
+func (fr *filteredRelation) target() *Model {
+	return fr.hops[len(fr.hops)-1].target
+}
+
 // path returns the relation that the name of fr addresses. It has no local
 // column, so that a key that ends on the relation reads its table: the join
 // of a filtered relation is never trimmed.
 func (fr *filteredRelation) path() *relationPath {
-	target := fr.hops[len(fr.hops)-1].target
+	target := fr.target()
 	return &relationPath{
 		hops:      fr.hops,
 		target:    target,
@@ -261,4 +266,15 @@ func (c *compiler) filteredExclude(key string, value any) (*whereNode, error) {
 	sub := &query{db: c.q.db, model: c.q.model, limit: -1, filtered: c.q.filtered, zone: c.q.zone}
 	sub.filters = []Cond{Q(key, value).And(Q("pk", OuterRef("pk")))}
 	return c.buildExprFilter(Exists(sub))
+}
+
+// checkFilteredCache checks that m, whose objects SelectRelated gives the
+// related object of the filtered relation fr, embeds orm.RelCache, which
+// holds that object under the name of fr.
+func checkFilteredCache(m *Model, fr *filteredRelation) error {
+	if m.cacheIndex == nil {
+		return fmt.Errorf("orm: %s must embed orm.RelCache to select the FilteredRelation '%s': "+
+			"an object holds the related object there", m.Name(), fr.name)
+	}
+	return nil
 }

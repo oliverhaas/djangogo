@@ -66,6 +66,13 @@ func (qs *QuerySet[T]) prefetchQuery() *query { return qs.q }
 // The JOIN is INNER for a non-null foreign key and LEFT OUTER for a nullable
 // one, so a row without a related object is kept and its FK stays unloaded.
 //
+// The first name of a key can also be the name that Annotate or Alias gave a
+// FilteredRelation. The related object of the relation is then cached under
+// that name in the orm.RelCache of the row, which T must embed, and
+// orm.PrefetchedOne reads it, nil for a row without one. A relation that
+// crosses a multi-valued relation repeats the row for each related row, as
+// in Django.
+//
 // SelectRelated() without names clears the relations of earlier calls, as
 // Django's select_related(None) does. Django 6.1 deprecates select_related()
 // without arguments, which follows every non-null foreign key.

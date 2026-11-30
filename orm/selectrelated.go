@@ -7,19 +7,36 @@ import (
 
 // resolveSelectRelated resolves the SelectRelated names of the query into the
 // relations to load, parents before the relations below them. It follows
-// forward FK, forward O2O, and reverse O2O relations. The joins are shared
-// with the filters and the ordering: a relation that a filter already joins is
-// not joined again. mask is the select mask of Defer and Only, which must
-// load each relation, as Django's select_related_descend requires.
+// forward FK, forward O2O, and reverse O2O relations, and at the top level the
+// filtered relations of the query. The joins are shared with the filters and
+// the ordering: a relation that a filter already joins is not joined again.
+// mask is the select mask of Defer and Only, which must load each relation,
+// as Django's select_related_descend requires.
 func (c *compiler) resolveSelectRelated(mask selectMask) ([]relPlan, error) {
 	var plans []relPlan
+	names := pathNames{filtered: c.q.filtered}
 	for _, name := range c.q.selectRelated {
 		model := c.q.model
 		parent := -1
 		cur := mask
 		var hops []hop
-		for _, part := range strings.Split(name, lookupSep) {
-			f, rev, rel := selectRelatedStep(model, part)
+		for i, part := range strings.Split(name, lookupSep) {
+			var (
+				f   *Field
+				rev *ReverseRelation
+				rel *relationPath
+				fr  *filteredRelation
+			)
+			// As in Django, a filtered relation is a name of the top level
+			// only.
+			if i == 0 {
+				fr = names.filteredRelation(part)
+			}
+			if fr != nil {
+				rel = fr.path()
+			} else {
+				f, rev, rel = selectRelatedStep(model, part)
+			}
 			if rel == nil {
 				// Django names the part that failed, and tells a field that
 				// is not a relation from a name that is no field at all.
@@ -30,7 +47,7 @@ func (c *compiler) resolveSelectRelated(mask selectMask) ([]relPlan, error) {
 				return nil, &FieldError{
 					Model: c.q.model.Name(),
 					Message: problem + " given in select_related: '" + part +
-						"'. Choices are: " + relationChoices(model),
+						"'. Choices are: " + relationChoices(model, c.q.filtered),
 				}
 			}
 			var (
@@ -38,13 +55,21 @@ func (c *compiler) resolveSelectRelated(mask selectMask) ([]relPlan, error) {
 				relName string
 				keep    *Field
 			)
-			if rev != nil {
+			switch {
+			case fr != nil:
+				key = fr
+				if fr.reverse != nil && fr.reverse.Kind != RelM2M {
+					keep = fr.reverse.Field
+				}
+			case rev != nil:
 				key, relName, keep = rev, rev.Name, rev.Field
-			} else {
+			default:
 				relName = f.Attr
 			}
+			// A filtered relation that Defer does not name loads every
+			// field.
 			sub, ok := cur[key]
-			if len(cur) > 0 && !ok {
+			if fr == nil && len(cur) > 0 && !ok {
 				return nil, &FieldError{
 					Model: c.q.model.Name(),
 					Message: "Field " + model.Name() + "." + relName +
@@ -54,11 +79,14 @@ func (c *compiler) resolveSelectRelated(mask selectMask) ([]relPlan, error) {
 			cur = sub
 			hops = append(hops, rel.hops...)
 			joins := c.joins.setup(hops, nil)
+			if c.joinErr != nil {
+				return nil, c.joinErr
+			}
 			j := joins[len(joins)-1]
 			idx := -1
-			for i, p := range plans {
+			for k, p := range plans {
 				if p.join == j {
-					idx = i
+					idx = k
 					break
 				}
 			}
@@ -69,8 +97,14 @@ func (c *compiler) resolveSelectRelated(mask selectMask) ([]relPlan, error) {
 				if err := checkDeferrable(rel.target, deferred); err != nil {
 					return nil, err
 				}
+				if fr != nil {
+					if err := checkFilteredCache(model, fr); err != nil {
+						return nil, err
+					}
+				}
 				plans = append(plans, relPlan{
-					field: f, rev: rev, join: j, parent: parent, fields: fields, deferred: deferred,
+					field: f, rev: rev, filtered: fr, join: j, parent: parent,
+					fields: fields, deferred: deferred,
 				})
 				idx = len(plans) - 1
 			}
@@ -123,8 +157,9 @@ func selectRelatedStep(m *Model, name string) (*Field, *ReverseRelation, *relati
 }
 
 // relationChoices lists the forward FK/O2O fields and reverse O2O relations of
-// m for a select_related error message, or "(none)" as Django writes it.
-func relationChoices(m *Model) string {
+// m, and then the names of the filtered relations, for a select_related error
+// message, or "(none)" as Django writes it.
+func relationChoices(m *Model, filtered []*filteredRelation) string {
 	seen := make(map[string]bool)
 	for _, f := range m.fields {
 		if f.Rel != nil && isForwardToOne(f.Rel.Kind) {
@@ -136,14 +171,17 @@ func relationChoices(m *Model) string {
 			seen[rev.Name] = true
 		}
 	}
-	if len(seen) == 0 {
-		return "(none)"
-	}
-	names := make([]string, 0, len(seen))
+	names := make([]string, 0, len(seen)+len(filtered))
 	for name := range seen {
 		names = append(names, name)
 	}
 	sort.Strings(names)
+	for _, fr := range filtered {
+		names = append(names, fr.name)
+	}
+	if len(names) == 0 {
+		return "(none)"
+	}
 	return strings.Join(names, ", ")
 }
 

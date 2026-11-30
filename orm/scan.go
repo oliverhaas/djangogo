@@ -221,10 +221,13 @@ func fieldTarget(d Dialect, elem reflect.Value, f *Field) any {
 // FK/O2O field (field != nil) or a reverse O2O relation (rev != nil), the join
 // its columns come from, and the plan of the object that owns the relation.
 type relPlan struct {
-	field  *Field
-	rev    *ReverseRelation
-	join   *join
-	parent int // index of the owning plan, or -1 for the row itself
+	field *Field
+	rev   *ReverseRelation
+	// filtered is the filtered relation the plan loads, whose object the
+	// owner holds under its name; field and rev are nil then.
+	filtered *filteredRelation
+	join     *join
+	parent   int // index of the owning plan, or -1 for the row itself
 	// fields are the fields of the related model to load, nil for all of
 	// them, and deferred the attnames of the others.
 	fields   []*Field
@@ -360,7 +363,10 @@ func (p *rowPlan) attach(elem reflect.Value, holders [][]any) error {
 			}
 		}
 		if pk == nil {
-			if r.rev != nil {
+			switch {
+			case r.filtered != nil:
+				setReverseOneCacheModel(ownerModel, owner, r.filtered.name, nil, target, true)
+			case r.rev != nil:
 				setReverseOneCacheModel(ownerModel, owner, r.rev.Name, nil, target, true)
 			}
 			continue
@@ -378,15 +384,22 @@ func (p *rowPlan) attach(elem reflect.Value, holders [][]any) error {
 		if r.deferred != nil {
 			setDeferred(target, obj.Elem(), r.deferred)
 		}
+		if r.filtered != nil {
+			// The owner holds the object under the name of the filtered
+			// relation, and the object of a reverse relation holds the owner
+			// on its foreign key, as Django's local_setter caches it.
+			setReverseOneCacheModel(ownerModel, owner, r.filtered.name, obj.Interface(), target, false)
+			if rev := r.filtered.reverse; rev != nil && rev.Kind != RelM2M {
+				setBackReference(ownerModel, owner, rev, obj)
+			}
+			objs[i] = obj
+			continue
+		}
 		if r.rev != nil {
 			setReverseOneCacheModel(ownerModel, owner, r.rev.Name, obj.Interface(), target, false)
 			// Cache the back-reference on obj's forward O2O field so
 			// obj.<field>.Fetch requires no query.
-			if ownerPK, zero := reverseOwnerKey(ownerModel, owner, r.rev); !zero {
-				if back := ownerAs(ownerModel, owner.Addr(), r.rev.Field.Rel.Target); back.IsValid() {
-					setForwardObject(obj.Elem(), r.rev.Field, back, ownerPK)
-				}
-			}
+			setBackReference(ownerModel, owner, r.rev, obj)
 			if r.rev.Field.Rel.ParentLink {
 				shares = append(shares, share{ownerModel, target, owner, obj.Elem()})
 			}
@@ -411,4 +424,19 @@ func (p *rowPlan) attach(elem reflect.Value, holders [][]any) error {
 		shareParentRelations(sh.ownerModel, sh.owner, sh.child, sh.childVal)
 	}
 	return nil
+}
+
+// setBackReference gives obj, the related object of the reverse relation rev
+// of owner, the owner as the object of its foreign key, so that reading it
+// back runs no query. It does nothing when rev is no relation of the owner,
+// as for a filtered relation that ends on the reverse relation of a model it
+// joins on the way.
+func setBackReference(ownerModel *Model, owner reflect.Value, rev *ReverseRelation, obj reflect.Value) {
+	back := ownerAs(ownerModel, owner.Addr(), rev.Field.Rel.Target)
+	if !back.IsValid() {
+		return
+	}
+	if ownerPK, zero := reverseOwnerKey(ownerModel, owner, rev); !zero {
+		setForwardObject(obj.Elem(), rev.Field, back, ownerPK)
+	}
 }

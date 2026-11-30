@@ -14,6 +14,7 @@ import (
 
 // frAuthor is tests/filtered_relation/models.py::Author.
 type frAuthor struct {
+	orm.RelCache
 	ID            int64
 	Name          string                           `orm:"max_length=50;unique"`
 	FavoriteBooks orm.M2M[frBook]                  `orm:"related_name=preferred_by_authors;related_query_name=preferred_by_authors"`
@@ -31,6 +32,7 @@ type frEditor struct {
 // frBook is tests/filtered_relation/models.py::Book. The states are
 // "available", "reserved" and "rented".
 type frBook struct {
+	orm.RelCache
 	ID            int64
 	Title         string           `orm:"max_length=255"`
 	Author        orm.FK[frAuthor] `orm:"on_delete=cascade;related_name=books;related_query_name=book"`
@@ -159,6 +161,27 @@ func frEach(t *testing.T, fn func(t *testing.T, db *orm.DB, f frFixture)) {
 	})
 }
 
+// frJoined returns the object that SelectRelated gave owner under the name of
+// a filtered relation, Django's attribute of that name.
+func frJoined[T any](t *testing.T, owner any, name string) *T {
+	t.Helper()
+	obj, ok := orm.PrefetchedOne[T](owner, name)
+	if !ok || obj == nil {
+		t.Fatalf("%s is not loaded", name)
+	}
+	return obj
+}
+
+// frLoaded returns the object of fk, which must be loaded.
+func frLoaded[T any](t *testing.T, fk orm.FK[T]) *T {
+	t.Helper()
+	obj, ok := fk.Object()
+	if !ok || obj == nil {
+		t.Fatal("the object of the foreign key is not loaded")
+	}
+	return obj
+}
+
 // frBookAlice is FilteredRelation("book", condition=Q(book__title__iexact="poem by alice")).
 func frBookAlice() orm.Expr {
 	return orm.FilteredRelation("book", orm.Q("book__title__iexact", "poem by alice"))
@@ -166,27 +189,97 @@ func frBookAlice() orm.Expr {
 
 // Ported from Django: tests/filtered_relation/tests.py::FilteredRelationTests.test_select_related
 func TestFilteredRelationSelectRelated(t *testing.T) {
-	t.Skip("needs SelectRelated through a FilteredRelation, which the ORM does not have yet")
+	frEach(t, func(t *testing.T, db *orm.DB, f frFixture) {
+		qs := orm.Query[frAuthor](db).Annotate("book_join", orm.FilteredRelation("book")).
+			SelectRelated("book_join__editor").OrderBy("pk", "book_join__pk")
+		var got [][4]int64
+		djangotest.AssertNumQueries(t, db, 1, func() {
+			for _, a := range mustAll(t, qs) {
+				b := frJoined[frBook](t, &a, "book_join")
+				got = append(got, [4]int64{a.ID, b.ID, frLoaded(t, b.Editor).ID, frLoaded(t, b.Author).ID})
+			}
+		})
+		djangotest.AssertEqual(t, got, [][4]int64{
+			{f.author1.ID, f.book1.ID, f.editorA.ID, f.author1.ID},
+			{f.author1.ID, f.book4.ID, f.editorA.ID, f.author1.ID},
+			{f.author2.ID, f.book2.ID, f.editorB.ID, f.author2.ID},
+			{f.author2.ID, f.book3.ID, f.editorB.ID, f.author2.ID},
+		})
+	})
 }
 
 // Ported from Django: tests/filtered_relation/tests.py::FilteredRelationTests.test_select_related_multiple
 func TestFilteredRelationSelectRelatedMultiple(t *testing.T) {
-	t.Skip("needs SelectRelated through a FilteredRelation, which the ORM does not have yet")
+	frEach(t, func(t *testing.T, db *orm.DB, f frFixture) {
+		qs := orm.Query[frBook](db).Annotate(
+			"author_join", orm.FilteredRelation("author"),
+			"editor_join", orm.FilteredRelation("editor"),
+		).SelectRelated("author_join", "editor_join").OrderBy("pk")
+		books := mustAll(t, qs)
+		got := make([][3]int64, 0, len(books))
+		for _, b := range books {
+			got = append(got, [3]int64{
+				b.ID, frJoined[frAuthor](t, &b, "author_join").ID, frJoined[frEditor](t, &b, "editor_join").ID,
+			})
+		}
+		djangotest.AssertEqual(t, got, [][3]int64{
+			{f.book1.ID, f.author1.ID, f.editorA.ID},
+			{f.book2.ID, f.author2.ID, f.editorB.ID},
+			{f.book3.ID, f.author2.ID, f.editorB.ID},
+			{f.book4.ID, f.author1.ID, f.editorA.ID},
+		})
+	})
 }
 
 // Ported from Django: tests/filtered_relation/tests.py::FilteredRelationTests.test_select_related_with_empty_relation
 func TestFilteredRelationSelectRelatedWithEmptyRelation(t *testing.T) {
-	t.Skip("needs SelectRelated through a FilteredRelation, which the ORM does not have yet")
+	frEach(t, func(t *testing.T, db *orm.DB, f frFixture) {
+		qs := orm.Query[frAuthor](db).Annotate("book_join", orm.FilteredRelation("book", orm.Q("pk", -1))).
+			SelectRelated("book_join").OrderBy("pk")
+		authors := mustAll(t, qs)
+		djangotest.AssertEqual(t, frIDs(authors), []int64{f.author1.ID, f.author2.ID})
+		// Django leaves the attribute unset; the cache holds nil.
+		for _, a := range authors {
+			b, ok := orm.PrefetchedOne[frBook](&a, "book_join")
+			if !ok || b != nil {
+				t.Errorf("book_join = %v, %v, want nil, true", b, ok)
+			}
+		}
+	})
+}
+
+// frIDs returns the primary keys of authors.
+func frIDs(authors []frAuthor) []int64 {
+	ids := make([]int64, len(authors))
+	for i, a := range authors {
+		ids[i] = a.ID
+	}
+	return ids
 }
 
 // Ported from Django: tests/filtered_relation/tests.py::FilteredRelationTests.test_select_related_foreign_key
 func TestFilteredRelationSelectRelatedForeignKey(t *testing.T) {
-	t.Skip("needs SelectRelated through a FilteredRelation, which the ORM does not have yet")
+	frEach(t, func(t *testing.T, db *orm.DB, f frFixture) {
+		qs := orm.Query[frBook](db).Annotate("author_join", orm.FilteredRelation("author")).
+			SelectRelated("author_join").OrderBy("pk")
+		var got [][2]int64
+		djangotest.AssertNumQueries(t, db, 1, func() {
+			for _, b := range mustAll(t, qs) {
+				got = append(got, [2]int64{b.ID, frJoined[frAuthor](t, &b, "author_join").ID})
+			}
+		})
+		djangotest.AssertEqual(t, got, [][2]int64{
+			{f.book1.ID, f.author1.ID},
+			{f.book2.ID, f.author2.ID},
+			{f.book3.ID, f.author2.ID},
+			{f.book4.ID, f.author1.ID},
+		})
+	})
 }
 
 // Ported from Django: tests/filtered_relation/tests.py::FilteredRelationTests.test_select_related_foreign_key_for_update_of
 func TestFilteredRelationSelectRelatedForeignKeyForUpdateOf(t *testing.T) {
-	t.Skip("needs SelectRelated through a FilteredRelation, which the ORM does not have yet")
+	t.Skip("needs SelectForUpdate(of=...), which the ORM does not have yet")
 }
 
 // Ported from Django: tests/filtered_relation/tests.py::FilteredRelationTests.test_without_join
@@ -390,12 +483,34 @@ func TestFilteredRelationSelectForUpdate(t *testing.T) {
 
 // Ported from Django: tests/filtered_relation/tests.py::FilteredRelationTests.test_defer
 func TestFilteredRelationDefer(t *testing.T) {
-	t.Skip("needs SelectRelated through a FilteredRelation, which the ORM does not have yet")
+	frEach(t, func(t *testing.T, db *orm.DB, _ frFixture) {
+		ctx := context.Background()
+		qs := orm.Query[frAuthor](db).Annotate("book_alice", frBookAlice()).
+			Filter("book_alice__isnull", false).SelectRelated("book_alice").Defer("book_alice__title")
+		// One query for the list and one query for the deferred title.
+		var titles []string
+		djangotest.AssertNumQueries(t, db, 2, func() {
+			for _, a := range mustAll(t, qs) {
+				b := frJoined[frBook](t, &a, "book_alice")
+				djangotest.AssertEqual(t, orm.DeferredFields(b), []string{"title"})
+				if err := orm.Query[frBook](db).RefreshFromDB(ctx, b, "title"); err != nil {
+					t.Fatalf("RefreshFromDB: %v", err)
+				}
+				titles = append(titles, b.Title)
+			}
+		})
+		djangotest.AssertEqual(t, titles, []string{"Poem by Alice"})
+	})
 }
 
 // Ported from Django: tests/filtered_relation/tests.py::FilteredRelationTests.test_only_not_supported
 func TestFilteredRelationOnlyNotSupported(t *testing.T) {
-	t.Skip("needs SelectRelated through a FilteredRelation, which the ORM does not have yet")
+	frEach(t, func(t *testing.T, db *orm.DB, _ frFixture) {
+		_, err := orm.Query[frAuthor](db).Annotate("book_alice", frBookAlice()).
+			Filter("book_alice__isnull", false).SelectRelated("book_alice").Only("book_alice__state").
+			All(context.Background())
+		assertErrorContains(t, err, "only() is not supported with FilteredRelation")
+	})
 }
 
 // Ported from Django: tests/filtered_relation/tests.py::FilteredRelationTests.test_as_subquery
@@ -409,7 +524,24 @@ func TestFilteredRelationAsSubquery(t *testing.T) {
 
 // Ported from Django: tests/filtered_relation/tests.py::FilteredRelationTests.test_nested_foreign_key
 func TestFilteredRelationNestedForeignKey(t *testing.T) {
-	t.Skip("needs SelectRelated through a FilteredRelation, which the ORM does not have yet")
+	frEach(t, func(t *testing.T, db *orm.DB, f frFixture) {
+		qs := orm.Query[frAuthor](db).Annotate("book_editor_worked_with", orm.FilteredRelation(
+			"book__editor", orm.Q("book__title__icontains", "book by"))).
+			Filter("book_editor_worked_with__isnull", false).
+			SelectRelated("book_editor_worked_with").
+			OrderBy("pk", "book_editor_worked_with__pk")
+		var got [][2]int64
+		djangotest.AssertNumQueries(t, db, 1, func() {
+			for _, a := range mustAll(t, qs) {
+				got = append(got, [2]int64{a.ID, frJoined[frEditor](t, &a, "book_editor_worked_with").ID})
+			}
+		})
+		djangotest.AssertEqual(t, got, [][2]int64{
+			{f.author1.ID, f.editorA.ID},
+			{f.author2.ID, f.editorB.ID},
+			{f.author2.ID, f.editorB.ID},
+		})
+	})
 }
 
 // Ported from Django: tests/filtered_relation/tests.py::FilteredRelationTests.test_nested_foreign_key_nested_field
@@ -523,7 +655,23 @@ func TestFilteredRelationReuseSameFilteredRelation(t *testing.T) {
 
 // Ported from Django: tests/filtered_relation/tests.py::FilteredRelationTests.test_deep_nested_foreign_key
 func TestFilteredRelationDeepNestedForeignKey(t *testing.T) {
-	t.Skip("needs SelectRelated through a FilteredRelation, which the ORM does not have yet")
+	frEach(t, func(t *testing.T, db *orm.DB, f frFixture) {
+		qs := orm.Query[frBook](db).Annotate("author_favorite_book_editor", orm.FilteredRelation(
+			"author__favorite_books__editor", orm.Q("author__favorite_books__title__icontains", "Jane A"))).
+			Filter("author_favorite_book_editor__isnull", false).
+			SelectRelated("author_favorite_book_editor").
+			OrderBy("pk", "author_favorite_book_editor__pk")
+		var got [][2]int64
+		djangotest.AssertNumQueries(t, db, 1, func() {
+			for _, b := range mustAll(t, qs) {
+				got = append(got, [2]int64{b.ID, frJoined[frEditor](t, &b, "author_favorite_book_editor").ID})
+			}
+		})
+		djangotest.AssertEqual(t, got, [][2]int64{
+			{f.book1.ID, f.editorB.ID},
+			{f.book4.ID, f.editorB.ID},
+		})
+	})
 }
 
 // Ported from Django: tests/filtered_relation/tests.py::FilteredRelationTests.test_relation_name_lookup

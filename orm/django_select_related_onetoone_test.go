@@ -514,5 +514,11 @@ func TestSelectRelatedO2OValidation(t *testing.T) {
 	})
 }
 
-// No Go counterpart: tests/select_related_onetoone/tests.py::ReverseSelectRelatedValidationTests.test_reverse_related_validation_with_filtered_relation
-// needs FilteredRelation, which the ORM does not have.
+// Ported from Django: tests/select_related_onetoone/tests.py::ReverseSelectRelatedValidationTests.test_reverse_related_validation_with_filtered_relation
+func TestSelectRelatedO2OValidationWithFilteredRelation(t *testing.T) {
+	djangotest.EachDB(t, sroModels(), func(t *testing.T, db *orm.DB) {
+		_, err := orm.Query[sroUser](db).Annotate("relation", orm.FilteredRelation("userprofile")).
+			SelectRelated("foobar").All(context.Background())
+		assertFieldError(t, err, selInv("foobar", "userprofile, userstat, relation"))
+	})
+}
