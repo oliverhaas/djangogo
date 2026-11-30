@@ -1546,7 +1546,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   creates the `example.com` site, `sites.GetCurrentSite(r)` returns the
   current site, and `sites.CurrentSiteMiddleware` is Django's.
   `sites.NewCurrentSiteManager` limits a model to the rows of the current
-  site, and `check` reports its errors `sites.E001` and `sites.E002`.
+  site, and `check` reports its errors `sites.E001` and `sites.E002`. The
+  password reset email, the login and logout pages and the contenttypes
+  shortcut view use the domain and the name of the current site.
 
 ### Changed
 

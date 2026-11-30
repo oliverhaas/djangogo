@@ -3,9 +3,10 @@ package auth_test
 // Ports of SetPasswordFormTest, PasswordChangeFormTest and
 // PasswordResetFormTest of tests/auth_tests/test_forms.py.
 //
-// Django's tests save the reset form without domain_override and get the
-// domain "example.com" from contrib.sites. djangogo has no sites app, so the
-// ports pass DomainOverride "example.com".
+// Django's tests save the reset form without domain_override and request
+// and get the domain "example.com" from the SITE_ID of contrib.sites. Save
+// finds the current site through its request, so the ports pass
+// DomainOverride "example.com".
 
 import (
 	"bytes"
@@ -16,6 +17,8 @@ import (
 	"log/slog"
 	"mime"
 	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
 	netmail "net/mail"
 	"regexp"
 	"slices"
@@ -29,6 +32,7 @@ import (
 	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/mail"
 	"github.com/oliverhaas/djangogo/orm"
+	"github.com/oliverhaas/djangogo/sites"
 	"github.com/oliverhaas/djangogo/templates"
 )
 
@@ -412,6 +416,35 @@ func TestDjangoPasswordResetFormCleanedData(t *testing.T) {
 		saveResetForm(t, db, form, nil)
 		djangotest.AssertEqual(t, form.CleanedData()["email"], any(email))
 		assertEmailMessageSent(t)
+	})
+}
+
+// No Django test exists: Save takes the domain and the site name from the
+// site that sites.GetCurrentSite finds for the request.
+func TestPasswordResetFormSaveUsesTheCurrentSite(t *testing.T) {
+	djangotest.EachDB(t, append(authModels(), sites.App{}), func(t *testing.T, db *orm.DB) {
+		djangotest.LocmemMail(t)
+		createUserWithEmail(t, db, "testclient", "password", "testclient@example.com")
+		site := &sites.Site{ID: 1, Domain: "example.com", Name: "Example"}
+		must(t, orm.Query[sites.Site](db).Create(t.Context(), site))
+		m := sites.Manager{DB: db, SiteID: site.ID}
+		t.Cleanup(m.ClearCache)
+		var request *http.Request
+		sites.Middleware(m)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			request = r
+		})).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/", nil))
+
+		form := auth.NewPasswordResetForm().Bind(values("email", "testclient@example.com"))
+		djangotest.AssertEqual(t, form.IsValid(), true)
+		saveResetForm(t, db, form, func(opts *auth.PasswordResetOptions) {
+			opts.DomainOverride = ""
+			opts.Request = request
+		})
+		msg := assertEmailMessageSent(t)
+		djangotest.AssertEqual(t, msg.Subject, "Custom password reset on Example")
+		if !strings.HasPrefix(msg.Body, "http://example.com/reset/") {
+			t.Errorf("body = %q, want the link on example.com", msg.Body)
+		}
 	})
 }
 

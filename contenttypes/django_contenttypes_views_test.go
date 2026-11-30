@@ -14,6 +14,7 @@ import (
 	"github.com/oliverhaas/djangogo/contenttypes"
 	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/orm"
+	"github.com/oliverhaas/djangogo/sites"
 	"github.com/oliverhaas/djangogo/urls"
 	"github.com/oliverhaas/djangogo/views"
 )
@@ -85,8 +86,9 @@ func mustCreate[T any](t *testing.T, db *orm.DB, obj *T) *T {
 }
 
 // viewsSetUp creates the rows of ContentTypesViewsTests.setUpTestData and
-// returns a client for "contenttypes_tests.urls". The site of Django's
-// setUpTestData exists for the sites framework, which Go does not have.
+// returns a client for "contenttypes_tests.urls". The router has no
+// sites.Middleware, so the domain is the host of the request, not the site of
+// Django's setUpTestData.
 func viewsSetUp(t *testing.T, db *orm.DB) (*djangotest.Client, viewsData) {
 	t.Helper()
 	var d viewsData
@@ -196,10 +198,127 @@ func TestShortcutBadContentType(t *testing.T) {
 	})
 }
 
-// FIXME-PORT: tests/contenttypes_tests/test_views.py::ContentTypesViewsSiteRelTests
-// (test_shortcut_view_with_null_site_fk and test_shortcut_view_with_site_m2m)
-// find the domain through a relation to the Site model of the sites
-// framework, which Go does not have.
+// ModelWithNullFKToSite is
+// tests/contenttypes_tests/models.py::ModelWithNullFKToSite without its
+// foreign key to Post, which the test does not use.
+type ModelWithNullFKToSite struct {
+	ID    int64
+	Title string             `orm:"max_length=200"`
+	Site  orm.FK[sites.Site] `orm:"null;on_delete=cascade"`
+}
+
+// GetAbsoluteURL is ModelWithNullFKToSite.get_absolute_url.
+func (m ModelWithNullFKToSite) GetAbsoluteURL() string {
+	return "/title/" + url.PathEscape(m.Title) + "/"
+}
+
+// ModelWithM2MToSite is tests/contenttypes_tests/models.py::ModelWithM2MToSite.
+type ModelWithM2MToSite struct {
+	ID    int64
+	Title string `orm:"max_length=200"`
+	Sites orm.M2M[sites.Site]
+}
+
+// GetAbsoluteURL is ModelWithM2MToSite.get_absolute_url.
+func (m ModelWithM2MToSite) GetAbsoluteURL() string { return "/title/" + url.PathEscape(m.Title) + "/" }
+
+// siteRelTests is Django's ContentTypesViewsSiteRelTests: it runs fn on each
+// database with the models of the view tests, the sites app and the sites
+// example.com (ID 1), example2.com and example3.com.
+func siteRelTests(t *testing.T, fn func(t *testing.T, db *orm.DB, site2, site3 *sites.Site)) {
+	t.Helper()
+	models := append(viewModels(), sites.App{},
+		djangotest.App("contenttypes_tests", &ModelWithNullFKToSite{}, &ModelWithM2MToSite{}))
+	djangotest.EachDB(t, models, func(t *testing.T, db *orm.DB) {
+		mustCreate(t, db, &sites.Site{ID: 1, Domain: "example.com", Name: "example.com"})
+		site2 := mustCreate(t, db, &sites.Site{ID: 2, Domain: "example2.com", Name: "example2.com"})
+		site3 := mustCreate(t, db, &sites.Site{ID: 3, Domain: "example3.com", Name: "example3.com"})
+		t.Cleanup(sites.Manager{DB: db}.ClearCache)
+		fn(t, db, site2, site3)
+	})
+}
+
+// siteShortcut calls the view of ContentTypeShortcut for the object objectID
+// of the model of instance with a request to host that passes
+// sites.Middleware(m), as in a project with the sites app, and returns the
+// redirect target.
+func siteShortcut(t *testing.T, db *orm.DB, m sites.Manager, host string, instance any, objectID int64) string {
+	t.Helper()
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r.Host = host
+	r.SetPathValue("content_type_id", strconv.FormatInt(mustGet(t, db, instance).ID, 10))
+	r.SetPathValue("object_id", strconv.FormatInt(objectID, 10))
+	w := httptest.NewRecorder()
+	var err error
+	sites.Middleware(m)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		err = views.ContentTypeShortcut(db)(w, r)
+	})).ServeHTTP(w, r)
+	if err != nil {
+		t.Fatalf("shortcut: %v", err)
+	}
+	djangotest.AssertEqual(t, w.Code, http.StatusFound)
+	return w.Header().Get("Location")
+}
+
+// The shortcut view works if a model's foreign key to Site is null.
+//
+// Ported from Django: tests/contenttypes_tests/test_views.py::ContentTypesViewsSiteRelTests.test_shortcut_view_with_null_site_fk
+func TestShortcutViewWithNullSiteFK(t *testing.T) {
+	siteRelTests(t, func(t *testing.T, db *orm.DB, _, _ *sites.Site) {
+		obj := mustCreate(t, db, &ModelWithNullFKToSite{Title: "title"})
+		got := siteShortcut(t, db, sites.Manager{DB: db, SiteID: 1}, "testserver", obj, obj.ID)
+		djangotest.AssertEqual(t, got, "http://example.com"+obj.GetAbsoluteURL())
+	})
+}
+
+// No Django test exists: an object with a foreign key to a site redirects
+// to the domain of that site.
+func TestShortcutViewWithSiteFK(t *testing.T) {
+	siteRelTests(t, func(t *testing.T, db *orm.DB, _, site3 *sites.Site) {
+		obj := &ModelWithNullFKToSite{Title: "title"}
+		obj.Site.SetPK(site3.ID)
+		mustCreate(t, db, obj)
+		got := siteShortcut(t, db, sites.Manager{DB: db, SiteID: 1}, "testserver", obj, obj.ID)
+		djangotest.AssertEqual(t, got, "http://example3.com"+obj.GetAbsoluteURL())
+	})
+}
+
+// When the object has a many-to-many relation to Site, the view redirects to
+// the current site if it's attached to the object, or else to the domain of
+// the first site of the relation.
+//
+// Ported from Django: tests/contenttypes_tests/test_views.py::ContentTypesViewsSiteRelTests.test_shortcut_view_with_site_m2m
+func TestShortcutViewWithSiteM2M(t *testing.T) {
+	siteRelTests(t, func(t *testing.T, db *orm.DB, site2, site3 *sites.Site) {
+		ctx := t.Context()
+		site3Obj := mustCreate(t, db, &ModelWithM2MToSite{Title: "Not Linked to Current Site"})
+		if err := orm.Many[sites.Site](db, site3Obj, "sites").Add(ctx, site3); err != nil {
+			t.Fatal(err)
+		}
+		onSite2 := sites.Manager{DB: db, SiteID: site2.ID}
+
+		// Redirects to the domain of the first Site found in the m2m
+		// relationship.
+		got := siteShortcut(t, db, onSite2, "testserver", site3Obj, site3Obj.ID)
+		djangotest.AssertEqual(t, got, "http://"+site3.Domain+site3Obj.GetAbsoluteURL())
+
+		objWithSites := mustCreate(t, db, &ModelWithM2MToSite{Title: "Linked to Current Site"})
+		if err := orm.Many[sites.Site](db, objWithSites, "sites").AddPKs(ctx, 1, site2.ID, site3.ID); err != nil {
+			t.Fatal(err)
+		}
+		expected := "http://" + site2.Domain + objWithSites.GetAbsoluteURL()
+
+		// Redirects to the domain of the Site matching the current site's
+		// domain.
+		got = siteShortcut(t, db, onSite2, "testserver", objWithSites, objWithSites.ID)
+		djangotest.AssertEqual(t, got, expected)
+
+		// Redirects to the domain of the Site matching the request's host
+		// header.
+		got = siteShortcut(t, db, sites.Manager{DB: db}, site2.Domain, objWithSites, objWithSites.ID)
+		djangotest.AssertEqual(t, got, expected)
+	})
+}
 
 // shortcut calls the view of ContentTypeShortcut for content type ctID and
 // object objectID with the request of ShortcutViewTests.setUp, as Django's
@@ -215,14 +334,20 @@ func shortcut(t *testing.T, db *orm.DB, ctID int64, objectID string) (*httptest.
 	return w, views.ContentTypeShortcut(db)(w, r)
 }
 
-// The sites part of the Django test has no Go counterpart: Go has no sites
-// framework, so the view always takes the domain from the request.
-//
 // Ported from Django: tests/contenttypes_tests/test_views.py::ShortcutViewTests.test_not_dependent_on_sites_app
 func TestShortcutNotDependentOnSitesApp(t *testing.T) {
-	djangotest.EachDB(t, viewModels(), func(t *testing.T, db *orm.DB) {
+	djangotest.EachDB(t, append(viewModels(), sites.App{}), func(t *testing.T, db *orm.DB) {
 		ct := mustGet(t, db, &FooWithURL{})
 		obj := mustCreate(t, db, &FooWithURL{Name: "john"})
+		mustCreate(t, db, &sites.Site{ID: 1, Domain: "example.com", Name: "example.com"})
+		m := sites.Manager{DB: db, SiteID: 1}
+		t.Cleanup(m.ClearCache)
+
+		// With the sites app.
+		got := siteShortcut(t, db, m, "Example.com", obj, obj.ID)
+		djangotest.AssertEqual(t, got, "http://example.com/users/john/")
+
+		// Without the sites app.
 		resp, err := shortcut(t, db, ct.ID, strconv.FormatInt(obj.ID, 10))
 		if err != nil {
 			t.Fatalf("shortcut: %v", err)

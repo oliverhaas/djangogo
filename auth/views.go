@@ -12,6 +12,7 @@ import (
 	"github.com/oliverhaas/djangogo/csrf"
 	"github.com/oliverhaas/djangogo/forms"
 	"github.com/oliverhaas/djangogo/orm"
+	"github.com/oliverhaas/djangogo/sites"
 	"github.com/oliverhaas/djangogo/templates"
 )
 
@@ -251,8 +252,9 @@ func merge(data, extra map[string]any) map[string]any {
 // AuthenticationForm), "username" (the submitted value), "next" (the safe
 // page to return to, also under the name of the redirect field),
 // "redirect_field_name", "errors" (field name to messages, "__all__" for the
-// form as a whole), "field_errors", "non_field_errors", "title", "site_name"
-// (the host of the request) and "csrf_token", plus ExtraContext.
+// form as a whole), "field_errors", "non_field_errors", "title", "site" (the
+// site that sites.GetCurrentSite finds), "site_name" (its name) and
+// "csrf_token", plus ExtraContext.
 //
 // The sessions middleware and Middleware must run first. The zero value is
 // ready to use.
@@ -350,6 +352,12 @@ func (v *LoginView) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	site, err := sites.GetCurrentSite(r)
+	if err != nil {
+		logServerError(r, err)
+		serverError(w)
+		return
+	}
 	errs := errorsOf(form.Form)
 	field := redirectField(v.RedirectFieldName)
 	next := redirectTarget(r, field, v.SuccessURLAllowedHosts)
@@ -359,7 +367,8 @@ func (v *LoginView) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		"username":            username,
 		"next":                next,
 		"redirect_field_name": field,
-		"site_name":           r.Host,
+		"site":                site,
+		"site_name":           site.SiteName(),
 	}
 	if isIdentifier(field) {
 		// Django names the context value after the field; a template
@@ -380,9 +389,10 @@ func (v *LoginView) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 //
 // After the logout the user goes to the page named in the next field when it
 // is safe, otherwise to NextPage, Config.LogoutRedirectURL, or this page,
-// which then renders TemplateName. The context has "title", "site_name",
-// "login_url" and "csrf_token", plus ExtraContext. Responses are marked as
-// not cacheable.
+// which then renders TemplateName. The context has "title", "site" (the
+// site that sites.GetCurrentSite finds), "site_name" (its name), "login_url"
+// and "csrf_token", plus ExtraContext. Responses are marked as not
+// cacheable.
 type LogoutView struct {
 	// Templates renders the page. Nil means the embedded default template.
 	Templates Renderer
@@ -429,9 +439,16 @@ func (v *LogoutView) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		redirect(w, target)
 		return
 	}
+	site, err := sites.GetCurrentSite(r)
+	if err != nil {
+		logServerError(r, err)
+		serverError(w)
+		return
+	}
 	data := map[string]any{
 		"title":     "Logged out",
-		"site_name": r.Host,
+		"site":      site,
+		"site_name": site.SiteName(),
 		"login_url": configuredLoginURL(),
 	}
 	name := v.TemplateName

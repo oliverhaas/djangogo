@@ -14,8 +14,8 @@ import (
 
 	"github.com/oliverhaas/djangogo/forms"
 	"github.com/oliverhaas/djangogo/mail"
-	"github.com/oliverhaas/djangogo/middleware"
 	"github.com/oliverhaas/djangogo/orm"
+	"github.com/oliverhaas/djangogo/sites"
 )
 
 // Template names of the password reset email, as in Django.
@@ -144,10 +144,10 @@ type EmailRenderer interface {
 // PasswordResetOptions are the arguments of PasswordResetForm.Save (Django's
 // keyword arguments of PasswordResetForm.save).
 type PasswordResetOptions struct {
-	// Request is the request of the form. Its host is the domain and the
-	// site name in the email, unless DomainOverride is set. The host is the
-	// one that middleware.AllowedHosts validated, and the Host header for a
-	// request that did not pass that middleware.
+	// Request is the request of the form. The site that sites.GetCurrentSite
+	// finds for it gives the domain and the site name in the email, unless
+	// DomainOverride is set. Without the sites app that is the host of the
+	// request.
 	Request *http.Request
 	// DomainOverride is the domain and the site name in the email.
 	DomainOverride string
@@ -196,12 +196,16 @@ func (f *PasswordResetForm) Save(ctx context.Context, db *orm.DB, opts PasswordR
 		return errFormInvalid
 	}
 	email, _ := f.CleanedData()["email"].(string)
-	domain := opts.DomainOverride
+	domain, siteName := opts.DomainOverride, opts.DomainOverride
 	if domain == "" {
 		if opts.Request == nil {
 			return errors.New("auth: PasswordResetForm.Save needs a Request or a DomainOverride")
 		}
-		domain = requestHost(opts.Request)
+		site, err := sites.GetCurrentSite(opts.Request)
+		if err != nil {
+			return err
+		}
+		domain, siteName = site.SiteDomain(), site.SiteName()
 	}
 	generator := opts.TokenGenerator
 	if generator == nil {
@@ -232,7 +236,7 @@ func (f *PasswordResetForm) Save(ctx context.Context, db *orm.DB, opts PasswordR
 		data := map[string]any{
 			"email":     userEmail,
 			"domain":    domain,
-			"site_name": domain,
+			"site_name": siteName,
 			"uid":       URLSafeBase64Encode([]byte(pk)),
 			"user":      templateUser(db, u),
 			"token":     token,
@@ -332,13 +336,4 @@ func PasswordResetUsers(ctx context.Context, db *orm.DB, email string) ([]BaseUs
 func unicodeCIEqual(a, b string) bool {
 	fold := cases.Fold()
 	return fold.String(norm.NFKC.String(a)) == fold.String(norm.NFKC.String(b))
-}
-
-// requestHost returns the host that the AllowedHosts middleware validated for
-// r, and the Host header otherwise.
-func requestHost(r *http.Request) string {
-	if host, ok := middleware.ValidatedHost(r); ok {
-		return host
-	}
-	return r.Host
 }

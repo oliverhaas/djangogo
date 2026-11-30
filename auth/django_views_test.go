@@ -12,6 +12,7 @@ import (
 	"github.com/oliverhaas/djangogo/csrf"
 	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/orm"
+	"github.com/oliverhaas/djangogo/sites"
 )
 
 // viewsURLs is the port of tests/auth_tests/urls.py for the view tests: the
@@ -327,21 +328,45 @@ func TestDjangoPasswordChangeAccessUnderLoginRequiredMiddleware(t *testing.T) {
 	})
 }
 
-// Ported from Django: tests/auth_tests/test_views.py::LoginTest.test_current_site_in_context_after_login
+// Without the sites app the site is the RequestSite of the host.
 //
-// Go has no sites framework: the context holds the request host as
-// "site_name".
+// Ported from Django: tests/auth_tests/test_views.py::LoginTest.test_current_site_in_context_after_login
 func TestDjangoLoginCurrentSiteInContextAfterLogin(t *testing.T) {
 	eachDB(t, func(t *testing.T, db *orm.DB) {
 		s := newViewsSite(t, db)
 		resp := s.Get("/login/")
 		djangotest.AssertStatus(t, resp, http.StatusOK)
+		site, _ := resp.Context("site")
+		if _, ok := site.(sites.RequestSite); !ok {
+			t.Errorf("context site = %T, want sites.RequestSite", site)
+		}
 		name, _ := resp.Context("site_name")
 		djangotest.AssertEqual(t, name, any("testserver"))
 		form, _ := resp.Context("form")
 		if _, ok := form.(*auth.AuthenticationForm); !ok {
 			t.Errorf("context form = %T, want *auth.AuthenticationForm", form)
 		}
+	})
+}
+
+// With the sites app the site is the Site of the SiteID.
+//
+// Ported from Django: tests/auth_tests/test_views.py::LoginTest.test_current_site_in_context_after_login
+func TestDjangoLoginCurrentSiteInContextAfterLoginWithSites(t *testing.T) {
+	djangotest.EachDB(t, append(authModels(), sites.App{}), func(t *testing.T, db *orm.DB) {
+		site := &sites.Site{ID: 1, Domain: "example.com", Name: "Example"}
+		if err := orm.Query[sites.Site](db).Create(t.Context(), site); err != nil {
+			t.Fatal(err)
+		}
+		m := sites.Manager{DB: db, SiteID: site.ID}
+		t.Cleanup(m.ClearCache)
+		s := newViewsSiteServing(t, db, sites.Middleware(m)(viewsURLs()))
+		resp := s.Get("/login/")
+		djangotest.AssertStatus(t, resp, http.StatusOK)
+		got, _ := resp.Context("site")
+		djangotest.AssertEqual(t, got, any(site))
+		name, _ := resp.Context("site_name")
+		djangotest.AssertEqual(t, name, any("Example"))
 	})
 }
 
@@ -833,15 +858,13 @@ func TestDjangoLogoutWithPost(t *testing.T) {
 }
 
 // Ported from Django: tests/auth_tests/test_views.py::LogoutTest.test_14377
-//
-// Go has no sites framework: the context holds "site_name" in place of "site".
 func TestDjango14377(t *testing.T) {
 	eachDB(t, func(t *testing.T, db *orm.DB) {
 		s := newViewsSite(t, db)
 		s.login(t, "testclient", "password", "/login/")
 		resp := s.Post("/logout/", nil)
-		if _, ok := resp.Context("site_name"); !ok {
-			t.Error("site_name is not in the context")
+		if _, ok := resp.Context("site"); !ok {
+			t.Error("site is not in the context")
 		}
 	})
 }
