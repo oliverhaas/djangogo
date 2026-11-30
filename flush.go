@@ -83,7 +83,7 @@ func (c *flushCommand) Run(_ []string) error {
 		return nil
 	}
 
-	tables := installedModelTables(a.Models)
+	tables := installedModelTables(a.Models, db)
 	ctx := context.Background()
 	if len(tables) > 0 {
 		err := db.Atomic(ctx, func(txCtx context.Context) error {
@@ -118,9 +118,10 @@ func (c *flushCommand) Run(_ []string) error {
 	return nil
 }
 
-// installedModelTables returns the table names of all registered models in reg
-// together with their auto-created many-to-many join tables.
-func installedModelTables(reg *orm.Registry) []string {
+// installedModelTables returns the table names of the registered models in
+// reg that the routers of db keep on it, together with their auto-created
+// many-to-many join tables.
+func installedModelTables(reg *orm.Registry, db *orm.DB) []string {
 	if reg == nil {
 		return nil
 	}
@@ -133,6 +134,9 @@ func installedModelTables(reg *orm.Registry) []string {
 		}
 	}
 	for _, m := range reg.Models() {
+		if !db.Router().AllowMigrateModel(db.Alias(), m) {
+			continue
+		}
 		add(m.Table())
 		for _, f := range m.ManyToMany() {
 			if f.Rel != nil && f.Rel.Through != nil && f.Rel.AutoCreated {

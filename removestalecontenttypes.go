@@ -59,6 +59,9 @@ func (c *removeStaleContentTypesCommand) Run(_ []string) error {
 	if err != nil {
 		return err
 	}
+	if m, ok := db.Registry().ModelOf(&contenttypes.ContentType{}); ok && !db.Router().AllowMigrateModel(db.Alias(), m) {
+		return nil
+	}
 	ctx := context.Background()
 	c.answers = bufio.NewReader(a.in())
 	contenttypes.ClearCache(db)

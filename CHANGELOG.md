@@ -1614,7 +1614,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `migrate` and `sqlmigrate` skip the operations of a model that the routers
   keep off a database, `RunSQL` and `RunGo` take `Hints` for the routers,
   and the content types, permissions and default site are created only on a
-  database that holds their tables.
+  database that holds their tables. `loaddata`, `dumpdata`, `flush` and
+  `remove_stale_contenttypes` skip the models that the routers keep off
+  their database, and `makemigrations` checks the migration history of
+  every database the routers use.
 
 ### Changed
 

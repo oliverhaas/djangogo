@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/oliverhaas/djangogo/migrations"
+	"github.com/oliverhaas/djangogo/orm"
 )
 
 // makemigrationsCommand compares the registered models with the state the
@@ -197,21 +198,47 @@ func (c *makemigrationsCommand) logf(format string, args ...any) {
 	_, _ = fmt.Fprintf(c.log, format, args...)
 }
 
-// checkHistory fails when the database has a migration applied before one of
-// its dependencies. A database that cannot be read only gets a warning, as in
-// Django: making migrations does not need it.
+// checkHistory fails when a database has a migration applied before one of
+// its dependencies. It checks the default database, and with database
+// routers every database on which they allow at least one installed model.
+// A database that cannot be read only gets a warning, as in Django: making
+// migrations does not need it.
 func (c *makemigrationsCommand) checkHistory(ctx context.Context, loader *migrations.Loader) error {
-	if c.app.DB == nil {
-		return nil
+	a := c.app
+	aliases := []string{orm.DefaultAlias}
+	if len(a.Settings.DatabaseRouters) > 0 {
+		for alias := range a.Settings.Databases {
+			if alias != orm.DefaultAlias {
+				aliases = append(aliases, alias)
+			}
+		}
+		slices.Sort(aliases)
 	}
-	applied, err := migrations.NewRecorder(c.app.DB).AppliedMigrations(ctx)
-	if err != nil {
-		_, _ = fmt.Fprintf(c.app.errOut(), "Got an error checking a consistent migration history performed for "+
-			"database connection 'default': %v\n", err)
-		return nil
+	prev := loader.Applied
+	defer func() { loader.Applied = prev }()
+	for _, alias := range aliases {
+		db := a.Database(alias)
+		if db == nil || !slices.ContainsFunc(a.Models.Models(), func(m *orm.Model) bool {
+			return db.Router().AllowMigrateModel(alias, m)
+		}) {
+			continue
+		}
+		applied, err := migrations.NewRecorder(db).AppliedMigrations(ctx)
+		if err != nil {
+			_, _ = fmt.Fprintf(a.errOut(), "Got an error checking a consistent migration history performed for "+
+				"database connection '%s': %v\n", alias, err)
+			continue
+		}
+		loader.Applied = applied
+		if err := loader.CheckConsistentHistory(); err != nil {
+			var inconsistent *migrations.InconsistentMigrationHistoryError
+			if errors.As(err, &inconsistent) {
+				inconsistent.Database = alias
+			}
+			return err
+		}
 	}
-	loader.Applied = applied
-	return loader.CheckConsistentHistory()
+	return nil
 }
 
 // handleMerge joins the branches of each app in conflicts with a migration

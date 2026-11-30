@@ -166,7 +166,8 @@ type appModelSelection struct {
 }
 
 // collectModels resolves appLabels, excludedApps, and excludedModels into the
-// ordered slice of models to dump.
+// ordered slice of models to dump, without proxies and the models that the
+// routers keep off the database.
 func (c *dumpdataCommand) collectModels(
 	appLabels []string,
 	primaryKeys []string,
@@ -273,6 +274,11 @@ func (c *dumpdataCommand) collectModels(
 			if !slices.Contains(models, m.ProxyFor()) {
 				_, _ = fmt.Fprintf(c.app.errOut(), "%s is a proxy model and won't be serialized.\n", m.Label())
 			}
+			continue
+		}
+		// The table of a model that the routers keep off the database is
+		// not dumped.
+		if !c.db.Router().AllowMigrateModel(c.db.Alias(), m) {
 			continue
 		}
 		kept = append(kept, m)

@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -14,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oliverhaas/djangogo"
+	"github.com/oliverhaas/djangogo/conf"
 	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/migrations"
 	"github.com/oliverhaas/djangogo/orm"
@@ -887,8 +890,6 @@ func TestMakemigrationsContinuesNumberSequenceAfterSquash(t *testing.T) {
 }
 
 // No Go counterpart: these MakeMigrationsTests cover Python concepts.
-//   - test_makemigrations_consistency_checks_respect_routers: there are no
-//     database routers.
 //   - test_failing_migration: a model default comes from a struct tag, which
 //     the writer can always render, and the file is written only after it is
 //     rendered.
@@ -906,3 +907,106 @@ func TestMakemigrationsContinuesNumberSequenceAfterSquash(t *testing.T) {
 //   - test_makemigrations_interactive_unique_callable_default_addition and
 //     test_makemigrations_non_interactive_unique_callable_default_addition: a
 //     field default is a constant, never a callable.
+
+// migrationsTestRouter is tests/migrations/routers.py::TestRouter.
+type migrationsTestRouter struct{}
+
+// AllowMigrate lets the Tribble model be the only one to appear in the
+// 'other' db.
+func (migrationsTestRouter) AllowMigrate(db, _ string, hints orm.Hints) (allow, ok bool) {
+	if hints["model_name"] == "tribble" {
+		return db == "other", true
+	}
+	if db != "default" {
+		return false, true
+	}
+	return false, false
+}
+
+// defaultOtherRouter is tests/migrations/routers.py::DefaultOtherRouter.
+type defaultOtherRouter struct{}
+
+// AllowMigrate allows the databases default and other.
+func (defaultOtherRouter) AllowMigrate(db, _ string, _ orm.Hints) (allow, ok bool) {
+	return db == "default" || db == "other", true
+}
+
+// denyingRouter allows no migration and records the questions it gets, as
+// the mocked allow_migrate of Django's test does.
+type denyingRouter struct{ calls []string }
+
+// AllowMigrate records the question and refuses.
+func (r *denyingRouter) AllowMigrate(db, app string, hints orm.Hints) (allow, ok bool) {
+	r.calls = append(r.calls, fmt.Sprintf("%s %s %v", db, app, hints["model_name"]))
+	return false, true
+}
+
+// Django counts the calls of a has_table mock that fails on the database
+// other. The database other of the port cannot be opened, and the warning
+// about it shows that its history was checked. The model_name hint is the
+// lowercase model name, as everywhere else, where Django passes the object
+// name here.
+//
+// Ported from Django: tests/migrations/test_commands.py::MakeMigrationsTests.test_makemigrations_consistency_checks_respect_routers
+//
+// The history consistency checks in makemigrations respect
+// settings.DATABASE_ROUTERS.
+func TestMakemigrationsConsistencyChecksRespectRouters(t *testing.T) {
+	type UnicodeModel struct {
+		ID    int64
+		Title string `orm:"max_length=20;default=“Ðjáñgó”"`
+	}
+	migrationDir := t.TempDir()
+	missing := filepath.Join(t.TempDir(), "missing", "other.sqlite3")
+	const otherChecked = "database connection 'other'"
+	makemigrations := func(routers ...any) string {
+		t.Helper()
+		app, err := djangogo.New(conf.Settings{
+			SecretKey: "k",
+			Databases: map[string]conf.Database{
+				"default": {Driver: "sqlite", DSN: "file:" + t.Name() + "?mode=memory&cache=shared"},
+				"other":   {Driver: "sqlite", DSN: "file:" + missing},
+			},
+			DatabaseRouters: routers,
+		}, djangotest.App("migrations", &UnicodeModel{}))
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		t.Cleanup(func() { _ = app.Close() })
+		errOut := &bytes.Buffer{}
+		app.Out, app.Err = &bytes.Buffer{}, errOut
+		app.MigrationsDir = migrationDir
+		if err := app.Execute([]string{"makemigrations", "migrations", "-v", "0"}); err != nil {
+			t.Fatalf("makemigrations: %v", err)
+		}
+		return errOut.String()
+	}
+
+	// 'default' is checked.
+	assertNotIn(t, makemigrations(), otherChecked)
+	assertFile(t, filepath.Join(migrationDir, "migrations", "0001_initial.go"))
+
+	// Router says not to migrate 'other' so consistency shouldn't be
+	// checked.
+	assertNotIn(t, makemigrations(migrationsTestRouter{}), otherChecked)
+
+	// With a router that doesn't prohibit migrating 'other', consistency
+	// is checked.
+	assertIn(t, makemigrations(defaultOtherRouter{}), otherChecked)
+
+	// With a router that doesn't allow migrating on any database, no
+	// consistency checks are made.
+	router := &denyingRouter{}
+	assertNotIn(t, makemigrations(router), otherChecked)
+	if !slices.Contains(router.calls, "other migrations unicodemodel") {
+		t.Errorf("the router was not asked about the model on other: %q", router.calls)
+	}
+	// allow_migrate() is called with the correct arguments.
+	aliases := map[string]bool{}
+	for _, call := range router.calls {
+		alias, rest, _ := strings.Cut(call, " ")
+		aliases[alias] = true
+		djangotest.AssertEqual(t, rest, "migrations unicodemodel")
+	}
+	djangotest.AssertEqual(t, aliases, map[string]bool{"default": true, "other": true})
+}

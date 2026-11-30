@@ -284,12 +284,18 @@ func (s *loaddataState) loadLabel(ctx context.Context, fixtureLabel string) erro
 	return nil
 }
 
-// saveObj saves obj unless its app or model is excluded.
+// saveObj saves obj unless its app or model is excluded or the routers keep
+// its model off the database.
 func (s *loaddataState) saveObj(ctx context.Context, obj *serializers.DeserializedObject) (bool, error) {
 	if obj == nil || obj.Model == nil {
 		return false, nil
 	}
 	if s.excludedApps[obj.Model.App()] || s.excludedModels[obj.Model] {
+		return false, nil
+	}
+	// An object of a model that the routers keep off the database is
+	// counted in the fixture but not saved.
+	if !s.db.Router().AllowMigrateModel(s.db.Alias(), obj.Model) {
 		return false, nil
 	}
 	if !s.loadedModelSet[obj.Model] {
