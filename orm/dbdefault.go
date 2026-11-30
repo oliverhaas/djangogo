@@ -29,7 +29,7 @@ func (e Expr) AllowedDefault() bool {
 		if e.right != nil {
 			return e.arg.AllowedDefault() && e.right.AllowedDefault()
 		}
-		return e.arg.AllowedDefault() && !valueHasQuerySet(e.value)
+		return e.arg.AllowedDefault() && !valueHas(e.value, isQuerySet)
 	case exprCond:
 		return e.filter.allowedDefault()
 	case exprCase:

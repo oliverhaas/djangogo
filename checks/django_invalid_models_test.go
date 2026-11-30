@@ -744,3 +744,62 @@ func TestInvalidDBDefaultLiteralsNotTreatedAsExpressions(t *testing.T) {
 
 	assertMessages(t, modelMessages(reg))
 }
+
+// RawSQLChecks is the model of ConstraintsTests.test_check_constraint_raw_sql_check.
+// It is declared here and has another name than Django's Model, because its
+// constraints are declared with a method, which a type declared in a function
+// cannot have.
+type RawSQLChecks struct {
+	ID int64
+}
+
+// Meta declares four check constraints, two of which hold a RawSQL
+// expression.
+func (RawSQLChecks) Meta() orm.Meta {
+	return orm.Meta{Constraints: []orm.Constraint{
+		orm.CheckConstraint{Condition: orm.Q("id__gt", 0), Name: "q_check"},
+		orm.CheckConstraint{
+			Condition: orm.Q(orm.ExpressionWrapper(orm.Q("price__gt", 20), orm.Field{Kind: orm.KindBool})),
+			Name:      "expression_wrapper_check",
+		},
+		orm.CheckConstraint{Condition: orm.Q(orm.RawSQL("id = 0").Output(orm.KindBool)), Name: "raw_sql_check"},
+		orm.CheckConstraint{
+			Condition: orm.Q(orm.ExpressionWrapper(
+				orm.Q(orm.RawSQL("id = 0").Output(orm.KindBool)),
+				orm.Field{Kind: orm.KindBool},
+			)),
+			Name: "nested_raw_sql_check",
+		},
+	}}
+}
+
+// TestConstraintsCheckConstraintRawSQLCheck warns about a check constraint
+// whose condition holds a RawSQL expression, also inside an
+// ExpressionWrapper.
+//
+// Ported from Django: tests/invalid_models_tests/test_models.py::ConstraintsTests.test_check_constraint_raw_sql_check
+//
+// Go: a condition is an orm.Cond, so a RawSQL condition is wrapped in
+// orm.Q. Django runs the check only with databases, once for each; the port
+// runs it once, always, as both backends create check constraints.
+func TestConstraintsCheckConstraintRawSQLCheck(t *testing.T) {
+	reg := modelRegistry(t, invalidModelsApp, &RawSQLChecks{})
+	m := model(t, reg, &RawSQLChecks{})
+
+	assertMessages(t, modelMessages(reg),
+		checks.Warning(
+			"Check constraint 'raw_sql_check' contains RawSQL() expression and "+
+				"won't be validated during the model full_clean().",
+			checks.Hint("Silence this warning if you don't care about it."),
+			checks.Obj(m),
+			checks.ID("models.W045"),
+		),
+		checks.Warning(
+			"Check constraint 'nested_raw_sql_check' contains RawSQL() "+
+				"expression and won't be validated during the model full_clean().",
+			checks.Hint("Silence this warning if you don't care about it."),
+			checks.Obj(m),
+			checks.ID("models.W045"),
+		),
+	)
+}

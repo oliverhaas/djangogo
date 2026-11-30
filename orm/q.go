@@ -277,3 +277,72 @@ func parseConds(args []any) (Cond, error) {
 	}
 	return out, out.err
 }
+
+// condHas reports whether match holds for a part of c: an expression at any
+// depth, or the value of a condition, of a lookup expression or of a When.
+func condHas(c Cond, match func(v any) bool) bool {
+	for _, ch := range c.children {
+		switch {
+		case ch.sub != nil:
+			if condHas(*ch.sub, match) {
+				return true
+			}
+		case ch.expr != nil:
+			if exprHas(*ch.expr, match) {
+				return true
+			}
+		default:
+			if valueHas(ch.value, match) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// valueHas is condHas for the value of a condition, of a lookup expression
+// or of a When. An expression is matched as an Expr value.
+func valueHas(v any, match func(v any) bool) bool {
+	switch x := v.(type) {
+	case Expr:
+		return exprHas(x, match)
+	case *Expr:
+		return x != nil && exprHas(*x, match)
+	}
+	return match(v)
+}
+
+// exprHas is condHas for e and the expressions, conditions and values in it.
+func exprHas(e Expr, match func(v any) bool) bool {
+	if match(e) || e.kind == exprLookup && valueHas(e.value, match) {
+		return true
+	}
+	for _, x := range []*Expr{e.left, e.right, e.arg, e.def} {
+		if x != nil && exprHas(*x, match) {
+			return true
+		}
+	}
+	for _, x := range e.args {
+		if exprHas(x, match) {
+			return true
+		}
+	}
+	for _, w := range e.whens {
+		if condHas(w.Cond, match) || valueHas(w.Then, match) {
+			return true
+		}
+	}
+	return e.filter != nil && condHas(*e.filter, match)
+}
+
+// isQuerySet reports whether v is a queryset.
+func isQuerySet(v any) bool {
+	_, ok := v.(AnyQuerySet)
+	return ok
+}
+
+// isRawSQL reports whether v is a RawSQL expression.
+func isRawSQL(v any) bool {
+	e, ok := v.(Expr)
+	return ok && e.kind == exprRawSQL
+}

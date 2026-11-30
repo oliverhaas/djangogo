@@ -65,9 +65,42 @@ func TestCreateModelWithConstraint(t *testing.T) {
 	})
 }
 
-// No Go counterpart: OperationTests.test_create_model_with_boolean_expression_in_check_constraint
-// builds its conditions from RawSQL and ExpressionWrapper. A Go condition is
-// an orm.Cond, which has neither.
+// Ported from Django: tests/migrations/test_operations.py::OperationTests.test_create_model_with_boolean_expression_in_check_constraint
+func TestCreateModelWithBooleanExpressionInCheckConstraint(t *testing.T) {
+	djangotest.EachDB(t, nil, func(t *testing.T, db *orm.DB) {
+		appLabel := "test_crmobechc"
+		rawsqlConstraint := orm.CheckConstraint{
+			Condition: orm.Q(orm.RawSQL("price < ?", 1000).Output(orm.KindBool)),
+			Name:      appLabel + "_price_lt_1000_raw",
+		}
+		wrapperConstraint := orm.CheckConstraint{
+			Condition: orm.Q(orm.ExpressionWrapper(
+				orm.Q("price__gt", 500).Or(orm.Q("price__lt", 500)),
+				orm.Field{Kind: orm.KindBool},
+			)),
+			Name: appLabel + "_price_neq_500_wrap",
+		}
+		operation := migrations.CreateModel{
+			Name: "Product",
+			Fields: []migrations.FieldState{
+				idField,
+				{Name: "Price", Column: "price", Kind: orm.KindInt, Null: true},
+			},
+			Constraints: []orm.Constraint{rawsqlConstraint, wrapperConstraint},
+		}
+		projectState := migrations.NewProjectState()
+		newState := stateForwards(t, appLabel, projectState, operation)
+		// Add table.
+		djangotest.AssertTableNotExists(t, db, appLabel+"_product")
+		databaseForwards(t, db, appLabel, operation, projectState, newState)
+		djangotest.AssertTableExists(t, db, appLabel+"_product")
+		insertSQL := "INSERT INTO " + appLabel + "_product (id, price) VALUES (?, ?)"
+		assertRejected(t, db, insertSQL, 1, 1000)
+		mustExec(t, db, insertSQL, 1, 999)
+		assertRejected(t, db, insertSQL, 2, 500)
+		mustExec(t, db, insertSQL, 2, 499)
+	})
+}
 
 // Ported from Django: tests/migrations/test_operations.py::OperationTests.test_create_model_with_partial_unique_constraint
 func TestCreateModelWithPartialUniqueConstraint(t *testing.T) {

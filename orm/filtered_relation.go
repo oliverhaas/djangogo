@@ -85,7 +85,7 @@ func (q *query) addFilteredRelation(name string, e Expr) error {
 	if err := q.checkFilteredCondition(e.key, *e.filter, names); err != nil {
 		return err
 	}
-	if condHasQuerySet(*e.filter) {
+	if condHas(*e.filter, isQuerySet) {
 		return errors.New("orm: Passing a QuerySet within a FilteredRelation is not supported")
 	}
 	prefix := e.key + lookupSep
@@ -156,66 +156,6 @@ func namesAnnotation(parts, annotations []string) bool {
 		}
 	}
 	return false
-}
-
-// condHasQuerySet reports whether a value of c, or of an expression in c,
-// is a queryset.
-func condHasQuerySet(c Cond) bool {
-	for _, ch := range c.children {
-		switch {
-		case ch.sub != nil:
-			if condHasQuerySet(*ch.sub) {
-				return true
-			}
-		case ch.expr != nil:
-			if exprHasQuerySet(*ch.expr) {
-				return true
-			}
-		default:
-			if valueHasQuerySet(ch.value) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// valueHasQuerySet is condHasQuerySet for the value of a condition or a
-// When.
-func valueHasQuerySet(v any) bool {
-	switch x := v.(type) {
-	case AnyQuerySet:
-		return true
-	case Expr:
-		return exprHasQuerySet(x)
-	case *Expr:
-		return x != nil && exprHasQuerySet(*x)
-	}
-	return false
-}
-
-// exprHasQuerySet is condHasQuerySet for the conditions of the When terms
-// in e and for the values of its lookup expressions.
-func exprHasQuerySet(e Expr) bool {
-	if e.kind == exprLookup && valueHasQuerySet(e.value) {
-		return true
-	}
-	for _, x := range []*Expr{e.left, e.right, e.arg, e.def} {
-		if x != nil && exprHasQuerySet(*x) {
-			return true
-		}
-	}
-	for _, x := range e.args {
-		if exprHasQuerySet(x) {
-			return true
-		}
-	}
-	for _, w := range e.whens {
-		if condHasQuerySet(w.Cond) || valueHasQuerySet(w.Then) {
-			return true
-		}
-	}
-	return e.filter != nil && condHasQuerySet(*e.filter)
 }
 
 // pathNames returns the names that a key of the query can start with

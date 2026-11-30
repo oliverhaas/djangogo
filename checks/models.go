@@ -95,8 +95,9 @@ func checkSwappable(reg *orm.Registry, m *orm.Model) []Message {
 }
 
 // checkModel returns the messages of one model in the order of Django's
-// Model.check: the fields, the model name, the columns. As in Django, a clash
-// of names hides the clashes of columns that follow from it.
+// Model.check: the fields, the model name, the columns, the constraints. As
+// in Django, a clash of names hides the clashes of columns that follow from
+// it.
 func checkModel(reg *orm.Registry, m *orm.Model) []Message {
 	var messages []Message
 	// Django checks the local fields and then the local many-to-many
@@ -114,7 +115,7 @@ func checkModel(reg *orm.Registry, m *orm.Model) []Message {
 	if len(clashes) == 0 {
 		messages = append(messages, checkColumnClashes(m)...)
 	}
-	return messages
+	return append(messages, checkConstraints(m)...)
 }
 
 // checkField returns the messages of one field in the order of Django's
@@ -365,6 +366,25 @@ func checkColumnClashes(m *orm.Model) []Message {
 			Obj(m),
 			ID("models.E007"),
 		))
+	}
+	return messages
+}
+
+// checkConstraints reports a check constraint whose condition holds a RawSQL
+// expression, which FullClean does not check (models.W045), as Django's
+// CheckConstraint.check does. Django runs it only with databases, once for
+// each; both backends create check constraints, so it runs once, always.
+func checkConstraints(m *orm.Model) []Message {
+	var messages []Message
+	for _, c := range m.Constraints() {
+		if cc, ok := c.(orm.CheckConstraint); ok && cc.ContainsRawSQL() {
+			messages = append(messages, Warning(
+				fmt.Sprintf("Check constraint '%s' contains RawSQL() expression and won't be validated during the model full_clean().", cc.Name),
+				Hint("Silence this warning if you don't care about it."),
+				Obj(m),
+				ID("models.W045"),
+			))
+		}
 	}
 	return messages
 }

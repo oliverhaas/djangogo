@@ -303,8 +303,26 @@ func TestConstraintsCheckValidateBooleanExpressions(t *testing.T) {
 	})
 }
 
-// No Go counterpart: CheckConstraintTests.test_validate_rawsql_expressions_noop
-// needs RawSQL in a condition, which orm.Cond does not take.
+// Ported from Django: tests/constraints/tests.py::CheckConstraintTests.test_validate_rawsql_expressions_noop
+//
+// Go: Validate skips a condition with RawSQL. Django runs it and takes the
+// database error for a pass.
+func TestConstraintsCheckValidateRawSQLExpressionsNoop(t *testing.T) {
+	djangotest.EachDB(t, consModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		constraint := orm.CheckConstraint{
+			Condition: orm.Q(orm.ExpressionWrapper(
+				orm.Q(orm.RawSQL("price < ? OR price > ?", 500, 500).Output(orm.KindBool)),
+				orm.Field{Kind: orm.KindBool},
+			)),
+			Name: "price_neq_500_raw",
+		}
+		// RawSQL can not be checked and is always considered valid.
+		assertValid(t, constraint.Validate(ctx, db, &consProduct{Price: consPtr(500), DiscountedPrice: consPtr(5)}))
+		assertValid(t, constraint.Validate(ctx, db, &consProduct{Price: consPtr(501), DiscountedPrice: consPtr(5)}))
+		assertValid(t, constraint.Validate(ctx, db, &consProduct{Price: consPtr(499), DiscountedPrice: consPtr(5)}))
+	})
+}
 
 // Ported from Django: tests/constraints/tests.py::CheckConstraintTests.test_validate_nullable_field_with_none
 // Ported from Django: tests/constraints/tests.py::CheckConstraintTests.test_validate_nullable_field_with_isnull

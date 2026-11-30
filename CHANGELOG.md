@@ -1724,6 +1724,12 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   orm.KindBool})` is true where the condition holds, in `Annotate` and
   `Filter`. Grouped by its value, it gives one group per value of the
   condition, not one per value of the column.
+- A `CheckConstraint` takes a condition with `RawSQL`, such as
+  `orm.Q(orm.RawSQL("price < ?", 1000).Output(orm.KindBool))`, also inside
+  an `ExpressionWrapper`. The database enforces it. `FullClean` does not
+  check it, as in Django, and the model checks warn about it
+  (`models.W045`). `CheckConstraint.ContainsRawSQL` reports such a
+  condition.
 
 ### Changed
 

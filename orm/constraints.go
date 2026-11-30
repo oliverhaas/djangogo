@@ -46,7 +46,9 @@ type Constraint interface {
 // CheckConstraint requires every row of the table to meet Condition (Django's
 // CheckConstraint). The database checks it on every write, and FullClean
 // checks an instance before it is saved. As in SQL, a condition that is
-// unknown because of a NULL value is met.
+// unknown because of a NULL value is met. FullClean skips a condition that
+// holds a RawSQL expression, whose text names columns in place of the
+// values of the instance.
 type CheckConstraint struct {
 	// Name is the name of the constraint in the database. "%(app_label)s"
 	// and "%(class)s" are replaced by the lowercased app label and model name
@@ -100,6 +102,11 @@ func (c CheckConstraint) ConstraintName() string { return c.Name }
 func (c CheckConstraint) ViolationMessage() string {
 	return violationMessage(c.Name, c.ViolationErrorMessage)
 }
+
+// ContainsRawSQL reports whether the condition holds a RawSQL expression,
+// at any depth. Validate does not check such a constraint, and the check
+// framework warns about it (Django's models.W045).
+func (c CheckConstraint) ContainsRawSQL() bool { return condHas(c.Condition, isRawSQL) }
 
 // Validate checks instance against the constraint.
 func (c CheckConstraint) Validate(ctx context.Context, db *DB, instance any, exclude ...string) error {
@@ -295,8 +302,13 @@ func instanceAdding(m *Model, rv reflect.Value, cfg cleanConfig) bool {
 	return pk == nil || pkFieldIsZero(pk, rv.FieldByIndex(pk.Index))
 }
 
-// validate checks the condition against the values of the instance.
+// validate checks the condition against the values of the instance. A
+// condition with RawSQL passes unchecked. Django runs it, fails on the
+// column that its text names, and takes the database error for a pass.
 func (c CheckConstraint) validate(ctx context.Context, db *DB, m *Model, rv reflect.Value, exclude map[string]bool, adding bool) error {
+	if c.ContainsRawSQL() {
+		return nil
+	}
 	skip, err := refsExcluded(m, c.Name, exclude, c.Condition)
 	if err != nil || skip {
 		return err
