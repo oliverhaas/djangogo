@@ -1911,10 +1911,6 @@ func TestAggregationEmptyResultOptimization(t *testing.T) {
 }
 
 // Ported from Django: tests/aggregation/tests.py::AggregateTestCase.test_coalesced_empty_result_set
-//
-// The last part of the Django test needs RawSQL, which the ORM does not have;
-// TestAggregationEmptyResultOptimization covers an expression that forces the
-// query to run.
 func TestAggregationCoalescedEmptyResultSet(t *testing.T) {
 	djangotest.EachDB(t, agModels(), func(t *testing.T, db *orm.DB) {
 		none := orm.Query[agPublisher](db).None()
@@ -1933,6 +1929,15 @@ func TestAggregationCoalescedEmptyResultSet(t *testing.T) {
 				})
 			})
 		}
+		t.Run("expression coalesce", func(t *testing.T) {
+			djangotest.AssertNumQueries(t, db, 1, func() {
+				vals := agAggregate(t, orm.Query[agStore](db).None(), "latest_opening",
+					orm.Coalesce(orm.Max("original_opening"), orm.RawSQL("CURRENT_TIMESTAMP")))
+				if _, ok := vals["latest_opening"].(time.Time); !ok {
+					t.Errorf("latest_opening = %#v, want a time.Time", vals["latest_opening"])
+				}
+			})
+		})
 	})
 }
 

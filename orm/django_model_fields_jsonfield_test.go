@@ -338,14 +338,31 @@ func TestJSONFieldQueryingOrderGroupingCustomDecoder(t *testing.T) {
 	t.Skip("FIXME-PORT: custom JSON encoder/decoder on a model field")
 }
 
+// jfRawSQL is the raw_sql of TestQuerying: a parameter read as JSON.
+func jfRawSQL(db *orm.DB) string {
+	if db.Dialect().Name() == "postgres" {
+		return "?::jsonb"
+	}
+	return "?"
+}
+
 // Ported from Django: tests/model_fields/test_jsonfield.py::TestQuerying.test_key_transform_raw_expression
 func TestJSONFieldQueryingKeyTransformRawExpression(t *testing.T) {
-	t.Skip("FIXME-PORT: RawSQL expression")
+	jfEachQuerying(t, func(t *testing.T, db *orm.DB, objs []*jfNullableJSONModel) {
+		expr := orm.RawSQL(jfRawSQL(db), `{"x": "bar"}`)
+		qs := orm.Query[jfNullableJSONModel](db).Filter("value__foo", orm.KeyTransform("x", expr))
+		djangotest.AssertQuerySetEqual(t, qs, jfIDs(objs[7]), jfID)
+	})
 }
 
 // Ported from Django: tests/model_fields/test_jsonfield.py::TestQuerying.test_nested_key_transform_raw_expression
 func TestJSONFieldQueryingNestedKeyTransformRawExpression(t *testing.T) {
-	t.Skip("FIXME-PORT: RawSQL expression")
+	jfEachQuerying(t, func(t *testing.T, db *orm.DB, objs []*jfNullableJSONModel) {
+		expr := orm.RawSQL(jfRawSQL(db), `{"x": {"y": "bar"}}`)
+		qs := orm.Query[jfNullableJSONModel](db).
+			Filter("value__foo", orm.KeyTransform("y", orm.KeyTransform("x", expr)))
+		djangotest.AssertQuerySetEqual(t, qs, jfIDs(objs[7]), jfID)
+	})
 }
 
 // Ported from Django: tests/model_fields/test_jsonfield.py::TestQuerying.test_key_transform_expression
@@ -1337,7 +1354,6 @@ func TestJSONFieldQueryingContainsContainedByWithKeyTransform(t *testing.T) {
 		if db.Dialect().Name() != "postgres" {
 			t.Skip("supports_json_field_contains")
 		}
-		// Django's RawSQL subcase is omitted because the ORM has no RawSQL expression.
 		tests := []struct {
 			name   string
 			lookup string
@@ -1349,6 +1365,10 @@ func TestJSONFieldQueryingContainsContainedByWithKeyTransform(t *testing.T) {
 			{"value__contains F(value__bax)", "value__contains", orm.F("value__bax")},
 			{"value__baz__contains {a: b}", "value__baz__contains", json.RawMessage(`{"a": "b"}`)},
 			{"value__baz__contained_by {a: b, c: d, e: f}", "value__baz__contained_by", json.RawMessage(`{"a": "b", "c": "d", "e": "f"}`)},
+			{
+				"value__contained_by KeyTransform(x, RawSQL)", "value__contained_by",
+				orm.KeyTransform("x", orm.RawSQL(jfRawSQL(db), `{"x": {"a": "b", "c": 1, "d": "e"}}`)),
+			},
 		}
 		for _, tc := range tests {
 			t.Run(tc.name, func(t *testing.T) {

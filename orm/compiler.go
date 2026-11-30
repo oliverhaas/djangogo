@@ -223,8 +223,11 @@ func (c *compiler) resolveExpr(e Expr) (sqlNode, error) {
 	if (e.partition != nil || e.frame != nil) && e.kind != exprWindow {
 		return nil, errors.New("orm: PartitionBy and Frame apply to windows only")
 	}
-	if e.hasOutput && (e.kind != exprCall || !slices.Contains([]string{fnTrunc, fnTruncDate, fnTruncTime}, e.fn)) {
-		return nil, errors.New("orm: Output applies to the Trunc functions only")
+	if e.hasOutput && e.kind != exprRawSQL && (e.kind != exprCall || !slices.Contains([]string{fnFunc, fnTrunc, fnTruncDate, fnTruncTime}, e.fn)) {
+		return nil, errors.New("orm: Output applies to Func, RawSQL and the Trunc functions only")
+	}
+	if e.setReturning && (e.kind != exprCall || e.fn != fnFunc) {
+		return nil, errors.New("orm: SetReturning applies to Func only")
 	}
 	if e.zone != nil && (e.kind != exprCall || !slices.Contains([]string{fnExtract, fnTrunc, fnTruncDate, fnTruncTime}, e.fn)) {
 		return nil, errors.New("orm: In applies to Extract and Trunc only")
@@ -289,7 +292,12 @@ func (c *compiler) resolveExpr(e Expr) (sqlNode, error) {
 	case exprNode:
 		return e.node, nil
 	case exprCall:
+		if e.fn == fnFunc {
+			return c.resolveFunc(e)
+		}
 		return c.resolveCall(e)
+	case exprRawSQL:
+		return c.resolveRawSQL(e)
 	case exprCast:
 		arg, err := c.resolveExpr(*e.arg)
 		if err != nil {
@@ -1099,6 +1107,9 @@ func columnsOf(n sqlNode) []sqlNode {
 		if v.aggregate() || containsOver(v) {
 			return columnsOf(v.arg)
 		}
+		return []sqlNode{v}
+	case rawSQLNode:
+		// Django groups by RawSQL as a whole.
 		return []sqlNode{v}
 	case callNode, concatNode, convertNode, caseNode, truncNode, jsonKeyNode:
 		// Django groups by a function, a Case or a key transform as a whole,

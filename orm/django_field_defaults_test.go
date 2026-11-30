@@ -344,15 +344,17 @@ func TestFieldDefaultsFullClean(t *testing.T) {
 
 // Ported from Django: tests/field_defaults/tests.py::AllowedDefaultTests.test_allowed
 //
-// Go: Greatest stands for the custom function MAX of the test. RawSQL and
-// ExpressionList have no Go counterpart, and the Case needs the lookup
-// expression GreaterThan(2, 1), which the ORM does not have.
+// Go: Func("MAX", ...) stands for the Func subclass Max of the test.
+// ExpressionList has no Go counterpart.
 func TestFieldDefaultsAllowed(t *testing.T) {
 	tests := map[string]orm.Expr{
 		"Value(10)":                   orm.Value(10),
-		"Max(1, 2)":                   orm.Greatest(1, 2),
+		"Max(1, 2)":                   orm.Func("MAX", 1, 2),
+		"RawSQL(Now())":               orm.RawSQL("Now()"),
 		"Value(10) + Value(7)":        orm.Value(10).Add(orm.Value(7)),
 		"ExpressionWrapper(Value(1))": orm.ExpressionWrapper(orm.Value(1), orm.Field{Kind: orm.KindFloat}),
+		"Case(When(GreaterThan(2, 1)))": orm.Case(orm.When{Cond: orm.Q(orm.GreaterThan(2, 1)), Then: 3}).
+			Default(4),
 	}
 	for name, e := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -365,13 +367,13 @@ func TestFieldDefaultsAllowed(t *testing.T) {
 
 // Ported from Django: tests/field_defaults/tests.py::AllowedDefaultTests.test_disallowed
 //
-// Go: Greatest stands for the custom function MAX of the test.
+// Go: Func("MAX", ...) stands for the Func subclass Max of the test.
 // ExpressionList and OrderByList have no Go counterpart.
 func TestFieldDefaultsDisallowed(t *testing.T) {
 	tests := map[string]orm.Expr{
 		"Expression()":                 {},
 		"F(field)":                     orm.F("field"),
-		"Max(F(count), 1)":             orm.Greatest(orm.F("count"), 1),
+		"Max(F(count), 1)":             orm.Func("MAX", orm.F("count"), 1),
 		"Value(10) + F(count)":         orm.Value(10).Add(orm.F("count")),
 		"ExpressionWrapper(F(count))":  orm.ExpressionWrapper(orm.F("count"), orm.Field{Kind: orm.KindFloat}),
 		"Collate(Value(John), nocase)": orm.Collate(orm.Value("John"), "nocase"),

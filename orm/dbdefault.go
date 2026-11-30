@@ -7,17 +7,17 @@ import (
 )
 
 // AllowedDefault reports whether e can be the database default of a field,
-// Django's allowed_default: a literal, or a function or a computation of
-// literals, such as Now(), Pi().Add(4.5) or Coalesce(4.5, Pi()). An
-// expression that reads a field, an aggregate, a window, a query, a
-// collation or a condition on fields cannot. A lookup expression of
+// Django's allowed_default: a literal, RawSQL, or a function or a
+// computation of literals, such as Now(), Pi().Add(4.5) or
+// Coalesce(4.5, Pi()). An expression that reads a field, an aggregate, a
+// window, a query, a collation or a condition on fields cannot. A lookup expression of
 // literals, such as GreaterThan(2, 1), can.
 func (e Expr) AllowedDefault() bool {
 	if e.err != nil {
 		return false
 	}
 	switch e.kind {
-	case exprValue:
+	case exprValue, exprRawSQL:
 		return true
 	case exprBinary:
 		return e.left.AllowedDefault() && e.right.AllowedDefault()

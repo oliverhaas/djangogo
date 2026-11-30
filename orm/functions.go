@@ -334,8 +334,19 @@ func (e Expr) outputKind(input Kind) Kind {
 		return e.castTo.Kind
 	case exprNot, exprLookup, exprCond:
 		return KindBool
+	case exprRawSQL:
+		if e.hasOutput {
+			return e.output
+		}
 	case exprCall:
 		switch e.fn {
+		case fnFunc:
+			if e.hasOutput {
+				return e.output
+			}
+			if len(e.args) > 0 {
+				return e.args[0].outputKind(input)
+			}
 		case fnOrd, fnStrIndex:
 			return KindInt
 		case fnConcat:

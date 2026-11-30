@@ -180,15 +180,12 @@ func TestExpressionsAnnotateValuesAggregate(t *testing.T) {
 	})
 }
 
-// Django annotates with RawSQL("%s", ["value"]). RawSQL is out of scope, so the
-// port annotates a Value, which is also a bound parameter.
-//
 // Ported from Django: tests/expressions/tests.py::BasicExpressionsTests.test_annotate_values_filter
 func TestExpressionsAnnotateValuesFilter(t *testing.T) {
 	djangotest.EachDB(t, expModels(), func(t *testing.T, db *orm.DB) {
 		expSetUpBasic(t, db)
 		companies := orm.Query[expCompany](db).
-			Annotate("foo", orm.Value("value")).
+			Annotate("foo", orm.RawSQL("?", "value")).
 			Filter("foo", "value").
 			OrderBy("name")
 		djangotest.AssertQuerySetEqual(t, companies,
@@ -196,14 +193,88 @@ func TestExpressionsAnnotateValuesFilter(t *testing.T) {
 	})
 }
 
-// Django annotates with RawSQL("%s", ["value"]). The port annotates a Value.
-//
 // Ported from Django: tests/expressions/tests.py::BasicExpressionsTests.test_annotate_values_count
 func TestExpressionsAnnotateValuesCount(t *testing.T) {
 	djangotest.EachDB(t, expModels(), func(t *testing.T, db *orm.DB) {
 		expSetUpBasic(t, db)
 		djangotest.AssertEqual(t,
-			mustCount(t, orm.Query[expCompany](db).Annotate("foo", orm.Value("value"))), 3)
+			mustCount(t, orm.Query[expCompany](db).Annotate("foo", orm.RawSQL("?", "value"))), 3)
+	})
+}
+
+// Ported from Django: tests/expressions/tests.py::BasicExpressionsTests.test_filtering_on_rawsql_that_is_boolean
+func TestExpressionsFilteringOnRawSQLThatIsBoolean(t *testing.T) {
+	djangotest.EachDB(t, expModels(), func(t *testing.T, db *orm.DB) {
+		expSetUpBasic(t, db)
+		djangotest.AssertEqual(t, mustCount(t, orm.Query[expCompany](db).
+			Filter(orm.RawSQL("num_employees > ?", 3).Output(orm.KindBool))), 2)
+	})
+}
+
+// Ported from Django: tests/expressions/tests.py::BasicExpressionsTests.test_order_by_multiline_sql
+func TestExpressionsOrderByMultilineSQL(t *testing.T) {
+	djangotest.EachDB(t, expModels(), func(t *testing.T, db *orm.DB) {
+		fx := expSetUpBasic(t, db)
+		rawOrderBy := []any{
+			orm.RawSQL(`
+                CASE WHEN num_employees > 1000
+                     THEN num_chairs
+                     ELSE 0 END
+                `).Desc(),
+			orm.RawSQL(`
+                CASE WHEN num_chairs > 1
+                     THEN 1
+                     ELSE 0 END
+                `).Asc(),
+		}
+		for name, qs := range map[string]*orm.QuerySet[expCompany]{
+			"all":      orm.Query[expCompany](db),
+			"distinct": orm.Query[expCompany](db).Distinct(),
+		} {
+			t.Run(name, func(t *testing.T) {
+				djangotest.AssertQuerySetEqual(t, qs.OrderBy(rawOrderBy...),
+					[]string{fx.exampleInc.Name, fx.gmbh.Name, fx.foobarLtd.Name}, expCompanyName)
+			})
+		}
+	})
+}
+
+// Ported from Django: tests/expressions/tests.py::BasicExpressionsTests.test_aggregate_rawsql_annotation
+func TestExpressionsAggregateRawSQLAnnotation(t *testing.T) {
+	djangotest.EachDB(t, expModels(), func(t *testing.T, db *orm.DB) {
+		expSetUpBasic(t, db)
+		capture := djangotest.CaptureQueries(db)
+		aggregate, err := orm.Query[expCompany](db).
+			Annotate("salary", orm.RawSQL("SUM(num_chairs) OVER (ORDER BY num_employees)")).
+			Aggregate(context.Background(), "count", orm.Count("pk"))
+		capture.Stop()
+		if err != nil {
+			t.Fatalf("Aggregate: %v", err)
+		}
+		djangotest.AssertEqual(t, aggregate, map[string]any{"count": int64(3)})
+		djangotest.AssertEqual(t, capture.Len(), 1)
+		if sql := capture.Queries()[0].SQL; strings.Contains(sql, "GROUP BY") {
+			t.Errorf("sql = %q, want no GROUP BY", sql)
+		}
+	})
+}
+
+// Ported from Django: tests/expressions/tests.py::BasicExpressionsTests.test_explicit_output_field
+//
+// Go: Django checks the output_field of FuncB(FuncA()), where FuncA has an
+// output_field and FuncB has none. The port reads the value of the outer
+// Func: the Output of the inner one, a float, gives its Go type.
+func TestExpressionsExplicitOutputField(t *testing.T) {
+	djangotest.EachDB(t, expModels(), func(t *testing.T, db *orm.DB) {
+		fx := expSetUpBasic(t, db)
+		funcA := orm.Func("ABS", orm.Value(-5)).Output(orm.KindFloat)
+		got, err := orm.Query[expCompany](db).Filter("pk", fx.gmbh.ID).
+			Annotate("value", orm.Func("ABS", funcA)).
+			ValuesList("value").Flat(context.Background())
+		if err != nil {
+			t.Fatalf("ValuesList: %v", err)
+		}
+		djangotest.AssertEqual(t, got, []any{float64(5)})
 	})
 }
 

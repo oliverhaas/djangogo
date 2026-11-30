@@ -322,8 +322,15 @@ func exprClassName(e Expr) string {
 		return "CombinedExpression"
 	case exprAggregate:
 		return aggregateName(e.fn)
-	case exprFunc, exprCall, exprWindowFunc:
+	case exprCall:
+		if e.fn == fnFunc {
+			return "Func"
+		}
 		return windowFuncName(e.fn)
+	case exprFunc, exprWindowFunc:
+		return windowFuncName(e.fn)
+	case exprRawSQL:
+		return "RawSQL"
 	case exprCast:
 		return "Cast"
 	case exprCase:

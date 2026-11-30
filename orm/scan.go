@@ -42,7 +42,9 @@ func parseTime(s string) (time.Time, error) {
 // stands for t: int64, float64, string, bool, or time.Time. NULL stays nil.
 // The drivers disagree on the type of a computed column (PostgreSQL returns
 // SUM and AVG as text, SQLite returns a timestamp aggregate as text), and the
-// conversion gives both the same result.
+// conversion gives both the same result. A value of unknown type, such as
+// that of RawSQL, keeps its type, with an integer as an int64 and a float as
+// a float64.
 func convertValue(v any, t valueType) (any, error) {
 	if v == nil {
 		return nil, nil
@@ -78,9 +80,20 @@ func convertValue(v any, t valueType) (any, error) {
 			return t.UTC(), nil
 		}
 		return nil, fmt.Errorf("orm: cannot convert %T to a time", v)
-	default:
-		return v, nil
 	}
+	switch x := v.(type) {
+	case int8:
+		return int64(x), nil
+	case int16:
+		return int64(x), nil
+	case int32:
+		return int64(x), nil
+	case int:
+		return int64(x), nil
+	case float32:
+		return float64(x), nil
+	}
+	return v, nil
 }
 
 // toInt64 converts a driver value to an int64. A float or a decimal text

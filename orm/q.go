@@ -156,6 +156,13 @@ func exprLabel(e Expr) string {
 		return lookupLabel(e)
 	case exprCond:
 		return e.filter.String()
+	case exprRawSQL:
+		params, _ := e.value.([]any)
+		items := make([]string, len(params))
+		for i, p := range params {
+			items[i] = formatCondValue(p)
+		}
+		return "RawSQL(" + e.key + ", (" + strings.Join(items, ", ") + "))"
 	default:
 		return "Expr"
 	}

@@ -26,7 +26,7 @@ var functionNames = map[string]string{
 	fnRight: "Right", fnRPad: "RPad",
 	fnSHA1: "SHA1", fnSHA224: "SHA224", fnSHA256: "SHA256", fnSHA384: "SHA384", fnSHA512: "SHA512",
 	fnStrIndex: "StrIndex", fnSubstr: "Substr",
-	"COALESCE": "Coalesce", fnConcat: "Concat", "ABS": "Abs",
+	"COALESCE": "Coalesce", fnConcat: "Concat", "ABS": "Abs", fnFunc: "Func",
 	"GREATEST": "Greatest", "LEAST": "Least", "NULLIF": "NullIf",
 	fnCollate: "Collate", fnNow: "Now", fnJSONArray: "JSONArray", fnJSONObject: "JSONObject",
 	"ACOS": "ACos", "ASIN": "ASin", "ATAN": "ATan", fnATan2: "ATan2", "CEILING": "Ceil",
@@ -286,10 +286,32 @@ func (g sourceWriter) expr(e Expr) (string, error) {
 			name, _ := e.value.(string)
 			args = append(args, strconv.Quote(name))
 		}
+		if e.fn == fnFunc {
+			name, _ := e.value.(string)
+			args = append([]string{strconv.Quote(name)}, args...)
+		}
 		if e.zone != nil {
 			return "", errors.New("orm: a time zone of In has no Go source")
 		}
 		out := "orm." + functionNames[e.fn] + "(" + strings.Join(args, ", ") + ")"
+		if e.hasOutput {
+			out += ".Output(orm.Kind" + e.output.String() + ")"
+		}
+		if e.setReturning {
+			out += ".SetReturning()"
+		}
+		return out, nil
+	case exprRawSQL:
+		params, _ := e.value.([]any)
+		args := []string{strconv.Quote(e.key)}
+		for _, p := range params {
+			v, err := g.value(p)
+			if err != nil {
+				return "", err
+			}
+			args = append(args, v)
+		}
+		out := "orm.RawSQL(" + strings.Join(args, ", ") + ")"
 		if e.hasOutput {
 			out += ".Output(orm.Kind" + e.output.String() + ")"
 		}

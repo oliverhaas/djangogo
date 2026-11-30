@@ -1708,6 +1708,17 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   links. A name that the query does not follow returns a field error that
   lists the choices. In the value of an `in` lookup, a subquery with
   `SelectForUpdate` keeps its ordering, which sets the lock order.
+- Queries can call an SQL function that has no constructor, and use SQL
+  text as an expression. `orm.Func("COALESCE", "motto", orm.Value("No
+  Tag"))` is Django's `Func`. `.Output(kind)` sets the kind of the value,
+  and `.SetReturning()` marks a function that returns a set of rows, such
+  as `jsonb_path_query`, so that `Count` counts those rows. `orm.RawSQL("num
+  > ?", 3)` is Django's `RawSQL`, with `?` parameters, in `Annotate`,
+  `Filter`, `OrderBy`, the functions and a database default. A column of a
+  multi-table parent in the SQL joins that parent's table. A text value is
+  bound without a type, so PostgreSQL reads it as the type the function
+  takes. An integer of unknown type, such as the value of `RawSQL("1")`, is
+  read as an `int64` on PostgreSQL too.
 
 ### Changed
 

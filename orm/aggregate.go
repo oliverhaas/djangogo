@@ -21,7 +21,8 @@ const subqueryAlias = "subquery"
 // query that is already grouped, sliced, or distinct cannot be aggregated that
 // way: the rows to aggregate are the result of the query, so it becomes a
 // subquery, as in Django's Query.get_aggregation. So does a query whose
-// aggregate reads an annotation that holds a subquery.
+// aggregate reads an annotation that holds a subquery, and one that selects
+// a SetReturning function, which changes the number of rows.
 func (q *query) aggregateSQL(aggs []annotation) (string, []any, []valueType, error) {
 	if q.combinator != "" {
 		return q.combinedAggregateSQL(aggs)
@@ -35,7 +36,7 @@ func (q *query) aggregateSQL(aggs []annotation) (string, []any, []valueType, err
 	// The values over no rows are known when every expression has one.
 	skip := c.empty && emptyValuesKnown(aggs)
 
-	if !q.hasAggregates() && !q.sliced() && !q.distinct && c.qualify.empty() && !slices.ContainsFunc(aggs, func(a annotation) bool {
+	if !q.hasAggregates() && !q.sliced() && !q.distinct && c.qualify.empty() && !c.selectsSetReturning() && !slices.ContainsFunc(aggs, func(a annotation) bool {
 		return q.refsSubquery(a.expr) || q.refsWindow(a.expr)
 	}) {
 		items := make([]selectItem, len(aggs))
@@ -167,9 +168,26 @@ func (c *compiler) aggregateInner() ([]selectItem, map[string]bool, error) {
 	}
 	for _, name := range c.selectedAnnots(c.annotNames) {
 		items = append(items, selectItem{node: c.annots[name], alias: name})
-		prunable[name] = !q.distinct
+		prunable[name] = !q.distinct && !c.setReturning(name)
 	}
 	return items, prunable, nil
+}
+
+// setReturning reports whether the annotation name is a SetReturning Func,
+// which Django's get_aggregation never masks: it changes the number of rows.
+func (c *compiler) setReturning(name string) bool {
+	for _, a := range c.q.annotations {
+		if a.name == name {
+			return a.expr.setReturning
+		}
+	}
+	return false
+}
+
+// selectsSetReturning reports whether the query selects a SetReturning
+// annotation.
+func (c *compiler) selectsSetReturning() bool {
+	return slices.ContainsFunc(c.selectedAnnots(c.annotNames), c.setReturning)
 }
 
 // pruneInner leaves out of items each prunable annotation that the

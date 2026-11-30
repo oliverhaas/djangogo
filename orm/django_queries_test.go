@@ -342,6 +342,23 @@ func TestQueriesOrderByRelatedFieldTransform(t *testing.T) {
 	})
 }
 
+// Ported from Django: tests/queries/tests.py::Queries1Tests.test_order_by_rawsql
+//
+// Go: the table of qNote stands for queries_note.
+func TestQueriesOrderByRawSQL(t *testing.T) {
+	djangotest.EachDB(t, qModels(), func(t *testing.T, db *orm.DB) {
+		qSetUp(t, db)
+		note, _ := db.Registry().ModelOf(&qNote{})
+		assertValues(t, orm.Query[qItem](db).Values("note__note").
+			OrderBy(orm.RawSQL(note.Table()+".note"), "id"), []map[string]any{
+			{"note__note": "n2"},
+			{"note__note": "n3"},
+			{"note__note": "n3"},
+			{"note__note": "n3"},
+		})
+	})
+}
+
 // Ported from Django: tests/queries/tests.py::Queries1Tests.test_get_clears_ordering
 func TestQueriesGetClearsOrdering(t *testing.T) {
 	djangotest.EachDB(t, qModels(), func(t *testing.T, db *orm.DB) {

@@ -63,13 +63,16 @@ const (
 	// exprCond is the condition filter as a boolean expression, which a
 	// Cond in Annotate or in the arguments of a function becomes.
 	exprCond
+	// exprRawSQL is the SQL text key with the parameters value, RawSQL.
+	exprRawSQL
 )
 
 // Expr is an SQL value expression: a field reference (F), a literal (Value),
 // an arithmetic or bitwise combination of expressions, an aggregate (Count,
 // Sum, Avg, Min, Max, StdDev, Variance, AnyValue, StringAgg), a text function
 // (Lower, Upper, Length, Trim, LTrim, RTrim, Concat), Abs, Coalesce,
-// Greatest, Least, Cast, a conditional expression (Case), the negation of a
+// Greatest, Least, Cast, a call of any SQL function (Func), SQL text
+// (RawSQL), a conditional expression (Case), the negation of a
 // boolean expression (Not), an expression of a given type
 // (ExpressionWrapper), the value of a query (Subquery, Exists), a field of
 // the query a subquery is part of (OuterRef), an expression over a window
@@ -114,6 +117,8 @@ type Expr struct {
 	output    Kind
 	typed     bool
 	hasOutput bool
+	// setReturning marks a Func that returns a set of rows, SetReturning.
+	setReturning bool
 	// zone is the time zone of In, Django's tzinfo of Extract and Trunc,
 	// nil without one.
 	zone *time.Location
