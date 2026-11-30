@@ -151,6 +151,7 @@ func (s *AdminSite) changeForm(r *http.Request, e *entry, obj, instance any, can
 		forms.WithFormFieldCallback(e.formfieldCallback(r, built)),
 	}, s.relationWidgets(r, e), e.overrideOptions(), adminOpts, []forms.ModelFormOption{excludeOption(e.model, exclude, own)})
 	form := forms.FromInstance(s.db, e.model, instance, opts...)
+	form.SetContext(r.Context())
 	syncAutocompleteRequired(form)
 	s.wrapRelatedWidgets(r, e, form, built)
 	s.populateChoices(r, form, e)

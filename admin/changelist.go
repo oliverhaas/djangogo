@@ -851,7 +851,8 @@ func (cl *changeList) resultHeaders(r *http.Request) ([]map[string]any, int) {
 // forms of list_editable (Django's result_hidden_fields). Row i shows the
 // editable fields of rowForms[i] when there is one. It returns the error of
 // a model method that a column shows.
-func (cl *changeList) buildRows(rowForms []*forms.Form) ([]map[string]any, []any, []string, error) {
+func (cl *changeList) buildRows(ctx context.Context, rowForms []*forms.Form) ([]map[string]any, []any, []string, error) {
+	loc := currentZone(ctx)
 	emptyVal := cl.entry.emptyValue(cl.site)
 	rows := make([]map[string]any, len(cl.objects))
 	pks := make([]any, len(cl.objects))
@@ -894,7 +895,7 @@ func (cl *changeList) buildRows(rowForms []*forms.Form) ([]map[string]any, []any
 			}
 
 			isLink := !cl.noLinks && (cl.listDisplayLinks[col.rawName] || cl.listDisplayLinks[col.cssName])
-			valHTML, extraClasses, err := renderColumnCell(col, obj, cl.entry.model, emptyVal, isLink)
+			valHTML, extraClasses, err := renderColumnCell(col, obj, cl.entry.model, emptyVal, isLink, loc)
 			if err != nil {
 				return nil, nil, nil, err
 			}
@@ -1189,7 +1190,7 @@ func (s *AdminSite) changelist(w http.ResponseWriter, r *http.Request, e *entry)
 	}
 
 	headers, numSorted := cl.resultHeaders(r)
-	rows, pks, hiddenFields, err := cl.buildRows(rowForms)
+	rows, pks, hiddenFields, err := cl.buildRows(r.Context(), rowForms)
 	if err != nil {
 		s.handleChangeListError(w, r, err)
 		return

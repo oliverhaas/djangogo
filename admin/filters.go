@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/oliverhaas/djangogo/orm"
+	"github.com/oliverhaas/djangogo/timezone"
 )
 
 // Sentinel errors returned while resolving changelist filters and pagination.
@@ -303,7 +304,7 @@ func (s *AdminSite) buildFilters(
 
 	// Bound the date hierarchy's year, month or day as a range, which the
 	// database answers faster than the extracts.
-	hierarchyCond, hierarchyBounds, hasHierarchy, err := cl.dateHierarchyFilter(lookupParams)
+	hierarchyCond, hierarchyBounds, hasHierarchy, err := cl.dateHierarchyFilter(lookupParams, currentZone(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -460,7 +461,7 @@ func (s *AdminSite) newFieldFilterSpec(
 	case FilterChoices:
 		return newChoicesFilterSpec(fieldPath, title, info.Field, params), nil
 	case FilterDate:
-		return newDateFilterSpec(fieldPath, title, info.Field, params), nil
+		return newDateFilterSpec(fieldPath, title, info.Field, params, currentZone(ctx)), nil
 	case FilterEmpty:
 		return newEmptyFilterSpec(fieldPath, title, info.Field, params), nil
 	default:
@@ -997,7 +998,9 @@ type dateFilterSpec struct {
 	links        []dateFilterLink
 }
 
-func newDateFilterSpec(fieldPath, title string, field *orm.Field, params url.Values) *dateFilterSpec {
+// newDateFilterSpec returns Django's DateFieldListFilter. Its links bound
+// today, the past 7 days, this month and this year in the time zone loc.
+func newDateFilterSpec(fieldPath, title string, field *orm.Field, params url.Values, loc *time.Location) *dateFilterSpec {
 	generic := fieldPath + "__"
 	sinceKwarg := fieldPath + "__gte"
 	untilKwarg := fieldPath + "__lt"
@@ -1015,14 +1018,21 @@ func newDateFilterSpec(fieldPath, title string, field *orm.Field, params url.Val
 		delete(params, nullKwarg)
 	}
 
-	now := time.Now().UTC()
-	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
-	tomorrow := today.AddDate(0, 0, 1)
-	past7 := today.AddDate(0, 0, -7)
-	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
-	nextMonth := monthStart.AddDate(0, 1, 0)
-	yearStart := time.Date(now.Year(), 1, 1, 0, 0, 0, 0, time.UTC)
-	nextYear := yearStart.AddDate(1, 0, 0)
+	// Take today in loc, so that "Today" is the day of the user, and build
+	// each bound from its date, as Django's arithmetic on an aware datetime
+	// does: a day in loc has 23 or 25 hours where daylight saving time starts
+	// or ends.
+	y, m, d := time.Now().In(loc).Date()
+	midnight := func(y int, m time.Month, d int) time.Time {
+		return timezone.MakeAware(time.Date(y, m, d, 0, 0, 0, 0, time.UTC), loc)
+	}
+	today := midnight(y, m, d)
+	tomorrow := midnight(y, m, d+1)
+	past7 := midnight(y, m, d-7)
+	monthStart := midnight(y, m, 1)
+	nextMonth := midnight(y, m+1, 1)
+	yearStart := midnight(y, 1, 1)
+	nextYear := midnight(y+1, 1, 1)
 
 	fmtVal := func(t time.Time) string {
 		if field != nil && field.Kind == orm.KindDateTime {

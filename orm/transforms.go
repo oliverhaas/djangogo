@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/oliverhaas/djangogo/timezone"
 )
 
 // The date and time transforms, the ones Django registers on DateField,
@@ -334,8 +336,8 @@ func yearValue(v any) (int, error) {
 // and the last microsecond in loc, the current time zone, for a datetime. An
 // ISO year starts on the Monday of its first ISO week.
 func yearBounds(year int, input Kind, iso bool, loc *time.Location) (start, finish any) {
-	first := time.Date(year, 1, 1, 0, 0, 0, 0, loc)
-	next := time.Date(year+1, 1, 1, 0, 0, 0, 0, loc)
+	first := timezone.MakeAware(time.Date(year, 1, 1, 0, 0, 0, 0, time.UTC), loc)
+	next := timezone.MakeAware(time.Date(year+1, 1, 1, 0, 0, 0, 0, time.UTC), loc)
 	if iso {
 		first, next = isoYearStart(year, loc), isoYearStart(year+1, loc)
 	}
@@ -349,7 +351,7 @@ func yearBounds(year int, input Kind, iso bool, loc *time.Location) (start, fini
 // year, Python's date.fromisocalendar(year, 1, 1): the Monday of the week
 // that holds the fourth of January.
 func isoYearStart(year int, loc *time.Location) time.Time {
-	jan4 := time.Date(year, 1, 4, 0, 0, 0, 0, loc)
+	jan4 := time.Date(year, 1, 4, 0, 0, 0, 0, time.UTC)
 	offset := (int(jan4.Weekday()) + 6) % 7
-	return jan4.AddDate(0, 0, -offset)
+	return timezone.MakeAware(jan4.AddDate(0, 0, -offset), loc)
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/oliverhaas/djangogo/contenttypes"
 	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/orm"
+	"github.com/oliverhaas/djangogo/timezone"
 )
 
 // ViewsMedia stands in for tests/admin_views/models.py::Media, whose Go
@@ -92,7 +93,7 @@ func TestDateHierarchyBoundedParams(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.query.Encode(), func(t *testing.T) {
-			from, to, err := admin.DateHierarchyBounds(tt.query, "date")
+			from, to, err := admin.DateHierarchyBounds(context.Background(), tt.query, "date")
 			if err != nil {
 				t.Fatalf("DateHierarchyBounds: %v", err)
 			}
@@ -103,9 +104,62 @@ func TestDateHierarchyBoundedParams(t *testing.T) {
 	}
 }
 
-// No Go counterpart: tests/admin_changelist/test_date_hierarchy.py::DateHierarchyTests.test_bounded_params_with_time_zone
-// and test_bounded_params_with_dst_time_zone: the bounds are in UTC, as the
-// ORM reads a datetime in no other time zone.
+// loadZone returns the zone of the IANA database named name, and skips the
+// test without the database.
+func loadZone(t *testing.T, name string) *time.Location {
+	t.Helper()
+	loc, err := time.LoadLocation(name)
+	if err != nil {
+		t.Skipf("no zone database: %v", err)
+	}
+	return loc
+}
+
+// Ported from Django: tests/admin_changelist/test_date_hierarchy.py::DateHierarchyTests.test_bounded_params_with_time_zone
+func TestDateHierarchyBoundedParamsWithTimeZone(t *testing.T) {
+	loc := loadZone(t, "Asia/Jerusalem")
+	t.Cleanup(timezone.Configure(timezone.Config{Location: loc, UseTZ: true}))
+	query := url.Values{"date__year": {"2017"}, "date__month": {"2"}, "date__day": {"28"}}
+	from, to, err := admin.DateHierarchyBounds(context.Background(), query, "date")
+	if err != nil {
+		t.Fatalf("DateHierarchyBounds: %v", err)
+	}
+	wantFrom, wantTo := time.Date(2017, 2, 28, 0, 0, 0, 0, loc), time.Date(2017, 3, 1, 0, 0, 0, 0, loc)
+	if !from.Equal(wantFrom) || !to.Equal(wantTo) {
+		t.Errorf("bounds = %v, %v, want %v, %v", from, to, wantFrom, wantTo)
+	}
+}
+
+// Ported from Django: tests/admin_changelist/test_date_hierarchy.py::DateHierarchyTests.test_bounded_params_with_dst_time_zone
+func TestDateHierarchyBoundedParamsWithDSTTimeZone(t *testing.T) {
+	tests := []struct {
+		zone  string
+		month time.Month
+	}{
+		// Northern hemisphere.
+		{"Asia/Jerusalem", 3},
+		{"Asia/Jerusalem", 10},
+		// Southern hemisphere.
+		{"Pacific/Chatham", 4},
+		{"Pacific/Chatham", 9},
+	}
+	for _, tt := range tests {
+		t.Run(fmt.Sprintf("%s/%d", tt.zone, tt.month), func(t *testing.T) {
+			loc := loadZone(t, tt.zone)
+			t.Cleanup(timezone.Configure(timezone.Config{Location: loc, UseTZ: true}))
+			query := url.Values{"date__year": {"2019"}, "date__month": {fmt.Sprint(int(tt.month))}}
+			from, to, err := admin.DateHierarchyBounds(context.Background(), query, "date")
+			if err != nil {
+				t.Fatalf("DateHierarchyBounds: %v", err)
+			}
+			wantFrom := time.Date(2019, tt.month, 1, 0, 0, 0, 0, loc)
+			wantTo := time.Date(2019, tt.month+1, 1, 0, 0, 0, 0, loc)
+			if !from.Equal(wantFrom) || !to.Equal(wantTo) {
+				t.Errorf("bounds = %v, %v, want %v, %v", from, to, wantFrom, wantTo)
+			}
+		})
+	}
+}
 
 // Ported from Django: tests/admin_changelist/test_date_hierarchy.py::DateHierarchyTests.test_invalid_params
 func TestDateHierarchyInvalidParams(t *testing.T) {
@@ -119,7 +173,7 @@ func TestDateHierarchyInvalidParams(t *testing.T) {
 		{"date__year": {"2017"}, "date__month": {"12"}, "date__day": {"0"}},
 	} {
 		t.Run(query.Encode(), func(t *testing.T) {
-			if _, _, err := admin.DateHierarchyBounds(query, "date"); !errors.Is(err, admin.ErrIncorrectLookup) {
+			if _, _, err := admin.DateHierarchyBounds(context.Background(), query, "date"); !errors.Is(err, admin.ErrIncorrectLookup) {
 				t.Errorf("DateHierarchyBounds error = %v, want ErrIncorrectLookup", err)
 			}
 		})
@@ -381,5 +435,46 @@ func TestDateHierarchyChoiceLinksDatetime(t *testing.T) {
 		expires := time.Date(2018, time.February, 1, 0, 0, 0, 0, time.UTC)
 		mustCreate(t, db, &Question{Question: "q6", Expires: &expires})
 		assertChoiceLinks(t, db, "expires")
+	})
+}
+
+// assertExpiresHierarchy creates a question that expires at expires with an
+// answer, and checks that the changelist of the answers, whose admin has
+// the date hierarchy question__expires as Answer2Admin, links to the year,
+// month and day.
+func assertExpiresHierarchy(t *testing.T, db *orm.DB, expires time.Time, year, month, day int) {
+	t.Helper()
+	env := newAdminTestEnv(t, db, func(site *admin.AdminSite) {
+		admin.Register[Question](site, questionAdmin())
+		admin.Register[Answer](site, admin.ModelAdmin{DateHierarchy: "question__expires"})
+	})
+	env.client.ForceLogin(createTestUser(t, db, "super", "secret", true, true))
+	question := mustCreate(t, db, &Question{Question: "Why?", Expires: &expires})
+	answer := &Answer{Answer: "Because."}
+	answer.Question.SetPK(question.ID)
+	mustCreate(t, db, answer)
+	resp := env.client.Get(mustReverse(t, env.router, "admin:admin_views_answer_changelist"))
+	djangotest.AssertContains(t, resp, fmt.Sprintf("question__expires__day=%d", day))
+	djangotest.AssertContains(t, resp, fmt.Sprintf("question__expires__month=%d", month))
+	djangotest.AssertContains(t, resp, fmt.Sprintf("question__expires__year=%d", year))
+}
+
+// Ported from Django: tests/admin_views/tests.py::AdminViewBasicTest.test_date_hierarchy_timezone_dst
+func TestAdminViewsDateHierarchyTimezoneDST(t *testing.T) {
+	loc := loadZone(t, "America/Sao_Paulo")
+	t.Cleanup(timezone.Configure(timezone.Config{Location: loc, UseTZ: true}))
+	djangotest.EachDB(t, dateHierarchyModels(), func(t *testing.T, db *orm.DB) {
+		// The midnight of this day does not exist in this time zone due to DST.
+		assertExpiresHierarchy(t, db, time.Date(2016, 10, 16, 15, 0, 0, 0, loc), 2016, 10, 16)
+	})
+}
+
+// Ported from Django: tests/admin_views/tests.py::AdminViewBasicTest.test_date_hierarchy_local_date_differ_from_utc
+func TestAdminViewsDateHierarchyLocalDateDifferFromUTC(t *testing.T) {
+	loc := loadZone(t, "America/Los_Angeles")
+	t.Cleanup(timezone.Configure(timezone.Config{Location: loc, UseTZ: true}))
+	djangotest.EachDB(t, dateHierarchyModels(), func(t *testing.T, db *orm.DB) {
+		// This datetime is 2017-01-01 in UTC.
+		assertExpiresHierarchy(t, db, time.Date(2016, 12, 31, 16, 0, 0, 0, loc), 2016, 12, 31)
 	})
 }

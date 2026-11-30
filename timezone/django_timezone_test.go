@@ -117,6 +117,34 @@ func TestMakeAware2(t *testing.T) {
 	}
 }
 
+// Ported from Django: tests/utils_tests/test_timezone.py::TimezoneTests.test_make_aware_zoneinfo_ambiguous
+//
+// A time.Time has no fold, so MakeAware gives the time of fold 0, the first
+// of the two.
+func TestMakeAwareZoneinfoAmbiguous(t *testing.T) {
+	// 2:30 happens twice, once before DST ends and once after.
+	got := timezone.MakeAware(time.Date(2015, 10, 25, 2, 30, 0, 0, time.UTC), load(t, "Europe/Paris"))
+	if want := time.Date(2015, 10, 25, 0, 30, 0, 0, time.UTC); !got.Equal(want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+	if _, offset := got.Zone(); offset != 2*3600 {
+		t.Errorf("offset = %d, want %d", offset, 2*3600)
+	}
+}
+
+// Ported from Django: tests/utils_tests/test_timezone.py::TimezoneTests.test_make_aware_zoneinfo_non_existent
+//
+// A time.Time has no fold, so MakeAware gives the time of fold 0, read with
+// the offset before the change. Its clock time in the zone is the clock
+// time that exists, an hour later.
+func TestMakeAwareZoneinfoNonExistent(t *testing.T) {
+	// 2:30 never happened due to DST.
+	got := timezone.MakeAware(time.Date(2015, 3, 29, 2, 30, 0, 0, time.UTC), load(t, "Europe/Paris"))
+	if want := time.Date(2015, 3, 29, 1, 30, 0, 0, time.UTC); !got.Equal(want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
 // Ported from Django: tests/utils_tests/test_timezone.py::TimezoneTests.test_get_timezone_name
 //
 // Name gives the name of the location. The fixed offsets without a name
@@ -178,7 +206,4 @@ func TestFixedName(t *testing.T) {
 // test_activate_invalid_timezone, Activate takes a *time.Location and nil
 // is the default time zone. No Go counterpart: test_is_aware, test_is_naive,
 // test_make_naive, test_make_naive_no_tz, test_make_aware_no_tz and
-// test_make_naive_zoneinfo, a time.Time always has a location. No Go
-// counterpart: test_make_aware_zoneinfo_ambiguous and
-// test_make_aware_zoneinfo_non_existent choose the offset with the fold of
-// a Python datetime, which time.Time does not have.
+// test_make_naive_zoneinfo, a time.Time always has a location.

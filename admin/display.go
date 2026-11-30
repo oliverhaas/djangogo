@@ -341,8 +341,9 @@ func selectRelatedForColumns(cols []resolvedColumn) []string {
 // renderColumnCell renders one changelist cell as safe HTML (pre-escaped) and
 // returns the extra CSS classes (such as "nowrap") for the cell. It returns
 // the error of a model method, other than orm.ErrDoesNotExist, which shows
-// the empty value as Django shows ObjectDoesNotExist.
-func renderColumnCell(col resolvedColumn, obj any, m *orm.Model, emptyVal string, avoidLink bool) (string, []string, error) {
+// the empty value as Django shows ObjectDoesNotExist. A datetime shows in
+// the time zone loc.
+func renderColumnCell(col resolvedColumn, obj any, m *orm.Model, emptyVal string, avoidLink bool, loc *time.Location) (string, []string, error) {
 	if col.isStr {
 		label := orm.Label(m, obj)
 		if strings.TrimSpace(label) == "" {
@@ -371,11 +372,11 @@ func renderColumnCell(col resolvedColumn, obj any, m *orm.Model, emptyVal string
 		case time.Time, orm.Date, orm.Time:
 			classes = []string{"nowrap"}
 		}
-		return formatDisplayValueHTML(val, colEmpty, boolean), classes, nil
+		return formatDisplayValueHTML(inZone(val, loc), colEmpty, boolean), classes, nil
 	}
 	if col.field != nil {
 		elem := reflect.ValueOf(obj).Elem()
-		out, classes := formatFieldHTML(m, obj, col.field, elem.FieldByIndex(col.field.Index), emptyVal, avoidLink)
+		out, classes := formatFieldHTML(m, obj, col.field, elem.FieldByIndex(col.field.Index), emptyVal, avoidLink, loc)
 		return out, classes, nil
 	}
 	if len(col.pathSteps) > 0 {
@@ -390,7 +391,7 @@ func renderColumnCell(col resolvedColumn, obj any, m *orm.Model, emptyVal string
 			}
 			fv := rv.FieldByIndex(step.Index)
 			if i == len(col.pathSteps)-1 {
-				out, classes := formatFieldHTML(col.pathModels[i], curObj, step, fv, emptyVal, avoidLink)
+				out, classes := formatFieldHTML(col.pathModels[i], curObj, step, fv, emptyVal, avoidLink, loc)
 				return out, classes, nil
 			}
 			relObj, loaded := fkObject(fv)
@@ -406,8 +407,8 @@ func renderColumnCell(col resolvedColumn, obj any, m *orm.Model, emptyVal string
 // formatFieldHTML formats a concrete model field value as HTML matching
 // Django's display_for_field (the summary of the password of a user, choices
 // via orm.GetDisplay, boolean icons, URL links, FK labels, empty value
-// placeholder, and nowrap classes).
-func formatFieldHTML(m *orm.Model, obj any, f *orm.Field, fv reflect.Value, emptyVal string, avoidLink bool) (string, []string) {
+// placeholder, and nowrap classes). A datetime shows in the time zone loc.
+func formatFieldHTML(m *orm.Model, obj any, f *orm.Field, fv reflect.Value, emptyVal string, avoidLink bool, loc *time.Location) (string, []string) {
 	if f.Attr == "password" && m.GoType() == reflect.TypeFor[auth.User]() {
 		return auth.RenderPasswordAsHash(fv.String()), nil
 	}
@@ -497,7 +498,25 @@ func formatFieldHTML(m *orm.Model, obj any, f *orm.Field, fv reflect.Value, empt
 		return forms.Escape(s), extraClasses
 	}
 
+	if f.Kind == orm.KindDateTime {
+		val = inZone(val, loc)
+	}
 	return formatDisplayValueHTML(val, emptyVal, false), extraClasses
+}
+
+// inZone returns val in the time zone loc when it is a time.Time, as
+// Django's display_for_value and display_for_field show a datetime through
+// template_localtime.
+func inZone(val any, loc *time.Location) any {
+	switch t := val.(type) {
+	case time.Time:
+		return t.In(loc)
+	case *time.Time:
+		if t != nil {
+			return t.In(loc)
+		}
+	}
+	return val
 }
 
 // formatDisplayValueHTML formats an arbitrary value as safe HTML, matching

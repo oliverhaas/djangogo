@@ -11,11 +11,18 @@ import (
 
 	"github.com/oliverhaas/djangogo/checks"
 	"github.com/oliverhaas/djangogo/orm"
+	"github.com/oliverhaas/djangogo/timezone"
 )
 
-// The date hierarchy reads and bounds a datetime in UTC, the zone the ORM
-// extracts its year, month and day in (orm.TransformTimeZone), where Django
-// uses TIME_ZONE.
+// currentZone returns the time zone that the admin shows, bounds and reads a
+// datetime in, Django's current time zone with USE_TZ: timezone.Current of
+// ctx with Settings.UseTZ, and UTC, the zone the ORM writes, without it.
+func currentZone(ctx context.Context) *time.Location {
+	if !timezone.CurrentConfig().UseTZ {
+		return time.UTC
+	}
+	return timezone.Current(ctx)
+}
 
 // dateHierarchyField returns the field of the DateHierarchy path of e, or nil
 // when the path names no date or datetime field.
@@ -57,9 +64,9 @@ func checkDateHierarchy(e *entry, obj adminObject) []checks.Message {
 // dateHierarchyBounds removes the year, month and day of the date hierarchy
 // field from params and returns the range they select, Django's bounded
 // lookup parameters in ChangeList.get_filters: from the first moment of the
-// year, month or day to the first moment after it. ok is false when params
-// has no year. A value that gives no date is errIncorrectLookup.
-func dateHierarchyBounds(params url.Values, field string) (from, to time.Time, ok bool, err error) {
+// year, month or day in loc to the first moment after it. ok is false when
+// params has no year. A value that gives no date is errIncorrectLookup.
+func dateHierarchyBounds(params url.Values, field string, loc *time.Location) (from, to time.Time, ok bool, err error) {
 	year, hasYear := params[field+"__year"]
 	if !hasYear {
 		return time.Time{}, time.Time{}, false, nil
@@ -78,34 +85,38 @@ func dateHierarchyBounds(params url.Values, field string) (from, to time.Time, o
 	y, errY := part(year, true)
 	m, errM := part(month, hasMonth)
 	d, errD := part(day, hasDay)
-	from = time.Date(y, time.Month(m), d, 0, 0, 0, 0, time.UTC)
 	if err := errors.Join(errY, errM, errD); err != nil {
 		return time.Time{}, time.Time{}, false, fmt.Errorf("%w: %w", errIncorrectLookup, err)
 	}
-	if y < 1 || y > 9999 || from.Year() != y || int(from.Month()) != m || from.Day() != d {
+	if date := time.Date(y, time.Month(m), d, 0, 0, 0, 0, time.UTC); y < 1 || y > 9999 ||
+		date.Year() != y || int(date.Month()) != m || date.Day() != d {
 		return time.Time{}, time.Time{}, false, fmt.Errorf("%w: no date %d-%d-%d", errIncorrectLookup, y, m, d)
 	}
+	// Build each bound from its date, as Django's make_aware of the next
+	// date: a day in loc has 23 or 25 hours where daylight saving time starts
+	// or ends, and a midnight that it skips stays on its day.
+	from = timezone.MakeAware(time.Date(y, time.Month(m), d, 0, 0, 0, 0, time.UTC), loc)
 	switch {
 	case hasDay:
-		to = from.AddDate(0, 0, 1)
+		to = time.Date(y, time.Month(m), d+1, 0, 0, 0, 0, time.UTC)
 	case hasMonth:
-		to = from.AddDate(0, 1, 0)
+		to = time.Date(y, time.Month(m)+1, d, 0, 0, 0, 0, time.UTC)
 	default:
-		to = from.AddDate(1, 0, 0)
+		to = time.Date(y+1, time.Month(m), d, 0, 0, 0, 0, time.UTC)
 	}
-	return from, to, true, nil
+	return from, timezone.MakeAware(to, loc), true, nil
 }
 
 // dateHierarchyFilter removes the date hierarchy parameters from params and
-// returns the condition of their range. bounds holds the two parameters
-// Django adds to the remaining lookup parameters in their place, as str()
-// prints an aware datetime.
-func (cl *changeList) dateHierarchyFilter(params url.Values) (cond orm.Cond, bounds url.Values, ok bool, err error) {
+// returns the condition of their range in the time zone loc. bounds holds
+// the two parameters Django adds to the remaining lookup parameters in their
+// place, as str() prints an aware datetime.
+func (cl *changeList) dateHierarchyFilter(params url.Values, loc *time.Location) (cond orm.Cond, bounds url.Values, ok bool, err error) {
 	field := cl.dateHierarchyPath
 	if field == "" {
 		return orm.Cond{}, nil, false, nil
 	}
-	from, to, ok, err := dateHierarchyBounds(params, field)
+	from, to, ok, err := dateHierarchyBounds(params, field, loc)
 	if !ok || err != nil {
 		return orm.Cond{}, nil, false, err
 	}
@@ -144,6 +155,9 @@ func (cl *changeList) dateHierarchy(ctx context.Context) (map[string]any, error)
 		first, last, err := cl.entry.ops.dateRange(ctx, cl.filteredSpec, field)
 		if err != nil {
 			return nil, err
+		}
+		if datetimes {
+			first, last = first.In(currentZone(ctx)), last.In(currentZone(ctx))
 		}
 		if !first.IsZero() && !last.IsZero() && first.Year() == last.Year() {
 			yearLookup = strconv.Itoa(first.Year())

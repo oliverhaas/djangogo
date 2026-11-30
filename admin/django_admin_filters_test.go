@@ -14,6 +14,7 @@ import (
 	"github.com/oliverhaas/djangogo/contenttypes"
 	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/orm"
+	"github.com/oliverhaas/djangogo/timezone"
 )
 
 // Models ported from tests/admin_filters/models.py.
@@ -111,7 +112,7 @@ type afFixture struct {
 func setupAdminFiltersFixture(t *testing.T, db *orm.DB) *afFixture {
 	t.Helper()
 	ctx := context.Background()
-	now := time.Now().UTC()
+	now := time.Now().In(timezone.Default())
 	today := orm.Date{Year: now.Year(), Month: now.Month(), Day: now.Day()}
 	tomorrowTime := now.AddDate(0, 0, 1)
 	tomorrow := orm.Date{Year: tomorrowTime.Year(), Month: tomorrowTime.Month(), Day: tomorrowTime.Day()}
@@ -285,6 +286,19 @@ func TestChoicesFieldListFilter(t *testing.T) {
 
 // Ported from Django: tests/admin_filters/tests.py::ListFiltersTests.test_datefieldlistfilter
 func TestDateFieldListFilter(t *testing.T) {
+	assertDateFieldListFilter(t)
+}
+
+// Ported from Django: tests/admin_filters/tests.py::ListFiltersTests.test_datefieldlistfilter_with_time_zone_support
+func TestDateFieldListFilterWithTimeZoneSupport(t *testing.T) {
+	// Django's test settings have TIME_ZONE "America/Chicago".
+	t.Cleanup(timezone.Configure(timezone.Config{Location: loadZone(t, "America/Chicago"), UseTZ: true}))
+	assertDateFieldListFilter(t)
+}
+
+// assertDateFieldListFilter is test_datefieldlistfilter.
+func assertDateFieldListFilter(t *testing.T) {
+	t.Helper()
 	djangotest.EachDB(t, adminFilterModels(), func(t *testing.T, db *orm.DB) {
 		f := setupAdminFiltersFixture(t, db)
 		env := newAdminTestEnv(t, db, func(site *admin.AdminSite) {
@@ -299,7 +313,8 @@ func TestDateFieldListFilter(t *testing.T) {
 			"date_registered__lt":  {f.tomorrow.String()},
 		}))
 		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]any{f.djangoBook.ID, f.djangonaut.ID}))
-		djangotest.AssertContains(t, resp, `>Today</a>`)
+		djangotest.AssertContains(t, resp, `<li class="selected"><a href="?date_registered__gte=`+
+			f.today.String()+`&amp;date_registered__lt=`+f.tomorrow.String()+`">Today</a></li>`, djangotest.HTML())
 
 		// Past 7 days.
 		resp = env.client.Get(bookURL, djangotest.Query(url.Values{

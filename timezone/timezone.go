@@ -128,8 +128,30 @@ func Localtime(ctx context.Context, t time.Time) time.Time { return t.In(Current
 
 // MakeAware returns the time that the date and the clock time of t name in
 // loc, Django's make_aware. The location of t is ignored. A clock time
-// that a change to daylight saving time skips or repeats gets one of the
-// two offsets, as time.Date does.
+// that a change to daylight saving time skips or repeats gets the offset
+// before the change, as a Python datetime with fold 0 does: the first of
+// two repeated times, and a skipped time read with the old offset. A
+// skipped midnight so stays on its day, where time.Date moves it to the
+// day before.
 func MakeAware(t time.Time, loc *time.Location) time.Time {
-	return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), loc)
+	wall := time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), time.UTC)
+	// Changes of the offset are months apart, so the offset a day before is
+	// the one before a change at wall.
+	_, before := wall.Add(-24 * time.Hour).In(loc).Zone()
+	first := wall.Add(-time.Duration(before) * time.Second).In(loc)
+	if clockOf(first).Equal(clockOf(wall)) {
+		return first
+	}
+	if aware := time.Date(wall.Year(), wall.Month(), wall.Day(), wall.Hour(), wall.Minute(),
+		wall.Second(), wall.Nanosecond(), loc); clockOf(aware).Equal(clockOf(wall)) {
+		return aware
+	}
+	return first
+}
+
+// clockOf returns the date and the clock time of t in its own location.
+func clockOf(t time.Time) time.Time {
+	y, m, d := t.Date()
+	h, mi, s := t.Clock()
+	return time.Date(y, m, d, h, mi, s, t.Nanosecond(), time.UTC)
 }

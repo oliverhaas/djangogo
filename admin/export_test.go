@@ -113,8 +113,8 @@ var ErrIncorrectLookup = errIncorrectLookup
 // DateHierarchyBounds returns the range that the date hierarchy parameters of
 // field in params select, the bounded lookup parameters of Django's
 // ChangeList.get_filters.
-func DateHierarchyBounds(params url.Values, field string) (from, to time.Time, err error) {
-	from, to, _, err = dateHierarchyBounds(params, field)
+func DateHierarchyBounds(ctx context.Context, params url.Values, field string) (from, to time.Time, err error) {
+	from, to, _, err = dateHierarchyBounds(params, field, currentZone(ctx))
 	return from, to, err
 }
 

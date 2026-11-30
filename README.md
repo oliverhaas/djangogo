@@ -270,8 +270,7 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
   inline cannot edit the auto-created through model of a many-to-many field.
   The `FormClass` of `FormfieldOverrides` does not apply to a relation, which
   keeps its choice field. The scripts and
-  pages are in English only. The date
-  hierarchy reads a datetime in UTC. A search field with `@` uses
+  pages are in English only. A search field with `@` uses
   `icontains`, not full-text search. A template option such as
   `ChangeFormTemplate` names one template, not a list. Blocks that Django names with hyphens, such as `object-tools-items`,
   have underscores.

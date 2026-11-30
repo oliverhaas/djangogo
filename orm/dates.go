@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"slices"
 	"time"
+
+	"github.com/oliverhaas/djangogo/timezone"
 )
 
 // truncParts are the extracts that identify a value truncated to a kind of
@@ -137,11 +139,11 @@ func truncatable(m *Model, field, kind string, datetimes bool) error {
 func truncatedTime(kind string, n []int, loc *time.Location) time.Time {
 	if kind == "week" {
 		// January 4 is in week 1 of its ISO year.
-		jan4 := time.Date(n[0], time.January, 4, 0, 0, 0, 0, loc)
+		jan4 := time.Date(n[0], time.January, 4, 0, 0, 0, 0, time.UTC)
 		monday := jan4.AddDate(0, 0, -((int(jan4.Weekday()) + 6) % 7))
-		return monday.AddDate(0, 0, 7*(n[1]-1))
+		return timezone.MakeAware(monday.AddDate(0, 0, 7*(n[1]-1)), loc)
 	}
 	d := []int{0, 1, 1, 0, 0, 0}
 	copy(d, n)
-	return time.Date(d[0], time.Month(d[1]), d[2], d[3], d[4], d[5], 0, loc)
+	return timezone.MakeAware(time.Date(d[0], time.Month(d[1]), d[2], d[3], d[4], d[5], 0, time.UTC), loc)
 }

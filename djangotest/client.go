@@ -140,6 +140,7 @@ type requestConfig struct {
 	headers     http.Header
 	query       url.Values
 	contentType string
+	ctx         context.Context
 }
 
 // RequestOption adjusts a single request.
@@ -178,6 +179,13 @@ func Query(values url.Values) RequestOption {
 // argument). With JSONContentType a non-string body is JSON-encoded.
 func ContentType(contentType string) RequestOption {
 	return func(rc *requestConfig) { rc.contentType = contentType }
+}
+
+// Context sends the request with a context derived from ctx, such as one of
+// timezone.Activate, which Django's timezone.override around a request of
+// the test client gives.
+func Context(ctx context.Context) RequestOption {
+	return func(rc *requestConfig) { rc.ctx = ctx }
 }
 
 // newRequestConfig applies opts on top of an empty configuration.
@@ -319,8 +327,12 @@ func (c *Client) send(method, path string, body []byte, contentType string, rc *
 		req.AddCookie(&http.Cookie{Name: name, Value: c.cookies[name].Value})
 	}
 
+	base := req.Context()
+	if rc.ctx != nil {
+		base = rc.ctx
+	}
 	recorder := &templates.Recorder{}
-	ctx := templates.WithRecorder(req.Context(), recorder)
+	ctx := templates.WithRecorder(base, recorder)
 	if !c.enforceCSRF {
 		ctx = csrf.WithoutEnforcement(ctx)
 	}

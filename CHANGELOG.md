@@ -1588,6 +1588,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   the current time zone of the context of the form (`Form.SetContext`), show
   a time in that zone, and reject a clock time that a change to daylight
   saving time skips or repeats.
+- The admin showed and filtered a datetime in UTC. With `Settings.UseTZ`
+  the changelist, the change form, read-only fields, the date hierarchy and
+  the date filter now use the current time zone of the request.
 - Flat pages in the admin: `flatpages.Admin` and `flatpages.NewForm` reject
   a URL without its slashes or with the URL of another page of the same
   site. `flatpages.Sitemap` lists the public pages of a site, and the
