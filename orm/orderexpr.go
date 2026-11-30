@@ -139,61 +139,65 @@ func orderArgs(terms []orderTerm) []any {
 	return out
 }
 
-// prefixed returns e with prefix in front of every field key it reads,
-// Django's prefix_references: the expression of the default ordering of a
-// related model, read from the model that orders by the relation.
-func (e Expr) prefixed(prefix string) Expr {
+// renamed returns e with rename applied to every field key it reads. It
+// ports the renaming of Django's prefix_references, which reads the
+// expression of the default ordering of a related model from the model that
+// orders by the relation, and of FilteredRelation, which points the keys of
+// its condition at its join. keepF leaves the value of a condition that is a
+// bare F as it is, as FilteredRelation does.
+func (e Expr) renamed(rename func(string) string, keepF bool) Expr {
 	out := e
 	if e.kind == exprField {
-		out.key = prefix + e.key
+		out.key = rename(e.key)
 	}
-	out.left = prefixedPtr(e.left, prefix)
-	out.right = prefixedPtr(e.right, prefix)
-	out.arg = prefixedPtr(e.arg, prefix)
-	out.def = prefixedPtr(e.def, prefix)
+	out.left = renamedPtr(e.left, rename, keepF)
+	out.right = renamedPtr(e.right, rename, keepF)
+	out.arg = renamedPtr(e.arg, rename, keepF)
+	out.def = renamedPtr(e.def, rename, keepF)
 	if e.filter != nil {
-		f := e.filter.prefixed(prefix)
+		f := e.filter.renamed(rename, keepF)
 		out.filter = &f
 	}
 	if e.args != nil {
 		out.args = make([]Expr, len(e.args))
 		for i, a := range e.args {
-			out.args[i] = a.prefixed(prefix)
+			out.args[i] = a.renamed(rename, keepF)
 		}
 	}
 	if e.whens != nil {
 		out.whens = make([]When, len(e.whens))
 		for i, w := range e.whens {
-			out.whens[i] = When{Cond: w.Cond.prefixed(prefix), Then: prefixedValue(w.Then, prefix)}
+			out.whens[i] = When{Cond: w.Cond.renamed(rename, keepF), Then: renamedValue(w.Then, rename, keepF)}
 		}
 	}
 	return out
 }
 
-// prefixedPtr is Expr.prefixed for an optional operand.
-func prefixedPtr(e *Expr, prefix string) *Expr {
+// renamedPtr is Expr.renamed for an optional operand.
+func renamedPtr(e *Expr, rename func(string) string, keepF bool) *Expr {
 	if e == nil {
 		return nil
 	}
-	p := e.prefixed(prefix)
+	p := e.renamed(rename, keepF)
 	return &p
 }
 
-// prefixedValue is Expr.prefixed for the value of a condition or a When,
+// renamedValue is Expr.renamed for the value of a condition or a When,
 // which is an expression or a plain value.
-func prefixedValue(v any, prefix string) any {
+func renamedValue(v any, rename func(string) string, keepF bool) any {
 	switch e := v.(type) {
 	case Expr:
-		return e.prefixed(prefix)
+		return e.renamed(rename, keepF)
 	case *Expr:
-		return prefixedPtr(e, prefix)
+		return renamedPtr(e, rename, keepF)
 	}
 	return v
 }
 
-// prefixed returns c with prefix in front of every key and of the field keys
-// of its expression values.
-func (c Cond) prefixed(prefix string) Cond {
+// renamed returns c with rename applied to every key and to the field keys
+// of its expression values. With keepF, a value that is a bare F keeps its
+// key.
+func (c Cond) renamed(rename func(string) string, keepF bool) Cond {
 	out := c
 	if c.children == nil {
 		return out
@@ -202,15 +206,28 @@ func (c Cond) prefixed(prefix string) Cond {
 	for i, ch := range c.children {
 		switch {
 		case ch.sub != nil:
-			sub := ch.sub.prefixed(prefix)
+			sub := ch.sub.renamed(rename, keepF)
 			ch.sub = &sub
 		case ch.expr != nil:
-			ch.expr = prefixedPtr(ch.expr, prefix)
+			ch.expr = renamedPtr(ch.expr, rename, keepF)
 		default:
-			ch.key = prefix + ch.key
-			ch.value = prefixedValue(ch.value, prefix)
+			ch.key = rename(ch.key)
+			if !keepF || !isBareF(ch.value) {
+				ch.value = renamedValue(ch.value, rename, keepF)
+			}
 		}
 		out.children[i] = ch
 	}
 	return out
+}
+
+// isBareF reports whether v is F of a key, as an Expr or a pointer to one.
+func isBareF(v any) bool {
+	switch e := v.(type) {
+	case Expr:
+		return e.kind == exprField
+	case *Expr:
+		return e != nil && e.kind == exprField
+	}
+	return false
 }

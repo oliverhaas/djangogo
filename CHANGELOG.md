@@ -1648,6 +1648,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   followed by transforms, such as `"pubdate_alias__year"`.
 - Annotation names with control characters are refused, as Django's
   `check_alias` refuses them.
+- `orm.FilteredRelation`, Django's `FilteredRelation`: `Annotate` and
+  `Alias` give a name to a relation whose join holds a condition in its ON
+  clause, such as the books of an author with a given title. `Filter`,
+  `Exclude`, `OrderBy`, `Values` and expressions follow the relation by
+  that name. `PrefetchRelated` refuses the name, as Django does.
 
 ### Changed
 

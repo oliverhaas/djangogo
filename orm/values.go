@@ -54,7 +54,7 @@ func (c *compiler) valuesItems() ([]selectItem, []string, error) {
 			add(key, selectItem{node: n, alias: key})
 			continue
 		}
-		p, err := resolveFieldPath(c.q.model, key, c.annotNames)
+		p, err := resolveFieldPath(c.q.model, key, c.pathNames())
 		if err != nil {
 			return nil, nil, err
 		}

@@ -53,6 +53,10 @@ const (
 	// exprKeyTransform is the value under key of the JSON value arg,
 	// KeyTransform, or its text when typed, KeyTextTransform.
 	exprKeyTransform
+	// exprFilteredRelation is the relation key joined with the condition
+	// filter, FilteredRelation, which Annotate and Alias take in place of a
+	// value.
+	exprFilteredRelation
 )
 
 // Expr is an SQL value expression: a field reference (F), a literal (Value),

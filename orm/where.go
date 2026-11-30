@@ -370,6 +370,9 @@ func (c *compiler) addQ(cond Cond, currentNegated bool) (*whereNode, []*join, er
 		promoter.addVotes(inner)
 		node.add(child)
 	}
+	if c.keepJoinTypes {
+		return node, nil, nil
+	}
 	return node, promoter.update(c.joins), nil
 }
 
@@ -439,7 +442,7 @@ func (c *compiler) buildFilter(key string, value any, currentNegated bool) (*whe
 		return &whereNode{conn: connAnd, children: []whereChild{{pred: pred}}}, nil, nil
 	}
 
-	path, err := resolvePath(c.q.model, parts, c.annotNames)
+	path, err := resolvePath(c.q.model, parts, c.pathNames())
 	if err != nil {
 		return nil, nil, err
 	}
@@ -453,6 +456,10 @@ func (c *compiler) buildFilter(key string, value any, currentNegated bool) (*whe
 	if currentNegated && !c.noSplit {
 		for _, h := range path.hops {
 			if h.many {
+				if slices.ContainsFunc(path.hops, func(h hop) bool { return h.filtered != nil }) {
+					node, err := c.filteredExclude(key, value)
+					return node, nil, err
+				}
 				node, err := c.splitExclude(path, transforms, lookup, value)
 				if err != nil {
 					return nil, nil, err
@@ -461,7 +468,10 @@ func (c *compiler) buildFilter(key string, value any, currentNegated bool) (*whe
 			}
 		}
 	}
-	col := c.column(path)
+	col, err := c.column(path)
+	if err != nil {
+		return nil, nil, err
+	}
 	pred, err := c.fieldPredicate(lookup, transforms, col, path.field, value, path.expectedModel())
 	if err != nil {
 		return nil, nil, err

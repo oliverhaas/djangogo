@@ -1,6 +1,10 @@
 package orm
 
-import "strconv"
+import (
+	"maps"
+	"slices"
+	"strconv"
+)
 
 // join is one table of a query's FROM clause: the base table, or a table
 // joined to its parent on parent.fromColumn = alias.toColumn.
@@ -23,6 +27,11 @@ type join struct {
 	// genericOnParent, of the parent's.
 	generic         *GenericRelation
 	genericOnParent bool
+	// filtered is the filtered relation the join follows, and cond its
+	// condition resolved against the query, which the ON clause adds. cond
+	// is nil for a condition that every row meets.
+	filtered *filteredRelation
+	cond     *whereNode
 }
 
 // joinSet is the set of tables a query reads. A single-valued relation
@@ -41,6 +50,10 @@ type joinSet struct {
 	aliasPrefix string
 	// nextSubAlias is the next numeric suffix when aliasPrefix is not "T".
 	nextSubAlias int
+	// onFiltered resolves the condition of the join j of a filtered relation
+	// when the join is created. reuse holds the multi-valued joins that the
+	// condition reuses, nil for any.
+	onFiltered func(j *join, reuse map[*join]bool)
 }
 
 // newJoinSet returns the join set of a query on model m. The base table is
@@ -111,7 +124,7 @@ func (js *joinSet) follow(parent *join, hops []hop, read bool, canReuse map[*joi
 		j := js.find(parent, h, canReuse)
 		if j == nil {
 			j = &join{
-				alias:           js.newAlias(h.target.Table()),
+				alias:           js.newAlias(h.target.Table(), h.filtered),
 				model:           h.target,
 				parent:          parent,
 				fromColumn:      h.fromColumn,
@@ -120,8 +133,12 @@ func (js *joinSet) follow(parent *join, hops []hop, read bool, canReuse map[*joi
 				outer:           h.nullable || parent.outer,
 				generic:         h.generic,
 				genericOnParent: h.genericOnParent,
+				filtered:        h.filtered,
 			}
 			js.joins = append(js.joins, j)
+			if h.filtered != nil && js.onFiltered != nil {
+				js.resolveFiltered(j, h.many, canReuse)
+			}
 		}
 		if h.many && canReuse != nil {
 			canReuse[j] = true
@@ -131,6 +148,24 @@ func (js *joinSet) follow(parent *join, hops []hop, read bool, canReuse map[*joi
 		parent = j
 	}
 	return out
+}
+
+// resolveFiltered resolves the condition of the new join j of a filtered
+// relation. The condition reuses j and, of a multi-valued relation, the
+// joins that canReuse allows; of any other relation it reuses any join, as
+// Django's Query.join resolves a FilteredRelation. A join that the condition
+// adds comes before j, whose ON clause reads it.
+func (js *joinSet) resolveFiltered(j *join, many bool, canReuse map[*join]bool) {
+	var reuse map[*join]bool
+	if many && canReuse != nil {
+		reuse = maps.Clone(canReuse)
+		reuse[j] = true
+	}
+	n := len(js.joins)
+	js.onFiltered(j, reuse)
+	if len(js.joins) > n {
+		js.joins = append(slices.Delete(js.joins, n-1, n), j)
+	}
 }
 
 // fieldColumn returns the column of f read from the table of j and the
@@ -161,7 +196,7 @@ func (js *joinSet) fieldColumn(j *join, f *Field, canReuse map[*join]bool) (colN
 func (js *joinSet) find(parent *join, h hop, canReuse map[*join]bool) *join {
 	for _, j := range js.joins {
 		if j.parent == parent && j.model == h.target && j.fromColumn == h.fromColumn && j.toColumn == h.toColumn &&
-			j.generic == h.generic && j.genericOnParent == h.genericOnParent {
+			j.generic == h.generic && j.genericOnParent == h.genericOnParent && j.filtered == h.filtered {
 			if h.many && canReuse != nil && !canReuse[j] {
 				continue
 			}
@@ -172,10 +207,11 @@ func (js *joinSet) find(parent *join, h hop, canReuse map[*join]bool) *join {
 }
 
 // newAlias returns the alias for a new use of table. For main queries, the
-// first use is the table name itself and a later one is "T<n>" with n the
-// position among all aliases of the query, matching Django's naming. In a
-// subquery every table receives a fresh numbered alias, such as "U1".
-func (js *joinSet) newAlias(table string) string {
+// first use is the table name itself, or the name of the filtered relation
+// fr the join follows, and a later one is "T<n>" with n the position among
+// all aliases of the query, matching Django's naming. In a subquery every
+// table receives a fresh numbered alias, such as "U1".
+func (js *joinSet) newAlias(table string, fr *filteredRelation) string {
 	if js.aliasPrefix != "T" {
 		alias := js.aliasPrefix + strconv.Itoa(js.nextSubAlias)
 		js.nextSubAlias++
@@ -183,6 +219,9 @@ func (js *joinSet) newAlias(table string) string {
 	}
 	js.aliases[table]++
 	if js.aliases[table] == 1 {
+		if fr != nil {
+			return fr.name
+		}
 		return table
 	}
 	return "T" + strconv.Itoa(len(js.joins)+2)

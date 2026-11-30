@@ -39,6 +39,12 @@ type compiler struct {
 	// join, as Django's split_subq=False does for the condition of an
 	// aggregate's Filter.
 	noSplit bool
+	// keepJoinTypes keeps the type of each join while the condition of a
+	// filtered relation is resolved, as Django's update_join_types=False.
+	keepJoinTypes bool
+	// joinErr is the first error of the condition of a filtered relation,
+	// which is resolved when its join is created; column reports it.
+	joinErr error
 	// where, having and qualify are the resolved filter conditions:
 	// qualify holds those against windows, which filter the rows of the
 	// query after they are computed.
@@ -87,6 +93,7 @@ func (q *query) compileIn(parent *compiler) (*compiler, error) {
 		parent: parent,
 		zone:   zone,
 	}
+	js.onFiltered = c.resolveFilteredJoin
 	if err := c.addFilters(); err != nil {
 		return nil, err
 	}
@@ -157,8 +164,9 @@ func (c *compiler) selectedAnnots(names []string) []string {
 }
 
 // column returns the column a resolved path ends on, joining the tables on
-// the way.
-func (c *compiler) column(p fieldPath) colNode {
+// the way. The error is one of the condition of a filtered relation that a
+// new join follows.
+func (c *compiler) column(p fieldPath) (colNode, error) {
 	joins := c.joins.setup(p.hops, c.reuse)
 	c.used = append(c.used, joins...)
 	j := c.joins.base
@@ -166,12 +174,15 @@ func (c *compiler) column(p fieldPath) colNode {
 		j = joins[len(joins)-1]
 	}
 	c.used = append(c.used, c.joins.reserve(j, p.trimmed, c.reuse)...)
+	if c.joinErr != nil {
+		return colNode{}, c.joinErr
+	}
 	if j == c.joins.base {
 		if v := c.q.against[p.field]; v != nil {
-			return colNode{join: j, field: p.field, value: v}
+			return colNode{join: j, field: p.field, value: v}, nil
 		}
 	}
-	return c.fieldColumn(j, p.field)
+	return c.fieldColumn(j, p.field), nil
 }
 
 // baseColumn returns field f of the query's own table.
@@ -192,6 +203,9 @@ func (c *compiler) fieldColumn(j *join, f *Field) colNode {
 func (c *compiler) resolveExpr(e Expr) (sqlNode, error) {
 	if e.err != nil {
 		return nil, e.err
+	}
+	if e.kind == exprFilteredRelation {
+		return nil, errors.New("orm: FilteredRelation is only valid in Annotate and Alias")
 	}
 	if e.distinct && e.kind != exprAggregate {
 		return nil, errors.New("orm: Distinct applies to aggregates only")
@@ -223,7 +237,7 @@ func (c *compiler) resolveExpr(e Expr) (sqlNode, error) {
 		if n, ok, err := c.annotationTransform(e.key); ok || err != nil {
 			return n, err
 		}
-		p, err := resolveFieldPath(c.q.model, e.key, c.annotNames)
+		p, err := resolveFieldPath(c.q.model, e.key, c.pathNames())
 		if err != nil {
 			return nil, err
 		}
@@ -538,10 +552,10 @@ func (c *compiler) condition(cond *Cond) (*whereNode, matchKind, error) {
 	if cond.err != nil {
 		return nil, matchSome, cond.err
 	}
-	reuse, used, noSplit := c.reuse, c.used, c.noSplit
-	c.reuse, c.used, c.noSplit = nil, nil, true
+	reuse, used, noSplit, keep := c.reuse, c.used, c.noSplit, c.keepJoinTypes
+	c.reuse, c.used, c.noSplit, c.keepJoinTypes = nil, nil, true, false
 	where, inner, err := c.addQ(*cond, false)
-	c.reuse, c.used, c.noSplit = reuse, used, noSplit
+	c.reuse, c.used, c.noSplit, c.keepJoinTypes = reuse, used, noSplit, keep
 	if err != nil {
 		return nil, matchSome, err
 	}
@@ -668,7 +682,7 @@ func (c *compiler) appendOrderTerm(out []orderItem, t orderTerm, selected map[st
 		item.node = n
 		key = nodeKey(c.d, n)
 	} else {
-		p, err := resolveFieldPath(c.q.model, t.key, c.annotNames)
+		p, err := resolveFieldPath(c.q.model, t.key, c.pathNames())
 		if err != nil {
 			return nil, err
 		}
@@ -762,7 +776,7 @@ func (c *compiler) sourceKind(e Expr) (Kind, bool) {
 		if n, ok := c.annots[e.key]; ok {
 			return c.annotKind(e.key, n), true
 		}
-		p, err := resolveFieldPath(c.q.model, e.key, c.annotNames)
+		p, err := resolveFieldPath(c.q.model, e.key, c.pathNames())
 		if err != nil || p.field == nil || !validTransforms(p.field.Kind, p.rest) {
 			return 0, false
 		}
@@ -795,7 +809,7 @@ func relatedOrderTerm(t, sub orderTerm) orderTerm {
 	case sub.random:
 		return sub
 	case sub.expr != nil:
-		e := sub.expr.prefixed(t.key + lookupSep)
+		e := sub.expr.renamed(func(key string) string { return t.key + lookupSep + key }, false)
 		if sub.directed {
 			sub.expr = &e
 			return sub
@@ -1178,6 +1192,11 @@ func (c *compiler) renderFrom(w *sqlWriter) {
 			}
 			w.write(" AND ")
 			renderContentTypeRestriction(w, ctAlias, j.generic)
+		}
+		if j.cond != nil {
+			w.write(" AND (")
+			j.cond.render(w)
+			w.write(")")
 		}
 		w.write(")")
 	}

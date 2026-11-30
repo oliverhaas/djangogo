@@ -457,30 +457,58 @@ func TestAnnotationsAliasAfterValues(t *testing.T) {
 	})
 }
 
+// anCraftedAliases are the aliases of the SQL injection tests of AliasTests:
+// a quote and a comment, and each control character.
+func anCraftedAliases() []string {
+	crafted := []string{`injected_name" from "annotations_book"; --`}
+	for c := range 32 {
+		crafted = append(crafted, fmt.Sprintf("name%c", rune(c)))
+	}
+	for c := 0x7F; c < 0xA0; c++ {
+		crafted = append(crafted, fmt.Sprintf("name%c", rune(c)))
+	}
+	return crafted
+}
+
+// anAliasInjectionMsg is the error of a crafted alias.
+const anAliasInjectionMsg = "column aliases cannot contain whitespace characters, hashes, " +
+	"control characters, quotation marks, semicolons, or SQL comments"
+
 // Ported from Django: tests/annotations/tests.py::AliasTests.test_alias_sql_injection
 func TestAnnotationsAliasSQLInjection(t *testing.T) {
 	djangotest.EachDB(t, anModels(), func(t *testing.T, db *orm.DB) {
-		crafted := []string{`injected_name" from "annotations_book"; --`}
-		for c := range 32 {
-			crafted = append(crafted, fmt.Sprintf("name%c", rune(c)))
-		}
-		for c := 0x7F; c < 0xA0; c++ {
-			crafted = append(crafted, fmt.Sprintf("name%c", rune(c)))
-		}
-		for _, name := range crafted {
+		for _, name := range anCraftedAliases() {
 			_, err := orm.Query[anBook](db).Alias(name, orm.Value(1)).All(context.Background())
-			assertErrorContains(t, err, "column aliases cannot contain whitespace characters, hashes, "+
-				"control characters, quotation marks, semicolons, or SQL comments")
+			assertErrorContains(t, err, anAliasInjectionMsg)
 		}
 	})
 }
 
 // Ported from Django: tests/annotations/tests.py::AliasTests.test_alias_filtered_relation_sql_injection
 func TestAnnotationsAliasFilteredRelationSQLInjection(t *testing.T) {
-	t.Skip("needs FilteredRelation, which the ORM does not have yet")
+	djangotest.EachDB(t, anModels(), func(t *testing.T, db *orm.DB) {
+		for _, name := range anCraftedAliases() {
+			_, err := orm.Query[anBook](db).Alias(name, orm.FilteredRelation("authors")).All(context.Background())
+			assertErrorContains(t, err, anAliasInjectionMsg)
+		}
+	})
 }
 
 // Ported from Django: tests/annotations/tests.py::AliasTests.test_alias_filtered_relation_sql_injection_dollar_sign
+//
+// Django refuses the alias on PostgreSQL, where it writes table aliases
+// unquoted. The ORM quotes every alias, so the query works on each database.
 func TestAnnotationsAliasFilteredRelationSQLInjectionDollarSign(t *testing.T) {
-	t.Skip("needs FilteredRelation, which the ORM does not have yet")
+	djangotest.EachDB(t, anModels(), func(t *testing.T, db *orm.DB) {
+		f := anAliasSetUp(t, db)
+		qs := orm.Query[anBook](db).Alias("crafted_alia$", orm.FilteredRelation("authors")).
+			Values("name", "crafted_alia$")
+		first, err := qs.First(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if first["name"] != f.b1.Name {
+			t.Errorf("name = %v, want %q", first["name"], f.b1.Name)
+		}
+	})
 }

@@ -1,8 +1,10 @@
 package orm
 
 import (
+	"errors"
 	"fmt"
 	"slices"
+	"strings"
 )
 
 // QuerySet is a lazy, immutable, clone-per-method query builder for model T.
@@ -101,8 +103,25 @@ func (qs *QuerySet[T]) PrefetchRelated(lookups ...any) *QuerySet[T] {
 		cp.prefetchRelated = nil
 		return &QuerySet[T]{q: cp}
 	}
+	for _, spec := range specs {
+		if (pathNames{filtered: cp.filtered}).filteredRelation(prefetchRoot(spec)) != nil {
+			cp.setErr(errors.New("orm: prefetch_related() is not supported with FilteredRelation"))
+			return &QuerySet[T]{q: cp}
+		}
+	}
 	cp.prefetchRelated = append(cp.prefetchRelated, specs...)
 	return &QuerySet[T]{q: cp}
+}
+
+// prefetchRoot returns the first name of the path that spec stores its
+// result under, Django's prefetch_to: the lookup with ToAttr in place of its
+// last name.
+func prefetchRoot(spec Prefetch) string {
+	root, _, nested := strings.Cut(spec.Lookup, lookupSep)
+	if !nested && spec.ToAttr != "" {
+		return spec.ToAttr
+	}
+	return root
 }
 
 // Filter returns a clone restricted to the rows matching every condition. The

@@ -148,7 +148,7 @@ func (q *query) keyKind(key string) (string, Kind, bool, error) {
 		}
 		return name, k, false, nil
 	}
-	p, err := resolveFieldPath(q.model, key, nil)
+	p, err := resolveFieldPath(q.model, key, pathNames{filtered: q.filtered})
 	if err != nil {
 		return "", 0, false, err
 	}

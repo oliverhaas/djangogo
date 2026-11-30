@@ -418,7 +418,7 @@ func constraintRefs(m *Model, name string, cond Cond, exprs ...Expr) ([]constrai
 	// add records the field of key, which may end in transforms and, in a
 	// condition, a lookup.
 	add := func(key string) error {
-		p, err := resolvePath(m, strings.Split(key, lookupSep), nil)
+		p, err := resolvePath(m, strings.Split(key, lookupSep), pathNames{})
 		if err != nil {
 			return err
 		}

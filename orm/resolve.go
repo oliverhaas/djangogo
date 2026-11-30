@@ -2,6 +2,7 @@ package orm
 
 import (
 	"errors"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -50,6 +51,10 @@ type hop struct {
 	// table the hop starts from: the hop leads from the related model back
 	// to the model of the generic relation (its related_query_name).
 	genericOnParent bool
+	// filtered is set on the last hop of a FilteredRelation. Its join is
+	// not shared with the plain relation, and its ON clause also holds the
+	// condition of filtered.
+	filtered *filteredRelation
 }
 
 // relationPath describes how a named relation of a model is traversed.
@@ -244,6 +249,33 @@ func attname(f *Field) string {
 	return f.Attr
 }
 
+// pathNames holds what the first part of a key can name besides a field of
+// the model: an annotation, which a FieldError lists among the choices, or a
+// filtered relation.
+type pathNames struct {
+	annotations []string
+	filtered    []*filteredRelation
+}
+
+// choices returns the names of n for the choices of a FieldError.
+func (n pathNames) choices() []string {
+	out := slices.Clone(n.annotations)
+	for _, fr := range n.filtered {
+		out = append(out, fr.name)
+	}
+	return out
+}
+
+// filteredRelation returns the filtered relation named name, or nil.
+func (n pathNames) filteredRelation(name string) *filteredRelation {
+	for _, fr := range n.filtered {
+		if fr.name == name {
+			return fr
+		}
+	}
+	return nil
+}
+
 // fieldChoices lists the keys that address a field or reverse relation of m,
 // sorted, for the "Choices are" part of a FieldError. extra names
 // (annotations) are included.
@@ -340,12 +372,15 @@ func (p fieldPath) expectedModel() *Model {
 
 // resolvePath walks the parts of a key from model m, following relations for
 // as long as the next part names a field of the model reached, the way
-// Django's Query.names_to_path does. The first part must resolve; extra names
-// are the annotation names listed among the choices when it does not.
+// Django's Query.names_to_path does. The first part must resolve, to a field
+// or to a filtered relation of names; the choices of the error when it does
+// not include the names.
 //
 // A key that ends on a forward foreign key, or on the primary key of its
-// target, is answered from the local foreign-key column without a join.
-func resolvePath(m *Model, parts []string, extra []string) (fieldPath, error) {
+// target, is answered from the local foreign-key column without a join. A
+// filtered relation is never answered that way, because its join holds its
+// condition.
+func resolvePath(m *Model, parts []string, names pathNames) (fieldPath, error) {
 	p := fieldPath{model: m}
 	var pending *relationPath
 	var pendingWasPK bool
@@ -355,6 +390,12 @@ func resolvePath(m *Model, parts []string, extra []string) (fieldPath, error) {
 			scope = pending.target
 		}
 		f, rel, ok := lookupName(scope, name)
+		if !ok && i == 0 {
+			if fr := names.filteredRelation(name); fr != nil {
+				pending = fr.path()
+				continue
+			}
+		}
 		if !ok {
 			if _, private := scope.PrivateField(name); private {
 				return p, &FieldError{
@@ -367,7 +408,7 @@ func resolvePath(m *Model, parts []string, extra []string) (fieldPath, error) {
 			if i == 0 {
 				return p, &FieldError{
 					Model:   m.Name(),
-					Message: "cannot resolve keyword '" + name + "' into field. Choices are: " + fieldChoices(m, extra),
+					Message: "cannot resolve keyword '" + name + "' into field. Choices are: " + fieldChoices(m, names.choices()),
 				}
 			}
 			p.rest = parts[i:]
@@ -439,8 +480,8 @@ func resolvePath(m *Model, parts []string, extra []string) (fieldPath, error) {
 // resolveFieldPath resolves a key that must name a field, optionally followed
 // by transforms ("pub_date__year"), as in OrderBy, Values, and F. Any other
 // trailing part is an error, worded as Django words it.
-func resolveFieldPath(m *Model, key string, extra []string) (fieldPath, error) {
-	p, err := resolvePath(m, strings.Split(key, lookupSep), extra)
+func resolveFieldPath(m *Model, key string, names pathNames) (fieldPath, error) {
+	p, err := resolvePath(m, strings.Split(key, lookupSep), names)
 	if err != nil {
 		return p, err
 	}
@@ -504,7 +545,7 @@ func ResolveLookupPath(m *Model, lookupPath string) (LookupPathInfo, bool) {
 		return LookupPathInfo{}, false
 	}
 	parts := strings.Split(lookupPath, lookupSep)
-	p, err := resolvePath(m, parts, nil)
+	p, err := resolvePath(m, parts, pathNames{})
 	if err != nil {
 		return LookupPathInfo{}, false
 	}

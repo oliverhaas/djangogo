@@ -251,7 +251,11 @@ func validTransforms(k Kind, names []string) bool {
 // keyNode returns the expression of a path that resolveFieldPath resolved:
 // its column, wrapped in the transforms that follow the field.
 func (c *compiler) keyNode(p fieldPath) (sqlNode, error) {
-	var n sqlNode = c.column(p)
+	col, err := c.column(p)
+	if err != nil {
+		return nil, err
+	}
+	var n sqlNode = col
 	kind := p.field.Kind
 	for _, name := range p.rest {
 		tn, err := c.transform(n, kind, name)

@@ -53,7 +53,10 @@ type query struct {
 	// zone is the current time zone of the context the query runs in, which
 	// at sets: the zone the transforms of a datetime read it in. Nil is UTC.
 	zone *time.Location
-	err  error
+	// filtered holds the filtered relations that Annotate and Alias named,
+	// in call order.
+	filtered []*filteredRelation
+	err      error
 }
 
 // orderTerm is one ORDER BY term: a field key or annotation name, or the
@@ -146,6 +149,7 @@ func (q *query) clone() *query {
 	cp.annotations = append([]annotation(nil), q.annotations...)
 	cp.deferred = slices.Clone(q.deferred)
 	cp.keep = slices.Clone(q.keep)
+	cp.filtered = slices.Clone(q.filtered)
 	if q.values != nil {
 		v := *q.values
 		v.keys = append([]string(nil), q.values.keys...)
@@ -312,6 +316,13 @@ func (q *query) addAnnotations(args []any, alias bool) *query {
 				return cp
 			}
 		}
+		if a.expr.kind == exprFilteredRelation {
+			if err := cp.addFilteredRelation(a.name, a.expr); err != nil {
+				cp.setErr(err)
+				return cp
+			}
+			continue
+		}
 		a.filters = len(cp.filters)
 		a.alias = alias
 		cp.annotations = append(cp.annotations, a)
@@ -398,6 +409,9 @@ func parseAnnotations(args []any, what string) ([]annotation, error) {
 			}
 			if a == "" {
 				return nil, errors.New("orm: an annotation name must not be empty")
+			}
+			if e.kind == exprFilteredRelation && strings.Contains(a, ".") {
+				return nil, fmt.Errorf("orm: FilteredRelation doesn't support aliases with periods (got '%s')", a)
 			}
 			if err := checkAlias(a); err != nil {
 				return nil, err
