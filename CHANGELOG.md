@@ -1549,6 +1549,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   site, and `check` reports its errors `sites.E001` and `sites.E002`. The
   password reset email, the login and logout pages and the contenttypes
   shortcut view use the domain and the name of the current site.
+- XML sitemaps: `sitemaps.Index` and `sitemaps.View` serve Django's sitemap
+  index and sitemap pages from `sitemaps.Sitemap[T]` and
+  `sitemaps.GenericSitemap[T]` sections, with paging and `Last-Modified`.
 
 ### Changed
 

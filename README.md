@@ -143,6 +143,7 @@ go run . startproject --template https://example.com/blog_template.tgz blog
 | `scaffold`        | Project and app scaffolding used by `startproject`/`startapp`.             |
 | `contenttypes`    | Content types of the installed models.                                     |
 | `sites`           | The `Site` model and the current site of a request (Django's sites framework). |
+| `sitemaps`        | XML sitemaps of the URLs of a site and the sitemap index views.            |
 | `messages`        | One-time messages for the next page, in a signed cookie or the session.    |
 | `mail`            | Email messages and the SMTP, console, file, locmem and dummy backends.     |
 | `files`           | File storages on disk or in memory, uploaded files and `STORAGES` aliases. |
@@ -271,6 +272,9 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
   header from the requests of clients. In templates, `perms` does not grant an
   active superuser the permissions that are missing from the database, and
   `user` has no related objects such as groups.
+- **Sitemaps:** there are no i18n sitemaps (alternate languages). The views
+  list the sections in the order of their names. The index shows the offset
+  of a lastmod time, where Django leaves it out for a naive datetime.
 - **Sessions and messages:** no cache or cache_db session stores. The
   database store needs a database and the installed `sessions` app; without
   them, sessions use signed cookies. A message added after the response
