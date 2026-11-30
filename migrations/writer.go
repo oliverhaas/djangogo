@@ -232,7 +232,11 @@ func (w *writer) operation(op Operation) (string, error) {
 		}
 		b.WriteString("Fields: []migrations.FieldState{\n")
 		for _, f := range o.Fields {
-			fmt.Fprintf(&b, "{%s},\n", w.fieldParts(f))
+			parts, err := w.fieldParts(f)
+			if err != nil {
+				return "", err
+			}
+			fmt.Fprintf(&b, "{%s},\n", parts)
 		}
 		b.WriteString("},\n")
 		if len(o.Indexes) > 0 {
@@ -292,8 +296,12 @@ func (w *writer) operation(op Operation) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		parts, err := w.fieldParts(o.Field)
+		if err != nil {
+			return "", err
+		}
 		fmt.Fprintf(&b, "migrations.AddField{\nModel: %q,\nField: migrations.FieldState{%s},\n%s}",
-			o.Model, w.fieldParts(o.Field), oneOff)
+			o.Model, parts, oneOff)
 	case RemoveField:
 		fmt.Fprintf(&b, "migrations.RemoveField{Model: %q, Field: %q}", o.Model, o.Field)
 	case AlterField:
@@ -301,8 +309,12 @@ func (w *writer) operation(op Operation) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		parts, err := w.fieldParts(o.Field)
+		if err != nil {
+			return "", err
+		}
 		fmt.Fprintf(&b, "migrations.AlterField{\nModel: %q,\nField: migrations.FieldState{%s},\n%s}",
-			o.Model, w.fieldParts(o.Field), oneOff)
+			o.Model, parts, oneOff)
 	case RenameField:
 		fmt.Fprintf(&b, "migrations.RenameField{Model: %q, OldName: %q, NewName: %q", o.Model, o.OldName, o.NewName)
 		if o.Column != "" {
@@ -360,7 +372,7 @@ func (w *writer) operation(op Operation) (string, error) {
 
 // fieldParts renders the key-value pairs of a FieldState literal. Zero values
 // are left out to keep the line short.
-func (w *writer) fieldParts(f FieldState) string {
+func (w *writer) fieldParts(f FieldState) (string, error) {
 	w.usesORM = true
 	parts := []string{
 		fmt.Sprintf("Name: %q", f.Name),
@@ -393,6 +405,13 @@ func (w *writer) fieldParts(f FieldState) string {
 	if f.Default != nil {
 		parts = append(parts, "Default: "+w.defaultLiteral(f.Default))
 	}
+	if f.DBDefault != nil {
+		src, err := w.dbDefault(*f.DBDefault)
+		if err != nil {
+			return "", err
+		}
+		parts = append(parts, "DBDefault: new("+src+")")
+	}
 	flag(f.AutoNow, "AutoNow")
 	flag(f.AutoNowAdd, "AutoNowAdd")
 	if f.RelKind != orm.RelNone {
@@ -415,7 +434,7 @@ func (w *writer) fieldParts(f FieldState) string {
 		parts = append(parts, fmt.Sprintf("RelDBTable: %q", f.RelDBTable))
 	}
 	flag(f.RelSymmetrical, "RelSymmetrical")
-	return strings.Join(parts, ", ")
+	return strings.Join(parts, ", "), nil
 }
 
 // oneOffDefault renders the Default line of AddField and AlterField, or ""

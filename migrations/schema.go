@@ -130,8 +130,33 @@ func toOrmField(f FieldState) *orm.Field {
 	return &orm.Field{
 		Name: f.Name, Column: f.Column, Kind: f.Kind, PrimaryKey: f.PrimaryKey,
 		Null: f.Null, Unique: f.Unique, MaxLength: f.MaxLength,
-		MaxDigits: f.MaxDigits, DecimalPlaces: f.DecimalPlaces,
+		MaxDigits: f.MaxDigits, DecimalPlaces: f.DecimalPlaces, DBDefault: f.DBDefault,
 	}
+}
+
+// dbDefaultSQL returns the database default of f as SQL, a literal or an
+// expression in parentheses, or "" when f has none. An expression that
+// cannot be a database default is an error.
+func (e *SchemaEditor) dbDefaultSQL(f FieldState) (string, error) {
+	def, err := orm.DBDefaultSQL(e.dialect, toOrmField(f))
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimPrefix(def, "DEFAULT "), nil
+}
+
+// nullFill returns the SQL value that the NULL rows of a column get when f
+// makes it NOT NULL: the database default of f, or else the one-off or
+// effective default, and "" when there is none.
+func (e *SchemaEditor) nullFill(f FieldState, oneOff any) (string, error) {
+	if f.DBDefault != nil {
+		return e.dbDefaultSQL(f)
+	}
+	def := effectiveDefault(f, oneOff)
+	if def == nil {
+		return "", nil
+	}
+	return quoteValue(e.dialect, def)
 }
 
 // columnDef returns the quoted column name with its full type definition.
@@ -142,7 +167,7 @@ func (e *SchemaEditor) columnDef(f FieldState) string {
 // bareType returns the column type without NULL, UNIQUE, PRIMARY KEY, or CHECK.
 func (e *SchemaEditor) bareType(f FieldState) string {
 	of := toOrmField(f)
-	of.Column = ""
+	of.Column, of.DBDefault = "", nil
 	of.Null, of.Unique, of.PrimaryKey = true, false, false
 	return e.dialect.ColumnType(of)
 }
@@ -168,6 +193,9 @@ func (e *SchemaEditor) createTableSQL(state *ProjectState, ms *ModelState, table
 	for _, f := range fields {
 		if f.IsManyToMany() {
 			continue
+		}
+		if _, err := e.dbDefaultSQL(f); err != nil {
+			return "", err
 		}
 		defs = append(defs, e.columnDef(f))
 	}
@@ -334,7 +362,16 @@ func (e *SchemaEditor) addField(ctx context.Context, state *ProjectState, oldMS,
 		return e.createModel(ctx, state, th)
 	}
 	def := effectiveDefault(f, oneOff)
-	if !f.Null && def == nil && !e.collecting {
+	dbDef, err := e.dbDefaultSQL(f)
+	if err != nil {
+		return err
+	}
+	if dbDef != "" {
+		// The database default fills the existing rows, also when the field
+		// has a default, as in Django.
+		def = nil
+	}
+	if !f.Null && def == nil && dbDef == "" && !e.collecting {
 		hasRows, err := e.tableHasRows(ctx, oldMS.Table)
 		if err != nil {
 			return err
@@ -361,8 +398,9 @@ func (e *SchemaEditor) addField(ctx context.Context, state *ProjectState, oldMS,
 	table := e.q(newMS.Table)
 	if e.isSQLite() {
 		// SQLite can add a column in place only when it needs no backfill and
-		// no constraint; everything else goes through a rebuild.
-		if !f.Null || def != nil || f.Unique || f.PrimaryKey {
+		// no constraint, and with a constant default; everything else goes
+		// through a rebuild.
+		if !f.Null || def != nil || f.Unique || f.PrimaryKey || strings.HasPrefix(dbDef, "(") {
 			exprs := map[string]string{}
 			if def != nil {
 				exprs[f.Column] = literal
@@ -417,6 +455,7 @@ func (e *SchemaEditor) removeField(ctx context.Context, from, to *ProjectState, 
 // its name. Options that live only in Go (default, blank, auto_now) are ignored.
 func schemaEqual(a, b FieldState) bool {
 	return a.Kind == b.Kind && a.PrimaryKey == b.PrimaryKey && a.Null == b.Null && a.Unique == b.Unique &&
+		dbDefaultsEqual(a.DBDefault, b.DBDefault) &&
 		a.MaxLength == b.MaxLength && a.MaxDigits == b.MaxDigits && a.DecimalPlaces == b.DecimalPlaces &&
 		shouldIndex(a) == shouldIndex(b) && a.IsRelation() == b.IsRelation() &&
 		a.RelTo == b.RelTo && a.RelToField == b.RelToField && a.RelOnDelete == b.RelOnDelete &&
@@ -442,12 +481,12 @@ func (e *SchemaEditor) alterField(ctx context.Context, from, to *ProjectState, o
 	case e.isSQLite():
 		exprs := map[string]string{newF.Column: e.q(oldF.Column)}
 		if oldF.Null && !newF.Null {
-			if def := effectiveDefault(newF, oneOff); def != nil {
-				literal, err := quoteValue(e.dialect, def)
-				if err != nil {
-					return err
-				}
-				exprs[newF.Column] = "coalesce(" + e.q(oldF.Column) + ", " + literal + ")"
+			fill, err := e.nullFill(newF, oneOff)
+			if err != nil {
+				return err
+			}
+			if fill != "" {
+				exprs[newF.Column] = "coalesce(" + e.q(oldF.Column) + ", " + fill + ")"
 			}
 		}
 		if err := e.remakeTable(ctx, to, oldMS, newMS, exprs); err != nil {

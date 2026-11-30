@@ -185,14 +185,27 @@ func (e *SchemaEditor) alterFieldPostgres(ctx context.Context, from, state *Proj
 			}
 		}
 	}
-	switch {
-	case oldF.Null && !newF.Null:
-		if def := effectiveDefault(newF, oneOff); def != nil {
-			literal, err := quoteValue(e.dialect, def)
+	if !dbDefaultsEqual(oldF.DBDefault, newF.DBDefault) {
+		stmt := alter + "ALTER COLUMN " + col + " DROP DEFAULT"
+		if newF.DBDefault != nil {
+			dbDef, err := e.dbDefaultSQL(newF)
 			if err != nil {
 				return err
 			}
-			if err := e.Execute(ctx, "UPDATE "+e.q(table)+" SET "+col+" = "+literal+" WHERE "+col+" IS NULL"); err != nil {
+			stmt = alter + "ALTER COLUMN " + col + " SET DEFAULT " + dbDef
+		}
+		if err := e.Execute(ctx, stmt); err != nil {
+			return err
+		}
+	}
+	switch {
+	case oldF.Null && !newF.Null:
+		fill, err := e.nullFill(newF, oneOff)
+		if err != nil {
+			return err
+		}
+		if fill != "" {
+			if err := e.Execute(ctx, "UPDATE "+e.q(table)+" SET "+col+" = "+fill+" WHERE "+col+" IS NULL"); err != nil {
 				return err
 			}
 		}

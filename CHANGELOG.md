@@ -1679,7 +1679,12 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   and has no `default=` leaves the column to the database, and `Create`,
   `Save` and `BulkCreate` read the value back into the field.
   `FullClean`, `ValidateUnique` and the constraints check the database
-  default in place of the zero value. Migrations do not carry it yet.
+  default in place of the zero value. `makemigrations` records it as
+  `FieldState.DBDefault`. Adding a NOT NULL field with a database default
+  asks for no one-off default: the existing rows get the database default,
+  also when the field has a `default=`. `AlterField` sets or drops the
+  column default and fills the NULL rows with it when a field becomes
+  NOT NULL.
 
 ### Changed
 

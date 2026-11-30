@@ -18,6 +18,7 @@ var (
 	greenField  = migrations.FieldState{Name: "Green", Column: "green", Kind: orm.KindInt, Null: true}
 	yellowField = migrations.FieldState{
 		Name: "Yellow", Column: "yellow", Kind: orm.KindChar, MaxLength: 20, Null: true, Blank: true,
+		DBDefault: new(orm.Value("Yellow")),
 	}
 )
 

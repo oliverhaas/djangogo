@@ -96,7 +96,7 @@ func (a *Autodetector) generateRenamedModels() error {
 				continue
 			}
 			remMS := a.from.Models[rem.label()]
-			if !slices.Equal(fields, relationAgnostic(remMS.Fields)) {
+			if !slices.EqualFunc(fields, relationAgnostic(remMS.Fields), FieldState.Equal) {
 				continue
 			}
 			yes, err := a.questioner.AskRenameModel(remMS, ms)
@@ -428,7 +428,8 @@ func (a *Autodetector) generateRemovedFields() {
 // fillsExistingRows reports whether existing rows get a value for the new
 // column f without a one-off default. Many-to-many fields add no column.
 func fillsExistingRows(f FieldState) bool {
-	return f.IsManyToMany() || f.Null || f.PrimaryKey || f.Kind == orm.KindAuto || effectiveDefault(f, nil) != nil
+	return f.IsManyToMany() || f.Null || f.PrimaryKey || f.Kind == orm.KindAuto || effectiveDefault(f, nil) != nil ||
+		f.DBDefault != nil
 }
 
 // generateAddedFields generates AddField. A NOT NULL field that has nothing
@@ -500,7 +501,7 @@ func (a *Autodetector) generateAlteredFields() error {
 			}
 			deps = foreignKeyDeps(*field)
 		}
-		if *old == compared {
+		if old.Equal(compared) {
 			continue
 		}
 		// Changing between a concrete field and an M2M field, or repointing an
@@ -525,7 +526,7 @@ func (a *Autodetector) generateAlteredFields() error {
 			continue
 		}
 		op := AlterField{Model: key.model, Field: *field}
-		if old.Null && !field.Null && effectiveDefault(*field, nil) == nil {
+		if old.Null && !field.Null && effectiveDefault(*field, nil) == nil && field.DBDefault == nil {
 			oneOff, err := a.questioner.AskNotNullAlteration(newMS, *field)
 			if err != nil {
 				return err

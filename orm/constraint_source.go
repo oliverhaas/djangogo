@@ -63,6 +63,16 @@ func ConstraintSource(c Constraint, literal func(any) (string, error)) (string, 
 	return "", fmt.Errorf("orm: no Go source for the constraint %#v", c)
 }
 
+// ExprSource returns Go source code that builds e, such as
+//
+//	orm.Pi().Add(orm.Value(float64(4.5)))
+//
+// for the migration writer, which writes a database default with it.
+// literal renders a value of the expression, as for ConstraintSource.
+func ExprSource(e Expr, literal func(any) (string, error)) (string, error) {
+	return sourceWriter{literal: literal}.expr(e)
+}
+
 // sourceWriter renders constraints, conditions and expressions as Go source.
 type sourceWriter struct {
 	literal func(any) (string, error)

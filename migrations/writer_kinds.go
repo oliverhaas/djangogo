@@ -110,6 +110,31 @@ func (w *writer) conditionLiteral(v any) (string, error) {
 	return "", fmt.Errorf("a value of type %T has no Go source", v)
 }
 
+// dbDefault renders the database default of a field as Go source.
+func (w *writer) dbDefault(e orm.Expr) (string, error) {
+	w.usesORM = true
+	src, err := orm.ExprSource(e, w.conditionLiteral)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrNotSerializable, err)
+	}
+	return src, nil
+}
+
+// dbDefaultsEqual reports whether two database defaults are the same: both
+// unset, or expressions with the same Go source. An expression without
+// source is compared by value.
+func dbDefaultsEqual(a, b *orm.Expr) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	srcA, errA := (&writer{}).dbDefault(*a)
+	srcB, errB := (&writer{}).dbDefault(*b)
+	if errA == nil && errB == nil {
+		return srcA == srcB
+	}
+	return reflect.DeepEqual(a, b)
+}
+
 // constraintSource renders c for comparison: two constraints are the same
 // when their sources are. A constraint without source is compared by value.
 func constraintSource(c orm.Constraint) (string, bool) {

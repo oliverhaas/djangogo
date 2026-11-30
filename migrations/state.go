@@ -35,6 +35,9 @@ type FieldState struct {
 	Blank bool
 	// Default is the field default (int64, bool or string), or nil for none.
 	Default any
+	// DBDefault is the database default of the column, Django's db_default,
+	// or nil for none. Existing rows get it when the field is added.
+	DBDefault *orm.Expr
 	// AutoNow and AutoNowAdd mirror the DateTime options of the same name.
 	AutoNow    bool
 	AutoNowAdd bool
@@ -63,10 +66,11 @@ type FieldState struct {
 
 // Equal reports whether two field states are identical.
 func (f FieldState) Equal(other FieldState) bool {
-	if !defaultsEqual(f.Default, other.Default) {
+	if !defaultsEqual(f.Default, other.Default) || !dbDefaultsEqual(f.DBDefault, other.DBDefault) {
 		return false
 	}
 	f.Default, other.Default = nil, nil
+	f.DBDefault, other.DBDefault = nil, nil
 	return f == other
 }
 
@@ -74,11 +78,11 @@ func (f FieldState) Equal(other FieldState) bool {
 // column. A renamed field keeps its definition, which is what rename detection
 // looks for.
 func (f FieldState) sameDefinition(other FieldState) bool {
-	if !defaultsEqual(f.Default, other.Default) {
+	if !defaultsEqual(f.Default, other.Default) || !dbDefaultsEqual(f.DBDefault, other.DBDefault) {
 		return false
 	}
-	f.Name, f.Column, f.Default = "", "", nil
-	other.Name, other.Column, other.Default = "", "", nil
+	f.Name, f.Column, f.Default, f.DBDefault = "", "", nil, nil
+	other.Name, other.Column, other.Default, other.DBDefault = "", "", nil, nil
 	return f == other
 }
 
@@ -143,6 +147,9 @@ func fieldStateFromField(f *orm.Field) FieldState {
 	}
 	if f.HasDefault {
 		fs.Default = f.Default
+	}
+	if f.DBDefault != nil {
+		fs.DBDefault = new(*f.DBDefault)
 	}
 	if f.Rel != nil {
 		fs.RelKind = f.Rel.Kind
