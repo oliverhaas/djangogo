@@ -395,17 +395,77 @@ func (e Expr) outputKind(input Kind) Kind {
 	return input
 }
 
-// registeredTransform is a transform of RegisterTransform.
-type registeredTransform struct {
-	name string
-	fn   func(arg any) Expr
+// kindRegistry holds functions by name for the values of each kind: the
+// transforms of RegisterTransform and the lookups of RegisterLookup.
+type kindRegistry[F any] struct {
+	mu     sync.RWMutex
+	byKind map[Kind][]*kindEntry[F]
 }
 
-// transformRegistry holds the transforms of RegisterTransform by field kind.
-var transformRegistry struct {
-	sync.RWMutex
-	byKind map[Kind][]*registeredTransform
+// kindEntry is a function of a kindRegistry and its name.
+type kindEntry[F any] struct {
+	name string
+	fn   F
 }
+
+// add registers fn as name for kind k and returns the function that removes
+// it again.
+func (r *kindRegistry[F]) add(k Kind, name string, fn F) (remove func()) {
+	e := &kindEntry[F]{name: name, fn: fn}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.byKind == nil {
+		r.byKind = map[Kind][]*kindEntry[F]{}
+	}
+	r.byKind[k] = append(r.byKind[k], e)
+	return func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.byKind[k] = slices.DeleteFunc(r.byKind[k], func(x *kindEntry[F]) bool { return x == e })
+	}
+}
+
+// get returns the function that add registered last as name for kind k.
+func (r *kindRegistry[F]) get(k Kind, name string) (F, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	list := r.byKind[k]
+	for i := len(list) - 1; i >= 0; i-- {
+		if list[i].name == name {
+			return list[i].fn, true
+		}
+	}
+	var zero F
+	return zero, false
+}
+
+// names returns the names registered for kind k, each once.
+func (r *kindRegistry[F]) names(k Kind) []string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	var names []string
+	for _, e := range r.byKind[k] {
+		if !slices.Contains(names, e.name) {
+			names = append(names, e.name)
+		}
+	}
+	return names
+}
+
+// registeredTransform is a transform of RegisterTransform or
+// RegisterBilateralTransform.
+type registeredTransform struct {
+	fn func(arg any) Expr
+	// bilateral applies the transform to the value of the lookup as well.
+	bilateral bool
+}
+
+// transformRegistry holds the transforms of RegisterTransform and
+// RegisterBilateralTransform by field kind.
+var transformRegistry kindRegistry[registeredTransform]
+
+// lookupRegistry holds the lookups of RegisterLookup by field kind.
+var lookupRegistry kindRegistry[func(lhs, rhs any) Expr]
 
 // RegisterTransform makes fn the transform name of the fields of kind k,
 // Django's Field.register_lookup with a Transform such as Lower. After
@@ -429,47 +489,77 @@ var transformRegistry struct {
 // that removes the transform again. It panics on an empty name, a name with
 // "__" or a nil fn.
 func RegisterTransform(k Kind, name string, fn func(arg any) Expr) (unregister func()) {
+	return registerTransform("RegisterTransform", k, name, fn, false)
+}
+
+// RegisterBilateralTransform is RegisterTransform for a transform that also
+// applies to the value the transformed value is compared with, Django's
+// Transform with bilateral = True. After
+//
+//	orm.RegisterBilateralTransform(orm.KindChar, "upper", orm.Upper)
+//
+// Filter("name__upper", "doe") compares UPPER(name) with UPPER('doe'), and
+// matches "Doe" as well as "doe". The bilateral transforms of a key apply to
+// the value in the order of the key: to each value of an "in" or "range"
+// lookup, and to an expression such as F("alias") as well as to a Go value.
+// The value of an "isnull" lookup stays as it is, and a queryset as the
+// value is an error.
+func RegisterBilateralTransform(k Kind, name string, fn func(arg any) Expr) (unregister func()) {
+	return registerTransform("RegisterBilateralTransform", k, name, fn, true)
+}
+
+// registerTransform registers fn as the transform name of kind k for the
+// function caller.
+func registerTransform(caller string, k Kind, name string, fn func(arg any) Expr, bilateral bool) func() {
 	if name == "" || strings.Contains(name, lookupSep) || fn == nil {
-		panic(fmt.Sprintf("orm: RegisterTransform needs a name without %q and a function", lookupSep))
+		panic(fmt.Sprintf("orm: %s needs a name without %q and a function", caller, lookupSep))
 	}
-	rt := &registeredTransform{name: name, fn: fn}
-	transformRegistry.Lock()
-	defer transformRegistry.Unlock()
-	if transformRegistry.byKind == nil {
-		transformRegistry.byKind = map[Kind][]*registeredTransform{}
+	return transformRegistry.add(k, name, registeredTransform{fn: fn, bilateral: bilateral})
+}
+
+// RegisterLookup makes fn the lookup name of the values of kind k, Django's
+// Field.register_lookup with a Lookup. After
+//
+//	orm.RegisterLookup(orm.KindInt, "div3", func(lhs, rhs any) orm.Expr {
+//		return orm.Exact(orm.Mod(lhs, 3), rhs)
+//	})
+//
+// Filter("age__div3", 1) matches the rows whose age leaves 1 when divided by
+// 3. fn gets the value of the key and the value of the lookup, each as an
+// Expr, and returns the condition of the lookup: a lookup expression such as
+// Exact, or a combination of them. A lookup expression fits fn as it is:
+// RegisterLookup(orm.KindChar, "sw", orm.StartsWith) makes "name__sw" the
+// "startswith" lookup. A value of the lookup is bound as a value of the field,
+// or of kind k after a transform: a model instance stands for its primary
+// key, and a queryset is a Subquery. A nil value is an error, except for a
+// lookup named "exact" or "iexact", where it tests for NULL, as Django turns
+// exact=None into isnull=True.
+//
+// The lookup applies to a field of kind k, to an annotation whose value has
+// kind k, and after a transform whose value has kind k, such as the integer
+// of "birthdate__year__div3". It takes the place of a built-in lookup of the
+// same name, such as "exact", and of a transform of the same name at the end
+// of a key, as Django tries the lookups of a value first. A relation keeps
+// its lookups. As with RegisterTransform, the lookup applies to kind k only,
+// and a later registration of a name takes the place of an earlier one.
+// RegisterLookup returns the function that removes the lookup again. It
+// panics on an empty name, a name with "__" or a nil fn.
+func RegisterLookup(k Kind, name string, fn func(lhs, rhs any) Expr) (unregister func()) {
+	if name == "" || strings.Contains(name, lookupSep) || fn == nil {
+		panic(fmt.Sprintf("orm: RegisterLookup needs a name without %q and a function", lookupSep))
 	}
-	transformRegistry.byKind[k] = append(transformRegistry.byKind[k], rt)
-	return func() {
-		transformRegistry.Lock()
-		defer transformRegistry.Unlock()
-		transformRegistry.byKind[k] = slices.DeleteFunc(transformRegistry.byKind[k], func(x *registeredTransform) bool { return x == rt })
-	}
+	return lookupRegistry.add(k, name, fn)
 }
 
 // registered returns the function of the transform name of kind k that
-// RegisterTransform registered last.
+// RegisterTransform or RegisterBilateralTransform registered last.
 func registered(k Kind, name string) (func(arg any) Expr, bool) {
-	transformRegistry.RLock()
-	defer transformRegistry.RUnlock()
-	list := transformRegistry.byKind[k]
-	for i := len(list) - 1; i >= 0; i-- {
-		if list[i].name == name {
-			return list[i].fn, true
-		}
-	}
-	return nil, false
+	rt, ok := transformRegistry.get(k, name)
+	return rt.fn, ok
 }
 
 // registeredNames returns the names of the transforms of kind k that
-// RegisterTransform registered, each once.
+// RegisterTransform and RegisterBilateralTransform registered, each once.
 func registeredNames(k Kind) []string {
-	transformRegistry.RLock()
-	defer transformRegistry.RUnlock()
-	var names []string
-	for _, rt := range transformRegistry.byKind[k] {
-		if !slices.Contains(names, rt.name) {
-			names = append(names, rt.name)
-		}
-	}
-	return names
+	return transformRegistry.names(k)
 }

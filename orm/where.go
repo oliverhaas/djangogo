@@ -550,7 +550,7 @@ func (c *compiler) buildFilter(key string, value any, currentNegated bool) (*whe
 		}
 		var pred *predicate
 		if len(transforms) == 0 {
-			pred, err = c.buildPredicate(lookup, n, annotationField(n), value, nil)
+			pred, err = c.lookupPredicate(lookup, n, kind, annotationField(n), value, nil)
 		} else {
 			pred, err = c.transformPredicate(lookup, transforms, n, kind, value)
 		}
@@ -590,7 +590,7 @@ func (c *compiler) buildFilter(key string, value any, currentNegated bool) (*whe
 	if err != nil {
 		return nil, nil, err
 	}
-	pred, err := c.fieldPredicate(lookup, transforms, col, path.field, value, path.expectedModel())
+	pred, err := c.fieldPredicate(lookup, transforms, col, path, value)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -711,30 +711,47 @@ func (c *compiler) unsupportedLookup(unsupported, name, kind string, candidates 
 	}
 }
 
-// fieldPredicate returns the predicate of a key that ends on a field: col,
-// the field's column, wrapped in transforms and compared with value under
-// lookup.
-func (c *compiler) fieldPredicate(lookup string, transforms []string, col colNode, field *Field, value any, expectedModel *Model) (*predicate, error) {
-	if len(transforms) == 0 {
-		return c.buildPredicate(lookup, col, field, value, expectedModel)
+// fieldPredicate returns the predicate of a key that ends on path: col, the
+// column of its field, wrapped in transforms and compared with value under
+// lookup. A relation, a foreign key column included, takes the lookups of a
+// relation only, as Django's ForeignObject has its own.
+func (c *compiler) fieldPredicate(lookup string, transforms []string, col colNode, path fieldPath, value any) (*predicate, error) {
+	field := path.field
+	if len(transforms) > 0 {
+		return c.transformPredicate(lookup, transforms, col, field.Kind, value)
 	}
-	return c.transformPredicate(lookup, transforms, col, field.Kind, value)
+	if path.relation || field == nil || field.Rel != nil {
+		return c.buildPredicate(lookup, col, field, value, path.expectedModel())
+	}
+	return c.lookupPredicate(lookup, col, field.Kind, field, value, path.expectedModel())
 }
 
 // transformPredicate returns the predicate of lhs, a value of kind kind,
-// wrapped in transforms and compared with value under lookup.
+// wrapped in transforms and compared with value under lookup. The bilateral
+// transforms among them apply to value as well.
 func (c *compiler) transformPredicate(lookup string, transforms []string, lhs sqlNode, kind Kind, value any) (*predicate, error) {
+	var bilateral []func(arg any) Expr
 	for _, name := range transforms {
+		if rt, ok := transformRegistry.get(kind, name); ok && rt.bilateral {
+			bilateral = append(bilateral, rt.fn)
+		}
 		n, err := c.transform(lhs, kind, name)
 		if err != nil {
 			return nil, err
 		}
 		lhs, kind = n, outputOf(kind, name)
 	}
+	if len(bilateral) > 0 && lookup != lookupIsNull {
+		v, err := c.bilateralValue(bilateral, lookup, kind, value)
+		if err != nil {
+			return nil, err
+		}
+		value = v
+	}
 	if last, ok := lhs.(transformNode); ok {
 		if p, err := c.yearPredicate(lookup, last, value); p != nil || err != nil {
 			return p, err
 		}
 	}
-	return c.buildPredicate(lookup, lhs, &Field{Kind: kind}, value, nil)
+	return c.lookupPredicate(lookup, lhs, kind, &Field{Kind: kind}, value, nil)
 }

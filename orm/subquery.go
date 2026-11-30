@@ -134,6 +134,33 @@ func (c *compiler) resolveSubquery(e Expr) (sqlNode, error) {
 	return subqueryNode{stmt: stmt, typ: stmt.items[0].node.vtype(), refs: refs}, nil
 }
 
+// selectedKind returns the kind of the value that q selects as a Subquery:
+// the kind of the field of its single key of Values or ValuesList, or of its
+// primary key, as Django's Subquery takes the output_field of its column. It
+// is false for a key that is not a plain field of the model, such as an
+// annotation or a relation.
+func (q *query) selectedKind() (Kind, bool) {
+	key := "pk"
+	if q.values != nil {
+		if len(q.values.keys) != 1 {
+			return 0, false
+		}
+		key = q.values.keys[0]
+	}
+	if slices.ContainsFunc(q.annotations, func(a annotation) bool { return a.name == key }) {
+		return 0, false
+	}
+	p, err := resolveFieldPath(q.model, key, pathNames{})
+	if err != nil || p.relation || p.field == nil || p.field.Rel != nil {
+		return 0, false
+	}
+	kind := p.field.Kind
+	for _, name := range p.rest {
+		kind = outputOf(kind, name)
+	}
+	return kind, true
+}
+
 // existsNode binds Exists of sub as part of the query of c. An Exists of a
 // query known to match no row is false.
 func (c *compiler) existsNode(sub *query) (sqlNode, error) {

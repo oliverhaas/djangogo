@@ -21,7 +21,7 @@ func (c *compiler) splitExclude(path fieldPath, transforms []string, lookup stri
 	// Build the predicate against the outer compiler so that F(...) expressions
 	// on the right-hand side bind to the outer query's tables and aliases.
 	placeholder := colNode{join: c.joins.base, field: path.field}
-	pred, err := c.fieldPredicate(lookup, transforms, placeholder, path.field, value, path.expectedModel())
+	pred, err := c.fieldPredicate(lookup, transforms, placeholder, path, value)
 	if err != nil {
 		return nil, err
 	}

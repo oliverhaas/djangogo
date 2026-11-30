@@ -1745,6 +1745,26 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `pk__in` subquery. A sliced side under `And`, querysets of different models
   or databases, `Distinct` on one side only, different `Distinct` fields and a
   side of `Union`, `Intersection` or `Difference` are errors.
+- Custom lookups: `orm.RegisterLookup(orm.KindInt, "div3", fn)` adds a
+  lookup, as Django's `register_lookup` of a `Lookup` class, so that
+  `Filter("age__div3", 1)` works. `fn` gets the field, or the value of the
+  transforms before the lookup, and the value of the filter as expressions,
+  and returns the condition, such as `orm.Exact(orm.Mod(lhs, 3), rhs)`. The
+  lookup applies to fields, annotations and transform results of that kind,
+  and takes the place of a built-in lookup or a transform of the same name.
+  Relations keep their own lookups. A value binds as a value of the field, a
+  queryset becomes a subquery, and `nil` becomes `isnull` for `exact` and
+  `iexact` and is an error for any other lookup. The returned function
+  removes the lookup again.
+- `orm.RegisterBilateralTransform` adds a transform that applies to the value
+  of the lookup too, as a Django transform with `bilateral = True`: after
+  `orm.RegisterBilateralTransform(orm.KindChar, "upper", orm.Upper)`,
+  `Filter("name__upper", "doe")` matches "Doe". It applies to each value of an
+  `in` or `range` lookup. A queryset value is an error, as in Django.
+- Lookups and transforms registered for `KindChar` did not apply to a
+  `Subquery` annotation that selects a `CharField`, such as
+  `orm.Subquery(qs.Values("name"))`, and errors called the annotation a
+  `TextField`. The annotation now has the kind of the field it selects.
 
 ### Changed
 

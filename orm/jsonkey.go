@@ -24,12 +24,19 @@ const (
 // jsonLookupNames lists the lookups of a JSON value that other values lack.
 var jsonLookupNames = []string{lookupContainedBy, lookupHasKey, lookupHasKeys, lookupHasAnyKeys}
 
-// lookupsOf returns the lookups of a value of kind k.
+// lookupsOf returns the lookups of a value of kind k: the built-in lookups
+// and those of RegisterLookup.
 func lookupsOf(k Kind) []string {
+	names := lookupNames
 	if k == KindJSON {
-		return slices.Concat(lookupNames, jsonLookupNames)
+		names = slices.Concat(lookupNames, jsonLookupNames)
 	}
-	return lookupNames
+	for _, name := range lookupRegistry.names(k) {
+		if !slices.Contains(names, name) {
+			names = append(slices.Clip(names), name)
+		}
+	}
+	return names
 }
 
 // sqliteJSONTypes are the results of SQLite's JSON_TYPE that a key transform

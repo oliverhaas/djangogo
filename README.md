@@ -233,9 +233,13 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
   Without `UseTZ` a query also reads a datetime in UTC, as it is stored,
   and the serializers write it with the offset of UTC, where Django writes
   a naive datetime.
-  A transform of `RegisterTransform` applies to one
-  field kind, where Django's registration on `CharField` also covers its
-  subclasses. There is no `extra()` and no fetch modes.
+  A transform of `RegisterTransform` and a lookup of `RegisterLookup` apply
+  to one field kind, where Django's registration on `CharField` also covers
+  its subclasses. A lookup applies to every value of that kind, the value of
+  a transform included, where Django registers a lookup on a field class or
+  on a transform class. A lookup builds a condition from expressions, and
+  cannot write SQL of its own per database as Django's `as_sql` and
+  `as_postgresql` do. There is no `extra()` and no fetch modes.
   `Aggregate` on a queryset of `Union`, `Intersection` or `Difference`
   computes `Count("*")` only. On SQLite, the querysets that these combine
   cannot have `OrderBy`, `Limit` or `Offset`, as in Django, but the

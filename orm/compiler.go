@@ -905,6 +905,10 @@ func (c *compiler) sourceKind(e Expr) (Kind, bool) {
 		}
 	case exprWindow:
 		return c.sourceKind(*e.arg)
+	case exprSubquery:
+		if e.sub != nil && !e.exists {
+			return e.sub.selectedKind()
+		}
 	}
 	return 0, false
 }
