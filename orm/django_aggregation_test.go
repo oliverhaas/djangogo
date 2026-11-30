@@ -2,6 +2,7 @@ package orm_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"math"
@@ -2166,7 +2167,12 @@ func TestAggregationAggregationDefaultUsingDurationFromPython(t *testing.T) {
 
 // Ported from Django: tests/aggregation/tests.py::AggregateTestCase.test_aggregation_default_using_duration_from_database
 func TestAggregationAggregationDefaultUsingDurationFromDatabase(t *testing.T) {
-	t.Skip("needs Now, which the ORM does not have")
+	djangotest.EachDB(t, agModels(), func(t *testing.T, db *orm.DB) {
+		agSetUp(t, db)
+		vals := agAggregate(t, orm.Query[agPublisher](db).Filter("num_awards__gt", 3),
+			"value", orm.Sum("duration").Default(orm.Now().Sub(orm.Now())))
+		djangotest.AssertEqual(t, vals["value"], any(time.Duration(0)))
+	})
 }
 
 // Ported from Django: tests/aggregation/tests.py::AggregateTestCase.test_aggregation_default_using_decimal_from_python
@@ -2181,7 +2187,18 @@ func TestAggregationAggregationDefaultUsingDecimalFromPython(t *testing.T) {
 
 // Ported from Django: tests/aggregation/tests.py::AggregateTestCase.test_aggregation_default_using_decimal_from_database
 func TestAggregationAggregationDefaultUsingDecimalFromDatabase(t *testing.T) {
-	t.Skip("needs Pi, which the ORM does not have")
+	djangotest.EachDB(t, agModels(), func(t *testing.T, db *orm.DB) {
+		agSetUp(t, db)
+		vals := agAggregate(t, orm.Query[agBook](db).Filter("rating__lt", 3.0),
+			"value", orm.Sum("price").Default(orm.Pi()))
+		d, ok := vals["value"].(orm.Decimal)
+		if !ok {
+			t.Fatalf("value = %#v, want an orm.Decimal", vals["value"])
+		}
+		if math.Abs(d.Float64()-math.Pi) > 5e-7 {
+			t.Errorf("value = %s, want pi to 6 places", d)
+		}
+	})
 }
 
 // Ported from Django: tests/aggregation/tests.py::AggregateTestCase.test_aggregation_default_passed_another_aggregate
@@ -2377,8 +2394,30 @@ func TestAggregationStringAggFilterOuterref(t *testing.T) {
 }
 
 // Ported from Django: tests/aggregation/tests.py::AggregateTestCase.test_string_agg_jsonfield_order_by
+//
+// Go: the test needs no other model, so it creates only Employee. StringAgg
+// is text without output_field=CharField().
 func TestAggregationStringAggJsonfieldOrderBy(t *testing.T) {
-	t.Skip("needs the key transforms of JSONField, which the ORM does not have")
+	djangotest.EachDB(t, []any{djangotest.App("aggregation", &agEmployee{})}, func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		err := orm.Query[agEmployee](db).BulkCreate(ctx, []*agEmployee{
+			{WorkDayPreferences: json.RawMessage(`{"Monday": "morning"}`)},
+			{WorkDayPreferences: json.RawMessage(`{"Monday": "afternoon"}`)},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		vals := agAggregate(t, orm.Query[agEmployee](db), "stringagg",
+			orm.StringAgg(orm.KeyTextTransform("Monday", "work_day_preferences"), orm.Value(",")).
+				OrderBy(orm.KeyTextTransform("Monday", "work_day_preferences")))
+		djangotest.AssertEqual(t, vals, map[string]any{"stringagg": "afternoon,morning"})
+	})
+}
+
+// agEmployee is Employee of Django's tests/aggregation/models.py.
+type agEmployee struct {
+	ID                 int64
+	WorkDayPreferences json.RawMessage
 }
 
 // Ported from Django: tests/aggregation/tests.py::AggregateTestCase.test_string_agg_filter_in_subquery

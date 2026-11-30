@@ -237,8 +237,27 @@ func TestExpressionsLookupsSubquery(t *testing.T) {
 }
 
 // Ported from Django: tests/expressions/tests.py::BasicExpressionsTests.test_uuid_pk_subquery
+//
+// Go: the field UUIDFK is named uuidfk.
 func TestExpressionsUUIDPKSubquery(t *testing.T) {
-	t.Skip("needs a foreign key to a UUID primary key, which the ORM does not have")
+	djangotest.EachDB(t, []any{djangotest.App("expressions", &expUUIDPK{}, &expUUID{})}, func(t *testing.T, db *orm.DB) {
+		u := create(t, db, &expUUIDPK{})
+		create(t, db, &expUUID{UUIDFK: fkOf(u)})
+		qs := orm.Query[expUUIDPK](db).Filter("id__in", orm.Subquery(orm.Query[expUUID](db).Values("uuidfk__id")))
+		djangotest.AssertEqual(t, mustAll(t, qs), []expUUIDPK{*u})
+	})
+}
+
+// expUUIDPK is UUIDPK of Django's tests/expressions/models.py.
+type expUUIDPK struct {
+	ID orm.UUID `orm:"pk;default=uuid4"`
+}
+
+// expUUID is UUID of Django's tests/expressions/models.py.
+type expUUID struct {
+	ID     int64
+	UUID   *orm.UUID         `orm:"null"`
+	UUIDFK orm.FK[expUUIDPK] `orm:"null;on_delete=cascade"`
 }
 
 // Ported from Django: tests/expressions/tests.py::BasicExpressionsTests.test_nested_subquery
@@ -494,7 +513,33 @@ func TestExpressionsOuterRefWithOperator(t *testing.T) {
 
 // Ported from Django: tests/expressions/tests.py::BasicExpressionsTests.test_nested_outerref_with_function
 func TestExpressionsNestedOuterRefWithFunction(t *testing.T) {
-	t.Skip("needs the Left function, which the ORM does not have")
+	djangotest.EachDB(t, expModels(), func(t *testing.T, db *orm.DB) {
+		fx := expSetUpBasic(t, db)
+		inner := orm.Query[expEmployee](db).
+			Filter("lastname__startswith", orm.Left(orm.OuterRef(orm.OuterRef("lastname")), 1))
+		expAssertCEOCompany(t, db, fx, inner)
+	})
+}
+
+// expAssertCEOCompany makes Meyer the point of contact of Test GmbH and
+// checks that only Max is the CEO of a company whose point of contact inner
+// selects, Test GmbH, the end of test_nested_outerref_with_function.
+func expAssertCEOCompany(t *testing.T, db *orm.DB, fx expBasic, inner *orm.QuerySet[expEmployee]) {
+	t.Helper()
+	ctx := context.Background()
+	meyer := mustGet(t, orm.Query[expEmployee](db), "lastname", "Meyer")
+	fx.gmbh.PointOfContact = fkTo[expEmployee](meyer.ID)
+	if err := orm.Query[expCompany](db).Save(ctx, fx.gmbh); err != nil {
+		t.Fatal(err)
+	}
+	qs := orm.Query[expEmployee](db).Annotate("ceo_company", orm.Subquery(
+		orm.Query[expCompany](db).Filter("point_of_contact__in", inner, "ceo__pk", orm.OuterRef("pk")).Values("name"),
+	)).Filter("ceo_company__isnull", false)
+	rows, err := qs.ValuesList("ceo_company").All(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	djangotest.AssertEqual(t, rows, [][]any{{"Test GmbH"}})
 }
 
 // expMaxCEOSalaryRaise annotates each company with the largest sum of its own
@@ -541,7 +586,12 @@ func TestExpressionsAnnotationWithOuterRefAndOutputField(t *testing.T) {
 
 // Ported from Django: tests/expressions/tests.py::BasicExpressionsTests.test_annotation_with_nested_outerref
 func TestExpressionsAnnotationWithNestedOuterRef(t *testing.T) {
-	t.Skip("needs the Left function, which the ORM does not have")
+	djangotest.EachDB(t, expModels(), func(t *testing.T, db *orm.DB) {
+		fx := expSetUpBasic(t, db)
+		inner := orm.Query[expEmployee](db).Annotate("outer_lastname", orm.OuterRef(orm.OuterRef("lastname"))).
+			Filter("lastname__startswith", orm.Left("outer_lastname", 1))
+		expAssertCEOCompany(t, db, fx, inner)
+	})
 }
 
 // Django also makes the new manager the manager of Max, which the query does
