@@ -318,7 +318,10 @@ func (c *compiler) resolveExpr(e Expr) (sqlNode, error) {
 		if err != nil {
 			return nil, err
 		}
-		return typedNode{node: arg, typ: fieldValueType(e.castTo)}, nil
+		// Django groups by the wrapper of a condition as a whole, since the
+		// condition, a WhereNode, is no expression.
+		_, cond := arg.(condNode)
+		return typedNode{node: arg, typ: fieldValueType(e.castTo), whole: cond && e.arg.kind == exprCond}, nil
 	case exprCase:
 		return c.resolveCase(e)
 	case exprLookup:
@@ -1130,6 +1133,9 @@ func columnsOf(n sqlNode) []sqlNode {
 		}
 		return out
 	case typedNode:
+		if v.whole && !v.aggregate() && !containsOver(v) {
+			return []sqlNode{v}
+		}
 		return columnsOf(v.node)
 	case notNode:
 		return columnsOf(v.inner)

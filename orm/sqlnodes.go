@@ -505,6 +505,9 @@ func (n notNode) aggregate() bool { return n.inner.aggregate() }
 type typedNode struct {
 	node sqlNode
 	typ  valueType
+	// whole groups the node as a whole, not by its columns: the
+	// ExpressionWrapper of a condition.
+	whole bool
 }
 
 // render writes node.

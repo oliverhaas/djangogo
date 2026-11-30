@@ -1719,6 +1719,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   bound without a type, so PostgreSQL reads it as the type the function
   takes. An integer of unknown type, such as the value of `RawSQL("1")`, is
   read as an `int64` on PostgreSQL too.
+- `orm.ExpressionWrapper` takes a condition, as Django's does:
+  `orm.ExpressionWrapper(orm.Q("age__lt", 40), orm.Field{Kind:
+  orm.KindBool})` is true where the condition holds, in `Annotate` and
+  `Filter`. Grouped by its value, it gives one group per value of the
+  condition, not one per value of the column.
 
 ### Changed
 

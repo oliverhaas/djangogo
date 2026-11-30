@@ -301,9 +301,16 @@ func Cast(arg any, to Field) Expr {
 // output_field=JSONField()):
 //
 //	orm.ExpressionWrapper(orm.Value(map[string]any{"foo": "bar"}), orm.Field{Kind: orm.KindJSON})
-func ExpressionWrapper(expr Expr, output Field) Expr {
+//
+// expr is an Expr, a condition such as orm.Q("age__lt", 40), whose value is
+// true where the condition holds, or a queryset, read as its Subquery. Any
+// other value is a Value:
+//
+//	Annotate("under_40", orm.ExpressionWrapper(orm.Q("age__lt", 40), orm.Field{Kind: orm.KindBool}))
+func ExpressionWrapper(expr any, output Field) Expr {
 	f := Field{Kind: output.Kind}
-	return Expr{kind: exprWrap, arg: &expr, castTo: &f}
+	e := toExpr(expr)
+	return Expr{kind: exprWrap, arg: &e, castTo: &f}
 }
 
 // CastDialect is an optional capability of a Dialect whose CAST does not

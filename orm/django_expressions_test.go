@@ -202,6 +202,25 @@ func TestExpressionsAnnotateValuesCount(t *testing.T) {
 	})
 }
 
+// Ported from Django: tests/expressions/tests.py::BasicExpressionsTests.test_filtering_on_annotate_that_uses_q
+func TestExpressionsFilteringOnAnnotateThatUsesQ(t *testing.T) {
+	djangotest.EachDB(t, expModels(), func(t *testing.T, db *orm.DB) {
+		expSetUpBasic(t, db)
+		djangotest.AssertEqual(t, mustCount(t, orm.Query[expCompany](db).
+			Annotate("num_employees_check", orm.ExpressionWrapper(orm.Q("num_employees__gt", 3), orm.Field{Kind: orm.KindBool})).
+			Filter("num_employees_check", true)), 2)
+	})
+}
+
+// Ported from Django: tests/expressions/tests.py::BasicExpressionsTests.test_filtering_on_q_that_is_boolean
+func TestExpressionsFilteringOnQThatIsBoolean(t *testing.T) {
+	djangotest.EachDB(t, expModels(), func(t *testing.T, db *orm.DB) {
+		expSetUpBasic(t, db)
+		djangotest.AssertEqual(t, mustCount(t, orm.Query[expCompany](db).
+			Filter(orm.ExpressionWrapper(orm.Q("num_employees__gt", 3), orm.Field{Kind: orm.KindBool}))), 2)
+	})
+}
+
 // Ported from Django: tests/expressions/tests.py::BasicExpressionsTests.test_filtering_on_rawsql_that_is_boolean
 func TestExpressionsFilteringOnRawSQLThatIsBoolean(t *testing.T) {
 	djangotest.EachDB(t, expModels(), func(t *testing.T, db *orm.DB) {
