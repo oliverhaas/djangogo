@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"time"
 
+	"github.com/oliverhaas/djangogo/files"
 	"github.com/oliverhaas/djangogo/forms"
 	"github.com/oliverhaas/djangogo/orm"
 )
@@ -316,8 +317,8 @@ func buildOps[T any](db *orm.DB, m *orm.Model) modelOps {
 type changelistSet interface {
 	// base returns the formset.
 	base() *forms.FormSet
-	// bind binds the formset to data.
-	bind(data url.Values)
+	// bind binds the formset to data and the uploaded files.
+	bind(data url.Values, uploaded files.UploadedFiles)
 	// instances returns the instance of each form, aligned with Forms.
 	instances() []any
 	// adding reports, aligned with Forms, whether saving the form creates
@@ -333,8 +334,10 @@ type typedChangelistSet[T any] struct {
 // base returns the formset.
 func (t *typedChangelistSet[T]) base() *forms.FormSet { return t.fs.FormSet }
 
-// bind binds the formset to data.
-func (t *typedChangelistSet[T]) bind(data url.Values) { t.fs = t.fs.Bind(data) }
+// bind binds the formset to data and the uploaded files.
+func (t *typedChangelistSet[T]) bind(data url.Values, uploaded files.UploadedFiles) {
+	t.fs = t.fs.BindFiles(data, uploaded)
+}
 
 // instances returns the instance of each form, aligned with Forms.
 func (t *typedChangelistSet[T]) instances() []any {

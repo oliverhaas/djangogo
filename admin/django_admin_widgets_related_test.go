@@ -61,6 +61,10 @@ type WidgetAlbum struct {
 	Band      orm.FK[WidgetBand]  `orm:"on_delete=cascade;to_field=uuid"`
 	Featuring orm.M2M[WidgetBand] `orm:"related_name=featured"`
 	Name      string              `orm:"max_length=100"`
+	CoverArt  orm.FieldFile       `orm:"upload_to=albums"`
+	// BacksideArt is Django's MyFileField, a subclass of FileField; a Go
+	// model field has no class of its own, so it is a FileField.
+	BacksideArt orm.FieldFile `orm:"upload_to=albums_back;null"`
 }
 
 // String returns the album name.

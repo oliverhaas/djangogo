@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sort"
 
+	"github.com/oliverhaas/djangogo/files"
 	"github.com/oliverhaas/djangogo/forms"
 	"github.com/oliverhaas/djangogo/messages"
 	"github.com/oliverhaas/djangogo/orm"
@@ -27,9 +28,10 @@ var errListEditableAdd = errors.New("admin: list_editable does not allow adding"
 
 // changelistFormSet returns the formset of the editable fields of e, Django's
 // get_changelist_formset and _get_formset_with_permissions. Its initial forms
-// edit rows, or the rows of spec when spec is not nil. data binds it. A form
-// whose row the user may not change loses the editable fields.
-func (s *AdminSite) changelistFormSet(r *http.Request, e *entry, editable []string, rows []any, spec *querySpec, data url.Values) (changelistSet, error) {
+// edit rows, or the rows of spec when spec is not nil. data and uploaded
+// bind it. A form whose row the user may not change loses the editable
+// fields.
+func (s *AdminSite) changelistFormSet(r *http.Request, e *entry, editable []string, rows []any, spec *querySpec, data url.Values, uploaded files.UploadedFiles) (changelistSet, error) {
 	built := map[string]bool{}
 	fields := formNames(e.model, editable)
 	opts := slices.Concat([]forms.ModelFormOption{
@@ -54,7 +56,7 @@ func (s *AdminSite) changelistFormSet(r *http.Request, e *entry, editable []stri
 		e.admin.ChangelistFormSet(r, fs)
 	}
 	if data != nil {
-		set.bind(data)
+		set.bind(data, uploaded)
 		fs = set.base()
 	}
 	fs.SetContext(r.Context())
@@ -139,15 +141,16 @@ func (s *AdminSite) saveChangelistFormSet(r *http.Request, e *entry, set changel
 // list_editable, Django's bulk-edit branch of changelist_view: it binds the
 // formset over the submitted rows and saves them when it is valid. It reports
 // true when it answered the request; otherwise it returns the bound formset
-// with its errors for the page.
-func (s *AdminSite) saveListEditable(w http.ResponseWriter, r *http.Request, e *entry, cl *changeList) (changelistSet, bool) {
+// with its errors for the page. uploaded are the uploaded files of the
+// request.
+func (s *AdminSite) saveListEditable(w http.ResponseWriter, r *http.Request, e *entry, cl *changeList, uploaded files.UploadedFiles) (changelistSet, bool) {
 	if !e.hasChangePermission(s, r, nil) {
 		forbidden(w)
 		return nil, true
 	}
 	pkName := e.model.PrimaryKey().Attr
 	spec := listEditableSpec(e, cl.baseSpec, editedObjectPKs(r.PostForm, listEditablePrefix, pkName))
-	set, err := s.changelistFormSet(r, e, cl.listEditable, nil, &spec, r.PostForm)
+	set, err := s.changelistFormSet(r, e, cl.listEditable, nil, &spec, r.PostForm, uploaded)
 	if err != nil {
 		http.Error(w, "invalid list_editable: "+err.Error(), http.StatusInternalServerError)
 		return nil, true

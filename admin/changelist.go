@@ -1121,11 +1121,10 @@ func (s *AdminSite) changelist(w http.ResponseWriter, r *http.Request, e *entry)
 		return
 	}
 
-	if r.Method == http.MethodPost {
-		if err := r.ParseForm(); err != nil {
-			http.Error(w, "bad form", http.StatusBadRequest)
-			return
-		}
+	// A changelist with list_editable posts files of its editable fields.
+	_, uploaded, ok := postData(w, r)
+	if !ok {
+		return
 	}
 
 	// Dispatch bulk actions on POST before loading the paginated page.
@@ -1163,7 +1162,7 @@ func (s *AdminSite) changelist(w http.ResponseWriter, r *http.Request, e *entry)
 	var set changelistSet
 	if r.Method == http.MethodPost && len(cl.listEditable) > 0 && r.PostForm.Has("_save") {
 		var handled bool
-		if set, handled = s.saveListEditable(w, r, e, cl); handled {
+		if set, handled = s.saveListEditable(w, r, e, cl, uploaded); handled {
 			return
 		}
 	}
@@ -1179,7 +1178,7 @@ func (s *AdminSite) changelist(w http.ResponseWriter, r *http.Request, e *entry)
 	}
 
 	if set == nil && len(cl.listEditable) > 0 && canChange {
-		if set, err = s.changelistFormSet(r, e, cl.listEditable, cl.objects, nil, nil); err != nil {
+		if set, err = s.changelistFormSet(r, e, cl.listEditable, cl.objects, nil, nil, nil); err != nil {
 			http.Error(w, "invalid list_editable: "+err.Error(), http.StatusInternalServerError)
 			return
 		}

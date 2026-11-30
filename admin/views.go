@@ -15,6 +15,7 @@ import (
 
 	"github.com/flosch/pongo2/v6"
 
+	"github.com/oliverhaas/djangogo/files"
 	"github.com/oliverhaas/djangogo/forms"
 	"github.com/oliverhaas/djangogo/messages"
 	"github.com/oliverhaas/djangogo/orm"
@@ -379,19 +380,19 @@ func (s *AdminSite) addForm(w http.ResponseWriter, r *http.Request, e *entry) {
 		http.Error(w, "invalid admin form: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
-	data, ok := postData(w, r)
+	data, uploaded, ok := postData(w, r)
 	if !ok {
 		return
 	}
 	saveAsNew := data.Has(saveAsNewVar)
-	inlines, err := s.inlineFormSets(r, e, obj, nil, data)
+	inlines, err := s.inlineFormSets(r, e, obj, nil, data, uploaded)
 	if err != nil {
 		http.Error(w, "invalid admin inline: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
 
 	if data != nil {
-		af.form = af.form.Bind(data)
+		af.form = af.form.BindFiles(data, uploaded)
 		form := af.form
 		if err := s.loadSelectedChoices(r, e, form); err != nil {
 			http.Error(w, "failed to load related rows", http.StatusInternalServerError)
@@ -470,18 +471,19 @@ func (s *AdminSite) addForm(w http.ResponseWriter, r *http.Request, e *entry) {
 	s.renderChangeForm(w, r, e, title, nil, af, inlines, formAdd)
 }
 
-// postData parses the body of a POST request and returns its form data, nil
-// for other methods. It answers a body that does not parse with 400 and
-// returns false.
-func postData(w http.ResponseWriter, r *http.Request) (url.Values, bool) {
+// postData parses the body of a POST request and returns its form data and
+// its uploaded files, Django's request.POST and request.FILES, nil for other
+// methods. It answers a body that does not parse with 400 and returns false.
+func postData(w http.ResponseWriter, r *http.Request) (url.Values, files.UploadedFiles, bool) {
 	if r.Method != http.MethodPost {
-		return nil, true
+		return nil, nil, true
 	}
-	if err := r.ParseForm(); err != nil {
+	data, uploaded, err := files.ParseForm(r)
+	if err != nil {
 		http.Error(w, "bad form", http.StatusBadRequest)
-		return nil, false
+		return nil, nil, false
 	}
-	return r.PostForm, true
+	return data, uploaded, true
 }
 
 // validChangeForm validates the bound form and the formsets of the inlines,
@@ -507,7 +509,7 @@ func (s *AdminSite) change(w http.ResponseWriter, r *http.Request, e *entry) {
 		return
 	}
 	if r.Method == http.MethodPost {
-		data, ok := postData(w, r)
+		data, _, ok := postData(w, r)
 		if !ok {
 			return
 		}
@@ -556,18 +558,18 @@ func (s *AdminSite) change(w http.ResponseWriter, r *http.Request, e *entry) {
 		http.Error(w, "failed to load row", http.StatusInternalServerError)
 		return
 	}
-	data, ok := postData(w, r)
+	data, uploaded, ok := postData(w, r)
 	if !ok {
 		return
 	}
-	inlines, err := s.inlineFormSets(r, e, obj, obj, data)
+	inlines, err := s.inlineFormSets(r, e, obj, obj, data, uploaded)
 	if err != nil {
 		http.Error(w, "invalid admin inline: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
 
 	if data != nil {
-		af.form = af.form.Bind(data)
+		af.form = af.form.BindFiles(data, uploaded)
 		form := af.form
 		if err := s.loadSelectedChoices(r, e, form); err != nil {
 			http.Error(w, "failed to load related rows", http.StatusInternalServerError)
@@ -806,7 +808,7 @@ var changeFormOwnKeys = map[string]bool{
 	"add": true, "change": true, "app_label": true, "form_url": true,
 	"has_view_permission": true, "has_add_permission": true,
 	"has_change_permission": true, "has_delete_permission": true,
-	"has_absolute_url": true, "absolute_url": true, "save_on_top": true,
+	"has_absolute_url": true, "absolute_url": true, "save_on_top": true, "has_file_field": true,
 	"to_field_var": true, "is_popup_var": true, "can_change": true,
 	"show_save": true, "show_save_as_new": true, "show_save_and_add_another": true,
 	"show_save_and_continue": true, "show_close": true, "show_delete_link": true,
@@ -894,6 +896,13 @@ func (s *AdminSite) renderChangeForm(
 	ctx["form"] = af.form
 	ctx["adminform"] = s.fieldsetContext(r.Context(), e, af)
 	ctx["inline_admin_formsets"] = s.inlineContexts(r.Context(), inlines)
+	// The form posts files when the form or a formset of an inline has a
+	// file input.
+	hasFileField := af.form.IsMultipart()
+	for _, ifs := range inlines {
+		hasFileField = hasFileField || ifs.formSet().IsMultipart()
+	}
+	ctx["has_file_field"] = hasFileField
 	ctx["media"] = e.media(s).Add(af.form.Media()).Add(s.inlinesMedia(inlines))
 	ctx["jsi18n_url"] = s.jsi18nURL()
 	ctx["errors"] = 0

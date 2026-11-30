@@ -24,8 +24,9 @@ import (
 // not exported, so these tests read the field off the add page and its
 // context form.
 //
-// FIXME-PORT: test_FileField, test_inheritance and
-// test_formfield_overrides_for_custom_field need the AdminFileWidget.
+// No Go counterpart: test_formfield_overrides_for_custom_field keys
+// formfield_overrides by a subclass of FileField. A Go model field has no
+// class of its own, and FieldClass names only Django's built-in classes.
 //
 // Ported from Django: tests/admin_widgets/tests.py::AdminFormfieldForDBFieldTests.test_DateField
 // Ported from Django: tests/admin_widgets/tests.py::AdminFormfieldForDBFieldTests.test_DateTimeField
@@ -35,6 +36,8 @@ import (
 // Ported from Django: tests/admin_widgets/tests.py::AdminFormfieldForDBFieldTests.test_IntegerField
 // Ported from Django: tests/admin_widgets/tests.py::AdminFormfieldForDBFieldTests.test_CharField
 // Ported from Django: tests/admin_widgets/tests.py::AdminFormfieldForDBFieldTests.test_EmailField
+// Ported from Django: tests/admin_widgets/tests.py::AdminFormfieldForDBFieldTests.test_FileField
+// Ported from Django: tests/admin_widgets/tests.py::AdminFormfieldForDBFieldTests.test_inheritance
 // Ported from Django: tests/admin_widgets/tests.py::AdminFormfieldForDBFieldTests.test_ForeignKey
 // Ported from Django: tests/admin_widgets/tests.py::AdminFormfieldForDBFieldTests.test_field_with_choices
 // Ported from Django: tests/admin_widgets/tests.py::AdminFormfieldForDBFieldTests.test_formfield_overrides
@@ -56,6 +59,7 @@ func TestAdminFormfieldForDBField(t *testing.T) {
 				admin.Register[WidgetMember](site, admins["widgetmember"])
 				admin.Register[WidgetEvent](site, admins["widgetevent"])
 				admin.Register[WidgetInventory](site, admins["widgetinventory"])
+				admin.Register[WidgetAlbum](site, admins["widgetalbum"])
 			})
 			env.client.ForceLogin(super)
 			resp := env.client.Get(mustReverse(t, env.router, "admin:admin_widgets_"+model+"_add"))
@@ -120,6 +124,18 @@ func TestAdminFormfieldForDBField(t *testing.T) {
 			djangotest.AssertContains(t, member(t),
 				`<input type="email" name="email" class="vTextField" maxlength="254" id="id_email">`,
 				djangotest.HTML())
+		})
+		t.Run("test_FileField", func(t *testing.T) {
+			if w := formWidget(t, addPage(t, "widgetalbum", nil), "cover_art"); !isAdminFileWidget(w) {
+				t.Errorf("cover_art widget = %T, want admin.AdminFileWidget", w)
+			}
+		})
+		// Django's backside_art is a subclass of FileField, which keeps the
+		// widget of its parent class.
+		t.Run("test_inheritance", func(t *testing.T) {
+			if w := formWidget(t, addPage(t, "widgetalbum", nil), "backside_art"); !isAdminFileWidget(w) {
+				t.Errorf("backside_art widget = %T, want admin.AdminFileWidget", w)
+			}
 		})
 		t.Run("test_ForeignKey", func(t *testing.T) {
 			djangotest.AssertContains(t, event(t),
@@ -641,4 +657,10 @@ func TestAdminFormfieldQuerySetValidates(t *testing.T) {
 			})
 		})
 	}
+}
+
+// isAdminFileWidget reports whether w is an admin.AdminFileWidget.
+func isAdminFileWidget(w forms.Widget) bool {
+	_, ok := w.(admin.AdminFileWidget)
+	return ok
 }

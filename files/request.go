@@ -22,6 +22,11 @@ const maxFormMemory = 32 << 20
 // gives an error. Files whose names are empty once cleaned are left out, as
 // NewUploadedFiles leaves them out.
 func ParseForm(r *http.Request) (url.Values, UploadedFiles, error) {
+	// ParseMultipartForm reports http.ErrNotMultipart in place of the error
+	// of a url-encoded body.
+	if err := r.ParseForm(); err != nil {
+		return nil, nil, err
+	}
 	err := r.ParseMultipartForm(maxFormMemory)
 	switch {
 	case err == nil, errors.Is(err, http.ErrNotMultipart),

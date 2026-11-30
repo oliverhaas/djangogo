@@ -13,6 +13,7 @@ import (
 
 	"github.com/oliverhaas/djangogo/checks"
 	"github.com/oliverhaas/djangogo/contenttypes"
+	"github.com/oliverhaas/djangogo/files"
 	"github.com/oliverhaas/djangogo/forms"
 	"github.com/oliverhaas/djangogo/orm"
 	"github.com/oliverhaas/djangogo/templates"
@@ -221,8 +222,8 @@ func newInline[P, T any](cfg InlineModelAdmin, template string) Inline {
 				p, _ := parent.(*P)
 				set := fs.WithInstance(p)
 				set.SaveAsNew = saveAsNew
-				return &typedInlineSet[T]{fs: set.ModelFormSet, rebind: func(data url.Values) *forms.ModelFormSet[T] {
-					return set.Bind(data).ModelFormSet
+				return &typedInlineSet[T]{fs: set.ModelFormSet, rebind: func(data url.Values, uploaded files.UploadedFiles) *forms.ModelFormSet[T] {
+					return set.BindFiles(data, uploaded).ModelFormSet
 				}}
 			}
 			return in, nil
@@ -285,8 +286,8 @@ func newGenericInline[T any](cfg InlineModelAdmin, template string) Inline {
 				fs.QuerySet = inlineQuerySet[T](db, ordering, none)
 				set := fs.WithInstance(parent)
 				set.SaveAsNew = saveAsNew
-				return &typedInlineSet[T]{fs: set.ModelFormSet, rebind: func(data url.Values) *forms.ModelFormSet[T] {
-					return set.Bind(data).ModelFormSet
+				return &typedInlineSet[T]{fs: set.ModelFormSet, rebind: func(data url.Values, uploaded files.UploadedFiles) *forms.ModelFormSet[T] {
+					return set.BindFiles(data, uploaded).ModelFormSet
 				}}
 			}
 			return in, nil
@@ -401,8 +402,8 @@ type inlineAdmin struct {
 type inlineSet interface {
 	// base returns the formset.
 	base() *forms.FormSet
-	// bind binds the formset to data.
-	bind(data url.Values)
+	// bind binds the formset to data and the uploaded files.
+	bind(data url.Values, uploaded files.UploadedFiles)
 	// instances returns the instance of each form, aligned with Forms.
 	instances() []any
 	// save saves the rows of the forms.
@@ -432,15 +433,18 @@ func (in *inlineAdmin) fkAttr() string {
 // GenericInlineFormSet of T, through its model formset.
 type typedInlineSet[T any] struct {
 	fs *forms.ModelFormSet[T]
-	// rebind binds the inline formset to data and returns its model formset.
-	rebind func(data url.Values) *forms.ModelFormSet[T]
+	// rebind binds the inline formset to data and the uploaded files and
+	// returns its model formset.
+	rebind func(data url.Values, uploaded files.UploadedFiles) *forms.ModelFormSet[T]
 }
 
 // base returns the formset.
 func (t *typedInlineSet[T]) base() *forms.FormSet { return t.fs.FormSet }
 
-// bind binds the formset to data.
-func (t *typedInlineSet[T]) bind(data url.Values) { t.fs = t.rebind(data) }
+// bind binds the formset to data and the uploaded files.
+func (t *typedInlineSet[T]) bind(data url.Values, uploaded files.UploadedFiles) {
+	t.fs = t.rebind(data, uploaded)
+}
 
 // instances returns the instance of each form, aligned with Forms.
 func (t *typedInlineSet[T]) instances() []any {
@@ -627,9 +631,10 @@ func (ifs *inlineFormSet) addForms() []*forms.Form {
 // inlineFormSets builds the formsets of the inlines of e for the parent row
 // parent, Django's _create_formsets and get_inline_formsets. obj is the
 // edited row, nil on the add page, where parent is the new row the form
-// fills. data binds the formsets to a submission; nil leaves them unbound.
-// An inline the user may neither view, change, add nor delete is left out.
-func (s *AdminSite) inlineFormSets(r *http.Request, e *entry, parent, obj any, data url.Values) ([]*inlineFormSet, error) {
+// fills. data and uploaded bind the formsets to a submission; nil data
+// leaves them unbound. An inline the user may neither view, change, add nor
+// delete is left out.
+func (s *AdminSite) inlineFormSets(r *http.Request, e *entry, parent, obj any, data url.Values, uploaded files.UploadedFiles) ([]*inlineFormSet, error) {
 	ins, err := s.inlineAdmins(r, e, obj)
 	if err != nil || len(ins) == 0 {
 		return nil, err
@@ -670,7 +675,7 @@ func (s *AdminSite) inlineFormSets(r *http.Request, e *entry, parent, obj any, d
 				bound.Set(prefix+"-TOTAL_FORMS", "0")
 				bound.Set(prefix+"-INITIAL_FORMS", "0")
 			}
-			ifs.set.bind(bound)
+			ifs.set.bind(bound, uploaded)
 		}
 		fs := ifs.formSet()
 		fs.SetContext(r.Context())

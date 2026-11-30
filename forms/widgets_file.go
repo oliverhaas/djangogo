@@ -187,32 +187,79 @@ func initialURL(value any) (string, bool, error) {
 	return s, s != "", nil
 }
 
-// Render implements Widget. An initial value is shown as a link to its URL,
-// followed by the clear checkbox unless IsRequired is set.
-func (w ClearableFileInput) Render(name string, value any, attrs Attrs) string {
+// ClearableFileContext holds what a ClearableFileInput shows, the context of
+// Django's clearable_file_input.html, for a widget that renders it in its
+// own markup, such as the admin's AdminFileWidget.
+type ClearableFileContext struct {
+	// IsInitial reports that the value is a file with a URL, which the
+	// widget shows as a link (Django's is_initial).
+	IsInitial bool
+	// URL is the URL of the initial file and Value its text, the name of
+	// the file.
+	URL, Value string
+	// Required leaves out the clear checkbox.
+	Required bool
+	// CheckboxName and CheckboxID are the name and the id of the clear
+	// checkbox.
+	CheckboxName, CheckboxID string
+	// Disabled and Checked are the states of the clear checkbox, from the
+	// attributes of the widget.
+	Disabled, Checked bool
+	// Input is the HTML of the file input.
+	Input string
+}
+
+// Checkbox returns the HTML of the clear checkbox and its label "Clear".
+func (c ClearableFileContext) Checkbox() string {
+	var b strings.Builder
+	b.WriteString(`<input type="checkbox" name="` + escape(c.CheckboxName) + `" id="` + escape(c.CheckboxID) + `"`)
+	if c.Disabled {
+		b.WriteString(" disabled")
+	}
+	if c.Checked {
+		b.WriteString(" checked")
+	}
+	b.WriteString(">\n" + `<label for="` + escape(c.CheckboxID) + `">Clear</label>`)
+	return b.String()
+}
+
+// Context returns what the widget shows for value under name, with attrs
+// over the attributes of the widget (Django's get_context). The file input
+// gets the attribute checked of the clear checkbox, as in Django.
+func (w ClearableFileInput) Context(name string, value any, attrs Attrs) ClearableFileContext {
 	final := mergeAttrs(w.attrs(), attrs)
 	if _, ok := final["disabled"]; !ok {
 		final["disabled"] = false
 	}
 	final["checked"] = w.Checked
-	var b strings.Builder
-	if href, ok, _ := initialURL(value); ok {
-		b.WriteString(`Currently: <a href="` + escape(href) + `">` + escape(pyString(value)) + `</a>`)
-		if !w.IsRequired {
-			checkboxName := clearCheckboxName(name)
-			checkboxID := checkboxName + "_id"
-			b.WriteString("\n" + `<input type="checkbox" name="` + escape(checkboxName) + `" id="` + escape(checkboxID) + `"`)
-			if pyTruth(final["disabled"]) {
-				b.WriteString(" disabled")
-			}
-			if w.Checked {
-				b.WriteString(" checked")
-			}
-			b.WriteString(">\n" + `<label for="` + escape(checkboxID) + `">Clear</label>`)
-		}
-		b.WriteString("<br>\nChange:")
+	checkboxName := clearCheckboxName(name)
+	c := ClearableFileContext{
+		Required:     w.IsRequired,
+		CheckboxName: checkboxName,
+		CheckboxID:   checkboxName + "_id",
+		Disabled:     pyTruth(final["disabled"]),
+		Checked:      w.Checked,
+		Input:        renderInput("file", name, nil, final),
 	}
-	b.WriteString(renderInput("file", name, nil, final))
+	if href, ok, _ := initialURL(value); ok {
+		c.IsInitial, c.URL, c.Value = true, href, pyString(value)
+	}
+	return c
+}
+
+// Render implements Widget. An initial value is shown as a link to its URL,
+// followed by the clear checkbox unless IsRequired is set.
+func (w ClearableFileInput) Render(name string, value any, attrs Attrs) string {
+	c := w.Context(name, value, attrs)
+	if !c.IsInitial {
+		return c.Input
+	}
+	var b strings.Builder
+	b.WriteString(`Currently: <a href="` + escape(c.URL) + `">` + escape(c.Value) + `</a>`)
+	if !c.Required {
+		b.WriteString("\n" + c.Checkbox())
+	}
+	b.WriteString("<br>\nChange:" + c.Input)
 	return b.String()
 }
 

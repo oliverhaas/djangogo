@@ -246,6 +246,8 @@ func defaultWidget(class FieldClass) forms.Widget {
 		return NewAdminEmailInputWidget(nil)
 	case UUIDField:
 		return NewAdminUUIDInputWidget(nil)
+	case FileField:
+		return NewAdminFileWidget(nil)
 	}
 	return nil
 }
@@ -475,6 +477,50 @@ func (w AdminURLFieldWidget) Render(name string, value any, attrs forms.Attrs) s
 	return `<p class="url">Currently: <a href="` + forms.Escape(smartURLQuote(text)) + `">` +
 		forms.Escape(text) + "</a><br>Change: " + input + "</p>"
 }
+
+// AdminFileWidget is the widget of a file field in the admin, Django's
+// admin.widgets.AdminFileWidget: a ClearableFileInput whose initial file,
+// clear checkbox and input stand in a <p class="file-upload">.
+//
+//nolint:revive // AdminFileWidget is the intended public name, matching Django.
+type AdminFileWidget struct {
+	forms.ClearableFileInput
+}
+
+// NewAdminFileWidget returns the file widget with attrs.
+func NewAdminFileWidget(attrs forms.Attrs) AdminFileWidget {
+	return AdminFileWidget{forms.ClearableFileInput{FileInput: forms.FileInput{Attrs: attrs}}}
+}
+
+// Render implements forms.Widget, Django's
+// admin/widgets/clearable_file_input.html: without an initial file the
+// input alone.
+func (w AdminFileWidget) Render(name string, value any, attrs forms.Attrs) string {
+	c := w.Context(name, value, attrs)
+	if !c.IsInitial {
+		return c.Input
+	}
+	var b strings.Builder
+	b.WriteString(`<p class="file-upload">Currently: <a href="` + forms.Escape(c.URL) + `">` +
+		forms.Escape(c.Value) + "</a>")
+	if !c.Required {
+		b.WriteString("\n<span class=\"clearable-file-input\">\n" + c.Checkbox() + "</span>")
+	}
+	b.WriteString("<br>\nChange:\n" + c.Input + "</p>")
+	return b.String()
+}
+
+// WithFieldState implements forms.FieldStateWidget, as the embedded
+// ClearableFileInput does, and keeps the AdminFileWidget.
+func (w AdminFileWidget) WithFieldState(required bool, data url.Values, name string) forms.Widget {
+	if inner, ok := w.ClearableFileInput.WithFieldState(required, data, name).(forms.ClearableFileInput); ok {
+		w.ClearableFileInput = inner
+	}
+	return w
+}
+
+// UseFieldset reports true, as Django's widget does.
+func (AdminFileWidget) UseFieldset() bool { return true }
 
 // urlQuoteSafe holds the characters that Django's smart_urlquote leaves as
 // they are besides letters, digits and "_.-~": the sub-delims and gen-delims

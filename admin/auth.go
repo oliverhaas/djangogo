@@ -168,7 +168,7 @@ func (s *AdminSite) userChangePassword(w http.ResponseWriter, r *http.Request, e
 		s.notFound(w, r, fmt.Sprintf("%s object with primary key %s does not exist.", singular, pyRepr(id)))
 		return
 	}
-	data, ok := postData(w, r)
+	data, _, ok := postData(w, r)
 	if !ok {
 		return
 	}

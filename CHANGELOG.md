@@ -1520,6 +1520,12 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   net/http keeps in a temporary file of its own is an upload with a
   `TemporaryFilePath`, which `files.FileSystemStorage` moves into place
   instead of copying it.
+- Admin: file and image fields get `admin.AdminFileWidget`, Django's
+  `AdminFileWidget`. It shows the current file as a link, the "Clear"
+  checkbox of a field that is not required and the file input in a
+  `<p class="file-upload">`. `forms.ClearableFileInput.Context` returns what
+  a `ClearableFileInput` shows (Django's `get_context`), for a widget that
+  renders it in its own markup.
 
 ### Changed
 
@@ -1958,6 +1964,12 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   file had the name of the directory of a new file. The error now has
   Django's message, "<directory> exists and is not a directory.", and still
   matches `syscall.ENOTDIR`.
+- Admin: the add and change pages, their inlines and the changelist of
+  `ListEditable` dropped uploaded files, so a required file field failed
+  with "This field is required." The change form is now sent as
+  `multipart/form-data` when the form or an inline has a file input (the
+  `has_file_field` context variable), and the admin binds the uploaded files
+  of all these forms, as Django passes `request.FILES`.
 
 ### Security
 
