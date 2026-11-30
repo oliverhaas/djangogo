@@ -209,6 +209,9 @@ func applyModelMeta(m *Model, meta Meta, options []fieldOptions) error {
 			return err
 		}
 	}
+	if err := resolveDimensionFields(m); err != nil {
+		return err
+	}
 	if err := checkOnDeleteValues(m); err != nil {
 		return err
 	}

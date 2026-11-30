@@ -65,7 +65,13 @@ const (
 	// KindFile maps to the names of stored files (orm.FieldFile, default
 	// max_length=100).
 	KindFile
+	// KindImage maps to the names of stored images (orm.FieldFile with
+	// type=image, Django's ImageField).
+	KindImage
 )
+
+// IsFile reports whether k is a kind of file field, KindFile or KindImage.
+func (k Kind) IsFile() bool { return k == KindFile || k == KindImage }
 
 // String returns a human-readable name for the Kind.
 func (k Kind) String() string {
@@ -172,20 +178,24 @@ type Field struct {
 	// UnpackIPv4 unpacks IPv4-mapped IPv6 addresses (::ffff:a.b.c.d) to IPv4 on
 	// KindGenericIPAddress fields (Django's unpack_ipv4).
 	UnpackIPv4 bool
-	// UploadTo is the directory in the storage of a KindFile field where it
+	// UploadTo is the directory in the storage of a file field where it
 	// stores new files, a strftime format of the current time (Django's
 	// upload_to).
 	UploadTo string
 	// UploadToFunc is the function of Meta.UploadTo, Django's callable
 	// upload_to; it replaces UploadTo.
 	UploadToFunc UploadToFunc
-	// Storage is the storage of a KindFile field that Meta.Storage gives,
+	// Storage is the storage of a file field that Meta.Storage gives,
 	// or nil.
 	Storage files.Storage
 	// StorageAlias is the alias in the file settings of the storage of a
-	// KindFile field without Storage (its storage= tag); "" means the
+	// file field without Storage (its storage= tag); "" means the
 	// default storage.
 	StorageAlias string
+	// WidthField and HeightField name the fields of the model where a
+	// KindImage field keeps the width and height of its image, or are ""
+	// (Django's width_field and height_field).
+	WidthField, HeightField string
 	// HasChoices reports whether choices were explicitly declared on the field
 	// (distinguishing an empty choice set from an unconstrained field).
 	HasChoices bool
@@ -197,6 +207,9 @@ type Field struct {
 	// ErrorMessages holds per-code custom error message templates declared via
 	// Meta.ErrorMessages.
 	ErrorMessages map[string]string
+	// widthField and heightField are the fields that WidthField and
+	// HeightField name, resolved at registration.
+	widthField, heightField *Field
 	// explicitType reports whether a type= tag option was explicitly specified.
 	explicitType bool
 	// inheritedFrom is the ancestor model whose table holds the column of a

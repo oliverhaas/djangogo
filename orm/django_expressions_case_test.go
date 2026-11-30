@@ -13,7 +13,7 @@ import (
 )
 
 // caseTestModel is Django's expressions_case.CaseTestModel without its
-// file_path and image fields: the ORM has no FilePathField or ImageField.
+// file_path field: the ORM has no FilePathField.
 type caseTestModel struct {
 	ID                   int64
 	Integer              int64
@@ -29,6 +29,7 @@ type caseTestModel struct {
 	Email                string                `orm:"type=email"`
 	File                 orm.FieldFile         `orm:"null;column=file_field"`
 	Float                *float64              `orm:"null;column=float_field"`
+	Image                orm.FieldFile         `orm:"null;type=image"`
 	GenericIPAddress     netip.Addr            `orm:"null"`
 	NullBoolean          *bool                 `orm:"null"`
 	PositiveInteger      *int64                `orm:"type=positive_int;null"`
@@ -945,8 +946,32 @@ func TestCaseUpdateFile(t *testing.T) {
 }
 
 // No Go counterpart: tests/expressions_case/tests.py::CaseExpressionTests.test_update_file_path
-// and test_update_image update a FilePathField and an ImageField. The ORM
-// has neither field.
+// updates a FilePathField, which the ORM does not have.
+
+// Ported from Django: tests/expressions_case/tests.py::CaseExpressionTests.test_update_image
+func TestCaseUpdateImage(t *testing.T) {
+	djangotest.EachDB(t, caseModels(), func(t *testing.T, db *orm.DB) {
+		caseSetUp(t, db)
+		if _, err := orm.Query[caseTestModel](db).Update(context.Background(), "image",
+			caseOneTwo(orm.Value("~/1"), orm.Value("~/2"))); err != nil {
+			t.Fatalf("Update: %v", err)
+		}
+		objs := mustAll(t, orm.Query[caseTestModel](db).OrderBy("pk"))
+		got := make([][]any, 0, len(objs))
+		for _, o := range objs {
+			got = append(got, []any{o.Integer, o.Image.Name})
+		}
+		djangotest.AssertEqual(t, got, [][]any{
+			{int64(1), "~/1"},
+			{int64(2), "~/2"},
+			{int64(3), ""},
+			{int64(2), "~/2"},
+			{int64(3), ""},
+			{int64(3), ""},
+			{int64(4), ""},
+		})
+	})
+}
 
 // Ported from Django: tests/expressions_case/tests.py::CaseExpressionTests.test_update_float
 func TestCaseUpdateFloat(t *testing.T) {

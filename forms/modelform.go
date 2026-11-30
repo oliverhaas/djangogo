@@ -266,7 +266,7 @@ func PopulateStruct(m *orm.Model, cleaned map[string]any, dest any) error {
 			keyed.SetKey(key)
 			continue
 		}
-		if mf.Kind == orm.KindFile {
+		if mf.Kind.IsFile() {
 			if err := mf.SaveFormData(dest, val); err != nil {
 				return err
 			}

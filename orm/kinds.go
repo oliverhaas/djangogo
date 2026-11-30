@@ -70,6 +70,7 @@ Kind Table:
   KindURL              | string                       | type=url; max_length (200)                     | VARCHAR(N)                                        | VARCHAR(N)                           | string                                                  | forms.URLField            | "..."
   KindGenericIPAddress | netip.Addr, string           | inferred / type=ip; protocol=both|ipv4|ipv6    | CHAR(39)                                          | INET                                 | trimmed canonical IP text ("" -> NULL when nullable)    | forms.GenericIPAddressField | "..."
   KindFile             | orm.FieldFile                | inferred; max_length (100), upload_to, storage | VARCHAR(N)                                        | VARCHAR(N)                           | the name of the file (Name)                             | forms.FileField           | "..."
+  KindImage            | orm.FieldFile                | type=image; as KindFile, width_field, height_field | VARCHAR(N)                                    | VARCHAR(N)                           | the name of the file (Name)                             | forms.ImageField          | "..."
   KindBool             | bool                         | inferred                                       | BOOLEAN                                           | BOOLEAN                              | bool (SQLite 0/1)                                       | forms.BooleanField        | true / false
   KindDateTime         | time.Time                    | inferred; auto_now, auto_now_add               | DATETIME                                          | TIMESTAMPTZ                          | time.Time                                               | forms.DateTimeField       | migrations.Now
   KindDate             | orm.Date, time.Time          | inferred / type=date; auto_now, auto_now_add   | DATE                                              | DATE                                 | "YYYY-MM-DD" / orm.Date (time.Time midnight UTC)        | forms.DateField           | orm.MustDate("...")
@@ -141,6 +142,8 @@ func kindString(k Kind) string {
 		return "GenericIPAddress"
 	case KindFile:
 		return "File"
+	case KindImage:
+		return "Image"
 	default:
 		return fmt.Sprintf("Kind(%d)", k)
 	}
@@ -183,6 +186,8 @@ func (k Kind) FieldClassName() string {
 		return "GenericIPAddressField"
 	case KindFile:
 		return "FileField"
+	case KindImage:
+		return "ImageField"
 	case KindBool:
 		return "BooleanField"
 	case KindDateTime:
@@ -374,7 +379,7 @@ func applyKindTagOption(f *Field, fieldName, token string) (bool, error) {
 		}
 		return true, nil
 	case strings.HasPrefix(token, "upload_to="), strings.HasPrefix(token, "storage="):
-		if f.Kind != KindFile {
+		if !f.Kind.IsFile() {
 			return true, fmt.Errorf("orm: field %s: %s is only valid for file fields", fieldName, token)
 		}
 		option, value, _ := strings.Cut(token, "=")
@@ -382,6 +387,17 @@ func applyKindTagOption(f *Field, fieldName, token string) (bool, error) {
 			f.UploadTo = value
 		} else {
 			f.StorageAlias = value
+		}
+		return true, nil
+	case strings.HasPrefix(token, "width_field="), strings.HasPrefix(token, "height_field="):
+		if !f.Kind.IsFile() {
+			return true, fmt.Errorf("orm: field %s: %s is only valid for image fields", fieldName, token)
+		}
+		option, value, _ := strings.Cut(token, "=")
+		if option == "width_field" {
+			f.WidthField = value
+		} else {
+			f.HeightField = value
 		}
 		return true, nil
 	case token == "unpack_ipv4":
@@ -474,6 +490,11 @@ func applyTypeTag(f *Field, fieldName, typeName string) error {
 			return fmt.Errorf("orm: field %s: type=time is only valid for orm.Time or time.Time fields", fieldName)
 		}
 		f.Kind = KindTime
+	case "image":
+		if !f.Kind.IsFile() {
+			return fmt.Errorf("orm: field %s: type=image is only valid for orm.FieldFile fields", fieldName)
+		}
+		f.Kind = KindImage
 	case "duration":
 		if f.Kind != KindDuration {
 			return fmt.Errorf("orm: field %s: type=duration is only valid for time.Duration fields", fieldName)
@@ -541,6 +562,9 @@ func validateFieldOptions(f *Field, fieldName string) error {
 	if f.UnpackIPv4 && f.Protocol != "" && f.Protocol != "both" {
 		return fmt.Errorf("orm: field %s: unpack_ipv4 requires protocol=both", fieldName)
 	}
+	if (f.WidthField != "" || f.HeightField != "") && f.Kind != KindImage {
+		return fmt.Errorf("orm: field %s: width_field and height_field are only valid for image fields", fieldName)
+	}
 	return nil
 }
 
@@ -571,7 +595,7 @@ func parseKindDefault(kind Kind, raw string) (any, error) {
 			return nil, fmt.Errorf("invalid default %q: %w", raw, err)
 		}
 		return d, nil
-	case KindSlug, KindEmail, KindURL, KindFile:
+	case KindSlug, KindEmail, KindURL, KindFile, KindImage:
 		return raw, nil
 	case KindGenericIPAddress:
 		ip, err := normalizeIPAddress(raw, "both")
@@ -809,7 +833,7 @@ func bindField(d Dialect, f *Field, v any) (any, error) {
 		}
 	case KindGenericIPAddress:
 		return bindIPAddress(f, v)
-	case KindFile:
+	case KindFile, KindImage:
 		switch x := v.(type) {
 		case FieldFile:
 			return x.Name, nil
@@ -1119,7 +1143,7 @@ func assignFieldScanned(d Dialect, f *Field, dst reflect.Value, v any) error {
 	}
 
 	switch f.Kind {
-	case KindFile:
+	case KindFile, KindImage:
 		if dst.Type() == fieldFileType {
 			var name string
 			if err := assignScanned(reflect.ValueOf(&name).Elem(), v); err != nil {

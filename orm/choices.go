@@ -304,7 +304,7 @@ func applyMetaFieldHooks(m *Model, meta Meta, under []int) error {
 // another field is an error.
 func metaFileField(m *Model, option, name string, under []int) (*Field, bool, error) {
 	f, ok, err := metaField(m, option, name, under)
-	if err == nil && ok && f.Kind != KindFile {
+	if err == nil && ok && !f.Kind.IsFile() {
 		return nil, false, fmt.Errorf("orm: model %s: Meta.%s names field %q, which is not a file field", m.name, option, name)
 	}
 	return f, ok, err

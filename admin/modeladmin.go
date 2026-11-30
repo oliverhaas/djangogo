@@ -290,6 +290,7 @@ const (
 	BinaryField
 	GenericIPAddressField
 	FileField
+	ImageField
 	ForeignKey
 	OneToOneField
 	ManyToManyField

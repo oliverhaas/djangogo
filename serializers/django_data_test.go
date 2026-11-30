@@ -711,6 +711,8 @@ var serializerTestData = []dataTestRow{
 	{dataObj, 1003, &BigIntegerData{}, nil},
 	// No Go counterpart: (data_obj, 1004, LengthModel, 0): tests Python's __len__ == 0 truthiness on a model instance ("if related:" vs "if related is not None:").
 	// No Go counterpart: (data_obj, 1005, LengthModel, 1): companion row to PK=1004 for Python's __len__ truthiness on LengthModel.
+	{dataObj, 86, &ImageData{}, "file:///foo/bar/whiz.png"},
+	{dataObj, 88, &ImageData{}, ""},
 }
 
 // unsupportedSerializerTestData holds the rows from Django's test_data that
@@ -719,8 +721,6 @@ var unsupportedSerializerTestData = []unsupportedDataTestRow{
 	{feature: "FilePathField", helper: "data_obj", pk: 60, modelName: "FilePathData", data: "/foo/bar/whiz.txt"},
 	{feature: "FilePathField", helper: "data_obj", pk: 62, modelName: "FilePathData", data: ""},
 	{feature: "FilePathField", helper: "pk_obj", pk: 660, modelName: "FilePathPKData", data: "/foo/bar/whiz.txt"},
-	{feature: "ImageField", helper: "data_obj", pk: 86, modelName: "ImageData", data: "file:///foo/bar/whiz.png"},
-	{feature: "ImageField", helper: "data_obj", pk: 88, modelName: "ImageData", data: ""},
 	{feature: "an integer primary key that is not an auto field (an int64 pk is always auto, and an auto key of 0 counts as unset)", helper: "pk_obj", pk: 682, modelName: "IntegerPKData", data: int64(0)},
 }
 

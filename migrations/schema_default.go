@@ -37,7 +37,7 @@ func effectiveDefault(f FieldState, oneOff any) any {
 	case f.Default != nil:
 		return f.Default
 	case !f.Null && f.Blank && (f.Kind == orm.KindChar || f.Kind == orm.KindText ||
-		f.Kind == orm.KindSlug || f.Kind == orm.KindEmail || f.Kind == orm.KindURL || f.Kind == orm.KindFile):
+		f.Kind == orm.KindSlug || f.Kind == orm.KindEmail || f.Kind == orm.KindURL || f.Kind.IsFile()):
 		return ""
 	case (f.AutoNow || f.AutoNowAdd) && f.Kind == orm.KindDate:
 		return dateNowDefault{}

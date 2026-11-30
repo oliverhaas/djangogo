@@ -1,6 +1,7 @@
 package orm
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -29,12 +30,30 @@ import (
 // The methods that reach the storage work on a FieldFile that is bound to
 // its field: one that a query loaded, that Create or Save stored, or that
 // Model.File returns.
+//
+// A field of type FieldFile with the tag type=image is an image field
+// (Django's ImageField): it takes images that files.ReadImage reads, and its
+// width_field= and height_field= tags name integer fields of the model that
+// keep the size of the image. Go has no hook on the assignment of a field,
+// so Create and Save set them, as UpdateDimensionFields does: to the size of
+// new content, to nil or zero when the field names no file, and to the size
+// of the stored file when one of them is unset. After assigning the name of
+// another stored file, call UpdateDimensionFields with force.
 type FieldFile struct {
 	// Name is the name of the file in the storage, "" for no file.
 	Name string
 
 	field   *Field
 	pending *pendingFile
+	// image caches what readImage read.
+	image *imageRead
+}
+
+// imageRead is the result of FieldFile.readImage: the format and size of an
+// image, or the error of content that is no image.
+type imageRead struct {
+	img *files.Image
+	err error
 }
 
 // pendingFile is content that a FieldFile stores when its object is saved
@@ -145,6 +164,78 @@ func (ff FieldFile) Open() (io.ReadSeekCloser, error) {
 	return s.Open(ff.Name)
 }
 
+// Width returns the width in pixels of the image of the file: of the
+// content that a save stores, or of the stored file (Django's
+// ImageFieldFile.width). The result is cached.
+func (ff *FieldFile) Width() (int, error) {
+	img, err := ff.readImage()
+	if err != nil {
+		return 0, err
+	}
+	return img.Width, nil
+}
+
+// Height returns the height in pixels of the image of the file, as Width
+// does (Django's ImageFieldFile.height).
+func (ff *FieldFile) Height() (int, error) {
+	img, err := ff.readImage()
+	if err != nil {
+		return 0, err
+	}
+	return img.Height, nil
+}
+
+// notImageError reports content that files.ReadImage does not read, where
+// Django's get_image_dimensions returns (None, None).
+type notImageError struct{ err error }
+
+// Error returns the message of the error of files.ReadImage.
+func (e *notImageError) Error() string { return "orm: the file is not an image: " + e.err.Error() }
+
+// Unwrap returns the error of files.ReadImage.
+func (e *notImageError) Unwrap() error { return e.err }
+
+// readImage returns the format and size of the image of ff, read from the
+// pending content or from the stored file, and caches them. Content that
+// is no image gives a *notImageError.
+func (ff *FieldFile) readImage() (*files.Image, error) {
+	if ff.image != nil {
+		return ff.image.img, ff.image.err
+	}
+	var r io.Reader
+	if p := ff.pending; p != nil && ff.Name != "" {
+		switch {
+		case p.upload != nil:
+			f, err := p.upload.Open()
+			if err != nil {
+				return nil, err
+			}
+			defer func() { _ = f.Close() }()
+			r = f
+		case p.content != nil:
+			// Keep what ReadImage reads, for the save of the content.
+			var buf bytes.Buffer
+			r = io.TeeReader(p.content, &buf)
+			defer func(content io.Reader) { p.content = io.MultiReader(&buf, content) }(p.content)
+		}
+	}
+	if r == nil {
+		f, err := ff.Open()
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = f.Close() }()
+		r = f
+	}
+	img, err := files.ReadImage(r)
+	if err != nil {
+		ff.image = &imageRead{err: &notImageError{err}}
+	} else {
+		ff.image = &imageRead{img: img}
+	}
+	return ff.image.img, ff.image.err
+}
+
 // Delete removes the file from its storage and clears Name. It does nothing
 // for a FieldFile that names no file. Unlike Django's FieldFile.delete it
 // does not save the object; save it to write the cleared name.
@@ -159,7 +250,7 @@ func (ff *FieldFile) Delete() error {
 	if err := s.Delete(ff.Name); err != nil {
 		return err
 	}
-	ff.Name, ff.pending = "", nil
+	ff.Name, ff.pending, ff.image = "", nil, nil
 	return nil
 }
 
@@ -212,7 +303,8 @@ func (f *Field) GenerateFilename(instance any, filename string) (string, error) 
 // field f of instance, a pointer to an object (Django's
 // FileField.save_form_data). nil keeps the value, false and "" clear it, a
 // *files.UploadedFile is stored when the object is saved, and a name or a
-// FieldFile replaces the value.
+// FieldFile replaces the value. An image field updates its dimension fields,
+// as UpdateDimensionFields with force does.
 func (f *Field) SaveFormData(instance any, data any) error {
 	if data == nil {
 		return nil
@@ -238,6 +330,110 @@ func (f *Field) SaveFormData(instance any, data any) error {
 	default:
 		return fmt.Errorf("orm: field %s: cannot store %T in a file field", f.Name, data)
 	}
+	return f.UpdateDimensionFields(instance, true)
+}
+
+// UpdateDimensionFields sets the dimension fields of the image field f of
+// instance, a pointer to an object, to the width and height of its image
+// (Django's ImageField.update_dimension_fields): to nil or zero when the
+// field names no file or content that is no image. Without force it keeps
+// them when the field names no file or when each of them is set. It does
+// nothing for a field without dimension fields.
+func (f *Field) UpdateDimensionFields(instance any, force bool) error {
+	if f.Kind != KindImage || (f.widthField == nil && f.heightField == nil) {
+		return nil
+	}
+	ff, err := fileOf(f, instance, false)
+	if err != nil {
+		return err
+	}
+	if ff.Name == "" && !force {
+		return nil
+	}
+	v := reflect.ValueOf(instance).Elem()
+	if !force && dimensionSet(v, f.widthField) && dimensionSet(v, f.heightField) {
+		return nil
+	}
+	var size []any
+	if ff.Name != "" {
+		img, err := ff.readImage()
+		var notImage *notImageError
+		switch {
+		case err == nil:
+			size = []any{int64(img.Width), int64(img.Height)}
+		case !errors.As(err, &notImage):
+			return err
+		}
+	}
+	for i, d := range []*Field{f.widthField, f.heightField} {
+		if d == nil {
+			continue
+		}
+		var n any
+		if size != nil {
+			n = size[i]
+		}
+		if err := setDimension(v.FieldByIndex(d.Index), n); err != nil {
+			return fmt.Errorf("orm: field %s: %w", d.Name, err)
+		}
+	}
+	return nil
+}
+
+// dimensionSet reports whether the dimension field d of the struct v holds a
+// value other than nil and zero, which Django's update_dimension_fields
+// takes for a set one. A missing d counts as set.
+func dimensionSet(v reflect.Value, d *Field) bool {
+	if d == nil {
+		return true
+	}
+	fv := v.FieldByIndex(d.Index)
+	if fv.Kind() == reflect.Pointer {
+		return !fv.IsNil() && !fv.Elem().IsZero()
+	}
+	return !fv.IsZero()
+}
+
+// setDimension sets dst, a dimension field, to n, an int64, or to nil or
+// zero for a nil n.
+func setDimension(dst reflect.Value, n any) error {
+	if dst.Kind() != reflect.Pointer {
+		return assignScanned(dst, n)
+	}
+	if n == nil {
+		dst.SetZero()
+		return nil
+	}
+	p := reflect.New(dst.Type().Elem())
+	if err := assignScanned(p.Elem(), n); err != nil {
+		return err
+	}
+	dst.Set(p)
+	return nil
+}
+
+// resolveDimensionFields resolves the dimension fields of the image fields
+// of m, and reports a name that names no field of m.
+func resolveDimensionFields(m *Model) error {
+	for _, f := range m.fields {
+		if f.Kind != KindImage {
+			continue
+		}
+		for _, d := range []struct {
+			option, name string
+			dst          **Field
+		}{{"width_field", f.WidthField, &f.widthField}, {"height_field", f.HeightField, &f.heightField}} {
+			*d.dst = nil
+			if d.name == "" {
+				continue
+			}
+			df, ok := resolveMetaField(d.name, m.byName, m.byAttr, m.byColumn)
+			if !ok || df.Index == nil {
+				return fmt.Errorf("orm: model %s: field %s: %s %q names no field of the model", m.name, f.Name, d.option, d.name)
+			}
+			*d.dst = df
+		}
+	}
 	return nil
 }
 
@@ -245,7 +441,7 @@ func (f *Field) SaveFormData(instance any, data any) error {
 // the storage of f, as Django's FileDescriptor binds the value of the
 // attribute. For a field that is no file field ff is returned unchanged.
 func (f *Field) BindFile(ff FieldFile) FieldFile {
-	if f.Kind == KindFile {
+	if f.Kind.IsFile() {
 		ff.field = f
 	}
 	return ff
@@ -267,7 +463,7 @@ func (m *Model) File(instance any, name string) (*FieldFile, error) {
 // bound to f. A nullable field that holds nil gets a new FieldFile when
 // create is set; otherwise the result is a FieldFile outside instance.
 func fileOf(f *Field, instance any, create bool) (*FieldFile, error) {
-	if f.Kind != KindFile {
+	if !f.Kind.IsFile() {
 		return nil, fmt.Errorf("orm: field %s is not a file field", f.Name)
 	}
 	rv := reflect.ValueOf(instance)
@@ -297,17 +493,23 @@ func fileOf(f *Field, instance any, create bool) (*FieldFile, error) {
 // commitFiles stores the pending content of the file fields among fields of
 // the struct v, an instance of m, in their storages and writes the names
 // they get, as Django's FileField.pre_save does. It binds every file field
-// to its field.
+// to its field, and sets the dimension fields of the image fields (see
+// FieldFile).
 func commitFiles(m *Model, v reflect.Value, fields []*Field) error {
+	instance := v.Addr().Interface()
 	for _, f := range fields {
-		if f.Kind != KindFile || f.Index == nil {
+		if !f.Kind.IsFile() || f.Index == nil {
 			continue
 		}
-		ff, err := fileOf(f, v.Addr().Interface(), false)
+		ff, err := fileOf(f, instance, false)
 		if err != nil {
 			return err
 		}
-		if err := ff.commit(m, v.Addr().Interface()); err != nil {
+		pending := ff.pending != nil
+		if err := ff.commit(m, instance); err != nil {
+			return err
+		}
+		if err := f.UpdateDimensionFields(instance, pending || ff.Name == ""); err != nil {
 			return err
 		}
 	}
@@ -336,6 +538,14 @@ func (ff *FieldFile) commit(m *Model, instance any) error {
 	s, err := f.FileStorage()
 	if err != nil {
 		return err
+	}
+	if f.Kind == KindImage && (f.widthField != nil || f.heightField != nil) {
+		// Read the size from the content, as Django's ImageFieldFile does,
+		// so that a storage that does not read files keeps it.
+		var notImage *notImageError
+		if _, err := ff.readImage(); err != nil && !errors.As(err, &notImage) {
+			return err
+		}
 	}
 	content := p.content
 	if p.upload != nil {

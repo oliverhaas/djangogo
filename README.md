@@ -180,9 +180,10 @@ Djan-Go-Go covers a large part of Django's developer experience, but not all of
 it. The known gaps are below. The template engine's divergences from Django are
 listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
 
-- **Model fields:** no image, file path or generated fields and no
+- **Model fields:** no file path or generated fields and no
   composite primary keys. `FieldFile.Delete` removes the file but does not
-  save the object, where Django's `delete()` saves it. No field has a `db_default`. A callable default and the
+  save the object, where Django's `delete()` saves it. An image field sets
+  its width and height fields at save, not on assignment. No field has a `db_default`. A callable default and the
   value of `on_delete=SET(callable)` come from `orm.Meta.DefaultFunc` and
   `orm.Meta.OnDeleteSet`, whose functions get a context. Use a pointer field
   (`*int64`) for a nullable column: a plain field reads NULL as its zero value.

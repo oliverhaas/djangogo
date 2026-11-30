@@ -126,7 +126,7 @@ func constructSearchSpec(m *orm.Model, raw string) searchSpec {
 // valid exact-match search terms.
 func isTextKind(k orm.Kind) bool {
 	switch k {
-	case orm.KindChar, orm.KindText, orm.KindSlug, orm.KindEmail, orm.KindURL, orm.KindFile:
+	case orm.KindChar, orm.KindText, orm.KindSlug, orm.KindEmail, orm.KindURL, orm.KindFile, orm.KindImage:
 		return true
 	default:
 		return false

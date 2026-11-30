@@ -1483,6 +1483,16 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   URL, and the serializers write the name. The checks `fields.E201` and
   `fields.E202` report a file field that is a primary key and an absolute
   `upload_to`.
+- Models store images: an `orm.FieldFile` field with the tag `type=image`
+  is Django's `ImageField`. The tags `width_field=` and `height_field=`
+  name integer fields of the model, and `Create` and `Save` set them from
+  new content, or from the stored file when they hold no value, and clear
+  them when the field names no file. Content that is no image sets them
+  to zero or nil. `FieldFile.Width` and `FieldFile.Height` read the size of
+  the image once. After assigning the name of another stored file, call
+  `Field.UpdateDimensionFields`, which Django's descriptor runs on each
+  assignment. Model forms get a `forms.ImageField`, and the serializers
+  write the name.
 
 ### Changed
 

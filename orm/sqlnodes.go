@@ -51,7 +51,7 @@ func fieldValueType(f *Field) valueType {
 		return typeFloat
 	case KindDecimal:
 		return typeDecimal
-	case KindChar, KindText, KindSlug, KindEmail, KindURL, KindGenericIPAddress, KindFile:
+	case KindChar, KindText, KindSlug, KindEmail, KindURL, KindGenericIPAddress, KindFile, KindImage:
 		return typeString
 	case KindBool:
 		return typeBool

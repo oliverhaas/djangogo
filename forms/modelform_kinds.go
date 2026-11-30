@@ -145,6 +145,11 @@ func kindField(mf *orm.Field, opts []FieldOption) ([]FieldOption, fieldClass) {
 			opts = append(opts, MaxLength(mf.MaxLength))
 		}
 		return opts, Class(NewFileField)
+	case orm.KindImage:
+		if mf.MaxLength > 0 {
+			opts = append(opts, MaxLength(mf.MaxLength))
+		}
+		return opts, Class(NewImageField)
 	case orm.KindGenericIPAddress:
 		if mf.Protocol != "" {
 			opts = append(opts, Protocol(mf.Protocol))

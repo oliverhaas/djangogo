@@ -472,7 +472,7 @@ func formatFieldHTML(m *orm.Model, obj any, f *orm.Field, fv reflect.Value, empt
 
 	// A file links to its URL unless avoidLink is set; a file whose URL
 	// fails shows its name.
-	if ff, ok := val.(orm.FieldFile); ok && f.Kind == orm.KindFile {
+	if ff, ok := val.(orm.FieldFile); ok && f.Kind.IsFile() {
 		if ff.Name == "" {
 			return forms.Escape(emptyVal), extraClasses
 		}

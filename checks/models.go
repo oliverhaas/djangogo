@@ -136,7 +136,7 @@ func checkField(reg *orm.Registry, m *orm.Model, f *orm.Field) []Message {
 	if f.Kind == orm.KindChar {
 		messages = append(messages, checkMaxLength(f, obj)...)
 	}
-	if f.Kind == orm.KindFile {
+	if f.Kind.IsFile() {
 		messages = append(messages, checkFileField(f, obj)...)
 	}
 	if f.Rel != nil {
