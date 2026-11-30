@@ -46,8 +46,8 @@ func (s fsCustomValidNameStorage) GenerateFilename(filename string) (string, err
 }
 
 // fsStorage is Django's file_storage.Storage. The Go port leaves out
-// storage_callable_class (a storage class as storage), db_default (no
-// db_default yet) and lazy_storage (no lazy objects). StorageCallableDefault
+// storage_callable_class (a storage class as storage) and lazy_storage
+// (no lazy objects). StorageCallableDefault
 // has no storage, so it uses the default storage, as Django's
 // callable_default_storage gives it.
 type fsStorage struct {
@@ -61,6 +61,7 @@ type fsStorage struct {
 	StorageCallable        orm.FieldFile `orm:"upload_to=storage_callable"`
 	StorageCallableDefault orm.FieldFile `orm:"upload_to=storage_callable_default"`
 	Default                orm.FieldFile `orm:"upload_to=tests;default=tests/default.txt"`
+	DBDefault              orm.FieldFile `orm:"upload_to=tests;db_default=tests/db_default.txt"`
 	Empty                  orm.FieldFile
 	LimitedLength          orm.FieldFile `orm:"upload_to=tests;max_length=20"`
 	ExtendedLength         orm.FieldFile `orm:"upload_to=tests;max_length=1024"`
@@ -92,6 +93,7 @@ func (*fsStorage) Meta() orm.Meta {
 			"CustomValidName": fsCustomValidNameStorage{fsTempStorage},
 			"StorageCallable": fsCallableStorage(),
 			"Default":         fsTempStorage,
+			"DBDefault":       fsTempStorage,
 			"Empty":           fsTempStorage,
 			"LimitedLength":   fsTempStorage,
 			"ExtendedLength":  fsTempStorage,
@@ -406,8 +408,37 @@ func TestFileFieldStorageFilefieldDefault(t *testing.T) {
 }
 
 // Ported from Django: tests/file_storage/tests.py::FileFieldStorageTests.test_filefield_db_default
+//
+// Go: the second half, which reads the file of the field of a new
+// unsaved object, is not ported. The field of a Go struct holds its zero
+// value until an insert returns the database default.
 func TestFileFieldStorageFilefieldDBDefault(t *testing.T) {
-	t.Skip("FIXME-PORT: db_default is not supported yet")
+	eachFS(t, func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		if _, err := fsTempStorage.Save("tests/db_default.txt", strings.NewReader("default content"), 0); err != nil {
+			t.Fatal(err)
+		}
+		obj := &fsStorage{}
+		if err := orm.Query[fsStorage](db).Create(ctx, obj); err != nil {
+			t.Fatal(err)
+		}
+		m, _ := db.Registry().ModelOf(obj)
+		ff, err := m.File(obj, "DBDefault")
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, ff.Name, "tests/db_default.txt")
+		djangotest.AssertEqual(t, fsRead(t, ff), "default content")
+
+		// The file is not deleted, even if there are no more objects using
+		// it.
+		fsDelete(t, db, obj)
+		exists, err := fsTempStorage.Exists("tests/db_default.txt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, exists, true)
+	})
 }
 
 // Ported from Django: tests/file_storage/tests.py::FileFieldStorageTests.test_empty_upload_to

@@ -26,7 +26,8 @@ func (r *Registry) registerProxy(app, label string, st reflect.Type, meta Meta) 
 	}
 	if len(meta.Choices) > 0 || len(meta.ChoicesFunc) > 0 || len(meta.Validators) > 0 ||
 		len(meta.ErrorMessages) > 0 || len(meta.LimitChoicesTo) > 0 || len(meta.LimitChoicesToFunc) > 0 ||
-		len(meta.DefaultFunc) > 0 || len(meta.OnDeleteSet) > 0 || len(meta.UploadTo) > 0 || len(meta.Storage) > 0 {
+		len(meta.DefaultFunc) > 0 || len(meta.DBDefault) > 0 || len(meta.OnDeleteSet) > 0 ||
+		len(meta.UploadTo) > 0 || len(meta.Storage) > 0 {
 		return nil, fmt.Errorf("orm: proxy model %s: the options of the fields belong to the concrete model %s",
 			name, base.ConcreteModel().Label())
 	}

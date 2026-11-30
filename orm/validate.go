@@ -420,7 +420,7 @@ func CleanFields(m *Model, instance any, opts ...CleanOption) error {
 func (m *Model) CleanFields(instance any, opts ...CleanOption) error {
 	cfg := defaultCleanConfig(opts)
 	exclude := m.normalizeExclude(cfg.exclude)
-	return cleanFieldsInternal(context.Background(), nil, m, instance, exclude)
+	return cleanFieldsInternal(context.Background(), nil, m, instance, exclude, cfg)
 }
 
 // ValidateUnique checks single-field unique constraints, primary-key uniqueness
@@ -466,7 +466,7 @@ func (m *Model) FullClean(ctx context.Context, db *DB, instance any, opts ...Cle
 	exclude := m.normalizeExclude(cfg.exclude)
 	errMap := map[string][]*ValidationError{}
 
-	if err := cleanFieldsInternal(ctx, db, m, instance, exclude); err != nil {
+	if err := cleanFieldsInternal(ctx, db, m, instance, exclude, cfg); err != nil {
 		var ve *ValidationError
 		if !errors.As(err, &ve) {
 			return err
@@ -653,18 +653,24 @@ func (m *Model) inspectInstance(instance any) (reflect.Value, error) {
 }
 
 // cleanFieldsInternal cleans every non-excluded field on instance, including
-// foreign key existence checks when db is non-nil.
-func cleanFieldsInternal(ctx context.Context, db *DB, m *Model, instance any, exclude map[string]bool) error {
+// foreign key existence checks when db is non-nil. A field of a new object
+// that leaves its column to its database default is not cleaned, as in
+// Django.
+func cleanFieldsInternal(ctx context.Context, db *DB, m *Model, instance any, exclude map[string]bool, cfg cleanConfig) error {
 	rv, err := m.inspectInstance(instance)
 	if err != nil {
 		return err
 	}
+	adding := instanceAdding(m, rv, cfg)
 	errs := map[string][]*ValidationError{}
 	for _, f := range m.fields {
 		if exclude[f.Attr] {
 			continue
 		}
 		fv := rv.FieldByIndex(f.Index)
+		if adding && f.usesDBDefault(fv) {
+			continue
+		}
 		// Auto-generated primary keys have blank=True in Django and are
 		// populated by the database on insert.
 		if f.Kind == KindAuto && fv.IsZero() {
@@ -793,6 +799,13 @@ func validateUniqueInternal(ctx context.Context, db *DB, m *Model, instance any,
 				break
 			}
 			fv := rv.FieldByIndex(f.Index)
+			if adding && f.usesDBDefault(fv) {
+				// The row gets the database default, Django's
+				// DatabaseDefault, which a lookup resolves to its
+				// expression.
+				filterArgs = append(filterArgs, f.Column, *f.DBDefault)
+				continue
+			}
 			if f.PrimaryKey && !adding {
 				skipped = true
 				break

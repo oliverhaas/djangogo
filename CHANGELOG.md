@@ -1672,6 +1672,14 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   ordering that decides the row. `Aggregate`, `Delete` and an aggregate
   annotation return an error with field names, as in Django. On SQLite,
   `Distinct` with field names returns an error.
+- Fields can have a database default, Django's `db_default`: a literal in
+  the `db_default=` tag, or an expression without field references in
+  `orm.Meta.DBDefault`, such as `Now()` or `Pi().Add(4.5)`. `CreateTables`
+  writes it into the column. A new object whose field holds its zero value
+  and has no `default=` leaves the column to the database, and `Create`,
+  `Save` and `BulkCreate` read the value back into the field.
+  `FullClean`, `ValidateUnique` and the constraints check the database
+  default in place of the zero value. Migrations do not carry it yet.
 
 ### Changed
 

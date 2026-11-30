@@ -168,8 +168,8 @@ func applyWithChoices(modelName string, byName, byAttr, byColumn map[string]*Fie
 
 // applyMetaFieldHooks applies Meta.Choices, Meta.ChoicesFunc, Meta.Validators,
 // Meta.ErrorMessages, Meta.LimitChoicesTo, Meta.LimitChoicesToFunc,
-// Meta.DefaultFunc, Meta.OnDeleteSet, Meta.UploadTo, Meta.Storage and
-// Meta.Path to the model's fields during registration. A non-nil under limits them to the
+// Meta.DefaultFunc, Meta.DBDefault, Meta.OnDeleteSet, Meta.UploadTo,
+// Meta.Storage and Meta.Path to the model's fields during registration. A non-nil under limits them to the
 // fields under that index sequence, those of an embedded abstract base: a
 // key that names a field of the model that replaces a field of the base is
 // skipped.
@@ -265,6 +265,19 @@ func applyMetaFieldHooks(m *Model, meta Meta, under []int) error {
 		}
 		f.HasDefault = true
 		f.DefaultFunc = fn
+	}
+	for fieldName, e := range meta.DBDefault {
+		f, ok, err := metaField(m, "DBDefault", fieldName, under)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			continue
+		}
+		if f.DBDefault != nil || f.hasDBDefaultRaw {
+			return fmt.Errorf("orm: model %s: field %q cannot have both a db_default= tag and Meta.DBDefault", m.name, f.Name)
+		}
+		f.DBDefault = &e
 	}
 	for fieldName, fn := range meta.OnDeleteSet {
 		f, ok, err := metaField(m, "OnDeleteSet", fieldName, under)

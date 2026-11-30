@@ -116,6 +116,7 @@ func consModels() []any {
 	return []any{djangotest.App("constraints",
 		&consProduct{}, &consUniqueProduct{}, &consConditionProduct{},
 		&consChildModel{}, &consJSONFieldModel{}, &consParentLink{}, &consSingleUnique{},
+		&consDatabaseDefault{},
 	)}
 }
 
@@ -379,9 +380,71 @@ func TestConstraintsCheckValidateJSONFieldExact(t *testing.T) {
 	})
 }
 
-// No Go counterpart: CheckConstraintTests.test_validate_generated_field_stored,
-// test_validate_generated_field_virtual and test_database_default need
-// GeneratedField and db_default, which the orm does not have.
+// No Go counterpart: CheckConstraintTests.test_validate_generated_field_stored
+// and test_validate_generated_field_virtual need GeneratedField, which the
+// orm does not have.
+
+// consDatabaseDefault is tests/constraints/models.py::ModelWithDatabaseDefault.
+type consDatabaseDefault struct {
+	ID                 int64
+	Field              string `orm:"max_length=255"`
+	FieldWithDBDefault string `orm:"max_length=255"`
+}
+
+// Meta gives field_with_db_default its database default, Django's
+// db_default=Value("field_with_db_default").
+func (consDatabaseDefault) Meta() orm.Meta {
+	return orm.Meta{
+		VerboseName: "model with database default",
+		DBDefault:   map[string]orm.Expr{"field_with_db_default": orm.Value("field_with_db_default")},
+	}
+}
+
+// Ported from Django: tests/constraints/tests.py::CheckConstraintTests.test_database_default
+func TestConstraintsCheckDatabaseDefault(t *testing.T) {
+	djangotest.EachDB(t, consModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		assertValid(t, orm.CheckConstraint{
+			Condition: orm.Q("field_with_db_default", "field_with_db_default"),
+			Name:      "check_field_with_db_default",
+		}.Validate(ctx, db, &consDatabaseDefault{}))
+
+		// Ensure that a check also does not silently pass with either
+		// FieldError or DatabaseError when checking with a db_default.
+		assertViolation(t, orm.CheckConstraint{
+			Condition: orm.Q("field_with_db_default", "field_with_db_default", "field", "field"),
+			Name:      "check_field_with_db_default_2",
+		}.Validate(ctx, db, &consDatabaseDefault{Field: "not-field"}),
+			"Constraint “check_field_with_db_default_2” is violated.")
+
+		assertViolation(t, orm.CheckConstraint{
+			Condition: orm.Q("field_with_db_default", "field_with_db_default"),
+			Name:      "check_field_with_db_default",
+		}.Validate(ctx, db, &consDatabaseDefault{FieldWithDBDefault: "other value"}),
+			"Constraint “check_field_with_db_default” is violated.")
+	})
+}
+
+// Ported from Django: tests/constraints/tests.py::UniqueConstraintTests.test_database_default
+func TestConstraintsUniqueDatabaseDefault(t *testing.T) {
+	djangotest.EachDB(t, consModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		byField := orm.UniqueConstraint{Fields: []string{"field_with_db_default"}, Name: "unique_field_with_db_default"}
+		byExpression := orm.UniqueConstraint{
+			Expressions: []orm.Expr{orm.Upper("field_with_db_default")},
+			Name:        "unique_field_with_db_default_expression",
+		}
+		assertValid(t, byField.Validate(ctx, db, &consDatabaseDefault{}))
+		assertValid(t, byExpression.Validate(ctx, db, &consDatabaseDefault{}))
+
+		create(t, db, &consDatabaseDefault{})
+
+		assertViolation(t, byField.Validate(ctx, db, &consDatabaseDefault{}),
+			"Model with database default with this Field with db default already exists.")
+		assertViolation(t, byExpression.Validate(ctx, db, &consDatabaseDefault{}),
+			"Constraint “unique_field_with_db_default_expression” is violated.")
+	})
+}
 
 // Ported from Django: tests/constraints/tests.py::UniqueConstraintTests.test_database_constraint
 func TestConstraintsUniqueDatabaseConstraint(t *testing.T) {
@@ -667,8 +730,7 @@ func TestConstraintsUniqueName(t *testing.T) {
 // test_invalid_include_argument, test_invalid_opclasses_argument,
 // test_opclasses_and_fields_same_length and test_expressions_with_opclasses
 // need the deferrable, include and opclasses options, which UniqueConstraint
-// does not have. test_invalid_nulls_distinct_argument is a type error in Go,
-// and test_database_default needs db_default.
+// does not have. test_invalid_nulls_distinct_argument is a type error in Go.
 
 // Ported from Django: tests/constraints/tests.py::UniqueConstraintTests.test_requires_field_or_expression
 // Ported from Django: tests/constraints/tests.py::UniqueConstraintTests.test_expressions_and_fields_mutually_exclusive

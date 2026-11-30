@@ -55,6 +55,12 @@ type deferredFK struct {
 // table without its foreign keys when one refers to a table that does not
 // exist yet, and the foreign keys go to later.
 func (db *DB) createTable(ctx context.Context, m *Model, created map[*Model]bool, later *[]deferredFK) error {
+	for _, f := range m.LocalFields() {
+		// ColumnType leaves out a database default without SQL; report it.
+		if _, err := DBDefaultSQL(db.dialect, f); err != nil {
+			return fmt.Errorf("orm: create table %s: %w", m.Table(), err)
+		}
+	}
 	defs, stmts, err := db.constraintsDDL(m)
 	if err != nil {
 		return err

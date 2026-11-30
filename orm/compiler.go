@@ -1312,12 +1312,13 @@ func genericCastType(d Dialect, gr *GenericRelation, onParent bool) string {
 	return ""
 }
 
-// castType returns the column type of f without the column constraints, the
-// type that a CAST to the type of f names. An auto primary key casts to its
+// castType returns the column type of f without the column constraints and
+// the database default, the type that a CAST to the type of f names. An auto primary key casts to its
 // integer type.
 func castType(d Dialect, f *Field) string {
 	bare := *f
 	bare.Column, bare.Null, bare.Unique, bare.PrimaryKey = "", true, false, false
+	bare.DBDefault = nil
 	if bare.Kind == KindAuto {
 		bare.Kind = KindBigInt
 	}

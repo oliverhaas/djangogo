@@ -2,6 +2,7 @@ package orm
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"strconv"
@@ -137,6 +138,15 @@ type Field struct {
 	// DefaultFunc is the function of Meta.DefaultFunc, Django's callable
 	// default, or nil. DefaultValue calls it.
 	DefaultFunc ValueFunc
+	// DBDefault is the database default of the column, Django's
+	// db_default: an expression that the database evaluates for a new row
+	// whose insert leaves the column out. A db_default= tag gives a literal
+	// value of the field, Meta.DBDefault any expression that
+	// Expr.AllowedDefault allows, such as Now(). A new object gets it for a
+	// field without a default that holds its zero value; Create and
+	// BulkCreate read it back into the field where the database returns
+	// the inserted values. It is nil for a field without one.
+	DBDefault *Expr
 	// AutoNowAdd stamps a KindDateTime field with the current time on Create only.
 	AutoNowAdd bool
 	// AutoNow stamps a KindDateTime field with the current time on every Create
@@ -239,6 +249,11 @@ type Field struct {
 	// defaultRaw is the text of the default= tag of a relation, which
 	// Resolve parses against the primary key of the target.
 	defaultRaw string
+	// dbDefaultRaw is the text of the db_default= tag of a relation, which
+	// Resolve parses against the primary key of the target when
+	// hasDBDefaultRaw is set.
+	dbDefaultRaw    string
+	hasDBDefaultRaw bool
 }
 
 // DefaultValue returns the default of f, Django's Field.get_default: what
@@ -474,6 +489,13 @@ func applyTagOption(f *Field, fieldName, token string) error {
 		}
 		f.HasDefault = true
 		f.Default = val
+	case strings.HasPrefix(token, "db_default="):
+		val, err := parseDBDefault(f.Kind, token[len("db_default="):])
+		if err != nil {
+			return fmt.Errorf("orm: field %s: %w", fieldName, err)
+		}
+		e := Value(val)
+		f.DBDefault = &e
 	default:
 		return fmt.Errorf("orm: field %s: unknown tag option %q", fieldName, token)
 	}
@@ -510,13 +532,30 @@ func parseDefault(kind Kind, raw string) (any, error) {
 	}
 }
 
+// parseDBDefault parses a db_default= tag value like a default= one. A tag
+// cannot give the database default of a datetime field or a fresh UUID;
+// Meta.DBDefault gives those, such as Now().
+func parseDBDefault(kind Kind, raw string) (any, error) {
+	if kind == KindDateTime {
+		return nil, errors.New("db_default= is not supported for datetime fields; use Meta.DBDefault")
+	}
+	v, err := parseDefault(kind, raw)
+	if err != nil {
+		return nil, err
+	}
+	if v == DefaultUUID4 {
+		return nil, fmt.Errorf("invalid db_default %q: use Meta.DBDefault", raw)
+	}
+	return v, nil
+}
+
 // applyRelationTagOption applies a single parsed tag token to a relation field.
 // A relation field accepts the common options (null, unique, blank, index,
 // editable=, verbose_name=, help_text=, unique_for_date=, unique_for_year=,
 // unique_for_month=, column=), on_delete=, db_constraint=, to= (on an
-// AnyFK), to_field= and default= (a key of the target, empty for NULL), but
-// rejects scalar-only
-// options such as max_length, type=text, and pk.
+// AnyFK), to_field=, default= (a key of the target, empty for NULL) and
+// db_default= (a key of the target), but rejects scalar-only options such
+// as max_length, type=text, and pk.
 func applyRelationTagOption(f *Field, fieldName, token string) error {
 	if handled, err := applyCommonTagOption(f, fieldName, token); handled || err != nil {
 		return err
@@ -538,6 +577,9 @@ func applyRelationTagOption(f *Field, fieldName, token string) error {
 	case strings.HasPrefix(token, "default="):
 		f.HasDefault = true
 		f.defaultRaw = token[len("default="):]
+	case strings.HasPrefix(token, "db_default="):
+		f.hasDBDefaultRaw = true
+		f.dbDefaultRaw = token[len("db_default="):]
 	case strings.HasPrefix(token, "db_constraint="):
 		return applyDBConstraintTag(f, fieldName, token)
 	case strings.HasPrefix(token, "to="):

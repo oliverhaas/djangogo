@@ -40,6 +40,11 @@ type Features struct {
 	// for each value of the expressions in parentheses, as on PostgreSQL
 	// (Django's can_distinct_on_fields).
 	DistinctOnFields bool
+	// DefaultKeywordInInsert reports that a row of an INSERT can write
+	// DEFAULT for a column, as on PostgreSQL (Django's
+	// supports_default_keyword_in_insert). Without it an insert writes the
+	// database default of the column itself.
+	DefaultKeywordInInsert bool
 }
 
 // FeatureDialect is an optional capability of a Dialect: it reports the

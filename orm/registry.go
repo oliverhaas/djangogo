@@ -417,6 +417,17 @@ func parseRelationKeys(m *Model, f *Field) error {
 		}
 		f.Default = key
 	}
+	if f.hasDBDefaultRaw {
+		if f.dbDefaultRaw == "" {
+			return fmt.Errorf("orm: model %s field %s: db_default must not be empty", m.name, f.Name)
+		}
+		key, err := parse("db_default", f.dbDefaultRaw)
+		if err != nil {
+			return err
+		}
+		e := Value(key)
+		f.DBDefault = &e
+	}
 	if f.Rel.hasSetValue {
 		key, err := parse("on_delete=set", f.Rel.setRaw)
 		if err != nil {

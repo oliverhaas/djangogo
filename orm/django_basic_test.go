@@ -180,6 +180,44 @@ func TestBasicQuerysetsCheckingForMembership(t *testing.T) {
 	})
 }
 
+// basPrimaryKeyWithDBDefault is tests/basic/models.py::PrimaryKeyWithDbDefault.
+type basPrimaryKeyWithDBDefault struct {
+	UUID int64 `orm:"pk;db_default=1"`
+}
+
+// basPrimaryKeyWithFalseyDBDefault is
+// tests/basic/models.py::PrimaryKeyWithFalseyDbDefault.
+type basPrimaryKeyWithFalseyDBDefault struct {
+	UUID int64 `orm:"pk;db_default=0"`
+}
+
+// Ported from Django: tests/basic/tests.py::ModelInstanceCreationTests.test_save_primary_with_db_default
+func TestBasicSavePrimaryWithDBDefault(t *testing.T) {
+	models := []any{djangotest.App("basic", &basPrimaryKeyWithDBDefault{})}
+	djangotest.EachDB(t, models, func(t *testing.T, db *orm.DB) {
+		// An UPDATE attempt is skipped when a primary key has db_default.
+		obj := &basPrimaryKeyWithDBDefault{}
+		djangotest.AssertNumQueries(t, db, 1, func() {
+			if err := orm.Query[basPrimaryKeyWithDBDefault](db).Save(context.Background(), obj); err != nil {
+				t.Fatalf("Save: %v", err)
+			}
+		})
+		djangotest.AssertEqual(t, obj.UUID, int64(1))
+	})
+}
+
+// Ported from Django: tests/basic/tests.py::ModelInstanceCreationTests.test_save_primary_with_falsey_db_default
+func TestBasicSavePrimaryWithFalseyDBDefault(t *testing.T) {
+	models := []any{djangotest.App("basic", &basPrimaryKeyWithFalseyDBDefault{})}
+	djangotest.EachDB(t, models, func(t *testing.T, db *orm.DB) {
+		djangotest.AssertNumQueries(t, db, 1, func() {
+			if err := orm.Query[basPrimaryKeyWithFalseyDBDefault](db).Save(context.Background(), &basPrimaryKeyWithFalseyDBDefault{}); err != nil {
+				t.Fatalf("Save: %v", err)
+			}
+		})
+	})
+}
+
 // Ported from Django: tests/basic/tests.py::ModelTest.test_queryset_delete_removes_all_items_in_that_queryset
 func TestBasicQuerysetDeleteRemovesAllItemsInThatQueryset(t *testing.T) {
 	djangotest.EachDB(t, basModels(), func(t *testing.T, db *orm.DB) {

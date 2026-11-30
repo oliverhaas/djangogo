@@ -40,7 +40,8 @@ func (Dialect) SupportsReturning() bool { return true }
 //
 // Rules:
 //   - KindAuto -> "INTEGER PRIMARY KEY AUTOINCREMENT"
-//   - Otherwise: base type + optional constraints (NOT NULL, PRIMARY KEY, UNIQUE)
+//   - Otherwise: base type + the database default of DBDefault + optional
+//     constraints (NOT NULL, PRIMARY KEY, UNIQUE)
 func (d Dialect) ColumnType(f *orm.Field) string {
 	if f.Kind == orm.KindAuto {
 		return "INTEGER PRIMARY KEY AUTOINCREMENT"
@@ -107,6 +108,13 @@ func (d Dialect) ColumnType(f *orm.Field) string {
 	var b strings.Builder
 
 	b.WriteString(base)
+
+	// An invalid database default renders nothing here; CreateTable reports
+	// its error before it writes the statement.
+	if def, err := orm.DBDefaultSQL(d, f); err == nil && def != "" {
+		b.WriteByte(' ')
+		b.WriteString(def)
+	}
 
 	if !f.Null {
 		b.WriteString(" NOT NULL")

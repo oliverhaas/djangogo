@@ -348,8 +348,9 @@ func (db *DB) updateRow(ctx context.Context, m *Model, part tablePart, v reflect
 // statement into the table of part. All objects must agree on whether their
 // auto key is set: when it is zero the column is left to the database and
 // the generated keys are written back into the structs, where the dialect
-// can return them. With ignoreConflicts a row that violates a constraint is
-// skipped and no key is written back.
+// can return them. A field that leaves its column to its database default
+// gets the returned value too. With ignoreConflicts a row that violates a
+// constraint is skipped and nothing is written back.
 func (db *DB) insert(ctx context.Context, m *Model, part tablePart, objs []reflect.Value, ignoreConflicts bool) error {
 	if len(objs) == 0 {
 		return nil
@@ -357,14 +358,7 @@ func (db *DB) insert(ctx context.Context, m *Model, part tablePart, objs []refle
 	d := db.dialect
 	pk := part.pk
 	generated := pk != nil && pk.Kind == KindAuto && objs[0].FieldByIndex(pk.Index).IsZero()
-
-	fields := make([]*Field, 0, len(part.fields))
-	for _, f := range part.fields {
-		if generated && f == pk {
-			continue
-		}
-		fields = append(fields, f)
-	}
+	fields := insertFields(part, objs, generated)
 
 	w := newSQLWriter(d)
 	w.write("INSERT INTO ")
@@ -374,42 +368,34 @@ func (db *DB) insert(ctx context.Context, m *Model, part tablePart, objs []refle
 			return fmt.Errorf("orm: insert %s: a model without columns to insert is created one row at a time", m.Name())
 		}
 		w.write(" DEFAULT VALUES")
-	} else {
-		w.write(" (")
-		for i, f := range fields {
-			if i > 0 {
-				w.write(", ")
-			}
-			w.ident(f.Column)
-		}
-		w.write(") VALUES ")
-		for r, obj := range objs {
-			if r > 0 {
-				w.write(", ")
-			}
-			w.write("(")
-			for i, f := range fields {
-				if i > 0 {
-					w.write(", ")
-				}
-				arg, err := bindField(d, f, obj.FieldByIndex(f.Index).Interface())
-				if err != nil {
-					return fmt.Errorf("orm: insert %s: %w", m.Name(), err)
-				}
-				w.param(arg)
-			}
-			w.write(")")
-		}
+	} else if err := writeInsertValues(w, fields, objs); err != nil {
+		return fmt.Errorf("orm: insert %s: %w", m.Name(), err)
 	}
 	// A row of defaults has no value that could conflict.
 	if ignoreConflicts && len(fields) > 0 {
 		w.write(" ON CONFLICT DO NOTHING")
 	}
 
-	if generated && !ignoreConflicts && d.SupportsReturning() {
+	var returning []*Field
+	if !ignoreConflicts && d.SupportsReturning() {
+		if generated {
+			returning = append(returning, pk)
+		}
+		for _, f := range part.fields {
+			if f.DBDefault != nil {
+				returning = append(returning, f)
+			}
+		}
+	}
+	if len(returning) > 0 {
 		w.write(" RETURNING ")
-		w.ident(pk.Column)
-		return db.insertReturning(ctx, m, pk, objs, w)
+		for i, f := range returning {
+			if i > 0 {
+				w.write(", ")
+			}
+			w.ident(f.Column)
+		}
+		return db.insertReturning(ctx, m, returning, generated, objs, w)
 	}
 	result, err := db.conn(ctx).ExecContext(ctx, w.String(), w.args...)
 	if err != nil {
@@ -426,9 +412,99 @@ func (db *DB) insert(ctx context.Context, m *Model, part tablePart, objs []refle
 	return nil
 }
 
-// insertReturning runs an INSERT ... RETURNING pk and writes the keys back
-// into the field pk of objs, which the database returns in insertion order.
-func (db *DB) insertReturning(ctx context.Context, m *Model, pk *Field, objs []reflect.Value, w *sqlWriter) error {
+// insertFields returns the fields of part whose columns an insert of objs
+// names: all but a generated key and a column that every row leaves to its
+// database default. Such a column stays when it is the last one of an
+// insert of several rows, which DEFAULT VALUES cannot write.
+func insertFields(part tablePart, objs []reflect.Value, generated bool) []*Field {
+	all := make([]*Field, 0, len(part.fields))
+	for _, f := range part.fields {
+		if generated && f == part.pk {
+			continue
+		}
+		all = append(all, f)
+	}
+	fields := make([]*Field, 0, len(all))
+	for i, f := range all {
+		others := len(fields) + len(all) - i - 1
+		if (len(objs) == 1 || others > 0) && allUseDBDefault(f, objs) {
+			continue
+		}
+		fields = append(fields, f)
+	}
+	return fields
+}
+
+// allUseDBDefault reports whether every row of objs leaves the column of f
+// to its database default.
+func allUseDBDefault(f *Field, objs []reflect.Value) bool {
+	if f.DBDefault == nil {
+		return false
+	}
+	for _, obj := range objs {
+		if !f.usesDBDefault(obj.FieldByIndex(f.Index)) {
+			return false
+		}
+	}
+	return true
+}
+
+// writeInsertValues writes the column list and the VALUES rows of an insert
+// of the fields of objs. A row that leaves a column to its database default
+// writes DEFAULT, or the default itself on a dialect without the keyword in
+// a VALUES list, as Django's DatabaseDefault does.
+func writeInsertValues(w *sqlWriter, fields []*Field, objs []reflect.Value) error {
+	w.write(" (")
+	for i, f := range fields {
+		if i > 0 {
+			w.write(", ")
+		}
+		w.ident(f.Column)
+	}
+	w.write(") VALUES ")
+	keyword := dialectFeatures(w.d).DefaultKeywordInInsert
+	defaults := map[*Field]string{}
+	for r, obj := range objs {
+		if r > 0 {
+			w.write(", ")
+		}
+		w.write("(")
+		for i, f := range fields {
+			if i > 0 {
+				w.write(", ")
+			}
+			fv := obj.FieldByIndex(f.Index)
+			if !f.usesDBDefault(fv) {
+				arg, err := bindField(w.d, f, fv.Interface())
+				if err != nil {
+					return err
+				}
+				w.param(arg)
+				continue
+			}
+			if keyword {
+				w.write("DEFAULT")
+				continue
+			}
+			def, ok := defaults[f]
+			if !ok {
+				var err error
+				if def, err = dbDefaultExprSQL(w.d, f); err != nil {
+					return err
+				}
+				defaults[f] = def
+			}
+			w.write(def)
+		}
+		w.write(")")
+	}
+	return nil
+}
+
+// insertReturning runs an INSERT ... RETURNING of the columns of returning
+// and writes them back into objs, whose rows the database returns in
+// insertion order. With generated the first of returning is the auto key.
+func (db *DB) insertReturning(ctx context.Context, m *Model, returning []*Field, generated bool, objs []reflect.Value, w *sqlWriter) error {
 	rows, err := db.conn(ctx).QueryContext(ctx, w.String(), w.args...)
 	if err != nil {
 		return fmt.Errorf("orm: insert %s: %w", m.Name(), err)
@@ -436,12 +512,24 @@ func (db *DB) insertReturning(ctx context.Context, m *Model, pk *Field, objs []r
 	defer func() { _ = rows.Close() }()
 	i := 0
 	for rows.Next() {
+		if i >= len(objs) {
+			i++
+			continue
+		}
 		var id int64
-		if err := rows.Scan(&id); err != nil {
+		targets := make([]any, len(returning))
+		for j, f := range returning {
+			if j == 0 && generated {
+				targets[j] = &id
+				continue
+			}
+			targets[j] = fieldTarget(db.dialect, objs[i], f)
+		}
+		if err := rows.Scan(targets...); err != nil {
 			return fmt.Errorf("orm: insert %s: %w", m.Name(), err)
 		}
-		if i < len(objs) {
-			if err := writeBackAutoPK(objs[i].FieldByIndex(pk.Index), id, m.Name()); err != nil {
+		if generated {
+			if err := writeBackAutoPK(objs[i].FieldByIndex(returning[0].Index), id, m.Name()); err != nil {
 				return err
 			}
 		}

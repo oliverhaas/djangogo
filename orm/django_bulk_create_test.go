@@ -461,6 +461,60 @@ func TestBulkCreateInvalidBatchSize(t *testing.T) {
 	})
 }
 
+// bcDBDefaultModel is tests/bulk_create/models.py::DbDefaultModel.
+type bcDBDefaultModel struct {
+	ID        int64
+	Name      string `orm:"max_length=10"`
+	CreatedAt time.Time
+}
+
+// Meta gives created_at its database default, Django's db_default=Now().
+func (bcDBDefaultModel) Meta() orm.Meta {
+	return orm.Meta{DBDefault: map[string]orm.Expr{"created_at": orm.Now()}}
+}
+
+// bcDBDefaultPrimaryKey is tests/bulk_create/models.py::DbDefaultPrimaryKey.
+type bcDBDefaultPrimaryKey struct {
+	ID time.Time `orm:"pk"`
+}
+
+// Meta gives the primary key its database default, Django's
+// db_default=Now().
+func (bcDBDefaultPrimaryKey) Meta() orm.Meta {
+	return orm.Meta{DBDefault: map[string]orm.Expr{"id": orm.Now()}}
+}
+
+// Ported from Django: tests/bulk_create/tests.py::BulkCreateTests.test_db_default_field_excluded
+func TestBulkCreateDBDefaultFieldExcluded(t *testing.T) {
+	models := []any{djangotest.App("bulk_create", &bcDBDefaultModel{})}
+	djangotest.EachDB(t, models, func(t *testing.T, db *orm.DB) {
+		createdAt := db.Dialect().Quote("created_at")
+		// created_at is excluded when no db_default override is provided.
+		// Both dialects return the rows of a bulk insert, which names it.
+		capture := djangotest.CaptureQueries(db)
+		bcCreate(t, db, []*bcDBDefaultModel{{Name: "foo"}, {Name: "bar"}})
+		capture.Stop()
+		djangotest.AssertEqual(t, capture.Len(), 1)
+		djangotest.AssertEqual(t, strings.Count(capture.Queries()[0].SQL, createdAt), 1)
+		// created_at is included when a db_default override is provided.
+		capture = djangotest.CaptureQueries(db)
+		bcCreate(t, db, []*bcDBDefaultModel{{Name: "foo", CreatedAt: time.Now()}, {Name: "bar"}})
+		capture.Stop()
+		djangotest.AssertEqual(t, capture.Len(), 1)
+		djangotest.AssertEqual(t, strings.Count(capture.Queries()[0].SQL, createdAt), 2)
+	})
+}
+
+// Ported from Django: tests/bulk_create/tests.py::BulkCreateTests.test_db_default_primary_key
+func TestBulkCreateDBDefaultPrimaryKey(t *testing.T) {
+	models := []any{djangotest.App("bulk_create", &bcDBDefaultPrimaryKey{})}
+	djangotest.EachDB(t, models, func(t *testing.T, db *orm.DB) {
+		obj := &bcDBDefaultPrimaryKey{}
+		bcCreate(t, db, []*bcDBDefaultPrimaryKey{obj})
+		djangotest.AssertEqual(t, obj.ID.IsZero(), false)
+	})
+}
+
 // bcUnusedCountryID returns a primary key far enough above the used ones that
 // the keys generated next do not reach it.
 func bcUnusedCountryID(t *testing.T, db *orm.DB) int64 {

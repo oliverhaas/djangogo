@@ -296,12 +296,12 @@ func instanceAdding(m *Model, rv reflect.Value, cfg cleanConfig) bool {
 }
 
 // validate checks the condition against the values of the instance.
-func (c CheckConstraint) validate(ctx context.Context, db *DB, m *Model, rv reflect.Value, exclude map[string]bool, _ bool) error {
+func (c CheckConstraint) validate(ctx context.Context, db *DB, m *Model, rv reflect.Value, exclude map[string]bool, adding bool) error {
 	skip, err := refsExcluded(m, c.Name, exclude, c.Condition)
 	if err != nil || skip {
 		return err
 	}
-	holds, err := holdsFor(ctx, db, m, rv, c.Condition)
+	holds, err := holdsFor(ctx, db, m, rv, adding, c.Condition)
 	if err != nil {
 		return err
 	}
@@ -323,6 +323,13 @@ func (c UniqueConstraint) validate(ctx context.Context, db *DB, m *Model, rv ref
 				return nil
 			}
 			fv := rv.FieldByIndex(f.Index)
+			if adding && f.usesDBDefault(fv) {
+				// The row gets the database default, Django's
+				// DatabaseDefault, which a lookup resolves to its
+				// expression.
+				args = append(args, f.Column, *f.DBDefault)
+				continue
+			}
 			value, isNull, _ := fieldValueState(f, fv.Interface())
 			if f.Kind == KindAuto && fv.IsZero() {
 				isNull = true
@@ -344,7 +351,7 @@ func (c UniqueConstraint) validate(ctx context.Context, db *DB, m *Model, rv ref
 		if err != nil || skip {
 			return err
 		}
-		against, err := instanceValues(db.Dialect(), m, rv)
+		against, err := instanceValues(db.Dialect(), m, rv, adding)
 		if err != nil {
 			return err
 		}
@@ -392,7 +399,7 @@ func (c UniqueConstraint) validate(ctx context.Context, db *DB, m *Model, rv ref
 	}
 	// The instance conflicts when it meets the condition and another row
 	// that meets it holds the same values.
-	holds, err := holdsFor(ctx, db, m, rv, c.Condition)
+	holds, err := holdsFor(ctx, db, m, rv, adding, c.Condition)
 	if err != nil || !holds {
 		return err
 	}
@@ -532,6 +539,9 @@ type instanceValue struct {
 	field *Field
 	// value is the bound value, nil for NULL.
 	value any
+	// node is the database default of a new object that leaves the column
+	// to it, an expression other than a literal, or nil.
+	node sqlNode
 }
 
 // render writes the value as a parameter of the field's column type. A
@@ -540,6 +550,10 @@ type instanceValue struct {
 // bound as text, as text, unless it is cast to a number (Django's
 // SQLiteNumericMixin).
 func (v *instanceValue) render(w *sqlWriter) {
+	if v.node != nil {
+		v.node.render(w)
+		return
+	}
 	typ := ""
 	if _, ok := w.d.(LiteralDialect); ok {
 		typ = castType(w.d, v.field)
@@ -555,11 +569,25 @@ func (v *instanceValue) render(w *sqlWriter) {
 	w.write(" AS " + typ + ")")
 }
 
-// instanceValues returns the values of the fields of the instance rv.
-func instanceValues(d Dialect, m *Model, rv reflect.Value) (map[*Field]*instanceValue, error) {
+// instanceValues returns the values of the fields of the instance rv. With
+// adding, a field of the new object that leaves its column to its database
+// default has that default, as Django's DatabaseDefault does.
+func instanceValues(d Dialect, m *Model, rv reflect.Value, adding bool) (map[*Field]*instanceValue, error) {
 	out := make(map[*Field]*instanceValue, len(m.fields))
 	for _, f := range m.fields {
 		fv := rv.FieldByIndex(f.Index)
+		if adding && f.usesDBDefault(fv) {
+			n, err := resolveDBDefault(d, f)
+			if err != nil {
+				return nil, err
+			}
+			if p, ok := n.(paramNode); ok {
+				out[f] = &instanceValue{field: f, value: p.value}
+			} else {
+				out[f] = &instanceValue{field: f, node: n}
+			}
+			continue
+		}
 		var value any
 		switch {
 		case f.Kind == KindAuto && fv.IsZero():
@@ -603,9 +631,10 @@ var errOverConstraint = errors.New("orm: a constraint condition must not use a w
 // holdsFor reports whether the instance rv meets cond, a condition on the
 // fields of m. The database evaluates it with the values of the instance in
 // place of the columns, and a condition that is unknown because of a NULL
-// holds, as it does for a CHECK constraint (Django's Q.check).
-func holdsFor(ctx context.Context, db *DB, m *Model, rv reflect.Value, cond Cond) (bool, error) {
-	against, err := instanceValues(db.Dialect(), m, rv)
+// holds, as it does for a CHECK constraint (Django's Q.check). adding
+// reports that rv is a new object.
+func holdsFor(ctx context.Context, db *DB, m *Model, rv reflect.Value, adding bool, cond Cond) (bool, error) {
+	against, err := instanceValues(db.Dialect(), m, rv, adding)
 	if err != nil {
 		return false, err
 	}
