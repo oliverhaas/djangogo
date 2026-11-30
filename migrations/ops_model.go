@@ -60,6 +60,9 @@ func (o CreateModel) DatabaseForwards(ctx context.Context, app string, e *Schema
 	if err != nil {
 		return err
 	}
+	if !e.allowMigrateModel(ms) {
+		return nil
+	}
 	return e.createModel(ctx, to, ms)
 }
 
@@ -68,6 +71,9 @@ func (o CreateModel) DatabaseBackwards(ctx context.Context, app string, e *Schem
 	ms, err := from.mustModel(app, o.Name)
 	if err != nil {
 		return err
+	}
+	if !e.allowMigrateModel(ms) {
+		return nil
 	}
 	return e.deleteModel(ctx, from, ms)
 }
@@ -101,6 +107,9 @@ func (o DeleteModel) DatabaseForwards(ctx context.Context, app string, e *Schema
 	if err != nil {
 		return err
 	}
+	if !e.allowMigrateModel(ms) {
+		return nil
+	}
 	return e.deleteModel(ctx, from, ms)
 }
 
@@ -109,6 +118,9 @@ func (o DeleteModel) DatabaseBackwards(ctx context.Context, app string, e *Schem
 	ms, err := to.mustModel(app, o.Name)
 	if err != nil {
 		return err
+	}
+	if !e.allowMigrateModel(ms) {
+		return nil
 	}
 	return e.createModel(ctx, to, ms)
 }
@@ -183,6 +195,9 @@ func (RenameModel) rename(ctx context.Context, app string, e *SchemaEditor, from
 	if err != nil {
 		return err
 	}
+	if !e.allowMigrateModel(newMS) {
+		return nil
+	}
 	return e.alterTable(ctx, from, to, oldMS, newMS)
 }
 
@@ -221,6 +236,9 @@ func (o AlterModelTable) DatabaseForwards(ctx context.Context, app string, e *Sc
 	oldMS, newMS, err := modelPair(app, o.Name, from, to)
 	if err != nil {
 		return err
+	}
+	if !e.allowMigrateModel(newMS) {
+		return nil
 	}
 	return e.alterTable(ctx, from, to, oldMS, newMS)
 }
@@ -276,6 +294,9 @@ func (o AlterUniqueTogether) DatabaseForwards(ctx context.Context, app string, e
 	if err != nil {
 		return err
 	}
+	if !e.allowMigrateModel(newMS) {
+		return nil
+	}
 	return e.alterUniqueTogether(ctx, oldMS, newMS)
 }
 
@@ -328,11 +349,17 @@ func (o AddIndex) DatabaseForwards(ctx context.Context, app string, e *SchemaEdi
 	if err != nil {
 		return err
 	}
+	if !e.allowMigrateModel(ms) {
+		return nil
+	}
 	return e.addIndex(ctx, ms, o.Index)
 }
 
 // DatabaseBackwards drops the index.
-func (o AddIndex) DatabaseBackwards(ctx context.Context, _ string, e *SchemaEditor, _, _ *ProjectState) error {
+func (o AddIndex) DatabaseBackwards(ctx context.Context, app string, e *SchemaEditor, from, _ *ProjectState) error {
+	if !e.allowModel(from, app, o.Model) {
+		return nil
+	}
 	return e.removeIndex(ctx, o.Index.Name)
 }
 
@@ -375,7 +402,10 @@ func (o RemoveIndex) StateForwards(app string, state *ProjectState) error {
 }
 
 // DatabaseForwards drops the index.
-func (o RemoveIndex) DatabaseForwards(ctx context.Context, _ string, e *SchemaEditor, _, _ *ProjectState) error {
+func (o RemoveIndex) DatabaseForwards(ctx context.Context, app string, e *SchemaEditor, from, _ *ProjectState) error {
+	if !e.allowModel(from, app, o.Model) {
+		return nil
+	}
 	return e.removeIndex(ctx, o.Name)
 }
 
@@ -384,6 +414,9 @@ func (o RemoveIndex) DatabaseBackwards(ctx context.Context, app string, e *Schem
 	ms, err := to.mustModel(app, o.Model)
 	if err != nil {
 		return err
+	}
+	if !e.allowMigrateModel(ms) {
+		return nil
 	}
 	idx, ok := ms.IndexByName(o.Name)
 	if !ok {

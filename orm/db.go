@@ -23,6 +23,8 @@ type DB struct {
 	Now func() time.Time
 	// hooks holds the registered query observers (see AddQueryHook).
 	hooks queryHooks
+	// router holds the database routers of the project.
+	router *ConnectionRouter
 }
 
 // DBOption configures a DB made by NewDB.
@@ -32,6 +34,13 @@ type DBOption func(*DB)
 // Django's DATABASES. Without it the alias is DefaultAlias.
 func WithAlias(alias string) DBOption {
 	return func(db *DB) { db.alias = alias }
+}
+
+// WithRouter gives the DB the database routers of the project, Django's
+// DATABASE_ROUTERS. Migrations ask them whether an operation runs on the
+// database.
+func WithRouter(r *ConnectionRouter) DBOption {
+	return func(db *DB) { db.router = r }
 }
 
 // NewDB returns a DB that pairs the given *sql.DB with a Dialect and Registry.
@@ -45,6 +54,11 @@ func NewDB(sqlDB *sql.DB, d Dialect, r *Registry, opts ...DBOption) *DB {
 
 // Alias returns the alias of the database, Django's connection.alias.
 func (db *DB) Alias() string { return db.alias }
+
+// Router returns the database routers of the DB, or nil when it has none.
+// The methods of a nil *ConnectionRouter answer as Django does without
+// routers.
+func (db *DB) Router() *ConnectionRouter { return db.router }
 
 // Dialect returns the DB's SQL dialect.
 func (db *DB) Dialect() Dialect { return db.dialect }

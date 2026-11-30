@@ -31,6 +31,11 @@ type SchemaEditor struct {
 	txDB       *orm.DB
 	collecting bool
 	collected  []string
+	// alias names the database the editor changes, Django's
+	// schema_editor.connection.alias.
+	alias string
+	// router decides whether an operation runs on the database.
+	router *orm.ConnectionRouter
 }
 
 // Dialect returns the dialect the editor writes SQL for.
@@ -66,6 +71,29 @@ func (e *SchemaEditor) DB() (*orm.DB, error) {
 		e.txDB = newTxBoundDB(e.base, e.run)
 	}
 	return e.txDB, nil
+}
+
+// allowMigrate reports whether the database routers let an operation of app
+// run on the database of e, Django's router.allow_migrate with the
+// connection alias of the editor.
+func (e *SchemaEditor) allowMigrate(app string, hints orm.Hints) bool {
+	return e.router.AllowMigrate(e.alias, app, hints)
+}
+
+// allowModel reports whether the database routers let an operation change
+// the table of the model app.name of state, Django's
+// Operation.allow_migrate_model. A model missing from state is allowed, so
+// that the operation reports it.
+func (e *SchemaEditor) allowModel(state *ProjectState, app, name string) bool {
+	ms, ok := state.Model(app, name)
+	return !ok || e.allowMigrateModel(ms)
+}
+
+// allowMigrateModel reports whether the database routers let an operation
+// change the table of ms. The hint "model" holds ms, where Django passes the
+// historical model.
+func (e *SchemaEditor) allowMigrateModel(ms *ModelState) bool {
+	return e.allowMigrate(ms.App, orm.Hints{"model_name": lowerName(ms.Name), "model": ms})
 }
 
 // close releases the transaction-bound handle, if one was made.

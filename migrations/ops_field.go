@@ -41,6 +41,9 @@ func (o AddField) DatabaseForwards(ctx context.Context, app string, e *SchemaEdi
 	if err != nil {
 		return err
 	}
+	if !e.allowMigrateModel(newMS) {
+		return nil
+	}
 	return e.addField(ctx, to, oldMS, newMS, o.Field, o.Default)
 }
 
@@ -49,6 +52,9 @@ func (o AddField) DatabaseBackwards(ctx context.Context, app string, e *SchemaEd
 	oldMS, newMS, err := modelPair(app, o.Model, from, to)
 	if err != nil {
 		return err
+	}
+	if !e.allowMigrateModel(oldMS) {
+		return nil
 	}
 	return e.removeField(ctx, from, to, oldMS, newMS, o.Field)
 }
@@ -91,6 +97,9 @@ func (o RemoveField) DatabaseForwards(ctx context.Context, app string, e *Schema
 	if err != nil {
 		return err
 	}
+	if !e.allowMigrateModel(oldMS) {
+		return nil
+	}
 	f, ok := oldMS.FieldByName(o.Field)
 	if !ok {
 		return errNoField(oldMS, o.Field)
@@ -104,6 +113,9 @@ func (o RemoveField) DatabaseBackwards(ctx context.Context, app string, e *Schem
 	oldMS, newMS, err := modelPair(app, o.Model, from, to)
 	if err != nil {
 		return err
+	}
+	if !e.allowMigrateModel(newMS) {
+		return nil
 	}
 	f, ok := newMS.FieldByName(o.Field)
 	if !ok {
@@ -168,6 +180,9 @@ func (o AlterField) alter(ctx context.Context, app string, e *SchemaEditor, from
 	oldMS, newMS, err := modelPair(app, o.Model, from, to)
 	if err != nil {
 		return err
+	}
+	if !e.allowMigrateModel(newMS) {
+		return nil
 	}
 	oldF, ok := oldMS.FieldByName(o.Field.Name)
 	if !ok {
@@ -278,6 +293,9 @@ func (o RenameField) rename(ctx context.Context, app string, e *SchemaEditor, fr
 	oldMS, newMS, err := modelPair(app, o.Model, from, to)
 	if err != nil {
 		return err
+	}
+	if !e.allowMigrateModel(newMS) {
+		return nil
 	}
 	oldF, ok := oldMS.FieldByName(oldName)
 	if !ok {

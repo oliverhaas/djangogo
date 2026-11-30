@@ -146,3 +146,28 @@ func TestWriteReplacesAndElidable(t *testing.T) {
 	assertContains(t, src, "migrations.RunSQL{\n\t\t\t\tSQL:      []string{\"SELECT 1\"},\n\t\t\t\tElidable: true,\n\t\t\t}")
 	assertContains(t, src, "migrations.RunGo{\n\t\t\t\tForward:  migrations.Noop,\n\t\t\t\tElidable: true,\n\t\t\t}")
 }
+
+// No Django test exists: the hints of RunSQL and RunGo are written with
+// their keys in order, and a hint the writer cannot write is an error.
+func TestWriteOperationHints(t *testing.T) {
+	m := migrations.Migration{
+		App: "migrations", Name: "0002_hints",
+		Operations: []migrations.Operation{
+			migrations.RunSQL{SQL: []string{"SELECT 1"}, Hints: orm.Hints{"foo": true, "bar": "baz", "n": 2}},
+			migrations.RunGo{Forward: migrations.Noop, Hints: orm.Hints{"big": int64(3), "f": 1.5}},
+		},
+	}
+	src, err := migrations.RenderMigration("migrations", m)
+	djangotest.AssertEqual(t, err, nil)
+	assertContains(t, src, `Hints: orm.Hints{"bar": "baz", "foo": true, "n": 2},`)
+	assertContains(t, src, `orm.Hints{"big": int64(3), "f": float64(1.5)},`)
+	assertContains(t, src, `"github.com/oliverhaas/djangogo/orm"`)
+
+	m.Operations = []migrations.Operation{
+		migrations.RunSQL{SQL: []string{"SELECT 1"}, Hints: orm.Hints{"when": []string{"x"}}},
+	}
+	_, err = migrations.RenderMigration("migrations", m)
+	if !errors.Is(err, migrations.ErrNotSerializable) {
+		t.Errorf("RenderMigration error = %v, want ErrNotSerializable", err)
+	}
+}

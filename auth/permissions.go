@@ -49,13 +49,15 @@ var defaultActions = []string{"add", "change", "delete", "view"}
 // and is safe to run again. It returns the created permissions.
 //
 // SyncPermissions does nothing when the contenttypes app or the auth app is
-// not installed.
+// not installed, and creates only the content types on a database whose
+// routers keep the Permission model off it.
 func SyncPermissions(ctx context.Context, db *orm.DB) ([]Permission, error) {
 	reg := db.Registry()
 	if _, ok := reg.ModelOf(&contenttypes.ContentType{}); !ok {
 		return nil, nil
 	}
-	if _, ok := reg.ModelOf(&Permission{}); !ok {
+	pm, ok := reg.ModelOf(&Permission{})
+	if !ok {
 		return nil, nil
 	}
 
@@ -63,6 +65,9 @@ func SyncPermissions(ctx context.Context, db *orm.DB) ([]Permission, error) {
 	// the cache is created again before a permission refers to it.
 	if _, err := contenttypes.Sync(ctx, db); err != nil {
 		return nil, err
+	}
+	if !db.Router().AllowMigrateModel(db.Alias(), pm) {
+		return nil, nil
 	}
 	models := reg.Models()
 	// A proxy model gets permissions of its own, on its own content type.

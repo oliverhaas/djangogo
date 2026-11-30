@@ -51,7 +51,7 @@ func WithSchemaEditor(ctx context.Context, db *orm.DB, fn func(e *SchemaEditor) 
 		return err
 	}
 	committed := false
-	e := &SchemaEditor{dialect: db.Dialect(), run: tx, base: db}
+	e := &SchemaEditor{dialect: db.Dialect(), run: tx, base: db, alias: db.Alias(), router: db.Router()}
 	defer func() {
 		e.close()
 		if !committed {
@@ -98,7 +98,7 @@ func checkForeignKeys(ctx context.Context, tx *sql.Tx) error {
 // CollectSQL runs fn with a schema editor that records its statements for
 // the dialect d instead of executing them, and returns what it recorded.
 func CollectSQL(d orm.Dialect, fn func(e *SchemaEditor) error) ([]string, error) {
-	e := &SchemaEditor{dialect: d, collecting: true}
+	e := &SchemaEditor{dialect: d, collecting: true, alias: orm.DefaultAlias}
 	if err := fn(e); err != nil {
 		return nil, err
 	}

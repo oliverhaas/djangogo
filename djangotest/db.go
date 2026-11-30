@@ -49,6 +49,28 @@ func Swap(setting, label string) SwapSetting {
 // models. Without it the alias is orm.DefaultAlias.
 type Alias string
 
+// Routers gives the database that NewDB, NewPostgresDB or EachDB builds the
+// database routers, Django's override_settings(DATABASE_ROUTERS=...). Pass
+// it among the models.
+type Routers []any
+
+// dbOptions returns the options of the database that models describe: its
+// Alias and its Routers.
+func dbOptions(t testing.TB, models []any) []orm.DBOption {
+	t.Helper()
+	opts := []orm.DBOption{orm.WithAlias(aliasOf(models))}
+	for _, entry := range models {
+		if rs, ok := entry.(Routers); ok {
+			r, err := orm.NewConnectionRouter(rs...)
+			if err != nil {
+				t.Fatalf("djangotest: %v", err)
+			}
+			opts = append(opts, orm.WithRouter(r))
+		}
+	}
+	return opts
+}
+
 // aliasOf returns the alias that models name, or orm.DefaultAlias.
 func aliasOf(models []any) string {
 	for _, entry := range models {
@@ -83,7 +105,7 @@ type modelApp interface {
 // element is either a pointer to a model struct, registered without an app
 // label, or an app (anything with Name and Models methods, such as the result
 // of App or auth.App{}), whose models are registered under its name, or a
-// SwapSetting, or an Alias, which NewRegistry skips.
+// SwapSetting, or an Alias or Routers, which NewRegistry skips.
 func NewRegistry(t testing.TB, models ...any) *orm.Registry {
 	t.Helper()
 	reg := orm.NewRegistry()
@@ -96,7 +118,7 @@ func NewRegistry(t testing.TB, models ...any) *orm.Registry {
 	}
 	for _, entry := range models {
 		switch entry.(type) {
-		case SwapSetting, Alias:
+		case SwapSetting, Alias, Routers:
 			continue
 		}
 		if app, ok := entry.(modelApp); ok {
@@ -129,7 +151,7 @@ func NewDB(t testing.TB, models ...any) *orm.DB {
 		t.Fatalf("djangotest: open sqlite: %v", err)
 	}
 	t.Cleanup(func() { _ = sdb.Close() })
-	db := orm.NewDB(sdb, sqlite.New(), reg, orm.WithAlias(aliasOf(models)))
+	db := orm.NewDB(sdb, sqlite.New(), reg, dbOptions(t, models)...)
 	createTables(t, db)
 	return db
 }
@@ -175,7 +197,7 @@ func NewPostgresDB(t testing.TB, models ...any) *orm.DB {
 	// before the schema is dropped.
 	t.Cleanup(func() { _ = pdb.Close() })
 
-	db := orm.NewDB(pdb, postgres.New(), reg, orm.WithAlias(aliasOf(models)))
+	db := orm.NewDB(pdb, postgres.New(), reg, dbOptions(t, models)...)
 	createTables(t, db)
 	return db
 }

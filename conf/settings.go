@@ -72,6 +72,10 @@ type Settings struct {
 	// Databases maps aliases to databases (DATABASES). The alias "default"
 	// names the database the framework opens.
 	Databases map[string]Database
+	// DatabaseRouters lists the database routers in the order they are asked
+	// (DATABASE_ROUTERS). Each value implements one or more of
+	// orm.ReadRouter, orm.WriteRouter and orm.MigrateRouter.
+	DatabaseRouters []any
 
 	// Templates configures the template engine (the first entry of TEMPLATES).
 	Templates Templates

@@ -279,8 +279,12 @@ func ModelClass(db *orm.DB, ct ContentType) (*orm.Model, bool) {
 // Sync creates the content type of every model in db's registry that has none
 // yet, in registration order, and returns the created rows. It is the
 // counterpart of the create_contenttypes handler Django runs after migrate, and
-// like it is safe to run again: a second run creates nothing.
+// like it is safe to run again: a second run creates nothing. It creates
+// nothing on a database whose routers keep the ContentType model off it.
 func Sync(ctx context.Context, db *orm.DB) ([]ContentType, error) {
+	if m, ok := db.Registry().ModelOf(&ContentType{}); ok && !db.Router().AllowMigrateModel(db.Alias(), m) {
+		return nil, nil
+	}
 	// The table is read afresh: rows may have been removed since they were
 	// cached, and Sync is the operation that has to notice.
 	rows, err := orm.Query[ContentType](db).OrderBy("id").All(ctx)

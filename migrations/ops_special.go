@@ -21,6 +21,9 @@ type RunSQL struct {
 	// StateOperations describe the effect of the SQL on the models, so later
 	// migrations see the right state. They change the state only.
 	StateOperations []Operation
+	// Hints are passed to the AllowMigrate method of the database routers,
+	// which decide whether the SQL runs on a database.
+	Hints orm.Hints
 	// Elidable marks the operation as safe to drop when migrations are
 	// squashed.
 	Elidable bool
@@ -36,15 +39,21 @@ func (o RunSQL) StateForwards(app string, state *ProjectState) error {
 	return nil
 }
 
-// DatabaseForwards executes SQL.
-func (o RunSQL) DatabaseForwards(ctx context.Context, _ string, e *SchemaEditor, _, _ *ProjectState) error {
+// DatabaseForwards executes SQL when the database routers allow it.
+func (o RunSQL) DatabaseForwards(ctx context.Context, app string, e *SchemaEditor, _, _ *ProjectState) error {
+	if !e.allowMigrate(app, o.Hints) {
+		return nil
+	}
 	return o.run(ctx, e, o.SQL)
 }
 
-// DatabaseBackwards executes ReverseSQL.
-func (o RunSQL) DatabaseBackwards(ctx context.Context, _ string, e *SchemaEditor, _, _ *ProjectState) error {
+// DatabaseBackwards executes ReverseSQL when the database routers allow it.
+func (o RunSQL) DatabaseBackwards(ctx context.Context, app string, e *SchemaEditor, _, _ *ProjectState) error {
 	if o.ReverseSQL == nil {
 		return errors.New("migrations: you cannot reverse this operation")
+	}
+	if !e.allowMigrate(app, o.Hints) {
+		return nil
 	}
 	return o.run(ctx, e, o.ReverseSQL)
 }
@@ -87,6 +96,9 @@ type GoFunc func(ctx context.Context, db *orm.DB, state *ProjectState) error
 type RunGo struct {
 	Forward GoFunc
 	Reverse GoFunc
+	// Hints are passed to the AllowMigrate method of the database routers,
+	// which decide whether the code runs on a database.
+	Hints orm.Hints
 	// Elidable marks the operation as safe to drop when migrations are
 	// squashed.
 	Elidable bool
@@ -98,10 +110,14 @@ func Noop(context.Context, *orm.DB, *ProjectState) error { return nil }
 // StateForwards changes nothing: RunGo does not alter the schema.
 func (RunGo) StateForwards(string, *ProjectState) error { return nil }
 
-// DatabaseForwards calls Forward with the state before the operation.
-func (o RunGo) DatabaseForwards(ctx context.Context, _ string, e *SchemaEditor, from, _ *ProjectState) error {
+// DatabaseForwards calls Forward with the state before the operation when
+// the database routers allow it.
+func (o RunGo) DatabaseForwards(ctx context.Context, app string, e *SchemaEditor, from, _ *ProjectState) error {
 	if o.Forward == nil {
 		return errors.New("migrations: RunGo requires a Forward function")
+	}
+	if !e.allowMigrate(app, o.Hints) {
+		return nil
 	}
 	db, err := e.DB()
 	if err != nil {
@@ -110,10 +126,14 @@ func (o RunGo) DatabaseForwards(ctx context.Context, _ string, e *SchemaEditor, 
 	return o.Forward(ctx, db, from)
 }
 
-// DatabaseBackwards calls Reverse with the state after the operation.
-func (o RunGo) DatabaseBackwards(ctx context.Context, _ string, e *SchemaEditor, from, _ *ProjectState) error {
+// DatabaseBackwards calls Reverse with the state after the operation when
+// the database routers allow it.
+func (o RunGo) DatabaseBackwards(ctx context.Context, app string, e *SchemaEditor, from, _ *ProjectState) error {
 	if o.Reverse == nil {
 		return errors.New("migrations: you cannot reverse this operation")
+	}
+	if !e.allowMigrate(app, o.Hints) {
+		return nil
 	}
 	db, err := e.DB()
 	if err != nil {

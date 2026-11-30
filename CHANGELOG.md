@@ -1609,6 +1609,12 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `remove_stale_contenttypes` use the database of `--database`. An atomic
   block on one database no longer holds the queries of another, and
   `orm.WithAlias` names the alias of a handle.
+- Database routers: `Settings.DatabaseRouters` takes routers with the
+  `AllowMigrate` method of `orm.MigrateRouter`, Django's `allow_migrate`.
+  `migrate` and `sqlmigrate` skip the operations of a model that the routers
+  keep off a database, `RunSQL` and `RunGo` take `Hints` for the routers,
+  and the content types, permissions and default site are created only on a
+  database that holds their tables.
 
 ### Changed
 

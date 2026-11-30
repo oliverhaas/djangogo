@@ -419,9 +419,26 @@ func TestCreateDefaultSiteBasic(t *testing.T) {
 	})
 }
 
-// No Go counterpart: tests/sites_tests/tests.py::CreateDefaultSiteTests.test_multi_db_with_router
-// routes the migrations of the sites app to one database; Djan-Go-Go has
-// no DATABASE_ROUTERS.
+// justOtherRouter allows migrating only on the database "other".
+type justOtherRouter struct{}
+
+func (justOtherRouter) AllowMigrate(db, _ string, _ orm.Hints) (allow, ok bool) {
+	return db == "other", true
+}
+
+// The default site creation should respect db routing (#16353, #16828).
+//
+// Ported from Django: tests/sites_tests/tests.py::CreateDefaultSiteTests.test_multi_db_with_router
+func TestCreateDefaultSiteMultiDBWithRouter(t *testing.T) {
+	routers := djangotest.Routers{justOtherRouter{}}
+	djangotest.EachDB(t, append(siteModels(), routers), func(t *testing.T, db *orm.DB) {
+		other := djangotest.NewDB(t, append(siteModels(), routers, djangotest.Alias("other"))...)
+		createDefaultSite(t, db, sites.DefaultSiteOptions{})
+		createDefaultSite(t, other, sites.DefaultSiteOptions{})
+		djangotest.AssertEqual(t, countSites(t, db), int64(0))
+		djangotest.AssertEqual(t, countSites(t, other), int64(1))
+	})
+}
 
 // Ported from Django: tests/sites_tests/tests.py::CreateDefaultSiteTests.test_multi_db
 func TestCreateDefaultSiteMultiDB(t *testing.T) {

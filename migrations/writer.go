@@ -323,6 +323,9 @@ func (w *writer) operation(op Operation) (string, error) {
 			}
 			fmt.Fprintf(&b, "StateOperations: %s,\n", ops)
 		}
+		if err := w.hints(&b, o.Hints); err != nil {
+			return "", err
+		}
 		if o.Elidable {
 			b.WriteString("Elidable: true,\n")
 		}
@@ -341,6 +344,9 @@ func (w *writer) operation(op Operation) (string, error) {
 				return "", err
 			}
 			fmt.Fprintf(&b, "%s: %s,\n", part.name, src)
+		}
+		if err := w.hints(&b, o.Hints); err != nil {
+			return "", err
 		}
 		if o.Elidable {
 			b.WriteString("Elidable: true,\n")
@@ -444,6 +450,35 @@ func literal(v any) string {
 		return strconv.Quote(x)
 	}
 	return fmt.Sprintf("%#v", v)
+}
+
+// hints writes the Hints line of RunSQL and RunGo, with the keys in order.
+// A hint is a bool, a string, an int, an int64 or a float64.
+func (w *writer) hints(b *strings.Builder, h orm.Hints) error {
+	if len(h) == 0 {
+		return nil
+	}
+	w.usesORM = true
+	b.WriteString("Hints: orm.Hints{")
+	for i, k := range slices.Sorted(maps.Keys(h)) {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		var v string
+		switch x := h[k].(type) {
+		case bool, string, int:
+			v = fmt.Sprintf("%#v", x)
+		case int64:
+			v = fmt.Sprintf("int64(%d)", x)
+		case float64:
+			v = fmt.Sprintf("float64(%s)", strconv.FormatFloat(x, 'g', -1, 64))
+		default:
+			return fmt.Errorf("%w: hint %q of type %T", ErrNotSerializable, k, x)
+		}
+		fmt.Fprintf(b, "%q: %s", k, v)
+	}
+	b.WriteString("},\n")
+	return nil
 }
 
 // indexParts renders the key-value pairs of an Index literal.

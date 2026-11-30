@@ -38,6 +38,9 @@ func (o AddConstraint) DatabaseForwards(ctx context.Context, app string, e *Sche
 	if err != nil {
 		return err
 	}
+	if !e.allowMigrateModel(ms) {
+		return nil
+	}
 	return e.addConstraint(ctx, to, ms, o.Constraint)
 }
 
@@ -50,6 +53,9 @@ func (o AddConstraint) DatabaseBackwards(ctx context.Context, app string, e *Sch
 	newMS, err := to.mustModel(app, o.Model)
 	if err != nil {
 		return err
+	}
+	if !e.allowMigrateModel(newMS) {
+		return nil
 	}
 	return e.removeConstraint(ctx, to, oldMS, newMS, o.Constraint)
 }
@@ -97,6 +103,9 @@ func (o RemoveConstraint) DatabaseForwards(ctx context.Context, app string, e *S
 	if err != nil {
 		return err
 	}
+	if !e.allowMigrateModel(newMS) {
+		return nil
+	}
 	c, ok := oldMS.ConstraintByName(o.Name)
 	if !ok {
 		return fmt.Errorf("migrations: %s has no constraint named %q", oldMS.Label(), o.Name)
@@ -110,6 +119,9 @@ func (o RemoveConstraint) DatabaseBackwards(ctx context.Context, app string, e *
 	ms, err := to.mustModel(app, o.Model)
 	if err != nil {
 		return err
+	}
+	if !e.allowMigrateModel(ms) {
+		return nil
 	}
 	c, ok := ms.ConstraintByName(o.Name)
 	if !ok {

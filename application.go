@@ -175,12 +175,16 @@ func New(settings conf.Settings, appConfigs ...apps.Config) (*Application, error
 		app.Migrations.Add(m)
 	}
 
-	db, err := openDatabase(conf.DefaultDatabaseAlias, s.DefaultDatabase(), modelReg)
+	router, err := orm.NewConnectionRouter(s.DatabaseRouters...)
+	if err != nil {
+		return nil, fmt.Errorf("djangogo: Settings.DatabaseRouters: %w", err)
+	}
+	db, err := openDatabase(conf.DefaultDatabaseAlias, s.DefaultDatabase(), modelReg, router)
 	if err != nil {
 		return nil, err
 	}
 	app.DB = db
-	if err := app.openDatabases(modelReg); err != nil {
+	if err := app.openDatabases(modelReg, router); err != nil {
 		_ = app.Close()
 		return nil, err
 	}
@@ -241,12 +245,12 @@ func New(settings conf.Settings, appConfigs ...apps.Config) (*Application, error
 // openDatabases opens the databases of the aliases of Settings.Databases
 // other than "default", in the order of the aliases. An alias whose database
 // has no DSN stays closed.
-func (a *Application) openDatabases(reg *orm.Registry) error {
+func (a *Application) openDatabases(reg *orm.Registry, router *orm.ConnectionRouter) error {
 	for _, alias := range slices.Sorted(maps.Keys(a.Settings.Databases)) {
 		if alias == conf.DefaultDatabaseAlias {
 			continue
 		}
-		db, err := openDatabase(alias, a.Settings.Databases[alias], reg)
+		db, err := openDatabase(alias, a.Settings.Databases[alias], reg, router)
 		if err != nil {
 			return err
 		}
@@ -263,8 +267,8 @@ func (a *Application) openDatabases(reg *orm.Registry) error {
 
 // openDatabase opens the database of alias, or returns nil when it has no
 // DSN. The driver names "postgres", "postgresql" and "pgx" select
-// PostgreSQL, "sqlite" and "sqlite3" SQLite.
-func openDatabase(alias string, db conf.Database, reg *orm.Registry) (*orm.DB, error) {
+// PostgreSQL, "sqlite" and "sqlite3" SQLite. The handle asks router.
+func openDatabase(alias string, db conf.Database, reg *orm.Registry, router *orm.ConnectionRouter) (*orm.DB, error) {
 	if db.DSN == "" {
 		return nil, nil
 	}
@@ -284,7 +288,7 @@ func openDatabase(alias string, db conf.Database, reg *orm.Registry) (*orm.DB, e
 	if err != nil {
 		return nil, fmt.Errorf("djangogo: open %s database %q: %w", driver, alias, err)
 	}
-	return orm.NewDB(sqlDB, dialect, reg, orm.WithAlias(alias)), nil
+	return orm.NewDB(sqlDB, dialect, reg, orm.WithAlias(alias), orm.WithRouter(router)), nil
 }
 
 // start runs the wire and ready passes of the apps and builds what depends

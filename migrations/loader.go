@@ -432,10 +432,15 @@ func (l *Loader) ProjectState(targets []Key, atEnd bool) (*ProjectState, error) 
 }
 
 // CollectSQL returns the SQL the plan would execute on dialect d, with a
-// comment in front of every operation, as sqlmigrate prints it.
+// comment in front of every operation, as sqlmigrate prints it. The
+// operations ask the database routers of the database of l, when it has
+// one, whether they run.
 func (l *Loader) CollectSQL(ctx context.Context, d orm.Dialect, plan []PlanStep) ([]string, error) {
 	var state *ProjectState
 	return CollectSQL(d, func(e *SchemaEditor) error {
+		if l.db != nil {
+			e.alias, e.router = l.db.Alias(), l.db.Router()
+		}
 		for _, step := range plan {
 			if state == nil {
 				var err error

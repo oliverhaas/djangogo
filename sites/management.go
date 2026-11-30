@@ -22,10 +22,11 @@ type DefaultSiteOptions struct {
 // Django's create_default_site, which runs after migrate. The site gets the
 // ID of opts.SiteID, and on PostgreSQL the sequence of the IDs is reset
 // after it, so the next site that the database numbers does not collide with
-// it. It does nothing when the Site model is not registered on db.
+// it. It does nothing when the Site model is not registered on db or the
+// routers of db keep it off the database.
 func CreateDefaultSite(ctx context.Context, db *orm.DB, opts DefaultSiteOptions) error {
 	m, ok := db.Registry().ModelOf(&Site{})
-	if !ok {
+	if !ok || !db.Router().AllowMigrateModel(db.Alias(), m) {
 		return nil
 	}
 	exists, err := orm.Query[Site](db).Exists(ctx)

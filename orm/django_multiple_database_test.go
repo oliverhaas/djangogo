@@ -3,6 +3,7 @@ package orm_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -17,9 +18,9 @@ import (
 // not record the database it came from. These tests have no Go counterpart:
 //
 //   - test_refresh_router_instance_hint, the RouterTestCase tests, the
-//     RouteForWriteTestCase tests, test_migrate_to_other_database_with_router
-//     and the RouterAttributeErrorTestCase and RouterModelArgumentTestCase
-//     tests: there are no database routers.
+//     RouteForWriteTestCase tests and the RouterAttributeErrorTestCase and
+//     RouterModelArgumentTestCase tests: routers decide where migrations
+//     run, and a query does not ask them yet.
 //   - the *_cross_database_protection tests, test_invalid_set_foreign_key_assignment,
 //     the RelationAssignmentTests and test_foreign_key_validation: an
 //     instance does not record its database, so nothing refuses a relation
@@ -424,4 +425,103 @@ func TestMultipleDatabaseAtomicPerDatabase(t *testing.T) {
 			djangotest.AssertEqual(t, n, tc.want)
 		}
 	})
+}
+
+// mdbTestRouter vaguely behaves like primary/replica, but the databases
+// aren't assumed to propagate changes (Django's TestRouter).
+type mdbTestRouter struct{}
+
+func (mdbTestRouter) DBForRead(*orm.Model, orm.Hints) string  { return "other" }
+func (mdbTestRouter) DBForWrite(*orm.Model, orm.Hints) string { return orm.DefaultAlias }
+func (mdbTestRouter) AllowMigrate(string, string, orm.Hints) (allow, ok bool) {
+	return true, true
+}
+
+// mdbWriteRouter only expresses an opinion on writes (Django's
+// WriteRouter).
+type mdbWriteRouter struct{}
+
+func (mdbWriteRouter) DBForWrite(*orm.Model, orm.Hints) string { return "writer" }
+
+// mdbAuthRouter sends the writes of one app to "other" and keeps its tables
+// on "other" (Django's AuthRouter, for the app multiple_database).
+type mdbAuthRouter struct{}
+
+func (mdbAuthRouter) DBForRead(m *orm.Model, _ orm.Hints) string {
+	if m.App() == "multiple_database" {
+		return orm.DefaultAlias
+	}
+	return ""
+}
+
+func (mdbAuthRouter) DBForWrite(m *orm.Model, _ orm.Hints) string {
+	if m.App() == "multiple_database" {
+		return "other"
+	}
+	return ""
+}
+
+func (mdbAuthRouter) AllowMigrate(db, app string, _ orm.Hints) (allow, ok bool) {
+	if app == "multiple_database" {
+		return db == "other", true
+	}
+	return false, false
+}
+
+// Ported from Django: tests/multiple_database/tests.py::ConnectionRouterTestCase.test_router_init_arg
+//
+// Go has no import paths to name a router by, so only the part with router
+// values is ported.
+func TestMultipleDatabaseRouterInitArg(t *testing.T) {
+	r, err := orm.NewConnectionRouter(mdbTestRouter{}, mdbWriteRouter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := make([]string, 0, len(r.Routers()))
+	for _, router := range r.Routers() {
+		names = append(names, fmt.Sprintf("%T", router))
+	}
+	djangotest.AssertEqual(t, names, []string{"orm_test.mdbTestRouter", "orm_test.mdbWriteRouter"})
+}
+
+// No Django test exists: a router answers in order, an empty alias or no
+// opinion passes the question on, and the defaults are the default database
+// and allowing the migration.
+func TestMultipleDatabaseRouterChain(t *testing.T) {
+	reg := djangotest.NewRegistry(t, djangotest.App("multiple_database", &mdbPerson{}, &mdbBook{}))
+	person, _ := reg.ModelOf(&mdbPerson{})
+
+	var none *orm.ConnectionRouter
+	djangotest.AssertEqual(t, none.DBForRead(person, nil), orm.DefaultAlias)
+	djangotest.AssertEqual(t, none.DBForWrite(person, nil), orm.DefaultAlias)
+	djangotest.AssertEqual(t, none.AllowMigrateModel("other", person), true)
+
+	r, err := orm.NewConnectionRouter(mdbWriteRouter{}, mdbTestRouter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	djangotest.AssertEqual(t, r.DBForRead(person, nil), "other")
+	djangotest.AssertEqual(t, r.DBForWrite(person, nil), "writer")
+
+	r, err = orm.NewConnectionRouter(mdbAuthRouter{}, mdbTestRouter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	djangotest.AssertEqual(t, r.DBForRead(person, nil), orm.DefaultAlias)
+	djangotest.AssertEqual(t, r.DBForWrite(person, nil), "other")
+	djangotest.AssertEqual(t, r.AllowMigrateModel("other", person), true)
+	djangotest.AssertEqual(t, r.AllowMigrateModel(orm.DefaultAlias, person), false)
+	// The auth router has no opinion on another app, and the test router
+	// allows it.
+	djangotest.AssertEqual(t, r.AllowMigrate(orm.DefaultAlias, "auth", nil), true)
+}
+
+// No Django test exists: a value with none of the router methods is an
+// error, as it most likely has a method with a wrong signature.
+func TestMultipleDatabaseRouterWithoutMethods(t *testing.T) {
+	_, err := orm.NewConnectionRouter(mdbTestRouter{}, struct{}{})
+	const msg = "orm: router 1 (struct {}) has none of the methods DBForRead, DBForWrite and AllowMigrate"
+	if err == nil || err.Error() != msg {
+		t.Errorf("NewConnectionRouter error = %v, want %q", err, msg)
+	}
 }
