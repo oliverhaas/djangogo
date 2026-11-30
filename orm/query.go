@@ -16,6 +16,9 @@ import (
 type query struct {
 	db    *DB
 	model *Model
+	// routing is the handle made by Routing that the queryset started on,
+	// whose routers chose db. It is nil for a queryset of any other handle.
+	routing *DB
 	// filters holds one condition per Filter or Exclude call, in call order.
 	// The order matters: each call may change the type of the joins it uses.
 	filters         []Cond
@@ -98,8 +101,35 @@ type valuesSpec struct {
 }
 
 // newQuery returns the empty query for model T on db.
+//
+// On a handle made by Routing, the query runs on the database that the
+// routers choose for a read of m, and forWrite moves it to the one they
+// choose for a write. A query keeps the handle it runs on, which never
+// routes, so only the querysets started on a routing handle ask the
+// routers.
 func newQuery(db *DB, m *Model) *query {
-	return &query{db: db, model: m, limit: -1, err: swappedError(m)}
+	q := &query{db: db, model: m, limit: -1, err: swappedError(m)}
+	if db != nil && db.routes != nil {
+		q.routing = db
+		to, err := db.route(m, false, nil)
+		q.db = to
+		q.setErr(err)
+	}
+	return q
+}
+
+// forWrite returns q on the database that the routers of its handle choose
+// for a write, Django's _for_write. A query not started on a handle made by
+// Routing returns itself.
+func (q *query) forWrite() *query {
+	if q.routing == nil {
+		return q
+	}
+	cp := q.clone()
+	to, err := q.routing.route(q.model, true, nil)
+	cp.db = to
+	cp.setErr(err)
+	return cp
 }
 
 // clone returns a copy of q whose slices are not shared with q, so that a

@@ -42,6 +42,7 @@ type CreateDefaults map[string]any
 // other failure, and a constraint violation that the lookup does not explain,
 // is returned as it is.
 func (qs *QuerySet[T]) GetOrCreate(ctx context.Context, defaults Defaults, args ...any) (T, bool, error) {
+	qs = qs.forWrite()
 	var zero T
 	obj, err := qs.Get(ctx, args...)
 	if err == nil {
@@ -78,6 +79,7 @@ func (qs *QuerySet[T]) GetOrCreate(ctx context.Context, defaults Defaults, args 
 // name a private field, such as a generic foreign key, the update writes
 // every field, as in Django.
 func (qs *QuerySet[T]) UpdateOrCreate(ctx context.Context, defaults Defaults, args ...any) (T, bool, error) {
+	qs = qs.forWrite()
 	var (
 		out     T
 		created bool

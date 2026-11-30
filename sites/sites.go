@@ -266,8 +266,11 @@ func (c *cache) clear() {
 // cache alive.
 var caches sync.Map // weak.Pointer[orm.DB] -> *cache
 
-// cacheFor returns the cache of db, creating it on first use.
+// cacheFor returns the cache of db, creating it on first use. A handle made
+// by orm.DB.Routing shares the cache of the database its routers choose for
+// a read of Site.
 func cacheFor(db *orm.DB) *cache {
+	db = orm.Query[Site](db).DB()
 	key := weak.Make(db)
 	if c, ok := caches.Load(key); ok {
 		return c.(*cache)

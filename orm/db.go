@@ -2,6 +2,7 @@ package orm
 
 import (
 	"database/sql"
+	"fmt"
 	"time"
 )
 
@@ -21,10 +22,14 @@ type DB struct {
 	// nil, now() returns time.Now().UTC(). It is a per-handle field (not a global)
 	// so parallel tests can each set a deterministic clock without racing.
 	Now func() time.Time
-	// hooks holds the registered query observers (see AddQueryHook).
-	hooks queryHooks
+	// hooks holds the registered query observers (see AddQueryHook). A
+	// handle made by Routing shares them with the handle it was made from.
+	hooks *queryHooks
 	// router holds the database routers of the project.
 	router *ConnectionRouter
+	// routes holds the handles that the querysets of a handle made by
+	// Routing run on, by alias. It is nil on a handle made by NewDB.
+	routes map[string]*DB
 }
 
 // DBOption configures a DB made by NewDB.
@@ -45,11 +50,90 @@ func WithRouter(r *ConnectionRouter) DBOption {
 
 // NewDB returns a DB that pairs the given *sql.DB with a Dialect and Registry.
 func NewDB(sqlDB *sql.DB, d Dialect, r *Registry, opts ...DBOption) *DB {
-	db := &DB{alias: DefaultAlias, sqlDB: sqlDB, dialect: d, registry: r}
+	db := &DB{alias: DefaultAlias, sqlDB: sqlDB, dialect: d, registry: r, hooks: &queryHooks{}}
 	for _, opt := range opts {
 		opt(db)
 	}
 	return db
+}
+
+// Routing returns a handle whose querysets ask the routers of db for their
+// database, as Django's model managers do without using(). Query, QueryModel
+// and Raw start a queryset on the database the routers choose for a read;
+// the methods that write, and SelectForUpdate, move it to the database they
+// choose for a write. The routers choose by alias among db and dbs. A router
+// that names another alias makes the queryset fail with a
+// ConnectionDoesNotExistError.
+//
+// Everything else runs on db: Atomic, the related managers and the
+// functions that take the handle. The handle shares the query hooks of db,
+// and a queryset runs with the Now of the handle it is routed to.
+func (db *DB) Routing(dbs ...*DB) *DB {
+	r := *db
+	r.routes = make(map[string]*DB, len(dbs)+1)
+	for _, d := range append([]*DB{db}, dbs...) {
+		r.routes[d.alias] = d.Using(d.alias)
+	}
+	return &r
+}
+
+// Using returns the handle that runs the querysets of the database alias
+// without asking the routers, Django's using(). For a handle made by
+// Routing it is one of the handles the routers choose from; any other
+// handle returns itself for its own alias. Using returns nil for an alias
+// the handle does not know.
+func (db *DB) Using(alias string) *DB {
+	switch {
+	case db == nil:
+		return nil
+	case db.routes != nil:
+		return db.routes[alias]
+	case alias == db.alias:
+		return db
+	}
+	return nil
+}
+
+// ConnectionDoesNotExistError is the error of a queryset whose routers name
+// a database that the handle does not know, Django's ConnectionDoesNotExist.
+type ConnectionDoesNotExistError struct {
+	// Alias is the alias the routers named.
+	Alias string
+}
+
+// Error returns Django's message for the alias.
+func (e *ConnectionDoesNotExistError) Error() string {
+	return fmt.Sprintf("The connection '%s' doesn't exist.", e.Alias)
+}
+
+// route returns the handle that a queryset of m on db runs on: the database
+// that the routers choose with hints for a write when write is set, and for
+// a read otherwise. A handle not made by Routing returns itself. For an
+// alias the handle does not know, route returns db and a
+// ConnectionDoesNotExistError.
+func (db *DB) route(m *Model, write bool, hints Hints) (*DB, error) {
+	if db.routes == nil || m == nil {
+		return db, nil
+	}
+	var alias string
+	if write {
+		alias = db.router.DBForWrite(m, hints)
+	} else {
+		alias = db.router.DBForRead(m, hints)
+	}
+	if to := db.routes[alias]; to != nil {
+		return to, nil
+	}
+	return db, &ConnectionDoesNotExistError{Alias: alias}
+}
+
+// forOwner returns the handle that a related manager of owner, an instance
+// of m, runs on. On a handle made by Routing it is the database that the
+// routers choose for a write of m with the hint "instance", where Django
+// finds the database the instance came from. Any other handle returns
+// itself.
+func (db *DB) forOwner(m *Model, owner any) (*DB, error) {
+	return db.route(m, true, Hints{"instance": owner})
 }
 
 // Alias returns the alias of the database, Django's connection.alias.

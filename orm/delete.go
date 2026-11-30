@@ -1104,6 +1104,11 @@ func CollectDelete(ctx context.Context, db *DB, m *Model, pks []any) (*DeletePla
 	if m == nil || m.PrimaryKey() == nil || len(pks) == 0 {
 		return plan, nil
 	}
+	// Django's admin collects on the database for a write of the model.
+	db, err := db.route(m, true, nil)
+	if err != nil {
+		return nil, err
+	}
 	pkField := m.PrimaryKey()
 	normPKs := make([]any, 0, len(pks))
 	for _, pk := range pks {

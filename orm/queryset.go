@@ -30,6 +30,19 @@ func Query[T any](db *DB) *QuerySet[T] {
 	return &QuerySet[T]{q: q}
 }
 
+// DB returns the handle the queryset runs on, Django's QuerySet.db: on a
+// handle made by Routing, the database that the routers chose.
+func (qs *QuerySet[T]) DB() *DB { return qs.q.db }
+
+// forWrite returns qs on the database that the routers choose for a write;
+// see Routing.
+func (qs *QuerySet[T]) forWrite() *QuerySet[T] {
+	if qs.q.routing == nil {
+		return qs
+	}
+	return &QuerySet[T]{q: qs.q.forWrite()}
+}
+
 // Model returns the metadata of T, Django's QuerySet.model, or nil when T is
 // not a model of the registry.
 func (qs *QuerySet[T]) Model() *Model { return qs.q.model }
@@ -298,7 +311,7 @@ func (qs *QuerySet[T]) Distinct() *QuerySet[T] {
 // transaction (SELECT ... FOR UPDATE). It only has an effect inside Atomic,
 // and none on a dialect without row locks, such as SQLite.
 func (qs *QuerySet[T]) SelectForUpdate() *QuerySet[T] {
-	cp := qs.q.clone()
+	cp := qs.q.forWrite().clone()
 	cp.forUpdate = true
 	return &QuerySet[T]{q: cp}
 }

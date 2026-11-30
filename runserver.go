@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/oliverhaas/djangogo/conf"
 	"github.com/oliverhaas/djangogo/internal/autoreload"
 	"github.com/oliverhaas/djangogo/manage"
 	"github.com/oliverhaas/djangogo/middleware"
@@ -287,7 +288,7 @@ func (c *runserverCommand) checkMigrations(ctx context.Context) {
 	}
 	// Django's check_migrations: the plan from the applied state to the leaf
 	// node of every app.
-	executor, err := migrations.NewExecutor(ctx, a.DB, a.Migrations, a.Apps.Names())
+	executor, err := migrations.NewExecutor(ctx, a.Database(conf.DefaultDatabaseAlias), a.Migrations, a.Apps.Names())
 	if err != nil {
 		return
 	}

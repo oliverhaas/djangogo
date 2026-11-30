@@ -52,6 +52,7 @@ func IgnoreConflicts() BulkOption {
 // them carry a primary key. A model with no column but its generated key is
 // written one row per statement. Several statements run in one transaction.
 func (qs *QuerySet[T]) BulkCreate(ctx context.Context, objs []*T, opts ...BulkOption) error {
+	qs = qs.forWrite()
 	if qs.q.err != nil {
 		return qs.q.err
 	}

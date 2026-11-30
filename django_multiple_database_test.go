@@ -65,7 +65,7 @@ func newMultiDBApp(t *testing.T, routers []any, configs ...apps.Config) *djangog
 	t.Helper()
 	app := newTwoDBApp(t, twoDBSettings(t, routers...), configs...)
 	ctx := context.Background()
-	for _, db := range []*orm.DB{app.DB, app.Database("other")} {
+	for _, db := range []*orm.DB{app.Database("default"), app.Database("other")} {
 		if err := db.CreateTables(ctx, app.Models.Models()...); err != nil {
 			t.Fatal(err)
 		}
@@ -238,8 +238,8 @@ func assertBookExists(t *testing.T, db *orm.DB, title string, want bool) {
 }
 
 // Django's TestCase loads its fixtures on each of its databases before the
-// router of the test method is set, and a query does not ask the routers,
-// so the port runs loaddata on each database without routers.
+// router of the test method is set, so the port runs loaddata on each
+// database without routers.
 //
 // Ported from Django: tests/multiple_database/tests.py::FixtureTestCase.test_fixture_loading
 //
@@ -311,19 +311,65 @@ func (authRouter) AllowMigrate(db, app string, _ orm.Hints) (allow, ok bool) {
 	return false, false
 }
 
-// A query does not ask the routers for its database, so the port creates
-// alice on other directly, where the router of Django writes her.
+// Ported from Django: tests/multiple_database/tests.py::AuthTestCase.test_auth_manager
 //
+// The methods on the auth manager obey database hints. An instance does not
+// record its database, so the checks of _state.db are not ported.
+func TestMultiDBAuthManager(t *testing.T) {
+	app := newMultiDBApp(t, []any{authRouter{}}, auth.App{})
+	ctx := context.Background()
+	def, other := app.Database("default"), app.Database("other")
+
+	// Create one user using default allocation policy
+	if _, err := auth.CreateUser(ctx, app.DB, "alice", "alice@example.com", "", false, false, true); err != nil {
+		t.Fatal(err)
+	}
+
+	// Create another user, explicitly specifying the database
+	if _, err := auth.CreateUser(ctx, def, "bob", "bob@example.com", "", false, false, true); err != nil {
+		t.Fatal(err)
+	}
+
+	// The second user only exists on the other database
+	alice, err := orm.Query[auth.User](other).Get(ctx, "username", "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	djangotest.AssertEqual(t, alice.Username, "alice")
+	if _, err := orm.Query[auth.User](def).Get(ctx, "username", "alice"); !errors.Is(err, orm.ErrDoesNotExist) {
+		t.Errorf("alice on default: error %v, want ErrDoesNotExist", err)
+	}
+
+	// The second user only exists on the default database
+	bob, err := orm.Query[auth.User](def).Get(ctx, "username", "bob")
+	if err != nil {
+		t.Fatal(err)
+	}
+	djangotest.AssertEqual(t, bob.Username, "bob")
+	if _, err := orm.Query[auth.User](other).Get(ctx, "username", "bob"); !errors.Is(err, orm.ErrDoesNotExist) {
+		t.Errorf("bob on other: error %v, want ErrDoesNotExist", err)
+	}
+
+	// That is... there is one user on each database
+	for _, db := range []*orm.DB{def, other} {
+		n, err := orm.Query[auth.User](db).Count(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, n, int64(1))
+	}
+}
+
 // Ported from Django: tests/multiple_database/tests.py::AuthTestCase.test_dumpdata
 //
 // dumpdata honors allow_migrate restrictions on the router.
 func TestMultiDBDumpdataHonorsAllowMigrate(t *testing.T) {
 	app := newMultiDBApp(t, []any{authRouter{}}, auth.App{})
 	ctx := context.Background()
-	if _, err := auth.CreateUser(ctx, app.Database("other"), "alice", "alice@example.com", "", false, false, true); err != nil {
+	if _, err := auth.CreateUser(ctx, app.DB, "alice", "alice@example.com", "", false, false, true); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := auth.CreateUser(ctx, app.DB, "bob", "bob@example.com", "", false, false, true); err != nil {
+	if _, err := auth.CreateUser(ctx, app.Database("default"), "bob", "bob@example.com", "", false, false, true); err != nil {
 		t.Fatal(err)
 	}
 	out := app.Out.(*bytes.Buffer)
@@ -388,7 +434,7 @@ func (otherOnlyRouter) AllowMigrate(db, _ string, _ orm.Hints) (allow, ok bool) 
 func TestMultiDBRemoveStaleContentTypesHonorsAllowMigrate(t *testing.T) {
 	app := newMultiDBApp(t, []any{otherOnlyRouter{}}, contenttypes.App{})
 	ctx := context.Background()
-	for _, db := range []*orm.DB{app.DB, app.Database("other")} {
+	for _, db := range []*orm.DB{app.Database("default"), app.Database("other")} {
 		ct := contenttypes.ContentType{AppLabel: "contenttypes", Model: "Fake"}
 		if err := orm.Query[contenttypes.ContentType](db).Create(ctx, &ct); err != nil {
 			t.Fatal(err)

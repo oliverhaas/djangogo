@@ -175,6 +175,10 @@ func DistinctValues(ctx context.Context, db *DB, m *Model, key string) ([]any, e
 // BaseQuery[T](db).Get(ctx, "pk", pk) for code that knows the model only at
 // run time, such as Django's ContentType.get_object_for_this_type.
 func GetByPK(ctx context.Context, db *DB, m *Model, pk any) (any, error) {
+	db, err := db.route(m, false, nil)
+	if err != nil {
+		return nil, err
+	}
 	pkf := m.PrimaryKey()
 	if pkf == nil {
 		return nil, fmt.Errorf("orm: model %s has no primary key", m.Name())

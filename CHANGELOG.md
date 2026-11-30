@@ -1618,6 +1618,14 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `remove_stale_contenttypes` skip the models that the routers keep off
   their database, and `makemigrations` checks the migration history of
   every database the routers use.
+- Database routers: the `DBForRead` and `DBForWrite` methods of a router
+  had no effect on queries. With `Settings.DatabaseRouters`,
+  `Application.DB` now reads from the database that `DBForRead` names and
+  writes to the one that `DBForWrite` names. `orm.DB.Routing` makes such a
+  handle, `Application.Database` and `orm.DB.Using` return handles that do
+  not route, and `QuerySet.DB` is Django's `QuerySet.db`. A router that
+  names an unknown alias fails the query with
+  `orm.ConnectionDoesNotExistError`.
 
 ### Changed
 

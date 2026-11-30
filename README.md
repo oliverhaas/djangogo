@@ -218,11 +218,13 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
   expression except aggregates, window expressions and the time zone of
   `In`. A constraint cannot hold a subquery.
 - **Database:** an application opens every alias of `Settings.Databases`,
-  and a query runs on the handle it starts from, the Go form of `using()`.
-  Database routers decide where migrations run and which tables the
-  management commands load, dump and flush; a query does not ask them for
-  its database. An instance does not record the database it came from,
-  so nothing refuses a relation across databases.
+  and a query runs on the handle it starts from. With database routers,
+  `Application.DB` asks them for the database of each queryset, and
+  `Application.Database` returns handles that do not, the Go form of
+  `using()`. A related manager asks the routers once, for a write of the
+  model of its instance, where Django asks them per query and falls back
+  to the database of the instance. An instance does not record the
+  database it came from, so nothing refuses a relation across databases.
 - **Querying:** the SQL of a constraint or an index reads a datetime in UTC
   in the date and time transforms (`__year`, `__date`, `__hour` and the
   others), `Extract` and `Trunc`, where Django uses the current time zone.

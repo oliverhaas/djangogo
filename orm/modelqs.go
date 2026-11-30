@@ -123,7 +123,7 @@ func (qs *ModelQuerySet) Count(ctx context.Context) (int64, error) {
 // Update sets the assignments on every matching row and returns the number
 // of rows changed; see QuerySet.Update.
 func (qs *ModelQuerySet) Update(ctx context.Context, assignments ...any) (int64, error) {
-	return qs.q.update(ctx, assignments)
+	return qs.q.forWrite().update(ctx, assignments)
 }
 
 // Create inserts obj, a pointer to an instance of the model, as a new row;
@@ -133,7 +133,11 @@ func (qs *ModelQuerySet) Create(ctx context.Context, obj any) error {
 	if err != nil {
 		return err
 	}
-	return createObject(ctx, qs.q.db, qs.q.model, v)
+	q := qs.q.forWrite()
+	if q.err != nil {
+		return q.err
+	}
+	return createObject(ctx, q.db, q.model, v)
 }
 
 // Save writes obj, a pointer to an instance of the model, to the database;
@@ -143,7 +147,11 @@ func (qs *ModelQuerySet) Save(ctx context.Context, obj any, opts ...SaveOption) 
 	if err != nil {
 		return err
 	}
-	return saveObject(ctx, qs.q.db, qs.q.model, v, opts)
+	q := qs.q.forWrite()
+	if q.err != nil {
+		return q.err
+	}
+	return saveObject(ctx, q.db, q.model, v, opts)
 }
 
 // instance returns the struct that obj points to, or an error when obj is not

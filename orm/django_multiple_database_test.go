@@ -14,13 +14,20 @@ import (
 
 // Django runs the tests of tests/multiple_database/tests.py with the
 // databases "default" and "other". A Djan-Go-Go query runs on the handle it
-// starts from, the Go form of using() and db_manager(), and an instance does
-// not record the database it came from. These tests have no Go counterpart:
+// starts from, the Go form of using() and db_manager(); a handle made by
+// DB.Routing asks the routers, as a manager without using() does. An
+// instance does not record the database it came from. These tests have no
+// Go counterpart:
 //
-//   - test_refresh_router_instance_hint, the RouterTestCase tests, the
-//     RouteForWriteTestCase tests and the RouterAttributeErrorTestCase and
-//     RouterModelArgumentTestCase tests: routers decide where migrations
-//     run, and a query does not ask them yet.
+//   - test_refresh_router_instance_hint and the RouteForWriteTestCase
+//     tests: a related manager asks the routers once, for a write of the
+//     model of its instance, where Django asks them per query for the
+//     related model.
+//   - RouterAttributeErrorTestCase and RouterModelArgumentTestCase: a Go
+//     router method cannot be missing at run time, and it always gets the
+//     model.
+//   - the RouterTestCase tests not ported below: they test allow_relation
+//     and the database an instance records.
 //   - the *_cross_database_protection tests, test_invalid_set_foreign_key_assignment,
 //     the RelationAssignmentTests and test_foreign_key_validation: an
 //     instance does not record its database, so nothing refuses a relation
@@ -60,11 +67,28 @@ func (mdbBook) Meta() orm.Meta {
 	return orm.Meta{Table: "multiple_database_book", Ordering: []string{"title"}}
 }
 
+// mdbUser stands for the User model of django.contrib.auth, a model of
+// another app, in the router tests.
+type mdbUser struct {
+	ID       int64
+	Username string `orm:"max_length=150;unique"`
+}
+
+func (mdbUser) Meta() orm.Meta { return orm.Meta{Table: "auth_user"} }
+
+// mdbApps are the apps of the models of the tests.
+func mdbApps() []any {
+	return []any{
+		djangotest.App("multiple_database", &mdbPerson{}, &mdbBook{}),
+		djangotest.App("auth", &mdbUser{}),
+	}
+}
+
 // mdbEachDB runs fn on every dialect with the databases "default" and
 // "other", each with the tables of the multiple_database models.
 func mdbEachDB(t *testing.T, fn func(t *testing.T, db, other *orm.DB)) {
 	t.Helper()
-	models := []any{djangotest.App("multiple_database", &mdbPerson{}, &mdbBook{})}
+	models := mdbApps()
 	otherModels := slices.Concat(models, []any{djangotest.Alias("other")})
 	t.Run("sqlite", func(t *testing.T) {
 		fn(t, djangotest.NewDB(t, models...), djangotest.NewDB(t, otherModels...))
@@ -443,29 +467,45 @@ type mdbWriteRouter struct{}
 
 func (mdbWriteRouter) DBForWrite(*orm.Model, orm.Hints) string { return "writer" }
 
-// mdbAuthRouter sends the writes of one app to "other" and keeps its tables
-// on "other" (Django's AuthRouter, for the app multiple_database).
+// mdbAuthRouter controls all database operations on models in the auth
+// application (Django's AuthRouter): it reads them from "default", writes
+// them to "other" and keeps their tables on "other".
 type mdbAuthRouter struct{}
 
 func (mdbAuthRouter) DBForRead(m *orm.Model, _ orm.Hints) string {
-	if m.App() == "multiple_database" {
+	if m.App() == "auth" {
 		return orm.DefaultAlias
 	}
 	return ""
 }
 
 func (mdbAuthRouter) DBForWrite(m *orm.Model, _ orm.Hints) string {
-	if m.App() == "multiple_database" {
+	if m.App() == "auth" {
 		return "other"
 	}
 	return ""
 }
 
 func (mdbAuthRouter) AllowMigrate(db, app string, _ orm.Hints) (allow, ok bool) {
-	if app == "multiple_database" {
+	if app == "auth" {
 		return db == "other", true
 	}
 	return false, false
+}
+
+// mdbRouting returns a handle that routes the querysets of db and other
+// with routers, Django's override_settings(DATABASE_ROUTERS=routers) for
+// the managers without using(). Both handles share the registry of db, as
+// the databases of a project do.
+func mdbRouting(t *testing.T, db, other *orm.DB, routers ...any) *orm.DB {
+	t.Helper()
+	r, err := orm.NewConnectionRouter(routers...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	def := orm.NewDB(db.SQL(), db.Dialect(), db.Registry(), orm.WithRouter(r))
+	oth := orm.NewDB(other.SQL(), other.Dialect(), db.Registry(), orm.WithAlias("other"), orm.WithRouter(r))
+	return def.Routing(oth)
 }
 
 // Ported from Django: tests/multiple_database/tests.py::ConnectionRouterTestCase.test_router_init_arg
@@ -484,36 +524,224 @@ func TestMultipleDatabaseRouterInitArg(t *testing.T) {
 	djangotest.AssertEqual(t, names, []string{"orm_test.mdbTestRouter", "orm_test.mdbWriteRouter"})
 }
 
-// No Django test exists: a router answers in order, an empty alias or no
-// opinion passes the question on, and the defaults are the default database
-// and allowing the migration.
-func TestMultipleDatabaseRouterChain(t *testing.T) {
-	reg := djangotest.NewRegistry(t, djangotest.App("multiple_database", &mdbPerson{}, &mdbBook{}))
+// No Django test exists: without routers, a read and a write go to the
+// default database and every migration is allowed.
+func TestMultipleDatabaseRouterDefaults(t *testing.T) {
+	reg := djangotest.NewRegistry(t, mdbApps()...)
 	person, _ := reg.ModelOf(&mdbPerson{})
 
 	var none *orm.ConnectionRouter
 	djangotest.AssertEqual(t, none.DBForRead(person, nil), orm.DefaultAlias)
 	djangotest.AssertEqual(t, none.DBForWrite(person, nil), orm.DefaultAlias)
 	djangotest.AssertEqual(t, none.AllowMigrateModel("other", person), true)
+}
 
-	r, err := orm.NewConnectionRouter(mdbWriteRouter{}, mdbTestRouter{})
+// mdbRouter returns the ConnectionRouter of routers.
+func mdbRouter(t *testing.T, routers ...any) *orm.ConnectionRouter {
+	t.Helper()
+	r, err := orm.NewConnectionRouter(routers...)
 	if err != nil {
 		t.Fatal(err)
 	}
-	djangotest.AssertEqual(t, r.DBForRead(person, nil), "other")
-	djangotest.AssertEqual(t, r.DBForWrite(person, nil), "writer")
+	return r
+}
 
-	r, err = orm.NewConnectionRouter(mdbAuthRouter{}, mdbTestRouter{})
+// Ported from Django: tests/multiple_database/tests.py::RouterTestCase.test_db_selection
+//
+// Querysets obey the router for db suggestions. DB.Using is Django's
+// using() and db_manager().
+func TestMultipleDatabaseRouterDBSelection(t *testing.T) {
+	mdbEachDB(t, func(t *testing.T, db, other *orm.DB) {
+		routing := mdbRouting(t, db, other, mdbTestRouter{})
+		djangotest.AssertEqual(t, orm.Query[mdbBook](routing).DB().Alias(), "other")
+		djangotest.AssertEqual(t, orm.Query[mdbBook](routing).Filter("pages__gt", 0).DB().Alias(), "other")
+
+		def := routing.Using(orm.DefaultAlias)
+		djangotest.AssertEqual(t, orm.Query[mdbBook](def).DB().Alias(), orm.DefaultAlias)
+		djangotest.AssertEqual(t, orm.Query[mdbBook](def).Filter("pages__gt", 0).DB().Alias(), orm.DefaultAlias)
+	})
+}
+
+// Ported from Django: tests/multiple_database/tests.py::RouterTestCase.test_migrate_selection
+//
+// Synchronization behavior is predictable.
+func TestMultipleDatabaseRouterMigrateSelection(t *testing.T) {
+	reg := djangotest.NewRegistry(t, mdbApps()...)
+	user, _ := reg.ModelOf(&mdbUser{})
+	book, _ := reg.ModelOf(&mdbBook{})
+
+	r := mdbRouter(t, mdbTestRouter{})
+	djangotest.AssertEqual(t, r.AllowMigrateModel(orm.DefaultAlias, user), true)
+	djangotest.AssertEqual(t, r.AllowMigrateModel(orm.DefaultAlias, book), true)
+	djangotest.AssertEqual(t, r.AllowMigrateModel("other", user), true)
+	djangotest.AssertEqual(t, r.AllowMigrateModel("other", book), true)
+
+	// Add the auth router to the chain. TestRouter is a universal
+	// synchronizer, so it should have no effect.
+	r = mdbRouter(t, mdbTestRouter{}, mdbAuthRouter{})
+	djangotest.AssertEqual(t, r.AllowMigrateModel(orm.DefaultAlias, user), true)
+	djangotest.AssertEqual(t, r.AllowMigrateModel(orm.DefaultAlias, book), true)
+	djangotest.AssertEqual(t, r.AllowMigrateModel("other", user), true)
+	djangotest.AssertEqual(t, r.AllowMigrateModel("other", book), true)
+
+	// Now check what happens if the router order is reversed.
+	r = mdbRouter(t, mdbAuthRouter{}, mdbTestRouter{})
+	djangotest.AssertEqual(t, r.AllowMigrateModel(orm.DefaultAlias, user), false)
+	djangotest.AssertEqual(t, r.AllowMigrateModel(orm.DefaultAlias, book), true)
+	djangotest.AssertEqual(t, r.AllowMigrateModel("other", user), true)
+	djangotest.AssertEqual(t, r.AllowMigrateModel("other", book), true)
+}
+
+// Ported from Django: tests/multiple_database/tests.py::RouterTestCase.test_partial_router
+//
+// A router can choose to implement a subset of methods. allow_relation has
+// no Go counterpart, so the book it is asked about is not created.
+func TestMultipleDatabaseRouterPartialRouter(t *testing.T) {
+	reg := djangotest.NewRegistry(t, mdbApps()...)
+	user, _ := reg.ModelOf(&mdbUser{})
+	book, _ := reg.ModelOf(&mdbBook{})
+
+	// First check the baseline behavior.
+	r := mdbRouter(t, mdbTestRouter{})
+	djangotest.AssertEqual(t, r.DBForRead(user, nil), "other")
+	djangotest.AssertEqual(t, r.DBForRead(book, nil), "other")
+	djangotest.AssertEqual(t, r.DBForWrite(user, nil), orm.DefaultAlias)
+	djangotest.AssertEqual(t, r.DBForWrite(book, nil), orm.DefaultAlias)
+	djangotest.AssertEqual(t, r.AllowMigrateModel(orm.DefaultAlias, user), true)
+	djangotest.AssertEqual(t, r.AllowMigrateModel(orm.DefaultAlias, book), true)
+
+	r = mdbRouter(t, mdbWriteRouter{}, mdbAuthRouter{}, mdbTestRouter{})
+	djangotest.AssertEqual(t, r.DBForRead(user, nil), orm.DefaultAlias)
+	djangotest.AssertEqual(t, r.DBForRead(book, nil), "other")
+	djangotest.AssertEqual(t, r.DBForWrite(user, nil), "writer")
+	djangotest.AssertEqual(t, r.DBForWrite(book, nil), "writer")
+	djangotest.AssertEqual(t, r.AllowMigrateModel(orm.DefaultAlias, user), false)
+	djangotest.AssertEqual(t, r.AllowMigrateModel(orm.DefaultAlias, book), true)
+}
+
+// Ported from Django: tests/multiple_database/tests.py::RouterTestCase.test_database_routing
+//
+// An instance does not record the database it came from, so the editor is
+// read with the handle of its database. The related manager of the authors
+// runs on the database for a write of Book, where Django uses the database
+// of pro; TestRouter makes both "default".
+func TestMultipleDatabaseRouterDatabaseRouting(t *testing.T) {
+	mdbEachDB(t, func(t *testing.T, db, other *orm.DB) {
+		ctx := context.Background()
+		routing := mdbRouting(t, db, other, mdbTestRouter{})
+		def, oth := routing.Using(orm.DefaultAlias), routing.Using("other")
+		marty := create(t, def, &mdbPerson{Name: "Marty Alchin"})
+		pro := create(t, def, &mdbBook{
+			Title: "Pro Django", Published: orm.NewDate(2008, 12, 16), Editor: fkOf(marty),
+		})
+		if err := orm.Many[mdbPerson](def, pro, "authors").Set(ctx, []*mdbPerson{marty}); err != nil {
+			t.Fatal(err)
+		}
+
+		// Create a book and author on the other database
+		create(t, oth, &mdbBook{Title: "Dive into Python", Published: orm.NewDate(2009, 5, 4)})
+
+		// An update query will be routed to the default database
+		if _, err := orm.Query[mdbBook](routing).Filter("title", "Pro Django").Update(ctx, "pages", 200); err != nil {
+			t.Fatal(err)
+		}
+
+		// By default, the get query will be directed to 'other'
+		if _, err := orm.Query[mdbBook](routing).Get(ctx, "title", "Pro Django"); !errors.Is(err, orm.ErrDoesNotExist) {
+			t.Fatalf("Get on the read database: error %v, want ErrDoesNotExist", err)
+		}
+
+		// But the same query issued explicitly at a database will work.
+		got, err := orm.Query[mdbBook](def).Get(ctx, "title", "Pro Django")
+		pro = &got
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// The update worked.
+		djangotest.AssertEqual(t, pro.Pages, 200)
+
+		// An update query with an explicit using clause will be routed
+		// to the requested database.
+		if _, err := orm.Query[mdbBook](oth).Filter("title", "Dive into Python").Update(ctx, "pages", 300); err != nil {
+			t.Fatal(err)
+		}
+		dive, err := orm.Query[mdbBook](routing).Get(ctx, "title", "Dive into Python")
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, dive.Pages, 300)
+
+		// Related object queries stick to the same database
+		// as the original object, regardless of the router
+		assertFlat(t, orm.Many[mdbPerson](routing, pro, "authors").QuerySet().ValuesList("name"),
+			[]any{"Marty Alchin"})
+		editor, err := pro.Editor.Fetch(ctx, def)
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, editor.Name, "Marty Alchin")
+
+		// get_or_create is a special case. The get needs to be targeted at
+		// the write database in order to avoid potential transaction
+		// consistency problems
+		_, created, err := orm.Query[mdbBook](routing).GetOrCreate(ctx, nil, "title", "Pro Django")
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, created, false)
+
+		_, created, err = orm.Query[mdbBook](routing).GetOrCreate(ctx,
+			orm.Defaults{"published": orm.NewDate(2009, 5, 4)}, "title", "Dive Into Python")
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, created, true)
+
+		// Check the head count of objects
+		mdbAssertCount(t, def, 2)
+		mdbAssertCount(t, oth, 1)
+		// If a database isn't specified, the read database is used
+		mdbAssertCount(t, routing, 1)
+
+		// A delete query will also be routed to the default database
+		if _, err := orm.Query[mdbBook](routing).Filter("pages__gt", 150).Delete(ctx); err != nil {
+			t.Fatal(err)
+		}
+
+		// The default database has lost the book.
+		mdbAssertCount(t, def, 1)
+		mdbAssertCount(t, oth, 1)
+	})
+}
+
+// mdbAssertCount checks the number of books that a queryset of db counts.
+func mdbAssertCount(t *testing.T, db *orm.DB, want int64) {
+	t.Helper()
+	n, err := orm.Query[mdbBook](db).Count(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	djangotest.AssertEqual(t, r.DBForRead(person, nil), orm.DefaultAlias)
-	djangotest.AssertEqual(t, r.DBForWrite(person, nil), "other")
-	djangotest.AssertEqual(t, r.AllowMigrateModel("other", person), true)
-	djangotest.AssertEqual(t, r.AllowMigrateModel(orm.DefaultAlias, person), false)
-	// The auth router has no opinion on another app, and the test router
-	// allows it.
-	djangotest.AssertEqual(t, r.AllowMigrate(orm.DefaultAlias, "auth", nil), true)
+	if n != want {
+		t.Errorf("%d books counted on %s, want %d", n, orm.Query[mdbBook](db).DB().Alias(), want)
+	}
+}
+
+// No Django test exists: a router that names a database the handle does
+// not know makes the queryset fail with Django's ConnectionDoesNotExist,
+// and a read it has no opinion on goes to the default database.
+func TestMultipleDatabaseRouterUnknownDatabase(t *testing.T) {
+	mdbEachDB(t, func(t *testing.T, db, other *orm.DB) {
+		ctx := context.Background()
+		routing := mdbRouting(t, db, other, mdbWriteRouter{})
+		err := orm.Query[mdbBook](routing).Create(ctx, &mdbBook{Title: "Pro Django", Published: orm.NewDate(2008, 12, 16)})
+		var missing *orm.ConnectionDoesNotExistError
+		if !errors.As(err, &missing) || err.Error() != "The connection 'writer' doesn't exist." {
+			t.Fatalf("Create error = %v, want ConnectionDoesNotExistError for writer", err)
+		}
+		mdbAssertCount(t, routing, 0)
+		djangotest.AssertEqual(t, orm.Query[mdbBook](routing).DB().Alias(), orm.DefaultAlias)
+	})
 }
 
 // No Django test exists: a value with none of the router methods is an

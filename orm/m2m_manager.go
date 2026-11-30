@@ -152,6 +152,9 @@ func (c *manyCore) clearPrefetch() {
 func newManyCore(db *DB, owner any, name string, wantTarget reflect.Type) manyCore {
 	core := manyCore{db: db}
 	ownerModel, ownerVal, ownerPtr, err := inspectOwner(db.Registry(), owner)
+	if err == nil {
+		core.db, err = db.forOwner(ownerModel, owner)
+	}
 	if err != nil {
 		core.err = err
 		return core

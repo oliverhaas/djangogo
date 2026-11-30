@@ -143,7 +143,8 @@ func (r *RawQuerySet[T]) PrefetchRelated(lookups ...any) *RawQuerySet[T] {
 //
 // Values must be passed as args, written as "?" in the SQL; see DB.Exec. The
 // query runs in the transaction of an enclosing Atomic block and is seen by
-// the query hooks.
+// the query hooks. On a handle made by Routing it runs on the database that
+// the routers choose for a read of T.
 func Raw[T any](db *DB, query string, args ...any) *RawQuerySet[T] {
 	var zero T
 	r := &RawQuerySet[T]{db: db, query: query, args: args}
@@ -152,6 +153,9 @@ func Raw[T any](db *DB, query string, args ...any) *RawQuerySet[T] {
 		r.err = fmt.Errorf("orm: no model registered for %T", zero)
 	}
 	r.model = m
+	if ok {
+		r.db, r.err = db.route(m, false, nil)
+	}
 	return r
 }
 

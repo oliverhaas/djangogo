@@ -503,7 +503,7 @@ func ManyValues(ctx context.Context, db *DB, owner any, f *Field) ([]any, error)
 	if err != nil || m.targetFK.Rel.targetKey == nil || len(keys) == 0 {
 		return keys, err
 	}
-	return newQuery(db, m.targetModel).filter(m.keyLookup(keys), false).pks(ctx)
+	return newQuery(m.db, m.targetModel).filter(m.keyLookup(keys), false).pks(ctx)
 }
 
 // keysOfPKs returns the target keys of the target rows whose primary keys

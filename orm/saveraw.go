@@ -38,6 +38,10 @@ func SaveRaw(ctx context.Context, db *DB, obj any) error {
 	if err := swappedError(m); err != nil {
 		return err
 	}
+	db, err := db.route(m, true, Hints{"instance": obj})
+	if err != nil {
+		return err
+	}
 	v := rv.Elem()
 	ctx = context.WithValue(ctx, rawKey{}, true)
 	if err := fireModelSignal(ctx, m.goType, preSave, []reflect.Value{v}); err != nil {

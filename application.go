@@ -64,7 +64,12 @@ type Application struct {
 	stack, project []func(http.Handler) http.Handler
 	root           http.Handler
 
-	DB            *orm.DB              // the default database; nil if no database configured
+	// DB is the default database, nil when none is configured. With
+	// Settings.DatabaseRouters it is a handle made by orm.DB.Routing, whose
+	// querysets ask the routers for their database; Database returns the
+	// handles that do not.
+	DB *orm.DB
+
 	Models        *orm.Registry        // frozen registry built from app models
 	Migrations    *migrations.Registry // known migrations, seeded from the default registry
 	MigrationsDir string               // base dir for generated migration files (default "migrations")
@@ -81,11 +86,12 @@ type Application struct {
 }
 
 // Database returns the database of alias, a key of Settings.Databases, like
-// Django's connections[alias]. It returns nil for an unknown alias and for an
-// alias whose database has no DSN.
+// Django's connections[alias]. Its querysets run on that database without
+// asking the routers, as Django's using(alias) does. It returns nil for an
+// unknown alias and for an alias whose database has no DSN.
 func (a *Application) Database(alias string) *orm.DB {
 	if alias == conf.DefaultDatabaseAlias {
-		return a.DB
+		return a.DB.Using(alias)
 	}
 	return a.databases[alias]
 }
@@ -187,6 +193,9 @@ func New(settings conf.Settings, appConfigs ...apps.Config) (*Application, error
 	if err := app.openDatabases(modelReg, router); err != nil {
 		_ = app.Close()
 		return nil, err
+	}
+	if db != nil && len(s.DatabaseRouters) > 0 {
+		app.DB = db.Routing(slices.Collect(maps.Values(app.databases))...)
 	}
 
 	if err := app.configureAuth(); err != nil {

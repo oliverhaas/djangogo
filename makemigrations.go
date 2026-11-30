@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/oliverhaas/djangogo/conf"
 	"github.com/oliverhaas/djangogo/migrations"
 	"github.com/oliverhaas/djangogo/orm"
 )
@@ -306,7 +307,7 @@ func (c *makemigrationsCommand) handleMerge(loader *migrations.Loader, conflicts
 // applied or depended-on migration.
 func (c *makemigrationsCommand) updateLast(ctx context.Context, changes map[string][]*migrations.Migration) error {
 	app := c.app
-	loader, err := migrations.NewLoader(ctx, app.Migrations, app.DB, app.Apps.Names())
+	loader, err := migrations.NewLoader(ctx, app.Migrations, app.Database(conf.DefaultDatabaseAlias), app.Apps.Names())
 	if err != nil {
 		return err
 	}

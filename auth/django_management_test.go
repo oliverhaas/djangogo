@@ -2,6 +2,7 @@ package auth_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/oliverhaas/djangogo/auth"
@@ -198,6 +199,38 @@ type NamedReport struct {
 
 // Meta sets the verbose name.
 func (NamedReport) Meta() orm.Meta { return orm.Meta{VerboseName: "quarterly report"} }
+
+// defaultDBRouter routes all writes to default (Django's DefaultDBRouter).
+type defaultDBRouter struct{}
+
+func (defaultDBRouter) DBForWrite(*orm.Model, orm.Hints) string { return orm.DefaultAlias }
+
+// Ported from Django: tests/auth_tests/test_management.py::CreatePermissionsMultipleDatabasesTests.test_set_permissions_fk_to_using_parameter
+//
+// SyncPermissions writes to the database of its handle, whatever the
+// routers say. It creates one permission per INSERT, so the number of
+// queries is not ported.
+func TestCreatePermissionsMultipleDatabasesUsingParameter(t *testing.T) {
+	models := append(authModels(), djangotest.Alias("other"), djangotest.Routers{defaultDBRouter{}})
+	djangotest.EachDB(t, models, func(t *testing.T, other *orm.DB) {
+		ctx := context.Background()
+		_, err := orm.Query[auth.Permission](other).Delete(ctx)
+		must(t, err)
+		var last string
+		remove := other.AddQueryHook(func(_ context.Context, query string, _ []any) { last = query })
+		_, err = auth.SyncPermissions(ctx, other)
+		remove()
+		must(t, err)
+		if !strings.Contains(strings.ToUpper(last), "INSERT INTO") {
+			t.Errorf("last query %q, want an INSERT", last)
+		}
+		n, err := orm.Query[auth.Permission](other).Count(ctx)
+		must(t, err)
+		if n == 0 {
+			t.Error("no permission on other")
+		}
+	})
+}
 
 // TestSyncPermissionsNamesAndIdempotence checks the codenames and names of
 // the default permissions and that a second run creates nothing.

@@ -71,6 +71,7 @@ func runAfterSave(ctx context.Context, v reflect.Value, created bool) error {
 // zero is assigned by the database and written back into obj; a non-zero one
 // is inserted as given. PreSave and PostSave handlers are fired.
 func (qs *QuerySet[T]) Create(ctx context.Context, obj *T) error {
+	qs = qs.forWrite()
 	if qs.q.err != nil {
 		return qs.q.err
 	}
@@ -158,6 +159,7 @@ func UpdateFields(keys ...string) SaveOption {
 // Save is the per-object path. Update on a queryset writes only the fields it
 // is given, to every matching row, without stamps or signals.
 func (qs *QuerySet[T]) Save(ctx context.Context, obj *T, opts ...SaveOption) error {
+	qs = qs.forWrite()
 	if qs.q.err != nil {
 		return qs.q.err
 	}

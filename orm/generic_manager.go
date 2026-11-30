@@ -31,6 +31,9 @@ type GenericRelatedManager[Child any] struct {
 func GenericSet[Child any](db *DB, owner any, name string) *GenericRelatedManager[Child] {
 	mgr := &GenericRelatedManager[Child]{db: db}
 	ownerModel, ownerVal, _, err := inspectOwner(db.Registry(), owner)
+	if err == nil {
+		mgr.db, err = db.forOwner(ownerModel, owner)
+	}
 	if err != nil {
 		mgr.err = err
 		return mgr
@@ -390,8 +393,11 @@ func (m *GenericRelatedManager[Child]) UpdateOrCreate(ctx context.Context, defau
 // related_query_name of a GenericRelation. A result that PrefetchRelated
 // cached on owner serves it until the QuerySet is refined.
 func genericOwners[Child any](db *DB, owner any, gr *GenericRelation) *QuerySet[Child] {
-	q := newQuery(db, gr.Model)
 	ownerModel, ownerVal, _, err := inspectOwner(db.Registry(), owner)
+	if err == nil {
+		db, err = db.forOwner(ownerModel, owner)
+	}
+	q := newQuery(db, gr.Model)
 	if err == nil && reflect.TypeFor[Child]() != gr.Model.goType {
 		err = fmt.Errorf("orm: %s.%s relates %s, got %s",
 			ownerModel.Name(), gr.QueryName, gr.Model.Name(), reflect.TypeFor[Child]())

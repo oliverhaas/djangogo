@@ -336,6 +336,9 @@ type RelatedManager[Child any] struct {
 func RelatedSet[Child any](db *DB, owner any, name string) *RelatedManager[Child] {
 	mgr := &RelatedManager[Child]{db: db}
 	ownerModel, ownerVal, ownerPtr, err := inspectOwner(db.Registry(), owner)
+	if err == nil {
+		mgr.db, err = db.forOwner(ownerModel, owner)
+	}
 	if err != nil {
 		mgr.err = err
 		return mgr

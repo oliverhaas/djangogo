@@ -394,7 +394,7 @@ func (qs *QuerySet[T]) Exists(ctx context.Context) (bool, error) {
 // Expr over the fields of the row; an expression that spans a relation is an
 // error. Update on a queryset with a Limit or Offset is an error.
 func (qs *QuerySet[T]) Update(ctx context.Context, assignments ...any) (int64, error) {
-	return qs.q.update(ctx, assignments)
+	return qs.q.forWrite().update(ctx, assignments)
 }
 
 // update runs the UPDATE of Update and its counterparts on the values
@@ -447,7 +447,7 @@ func (qs *QuerySet[T]) Delete(ctx context.Context, opts ...DeleteOption) (int64,
 	for _, o := range opts {
 		o(&cfg)
 	}
-	return qs.deleteWithCollector(ctx, cfg)
+	return qs.forWrite().deleteWithCollector(ctx, cfg)
 }
 
 // deleteRows runs the DELETE and returns the number of rows affected.
