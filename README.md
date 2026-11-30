@@ -294,8 +294,11 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
 - **Flat pages:** without `Options.Debug`, an error of the fallback
   middleware sends the 404 and logs the error. A POST without a CSRF token
   answers 403 also for a page that does not exist, because the CSRF
-  middleware checks every unsafe request before the URL resolves. There is
-  no admin, form, template tag or sitemap of the flat pages yet.
+  middleware checks every unsafe request before the URL resolves. The flat
+  pages app does not register its admin. Register `flatpages.Admin(db,
+  trailingSlash)` with the admin site from an app of the project, and
+  `flatpages.Library(db)` with `templates.Register` for the
+  `{% get_flatpages %}` tag.
 - **Sessions and messages:** no cache or cache_db session stores. The
   database store needs a database and the installed `sessions` app; without
   them, sessions use signed cookies. A message added after the response

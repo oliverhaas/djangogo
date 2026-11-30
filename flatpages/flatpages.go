@@ -157,20 +157,29 @@ func FallbackMiddleware(opts Options) func(http.Handler) http.Handler {
 	})
 }
 
+// requestSite returns the current Site of r. A request that did not pass
+// sites.Middleware has none.
+func requestSite(r *http.Request) (*sites.Site, error) {
+	current, err := sites.GetCurrentSite(r)
+	if err != nil {
+		return nil, err
+	}
+	site, ok := current.(*sites.Site)
+	if !ok {
+		return nil, &conf.ImproperlyConfigured{Msg: "flatpages: the request has no current site of the sites framework"}
+	}
+	return site, nil
+}
+
 // serve answers the request with the flat page of url. It writes nothing
 // when the error is views.ErrNotFound or another error.
 func (o Options) serve(w http.ResponseWriter, r *http.Request, url string) error {
 	if !strings.HasPrefix(url, "/") {
 		url = "/" + url
 	}
-	current, err := sites.GetCurrentSite(r)
+	site, err := requestSite(r)
 	if err != nil {
 		return err
-	}
-	site, ok := current.(*sites.Site)
-	if !ok {
-		// The request did not pass sites.Middleware.
-		return &conf.ImproperlyConfigured{Msg: "flatpages: the request has no current site of the sites framework"}
 	}
 	f, err := o.get(r.Context(), url, site.ID)
 	if errors.Is(err, views.ErrNotFound) && o.AppendSlash && !strings.HasSuffix(url, "/") {
