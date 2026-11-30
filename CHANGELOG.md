@@ -1458,6 +1458,14 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   parsed multipart request and cleans their names as Django does. The
   generic views of `views` bind the uploaded files of the request, and
   `IsMultipart` reports true for a form with a file field.
+- Forms take image uploads: `forms.ImageField` accepts only files whose
+  name has an image extension and whose header reads as a GIF, JPEG, PNG,
+  BMP, TIFF or WebP image, as Django's field does with Pillow. The cleaned
+  file carries the format and size in `Image`, and its `ContentType` comes
+  from the format. The widget gets `accept="image/*"` unless its attributes
+  set `accept`. `validators.ValidateImageFileExtension` and
+  `files.ReadImage` are available on their own. The module now depends on
+  `golang.org/x/image` for the BMP, TIFF and WebP formats.
 
 ### Changed
 

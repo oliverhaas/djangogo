@@ -31,6 +31,9 @@ type UploadedFile struct {
 	Charset string
 	// ContentTypeExtra holds the parameters of the content type.
 	ContentTypeExtra map[string]string
+	// Image describes the image in the file once an image form field has
+	// read it (Django's image attribute); it is nil before.
+	Image *Image
 
 	open func() (io.ReadSeekCloser, error)
 }

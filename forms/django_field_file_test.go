@@ -1,6 +1,7 @@
 package forms_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/oliverhaas/djangogo/files"
@@ -162,7 +163,28 @@ func TestFileMultipleEmpty(t *testing.T) {
 
 // Ported from Django: tests/forms_tests/field_tests/test_filefield.py::MultipleFileFieldTest.test_file_multiple_validation
 func TestFileMultipleValidation(t *testing.T) {
-	t.Skip("FIXME-PORT: validate_image_file_extension comes with ImageField")
+	f := newMultipleFileField(forms.Validators(forms.ValidateImageFileExtension))
+	goodFiles := []*files.UploadedFile{
+		upload("image1.jpg", "fake JPEG"),
+		upload("image2.png", "faux image"),
+		upload("image3.bmp", "fraudulent bitmap"),
+	}
+	cleans(t, f, goodFiles, goodFiles)
+
+	evilFiles := []*files.UploadedFile{
+		upload("image1.sh", "#!/bin/bash -c 'echo pwned!'\n"),
+		upload("image2.png", "faux image"),
+		upload("image3.jpg", "fake JPEG"),
+	}
+	msg := "File extension “sh” is not allowed. Allowed extensions are: "
+	for i := range evilFiles {
+		// Rotate by i.
+		rotated := append(append([]*files.UploadedFile{}, evilFiles[i:]...), evilFiles[:i]...)
+		got := cleanErr(f, rotated)
+		if len(got) != 1 || !strings.HasPrefix(got[0], msg) {
+			t.Errorf("rotation %d: errors = %q", i, got)
+		}
+	}
 }
 
 // No Django test exists: a form with a multiple file field cleans every
@@ -243,14 +265,14 @@ func TestFilefieldWithFileinputRequired(t *testing.T) {
 	assertHTMLEqual(t, f.AsTable(), `<tr><th>File1:</th><td><input type="file" name="file1"></td></tr>`)
 }
 
-// The ImageField form of the Django test comes with ImageField.
-//
 // Ported from Django: tests/forms_tests/tests/test_forms.py::FormsTestCase.test_multipart_encoded_form
 func TestMultipartEncodedForm(t *testing.T) {
 	withoutFile := forms.New(forms.F("username", forms.NewCharField()))
 	withFile := forms.New(forms.F("username", forms.NewCharField()), forms.F("file", forms.NewFileField()))
+	withImage := forms.New(forms.F("image", forms.NewImageField()))
 	equal(t, withoutFile.IsMultipart(), false)
 	equal(t, withFile.IsMultipart(), true)
+	equal(t, withImage.IsMultipart(), true)
 }
 
 // No Django test exists: the clear checkbox of a field that is not required

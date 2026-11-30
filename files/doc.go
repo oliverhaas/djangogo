@@ -4,7 +4,8 @@
 // memory for tests, the named storages of the configuration and the helpers
 // that check file names. UploadedFile is a file of a request, which
 // NewUploadedFiles reads from a parsed multipart form for the file fields
-// of package forms.
+// of package forms. ReadImage reads the format and size of an image, as
+// Pillow does for Django's image fields.
 //
 // A name of a stored file is a relative path with forward slashes, such as
 // "photos/cat.jpg". The storages reject a name that climbs out of their

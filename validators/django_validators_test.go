@@ -162,6 +162,24 @@ func TestSharedValidatorsCore(t *testing.T) {
 	djangotest.AssertEqual(t, fev("notes.txt"), nil)
 	assertInvalid(t, fev, "image.png", "invalid_extension",
 		"File extension “png” is not allowed. Allowed extensions are: pdf, txt.")
+	txt := validators.FileExtensionValidator([]string{"txt"}, "", "")
+	for _, name := range []string{"fileWithUnsupportedExt.jpg", "fileWithUnsupportedExt.JPG", "fileWithNoExtension"} {
+		djangotest.AssertEqual(t, txt(name) != nil, true)
+	}
+	djangotest.AssertEqual(t, validators.FileExtensionValidator([]string{""}, "", "")("fileWithAnExtension.txt") != nil, true)
+	djangotest.AssertEqual(t, validators.FileExtensionValidator([]string{}, "", "")("file.txt") != nil, true)
+	djangotest.AssertEqual(t, validators.FileExtensionValidator([]string{""}, "", "")("fileWithNoExtension"), nil)
+	djangotest.AssertEqual(t, txt("file.TXT"), nil)
+	djangotest.AssertEqual(t, validators.FileExtensionValidator([]string{"TXT"}, "", "")("file.txt"), nil)
+	djangotest.AssertEqual(t, validators.FileExtensionValidator(nil, "", "")("file.jpg"), nil)
+
+	// ValidateImageFileExtension.
+	for _, name := range []string{"file.jpg", "file.png", "file.PNG"} {
+		djangotest.AssertEqual(t, validators.ValidateImageFileExtension(name), nil)
+	}
+	for _, name := range []string{"file.txt", "file"} {
+		djangotest.AssertEqual(t, validators.ValidateImageFileExtension(name) != nil, true)
+	}
 }
 
 // Ported from Django: tests/validators/tests.py::TestValidators.test_validators

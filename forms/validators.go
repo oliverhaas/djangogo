@@ -41,6 +41,11 @@ var ValidateInteger = validators.ValidateInteger
 // Django's validate_comma_separated_integer_list.
 var ValidateCommaSeparatedIntegerList = validators.ValidateCommaSeparatedIntegerList
 
+// ValidateImageFileExtension checks that a file name has the extension of
+// an image format that files.ReadImage reads, Django's
+// validate_image_file_extension.
+var ValidateImageFileExtension = validators.ValidateImageFileExtension
+
 // ProhibitNullCharactersValidator rejects a string that contains a NUL
 // character, Django's ProhibitNullCharactersValidator.
 func ProhibitNullCharactersValidator(value any) error {

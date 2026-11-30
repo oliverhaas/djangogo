@@ -53,12 +53,14 @@
 //	TypedChoiceField                                         result of Coerce
 //	MultipleChoiceField                                      []string
 //	ModelChoiceField                                         *T
-//	FileField                                                *files.UploadedFile
+//	FileField, ImageField                                    *files.UploadedFile
 //
 // An empty optional value is nil, except for the text fields ("") and the
 // boolean field (false).
 // Without an upload a FileField keeps its initial value; with the clear
-// checkbox of its ClearableFileInput checked it gives false.
+// checkbox of its ClearableFileInput checked it gives false. An ImageField
+// also reads the image header and sets the Image and ContentType of the
+// file.
 //
 // A clean_<name>() method is a function registered with Form.CleanFieldWith,
 // clean() one registered with Form.CleanWith; both report errors by returning

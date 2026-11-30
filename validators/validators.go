@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/oliverhaas/djangogo/files"
 )
 
 // Validator checks a value that a model or form field has already converted to
@@ -513,3 +515,8 @@ func FileExtensionValidator(allowedExtensions []string, message, code string) Va
 		return nil
 	}
 }
+
+// ValidateImageFileExtension checks that a file name has the extension of
+// an image format that files.ReadImage reads, Django's
+// validate_image_file_extension.
+var ValidateImageFileExtension = FileExtensionValidator(files.ImageExtensions(), "", "")
