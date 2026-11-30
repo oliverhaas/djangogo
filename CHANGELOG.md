@@ -1552,6 +1552,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - XML sitemaps: `sitemaps.Index` and `sitemaps.View` serve Django's sitemap
   index and sitemap pages from `sitemaps.Sitemap[T]` and
   `sitemaps.GenericSitemap[T]` sections, with paging and `Last-Modified`.
+- RSS and Atom feeds: the `feedgenerator` package writes Django's RSS 2.0,
+  RSS 0.91 and Atom 1.0 documents, with enclosures, categories and
+  `xml-stylesheet` stylesheets.
 
 ### Changed
 

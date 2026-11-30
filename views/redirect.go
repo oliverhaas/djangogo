@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/oliverhaas/djangogo/internal/iri"
 	"github.com/oliverhaas/djangogo/templates"
 )
 
@@ -167,7 +168,7 @@ func writeRedirect(w http.ResponseWriter, status int, location string) {
 // checkedLocation returns the Location header value for target after Django's
 // redirect checks. maxLength follows Redirector.MaxLength.
 func checkedLocation(target string, maxLength int) (string, error) {
-	location := iriToURI(target)
+	location := iri.ToURI(target)
 	if maxLength == 0 {
 		maxLength = MaxURLRedirectLength
 	}
@@ -200,28 +201,4 @@ func redirectScheme(target string) string {
 		return ""
 	}
 	return strings.ToLower(head)
-}
-
-// iriToURI percent-encodes a URL the way Django's iri_to_uri does: ASCII
-// letters, digits and the characters that carry meaning in a URL stay, every
-// other byte (spaces, quotes, control characters, non-ASCII text) becomes
-// %XX. Encoding control characters also keeps a crafted target from breaking
-// out of the Location header.
-func iriToURI(iri string) string {
-	const safe = "/#%[]=:;$&()+,!?*@'~_.-"
-	const upperHex = "0123456789ABCDEF"
-	var b strings.Builder
-	for i := 0; i < len(iri); i++ {
-		c := iri[i]
-		switch {
-		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9',
-			strings.IndexByte(safe, c) >= 0:
-			b.WriteByte(c)
-		default:
-			b.WriteByte('%')
-			b.WriteByte(upperHex[c>>4])
-			b.WriteByte(upperHex[c&0x0f])
-		}
-	}
-	return b.String()
 }

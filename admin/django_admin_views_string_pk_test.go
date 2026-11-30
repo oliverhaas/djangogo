@@ -13,6 +13,7 @@ import (
 	"github.com/oliverhaas/djangogo/contenttypes"
 	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/forms"
+	"github.com/oliverhaas/djangogo/internal/iri"
 	"github.com/oliverhaas/djangogo/orm"
 )
 
@@ -74,29 +75,13 @@ func stringPKEnv(t *testing.T, db *orm.DB) *adminTestEnv {
 	return env
 }
 
-// iriToURI percent-encodes iri as Django's django.utils.encoding.iri_to_uri.
-func iriToURI(iri string) string {
-	const safe = "/#%[]=:;$&()+,!?*@'~"
-	var b strings.Builder
-	for i := 0; i < len(iri); i++ {
-		c := iri[i]
-		if 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' ||
-			strings.IndexByte("_.-"+safe, c) >= 0 {
-			b.WriteByte(c)
-			continue
-		}
-		fmt.Fprintf(&b, "%%%02X", c)
-	}
-	return b.String()
-}
-
 // stringPKChangeURL returns the URL of the change page for pk, as the tests
 // build it: the reversed URL of a placeholder with the quoted, encoded and
 // escaped key in its place.
 func stringPKChangeURL(t *testing.T, env *adminTestEnv, pk string) string {
 	t.Helper()
 	u := mustReverse(t, env.router, "admin:admin_views_modelwithstringprimarykey_change", "__fk__")
-	return strings.Replace(u, "__fk__", forms.Escape(iriToURI(admin.Quote(pk))), 1)
+	return strings.Replace(u, "__fk__", forms.Escape(iri.ToURI(admin.Quote(pk))), 1)
 }
 
 // Ported from Django: tests/admin_views/tests.py::AdminViewStringPrimaryKeyTest.test_get_history_view

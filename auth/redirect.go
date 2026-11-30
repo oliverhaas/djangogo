@@ -12,6 +12,8 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/text/unicode/norm"
+
+	"github.com/oliverhaas/djangogo/internal/iri"
 )
 
 // maxURLLength is Django's MAX_URL_LENGTH: longer redirect targets are refused.
@@ -233,15 +235,8 @@ func RedirectToLogin(w http.ResponseWriter, next, loginURL string) {
 // "/./\example.com" into "/\example.com", and browsers read that as another
 // host.
 func redirect(w http.ResponseWriter, target string) {
-	w.Header().Set("Location", iriToURI(target))
+	w.Header().Set("Location", iri.ToURI(target))
 	w.WriteHeader(http.StatusFound)
-}
-
-// iriToURI is Django's iri_to_uri: it percent-encodes every byte that may not
-// appear in a URI and keeps existing escapes. The backslash is among the
-// encoded bytes, so a browser cannot read it as a slash.
-func iriToURI(s string) string {
-	return quoteExcept(s, "/#%[]=:;$&()+,!?*@'~")
 }
 
 // unquotePlus decodes a query string component. A malformed escape is kept as

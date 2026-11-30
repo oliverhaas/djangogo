@@ -13,6 +13,7 @@ import (
 
 	"github.com/oliverhaas/djangogo/internal/duration"
 	"github.com/oliverhaas/djangogo/internal/pyjson"
+	"github.com/oliverhaas/djangogo/internal/xmlutil"
 	"github.com/oliverhaas/djangogo/orm"
 	"github.com/oliverhaas/djangogo/validators"
 )
@@ -50,157 +51,6 @@ func (e *DTDForbiddenError) Error() string {
 // django.core.serializers.xml_serializer.
 type XMLFormat struct{}
 
-// xmlAttr is a single XML attribute key-value pair.
-type xmlAttr struct {
-	name  string
-	value string
-}
-
-// simplerXMLGenerator writes XML matching Python's xml.sax.saxutils.XMLGenerator
-// and Django's SimplerXMLGenerator.
-type simplerXMLGenerator struct {
-	b strings.Builder
-}
-
-// startDocument writes the XML 1.0 declaration with a trailing newline.
-func (g *simplerXMLGenerator) startDocument() {
-	g.b.WriteString(`<?xml version="1.0" encoding="utf-8"?>` + "\n")
-}
-
-// startElement writes an opening tag with attributes sorted by name and quoted
-// with Python's xml.sax.saxutils.quoteattr rules.
-func (g *simplerXMLGenerator) startElement(name string, attrs []xmlAttr) {
-	if len(attrs) > 1 {
-		sorted := make([]xmlAttr, len(attrs))
-		copy(sorted, attrs)
-		slices.SortFunc(sorted, func(a, b xmlAttr) int {
-			return strings.Compare(a.name, b.name)
-		})
-		attrs = sorted
-	}
-	g.b.WriteByte('<')
-	g.b.WriteString(name)
-	for _, a := range attrs {
-		g.b.WriteByte(' ')
-		g.b.WriteString(a.name)
-		g.b.WriteByte('=')
-		g.b.WriteString(xmlQuoteAttr(a.value))
-	}
-	g.b.WriteByte('>')
-}
-
-// endElement writes a closing tag.
-func (g *simplerXMLGenerator) endElement(name string) {
-	g.b.WriteString("</")
-	g.b.WriteString(name)
-	g.b.WriteByte('>')
-}
-
-// addQuickElement writes an element with optional text contents and no child
-// elements.
-func (g *simplerXMLGenerator) addQuickElement(name string, contents *string, attrs []xmlAttr) error {
-	g.startElement(name, attrs)
-	if contents != nil {
-		if err := g.characters(*contents); err != nil {
-			return err
-		}
-	}
-	g.endElement(name)
-	return nil
-}
-
-// ignorableWhitespace writes raw indentation whitespace without escaping.
-func (g *simplerXMLGenerator) ignorableWhitespace(s string) {
-	g.b.WriteString(s)
-}
-
-// characters checks content for XML 1.0 disallowed control characters and
-// writes the escaped character data.
-func (g *simplerXMLGenerator) characters(content string) error {
-	if content == "" {
-		return nil
-	}
-	if hasXMLControlChar(content) {
-		return errUnserializableContent
-	}
-	writeXMLEscapedText(&g.b, content)
-	return nil
-}
-
-// errUnserializableContent signals that a string contains control characters
-// forbidden in XML 1.0, mirroring Django's UnserializableContentError.
-var errUnserializableContent = errors.New("Control characters are not supported in XML 1.0") //nolint:staticcheck // Django's message
-
-// hasXMLControlChar reports whether s contains a rune in
-// [\x00-\x08\x0B-\x0C\x0E-\x1F].
-func hasXMLControlChar(s string) bool {
-	for _, r := range s {
-		if r < 0x20 && r != '\t' && r != '\n' && r != '\r' {
-			return true
-		}
-	}
-	return false
-}
-
-// writeXMLEscapedText writes s to b escaping &, <, and > as Python's
-// xml.sax.saxutils.escape does.
-func writeXMLEscapedText(b *strings.Builder, s string) {
-	for i := 0; i < len(s); i++ {
-		switch s[i] {
-		case '&':
-			b.WriteString("&amp;")
-		case '<':
-			b.WriteString("&lt;")
-		case '>':
-			b.WriteString("&gt;")
-		default:
-			b.WriteByte(s[i])
-		}
-	}
-}
-
-// xmlQuoteAttr escapes and quotes an attribute value matching Python's
-// xml.sax.saxutils.quoteattr(data).
-func xmlQuoteAttr(data string) string {
-	hasDouble := strings.ContainsRune(data, '"')
-	hasSingle := strings.ContainsRune(data, '\'')
-	escapeDouble := hasDouble && hasSingle
-	quote := byte('"')
-	if hasDouble && !hasSingle {
-		quote = '\''
-	}
-
-	var b strings.Builder
-	b.Grow(len(data) + 2)
-	b.WriteByte(quote)
-	for i := 0; i < len(data); i++ {
-		switch data[i] {
-		case '&':
-			b.WriteString("&amp;")
-		case '<':
-			b.WriteString("&lt;")
-		case '>':
-			b.WriteString("&gt;")
-		case '\n':
-			b.WriteString("&#10;")
-		case '\r':
-			b.WriteString("&#13;")
-		case '\t':
-			b.WriteString("&#9;")
-		case '"':
-			if escapeDouble {
-				b.WriteString("&quot;")
-			} else {
-				b.WriteByte('"')
-			}
-		default:
-			b.WriteByte(data[i])
-		}
-	}
-	b.WriteByte(quote)
-	return b.String()
-}
-
 // Serialize writes objs to w as an XML document matching Django's
 // xml_serializer.Serializer byte for byte.
 func (XMLFormat) Serialize(w io.Writer, objs iter.Seq2[*Object, error], o *Options) error {
@@ -212,15 +62,15 @@ func (XMLFormat) Serialize(w io.Writer, objs iter.Seq2[*Object, error], o *Optio
 		reg = o.DB.Registry()
 	}
 
-	var gen simplerXMLGenerator
+	var gen xmlutil.Generator
 	indent := func(level int) {
 		if o.Indent >= 0 {
-			gen.ignorableWhitespace("\n" + strings.Repeat(" ", o.Indent*level))
+			gen.IgnorableWhitespace("\n" + strings.Repeat(" ", o.Indent*level))
 		}
 	}
 
-	gen.startDocument()
-	gen.startElement("django-objects", []xmlAttr{{name: "version", value: "1.0"}})
+	gen.StartDocument()
+	gen.StartElement("django-objects", xmlutil.Attr{Name: "version", Value: "1.0"})
 
 	for obj, err := range objs {
 		if err != nil {
@@ -232,7 +82,7 @@ func (XMLFormat) Serialize(w io.Writer, objs iter.Seq2[*Object, error], o *Optio
 		}
 
 		indent(1)
-		objAttrs := []xmlAttr{{name: "model", value: obj.Model}}
+		objAttrs := []xmlutil.Attr{{Name: "model", Value: obj.Model}}
 		if obj.HasPK && obj.PK != nil {
 			var pkField *orm.Field
 			if m != nil {
@@ -242,9 +92,9 @@ func (XMLFormat) Serialize(w io.Writer, objs iter.Seq2[*Object, error], o *Optio
 			if err != nil {
 				return err
 			}
-			objAttrs = append(objAttrs, xmlAttr{name: "pk", value: pkStr})
+			objAttrs = append(objAttrs, xmlutil.Attr{Name: "pk", Value: pkStr})
 		}
-		gen.startElement("object", objAttrs)
+		gen.StartElement("object", objAttrs...)
 
 		for _, fv := range obj.Fields {
 			if err := writeXMLField(&gen, indent, m, obj, fv); err != nil {
@@ -253,18 +103,18 @@ func (XMLFormat) Serialize(w io.Writer, objs iter.Seq2[*Object, error], o *Optio
 		}
 
 		indent(1)
-		gen.endElement("object")
+		gen.EndElement("object")
 	}
 
 	indent(0)
-	gen.endElement("django-objects")
-	_, err := io.WriteString(w, gen.b.String())
+	gen.EndElement("django-objects")
+	_, err := io.WriteString(w, gen.String())
 	return err
 }
 
 // writeXMLField writes a single <field> element for fv onto gen.
 func writeXMLField(
-	gen *simplerXMLGenerator,
+	gen *xmlutil.Generator,
 	indent func(int),
 	m *orm.Model,
 	obj *Object,
@@ -286,7 +136,7 @@ func writeXMLField(
 
 // writeXMLScalarField writes a non-relational <field> element.
 func writeXMLScalarField(
-	gen *simplerXMLGenerator,
+	gen *xmlutil.Generator,
 	indent func(int),
 	m *orm.Model,
 	obj *Object,
@@ -298,16 +148,16 @@ func writeXMLScalarField(
 		internalType = field.InternalType()
 	}
 	indent(2)
-	gen.startElement("field", []xmlAttr{
-		{name: "name", value: fv.Name},
-		{name: "type", value: internalType},
-	})
+	gen.StartElement("field", []xmlutil.Attr{
+		{Name: "name", Value: fv.Name},
+		{Name: "type", Value: internalType},
+	}...)
 	if fv.Value != nil {
 		valStr, err := xmlFieldValueToString(field, fv.Value)
 		if err != nil {
 			return err
 		}
-		if err := gen.characters(valStr); err != nil {
+		if err := gen.Characters(valStr); err != nil {
 			modelName := obj.Model
 			if m != nil {
 				modelName = m.Name()
@@ -325,15 +175,15 @@ func writeXMLScalarField(
 			}
 		}
 	} else {
-		_ = gen.addQuickElement("None", nil, nil)
+		_ = gen.AddQuickElement("None", "")
 	}
-	gen.endElement("field")
+	gen.EndElement("field")
 	return nil
 }
 
 // writeXMLFKField writes a ForeignKey or OneToOneField <field> element.
 func writeXMLFKField(
-	gen *simplerXMLGenerator,
+	gen *xmlutil.Generator,
 	indent func(int),
 	field *orm.Field,
 	fv FieldValue,
@@ -347,35 +197,35 @@ func writeXMLFKField(
 		toLabel = field.Rel.Target.LabelLower()
 	}
 	indent(2)
-	gen.startElement("field", []xmlAttr{
-		{name: "name", value: fv.Name},
-		{name: "rel", value: relName},
-		{name: "to", value: toLabel},
-	})
+	gen.StartElement("field", []xmlutil.Attr{
+		{Name: "name", Value: fv.Name},
+		{Name: "rel", Value: relName},
+		{Name: "to", Value: toLabel},
+	}...)
 	if fv.Value != nil {
 		if natKey, isList := asIterableSlice(fv.Value); isList {
 			for _, keyVal := range natKey {
-				gen.startElement("natural", nil)
-				if err := gen.characters(validators.PyString(keyVal)); err != nil {
+				gen.StartElement("natural")
+				if err := gen.Characters(validators.PyString(keyVal)); err != nil {
 					return err
 				}
-				gen.endElement("natural")
+				gen.EndElement("natural")
 			}
 		} else {
-			if err := gen.characters(validators.PyString(fv.Value)); err != nil {
+			if err := gen.Characters(validators.PyString(fv.Value)); err != nil {
 				return err
 			}
 		}
 	} else {
-		_ = gen.addQuickElement("None", nil, nil)
+		_ = gen.AddQuickElement("None", "")
 	}
-	gen.endElement("field")
+	gen.EndElement("field")
 	return nil
 }
 
 // writeXMLM2MField writes a ManyToManyField <field> element.
 func writeXMLM2MField(
-	gen *simplerXMLGenerator,
+	gen *xmlutil.Generator,
 	indent func(int),
 	field *orm.Field,
 	fv FieldValue,
@@ -385,31 +235,31 @@ func writeXMLM2MField(
 		toLabel = field.Rel.Target.LabelLower()
 	}
 	indent(2)
-	gen.startElement("field", []xmlAttr{
-		{name: "name", value: fv.Name},
-		{name: "rel", value: "ManyToManyRel"},
-		{name: "to", value: toLabel},
-	})
+	gen.StartElement("field", []xmlutil.Attr{
+		{Name: "name", Value: fv.Name},
+		{Name: "rel", Value: "ManyToManyRel"},
+		{Name: "to", Value: toLabel},
+	}...)
 	if items, ok := asIterableSlice(fv.Value); ok {
 		for _, item := range items {
 			if natKey, isList := asIterableSlice(item); isList {
-				gen.startElement("object", nil)
+				gen.StartElement("object")
 				for _, keyVal := range natKey {
-					gen.startElement("natural", nil)
-					if err := gen.characters(validators.PyString(keyVal)); err != nil {
+					gen.StartElement("natural")
+					if err := gen.Characters(validators.PyString(keyVal)); err != nil {
 						return err
 					}
-					gen.endElement("natural")
+					gen.EndElement("natural")
 				}
-				gen.endElement("object")
+				gen.EndElement("object")
 			} else {
-				_ = gen.addQuickElement("object", nil, []xmlAttr{
-					{name: "pk", value: validators.PyString(item)},
-				})
+				_ = gen.AddQuickElement("object", "", []xmlutil.Attr{
+					{Name: "pk", Value: validators.PyString(item)},
+				}...)
 			}
 		}
 	}
-	gen.endElement("field")
+	gen.EndElement("field")
 	return nil
 }
 

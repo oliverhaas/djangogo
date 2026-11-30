@@ -144,6 +144,7 @@ go run . startproject --template https://example.com/blog_template.tgz blog
 | `contenttypes`    | Content types of the installed models.                                     |
 | `sites`           | The `Site` model and the current site of a request (Django's sites framework). |
 | `sitemaps`        | XML sitemaps of the URLs of a site and the sitemap index views.            |
+| `feedgenerator`   | RSS 2.0, RSS 0.91 and Atom 1.0 feed documents.                             |
 | `messages`        | One-time messages for the next page, in a signed cookie or the session.    |
 | `mail`            | Email messages and the SMTP, console, file, locmem and dummy backends.     |
 | `files`           | File storages on disk or in memory, uploaded files and `STORAGES` aliases. |
@@ -275,6 +276,9 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
 - **Sitemaps:** there are no i18n sitemaps (alternate languages). The views
   list the sections in the order of their names. The index shows the offset
   of a lastmod time, where Django leaves it out for a naive datetime.
+- **Feeds:** an empty string stands for Django's None, so an item with an
+  empty description has no description element. Every date shows the offset
+  of its zone, since Go has no naive datetime.
 - **Sessions and messages:** no cache or cache_db session stores. The
   database store needs a database and the installed `sessions` app; without
   them, sessions use signed cookies. A message added after the response
