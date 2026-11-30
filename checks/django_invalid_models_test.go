@@ -657,3 +657,90 @@ func TestReferencingToSwappedModel(t *testing.T) {
 	}
 	assertMessages(t, modelMessages(reg), msg("explicit_fk"), msg("explicit_m2m"))
 }
+
+// The InvalidDBDefaultTests below set the database default of a valid model
+// in its metadata, which is what Meta.DBDefault sets. Both backends support
+// expression defaults, so no port expects fields.E011, and Django's tests of
+// required_db_features have no counterpart.
+
+// Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::InvalidDBDefaultTests.test_db_default
+func TestInvalidDBDefaultDBDefault(t *testing.T) {
+	type Model struct {
+		ID    int64
+		Field float64
+	}
+	reg := modelRegistry(t, invalidModelsApp, &Model{})
+	field(t, reg, &Model{}, "Field").DBDefault = new(orm.Pi())
+
+	assertMessages(t, modelMessages(reg))
+}
+
+// Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::InvalidDBDefaultTests.test_db_default_literal
+func TestInvalidDBDefaultDBDefaultLiteral(t *testing.T) {
+	type Model struct {
+		ID    int64
+		Field int64 `orm:"db_default=1"`
+	}
+	reg := modelRegistry(t, invalidModelsApp, &Model{})
+
+	assertMessages(t, modelMessages(reg))
+}
+
+// Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::InvalidDBDefaultTests.test_db_default_expression_invalid
+func TestInvalidDBDefaultDBDefaultExpressionInvalid(t *testing.T) {
+	type Model struct {
+		ID    int64
+		Field float64
+	}
+	reg := modelRegistry(t, invalidModelsApp, &Model{})
+	field(t, reg, &Model{}, "Field").DBDefault = new(orm.F("field_name"))
+
+	assertMessages(t, modelMessages(reg), checks.Error(
+		`orm.F("field_name") cannot be used in db_default.`,
+		checks.Obj("invalid_models_tests.Model.field"),
+		checks.ID("fields.E012"),
+	))
+}
+
+// Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::InvalidDBDefaultTests.test_db_default_combined_invalid
+func TestInvalidDBDefaultDBDefaultCombinedInvalid(t *testing.T) {
+	type Model struct {
+		ID    int64
+		Field float64
+	}
+	reg := modelRegistry(t, invalidModelsApp, &Model{})
+	field(t, reg, &Model{}, "Field").DBDefault = new(orm.Value(4.5).Add(orm.F("field_name")))
+
+	assertMessages(t, modelMessages(reg), checks.Error(
+		`orm.Value(4.5).Add(orm.F("field_name")) cannot be used in db_default.`,
+		checks.Obj("invalid_models_tests.Model.field"),
+		checks.ID("fields.E012"),
+	))
+}
+
+// Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::InvalidDBDefaultTests.test_db_default_function_arguments_invalid
+func TestInvalidDBDefaultDBDefaultFunctionArgumentsInvalid(t *testing.T) {
+	type Model struct {
+		ID    int64
+		Field float64
+	}
+	reg := modelRegistry(t, invalidModelsApp, &Model{})
+	field(t, reg, &Model{}, "Field").DBDefault = new(orm.Coalesce(orm.Value(4.5), orm.F("field_name")))
+
+	assertMessages(t, modelMessages(reg), checks.Error(
+		`orm.Coalesce(orm.Value(4.5), orm.F("field_name")) cannot be used in db_default.`,
+		checks.Obj("invalid_models_tests.Model.field"),
+		checks.ID("fields.E012"),
+	))
+}
+
+// Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::InvalidDBDefaultTests.test_literals_not_treated_as_expressions
+func TestInvalidDBDefaultLiteralsNotTreatedAsExpressions(t *testing.T) {
+	type Model struct {
+		ID    int64
+		Field float64 `orm:"db_default=1.0"`
+	}
+	reg := modelRegistry(t, invalidModelsApp, &Model{})
+
+	assertMessages(t, modelMessages(reg))
+}

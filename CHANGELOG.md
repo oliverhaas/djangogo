@@ -1684,7 +1684,8 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   asks for no one-off default: the existing rows get the database default,
   also when the field has a `default=`. `AlterField` sets or drops the
   column default and fills the NULL rows with it when a field becomes
-  NOT NULL.
+  NOT NULL. `checks` reports `fields.E012` for a database default that
+  reads a field, such as `F("name")`, and for an aggregate.
 
 ### Changed
 

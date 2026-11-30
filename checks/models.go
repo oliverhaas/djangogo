@@ -125,6 +125,7 @@ func checkField(reg *orm.Registry, m *orm.Model, f *orm.Field) []Message {
 	obj := Obj(m.Label() + "." + f.Attr)
 	messages := checkFieldName(f, obj)
 	messages = append(messages, checkChoices(f, obj)...)
+	messages = append(messages, checkDBDefault(f, obj)...)
 	if f.PrimaryKey && f.Null {
 		messages = append(messages, Error(
 			"Primary keys must not have null=True.",
@@ -186,6 +187,21 @@ func checkChoices(f *orm.Field, obj Option) []Message {
 		obj,
 		ID("fields.E009"),
 	)}
+}
+
+// checkDBDefault reports a database default that reads a field or is no
+// database default at all, such as an aggregate (fields.E012). Django runs
+// it only with databases; both backends take expression defaults, so it
+// runs always.
+func checkDBDefault(f *orm.Field, obj Option) []Message {
+	if f.DBDefault == nil || f.DBDefault.AllowedDefault() {
+		return nil
+	}
+	text, err := orm.ExprSource(*f.DBDefault, func(v any) (string, error) { return fmt.Sprintf("%#v", v), nil })
+	if err != nil {
+		text = "The expression"
+	}
+	return []Message{Error(text+" cannot be used in db_default.", obj, ID("fields.E012"))}
 }
 
 // checkMaxLength reports a string field without max_length (fields.E120) or
