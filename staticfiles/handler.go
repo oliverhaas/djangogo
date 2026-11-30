@@ -56,6 +56,26 @@ func Middleware(urlPrefix string, finder *Finder) func(http.Handler) http.Handle
 	}
 }
 
+// Serve serves the files under documentRoot, Django's
+// django.views.static.serve view with its document_root argument. The route
+// gives the path of the file in a capture named "path", as Django's URL
+// patterns of the view do:
+//
+//	urls.RePath(`^media/(?P<path>.*)$`, staticfiles.Serve(mediaRoot), "")
+//
+// urls.Static builds that route. A request is answered as Handler answers it.
+func Serve(documentRoot string) http.Handler {
+	return serveView{&handler{finder: NewFinder(DirSource(documentRoot))}}
+}
+
+// serveView is the handler of Serve.
+type serveView struct{ h *handler }
+
+// ServeHTTP serves the file that the "path" capture of the route names.
+func (v serveView) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	v.h.serve(w, r, r.PathValue("path"))
+}
+
 // noIndexes is Django's message for a request that names a directory.
 const noIndexes = "Directory indexes are not allowed here."
 

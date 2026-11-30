@@ -1526,6 +1526,16 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `<p class="file-upload">`. `forms.ClearableFileInput.Context` returns what
   a `ClearableFileInput` shows (Django's `get_context`), for a widget that
   renders it in its own markup.
+- Uploaded files can be served during development:
+  `urls.Static(s.MediaURL, staticfiles.Serve(s.MediaRoot), s.Debug)` is
+  Django's `static()` helper and returns no route unless Debug is on.
+  `staticfiles.Serve` is Django's `serve` view with a `document_root`; it
+  reads the file path from the `path` capture of its route.
+- The system checks report a `MediaURL` that is the `StaticURL` or, with
+  Debug on, starts with it, and a `MediaRoot` that is the `StaticRoot`
+  (`settings.E001`), the rules of Django's staticfiles `check_settings`.
+  Before, uploaded files under such a `MediaURL` were hidden behind the static
+  files that runserver serves.
 
 ### Changed
 

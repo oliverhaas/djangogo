@@ -53,6 +53,19 @@ func TestSettingsTagShowsEveryInvalidSetting(t *testing.T) {
 	djangotest.AssertEqual(t, messageIDs(msgs), []string{"urls.E006", "4_0.E001", "settings.E001"})
 }
 
+// TestStaticMediaProblemIsReported reports a MEDIA_URL that is the
+// STATIC_URL as settings.E001, not as the urls.E006 of a missing slash.
+// Django raises ImproperlyConfigured where the staticfiles app runs.
+func TestStaticMediaProblemIsReported(t *testing.T) {
+	s := conf.Defaults()
+	s.MediaURL = s.StaticURL
+
+	msgs := taggedMessages(s, checks.TagSettings)
+
+	djangotest.AssertEqual(t, messageIDs(msgs), []string{"settings.E001"})
+	djangotest.AssertEqual(t, msgs[0].Msg, "MEDIA_URL: The MEDIA_URL and STATIC_URL settings must have different values")
+}
+
 // limits is the value of the settings namespace of TestNamespaceErrorIsReported.
 type limits struct {
 	Max int

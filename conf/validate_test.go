@@ -10,7 +10,8 @@ import (
 
 // The rules that Django tests have their ports in django_validate_test.go and
 // django_settings_test.go: STATIC_URL, CSRF_TRUSTED_ORIGINS, the SameSite
-// settings and TIME_ZONE. This file covers the rules without a Django test.
+// settings, TIME_ZONE and a MEDIA_URL within the STATIC_URL. This file covers
+// the rules without a Django test.
 
 // Each rule accepts the valid values and reports an invalid one under the
 // Django name of its setting.
@@ -195,6 +196,42 @@ func TestValidate(t *testing.T) {
 				},
 			},
 		},
+
+		{
+			name:   "media URL is the static URL",
+			change: func(s *conf.Settings) { s.MediaURL = "/static/" },
+			want:   []conf.Problem{{Setting: "MEDIA_URL", Msg: "The MEDIA_URL and STATIC_URL settings must have different values"}},
+		},
+		{
+			name: "media URL is the static URL with debug",
+			change: func(s *conf.Settings) {
+				s.Debug = true
+				s.MediaURL = "/static/"
+			},
+			want: []conf.Problem{{Setting: "MEDIA_URL", Msg: "The MEDIA_URL and STATIC_URL settings must have different values"}},
+		},
+		{name: "media URL within the static URL without debug", change: func(s *conf.Settings) { s.MediaURL = "/static/media/" }},
+		{
+			name: "media URL with an empty static URL",
+			change: func(s *conf.Settings) {
+				s.Debug = true
+				s.StaticURL = ""
+				s.MediaURL = "/media/"
+			},
+		},
+		{
+			name: "media root is the static root",
+			change: func(s *conf.Settings) {
+				s.MediaRoot = "/srv/files/"
+				s.StaticRoot = "/srv/files"
+			},
+			want: []conf.Problem{{Setting: "MEDIA_ROOT", Msg: "The MEDIA_ROOT and STATIC_ROOT settings must have different values"}},
+		},
+		{name: "media root inside the static root", change: func(s *conf.Settings) {
+			s.MediaRoot = "/srv/files/media"
+			s.StaticRoot = "/srv/files"
+		}},
+		{name: "media root without a static root", change: func(s *conf.Settings) { s.MediaRoot = "/srv/files" }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

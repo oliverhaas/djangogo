@@ -3,6 +3,7 @@ package conf
 import (
 	"fmt"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -30,7 +31,9 @@ type Problem struct {
 // other than "Lax", "Strict", "None" (in any letter case) or the empty string,
 // which sends no attribute; a database whose driver NormalizeDriver does not
 // know; a TimeZone that Location cannot load; a StaticURL or a MediaURL that
-// is not empty and does not end with a slash; a SecureProxySSLHeader that is not empty and
+// is not empty and does not end with a slash; a MediaURL that is the
+// StaticURL or, with Debug on, starts with it, and a MediaRoot that is the
+// StaticRoot (Django's staticfiles check_settings); a SecureProxySSLHeader that is not empty and
 // does not hold exactly two values; a negative SessionCookieAge, CSRFCookieAge
 // or SecureHSTSSeconds; an XFrameOptions other than "DENY", "SAMEORIGIN" (in
 // any letter case) or the empty string, which means "DENY"; a
@@ -57,6 +60,7 @@ func (s *Settings) Validate() []Problem {
 	if c.MediaURL != "" && !strings.HasSuffix(c.MediaURL, "/") {
 		v.addf("MEDIA_URL", "The MEDIA_URL setting must end with a slash.")
 	}
+	c.validateStaticMedia(&v)
 	switch c.SessionEngine {
 	case SessionEngineDB, SessionEngineFile, SessionEngineSignedCookies:
 	default:
@@ -87,6 +91,23 @@ func (s *Settings) Validate() []Problem {
 		v.addf("X_FRAME_OPTIONS", `The X_FRAME_OPTIONS setting must be "DENY" or "SAMEORIGIN", but is %q.`, c.XFrameOptions)
 	}
 	return v.problems
+}
+
+// validateStaticMedia applies the rules of Django's staticfiles
+// check_settings, which keep the static files and the media files apart.
+// Django raises ImproperlyConfigured for them where the staticfiles app serves
+// or stores a file. An empty StaticURL, which Django refuses there, serves no
+// static files here and is not a problem.
+func (s *Settings) validateStaticMedia(v *validation) {
+	switch {
+	case s.StaticURL != "" && s.MediaURL == s.StaticURL:
+		v.addf("MEDIA_URL", "The MEDIA_URL and STATIC_URL settings must have different values")
+	case s.Debug && s.StaticURL != "" && s.MediaURL != "" && strings.HasPrefix(s.MediaURL, s.StaticURL):
+		v.addf("MEDIA_URL", "runserver can't serve media if MEDIA_URL is within STATIC_URL.")
+	}
+	if s.MediaRoot != "" && s.StaticRoot != "" && filepath.Clean(s.MediaRoot) == filepath.Clean(s.StaticRoot) {
+		v.addf("MEDIA_ROOT", "The MEDIA_ROOT and STATIC_ROOT settings must have different values")
+	}
 }
 
 // validateDatabases reports every database whose driver is unknown, in the

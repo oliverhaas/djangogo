@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/oliverhaas/djangogo/conf"
 )
@@ -19,29 +20,41 @@ const (
 	csrfTrustedOriginsID      = "4_0.E001"
 )
 
-// settingProblems returns the problems conf.Settings.Validate reports for one
-// setting as errors with the given id and the text of the problem.
-func settingProblems(s *conf.Settings, setting, id string) []Message {
+// settingProblems returns the problems of conf.Settings.Validate that match
+// reports as errors with the given id and the text of the problem.
+func settingProblems(s *conf.Settings, id string, match func(conf.Problem) bool) []Message {
 	var messages []Message
 	for _, p := range s.Validate() {
-		if p.Setting == setting {
+		if match(p) {
 			messages = append(messages, Error(p.Msg, ID(id)))
 		}
 	}
 	return messages
 }
 
+// urlSlashProblem reports whether p is about a StaticURL or a MediaURL that
+// does not end with a slash, which Django's check_url_settings reports.
+func urlSlashProblem(p conf.Problem) bool {
+	return (p.Setting == staticURLSetting || p.Setting == mediaURLSetting) &&
+		strings.HasSuffix(p.Msg, "must end with a slash.")
+}
+
+// trustedOriginProblem reports whether p is about an entry of
+// CSRFTrustedOrigins, which Django's check_csrf_trusted_origins reports.
+func trustedOriginProblem(p conf.Problem) bool {
+	return p.Setting == csrfTrustedOriginsSetting
+}
+
 // checkURLSettings reports a StaticURL and a MediaURL that do not end with a
 // slash (urls.E006, Django's check_url_settings).
 func checkURLSettings(s *conf.Settings) []Message {
-	return append(settingProblems(s, staticURLSetting, urlSettingID),
-		settingProblems(s, mediaURLSetting, urlSettingID)...)
+	return settingProblems(s, urlSettingID, urlSlashProblem)
 }
 
 // checkCSRFTrustedOrigins reports every entry of CSRFTrustedOrigins without a
 // scheme (4_0.E001, Django's check_csrf_trusted_origins).
 func checkCSRFTrustedOrigins(s *conf.Settings) []Message {
-	return settingProblems(s, csrfTrustedOriginsSetting, csrfTrustedOriginsID)
+	return settingProblems(s, csrfTrustedOriginsID, trustedOriginProblem)
 }
 
 // checkSettings reports the invalid settings Django has no check for: every
@@ -53,8 +66,7 @@ func checkSettings(s *conf.Settings) []Message {
 	problems, namespaceErrors := s.Validate(), s.NamespaceErrors()
 	messages := make([]Message, 0, len(problems)+len(namespaceErrors))
 	for _, p := range problems {
-		switch p.Setting {
-		case staticURLSetting, mediaURLSetting, csrfTrustedOriginsSetting:
+		if urlSlashProblem(p) || trustedOriginProblem(p) {
 			continue
 		}
 		messages = append(messages, Error(p.Setting+": "+p.Msg, ID("settings.E001")))

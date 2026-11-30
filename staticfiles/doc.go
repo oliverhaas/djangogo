@@ -18,6 +18,8 @@
 //	finder.list(ignore_patterns)                   finder.List(patterns...)
 //	the serve view, staticfiles_urlpatterns()      staticfiles.Handler(staticURL, finder)
 //	StaticFilesHandler (runserver)                 staticfiles.Middleware(staticURL, finder)
+//	django.views.static.serve with document_root   staticfiles.Serve(documentRoot)
+//	static(MEDIA_URL, document_root=MEDIA_ROOT)    urls.Static(mediaURL, staticfiles.Serve(mediaRoot), debug)
 //	manage.py collectstatic                        staticfiles.Collect(finder, options)
 //	manage.py findstatic                           staticfiles.FindStaticOutput(finder, ...)
 //

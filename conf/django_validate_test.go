@@ -118,3 +118,17 @@ func TestInvalidSamesite(t *testing.T) {
 		},
 	})
 }
+
+// Ported from Django: tests/staticfiles_tests/test_utils.py::CheckSettingsTests.test_media_url_in_static_url
+func TestMediaURLInStaticURL(t *testing.T) {
+	s := conf.Defaults()
+	s.Debug = true
+	s.MediaURL = "static/media/"
+	s.StaticURL = "static/"
+	djangotest.AssertEqual(t, s.Validate(), []conf.Problem{
+		{Setting: "MEDIA_URL", Msg: "runserver can't serve media if MEDIA_URL is within STATIC_URL."},
+	})
+	// Check disabled if DEBUG=False.
+	s.Debug = false
+	djangotest.AssertEqual(t, s.Validate(), nil)
+}
