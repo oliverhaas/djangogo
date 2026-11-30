@@ -1565,6 +1565,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   that is not found.
 - Custom template filters and tags: a `templates.Library` holds them, and
   `templates.Register` makes them available in every template.
+- Simple, block and inclusion template tags: `Library.SimpleTag`,
+  `Library.SimpleBlockTag` and `Library.InclusionTag` turn a function into
+  a tag with positional and name=value arguments, as Django's `simple_tag`,
+  `simple_block_tag` and `inclusion_tag` do. A custom tag compiles its body
+  with `TagParser.ParseBlock` and renders it with `TagContext.Render`.
 - Flat pages in the admin: `flatpages.Admin` and `flatpages.NewForm` reject
   a URL without its slashes or with the URL of another page of the same
   site. `flatpages.Sitemap` lists the public pages of a site, and the

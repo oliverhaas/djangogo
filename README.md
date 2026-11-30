@@ -248,10 +248,10 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
   `{% lorem %}` is pongo2's tag. A relation renders empty unless the view
   loaded it with `SelectRelated` or `PrefetchRelated`. Custom filters and
   tags come from a `templates.Library` that `templates.Register` adds to
-  every engine, so `{% load %}` has no effect. A library has no
-  `simple_tag`, `simple_block_tag` or `inclusion_tag` helpers yet, a custom
-  filter does not get the autoescape setting, and the arguments of a filter
-  are not counted when the template compiles.
+  every engine, so `{% load %}` has no effect. A custom filter does not get
+  the autoescape setting, and the arguments of a filter are not counted
+  when the template compiles. An inclusion tag takes the name of its
+  template, not a compiled template.
 - **Forms:** no localization and no custom
   renderers. The widget options of `ModelChoiceField` and `ModelMultipleChoiceField` do
   not carry the model instance, and a `limit_choices_to` function runs on each

@@ -2,6 +2,7 @@ package templates
 
 import (
 	"errors"
+	"io"
 	"reflect"
 
 	"github.com/flosch/pongo2/v6"
@@ -66,12 +67,7 @@ func (n *includeTagNode) Execute(ctx *pongo2.ExecutionContext, w pongo2.Template
 
 	inc := make(pongo2.Context, len(ctx.Public)+len(ctx.Private)+len(n.with))
 	if n.only {
-		// The internal keys travel on, so that tags in the included template
-		// still find the engine and the resolver.
-		inc[stateContextKey] = st
-		if r, ok := ctx.Public[resolverContextKey]; ok {
-			inc[resolverContextKey] = r
-		}
+		inc = internalContext(ctx, st)
 	} else {
 		inc.Update(ctx.Public)
 		inc.Update(ctx.Private)
@@ -84,22 +80,7 @@ func (n *includeTagNode) Execute(ctx *pongo2.ExecutionContext, w pongo2.Template
 		inc[pair.name] = val
 	}
 
-	if st.recording {
-		st.included = append(st.included, Rendered{Name: name, Context: visibleContext(inc)})
-		for _, parent := range st.engine.loader.chain(name) {
-			st.included = append(st.included, Rendered{Name: parent, Context: visibleContext(inc)})
-		}
-	}
-	if st.depth >= maxIncludeDepth {
-		return ctx.OrigError(errIncludeDepth, n.start)
-	}
-	st.depth++
-	saved, savedCurrent := st.tagState, st.current
-	st.tagState, st.current = nil, name
-	err = tpl.ExecuteWriter(inc, w)
-	st.tagState, st.current = saved, savedCurrent
-	st.depth--
-	if err != nil {
+	if err := renderIncluded(st, name, tpl, inc, w); err != nil {
 		var inner *pongo2.Error
 		if errors.As(err, &inner) {
 			return inner
@@ -107,6 +88,39 @@ func (n *includeTagNode) Execute(ctx *pongo2.ExecutionContext, w pongo2.Template
 		return ctx.OrigError(err, n.start)
 	}
 	return nil
+}
+
+// internalContext returns a new context with only the internal keys of
+// ctx, so that tags in a template rendered with it still find the engine
+// and the resolver.
+func internalContext(ctx *pongo2.ExecutionContext, st *renderState) pongo2.Context {
+	inc := pongo2.Context{stateContextKey: st}
+	if r, ok := ctx.Public[resolverContextKey]; ok {
+		inc[resolverContextKey] = r
+	}
+	return inc
+}
+
+// renderIncluded renders tpl, the template name, with the context inc into
+// w, as a template that the current template includes, and tells the
+// render state about it.
+func renderIncluded(st *renderState, name string, tpl *pongo2.Template, inc pongo2.Context, w io.Writer) error {
+	if st.recording {
+		st.included = append(st.included, Rendered{Name: name, Context: visibleContext(inc)})
+		for _, parent := range st.engine.loader.chain(name) {
+			st.included = append(st.included, Rendered{Name: parent, Context: visibleContext(inc)})
+		}
+	}
+	if st.depth >= maxIncludeDepth {
+		return errIncludeDepth
+	}
+	st.depth++
+	saved, savedCurrent := st.tagState, st.current
+	st.tagState, st.current = nil, name
+	err := tpl.ExecuteWriter(inc, w)
+	st.tagState, st.current = saved, savedCurrent
+	st.depth--
+	return err
 }
 
 // includeNames returns the template names a value of {% include %} stands

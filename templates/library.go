@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 
 	"github.com/flosch/pongo2/v6"
@@ -82,6 +83,7 @@ type TagParser struct {
 	name  string
 	start *pongo2.Token
 	args  *pongo2.Parser
+	doc   *pongo2.Parser
 }
 
 // TagName returns the name of the tag.
@@ -136,6 +138,53 @@ func (p *TagParser) Errorf(format string, args ...any) error {
 	return p.args.Error(fmt.Sprintf(format, args...), p.start)
 }
 
+// ParseBlock compiles the body of a block tag up to the first of the end
+// tags, Django's parser.parse(end). It returns the body and a TagParser for
+// the arguments of the end tag, whose TagName is the end tag found.
+func (p *TagParser) ParseBlock(end ...string) (*Block, *TagParser, error) {
+	body, endArgs, err := p.doc.WrapUntilTag(end...)
+	if err != nil {
+		return nil, nil, blockError(p, err, end)
+	}
+	tok := p.start
+	if endArgs.Remaining() > 0 {
+		tok = endArgs.Current()
+	}
+	return &Block{body: body}, &TagParser{name: body.Endtag, start: tok, args: endArgs, doc: p.doc}, nil
+}
+
+// blockError rewrites the pongo2 error of a block without its end tag or
+// with an unknown tag to the message of Django's
+// Parser.unclosed_block_tag or invalid_block_tag.
+func blockError(p *TagParser, err *pongo2.Error, end []string) *pongo2.Error {
+	if err.OrigError == nil {
+		return err
+	}
+	msg := err.OrigError.Error()
+	if msg == fmt.Sprintf("Unexpected EOF, expected tag %s.", strings.Join(end, " or ")) {
+		return p.args.Error(fmt.Sprintf("Unclosed tag on line %d: '%s'. Looking for one of: %s.",
+			p.start.Line, p.name, strings.Join(end, ", ")), p.start)
+	}
+	if tok := err.Token; tok != nil && msg == fmt.Sprintf("Tag '%s' not found (or beginning tag not provided)", tok.Val) {
+		quoted := make([]string, len(end))
+		for i, e := range end {
+			quoted[i] = "'" + e + "'"
+		}
+		expected := quoted[len(quoted)-1]
+		if len(quoted) > 1 {
+			expected = strings.Join(quoted[:len(quoted)-1], ", ") + " or " + expected
+		}
+		return p.args.Error(fmt.Sprintf("Invalid block tag on line %d: '%s', expected %s. "+
+			"Did you forget to register or load this tag?", tok.Line, tok.Val, expected), tok)
+	}
+	return err
+}
+
+// Block is the compiled body of a block tag, see TagParser.ParseBlock.
+type Block struct {
+	body *pongo2.NodeWrapper
+}
+
 // Expr is a value in the arguments of a custom tag, see TagParser.Expr.
 type Expr struct {
 	e pongo2.IEvaluator
@@ -167,6 +216,16 @@ func (c *TagContext) Get(name string) (any, bool) {
 // Set sets the variable name for the rest of the block that the tag is in,
 // as Django's context[name] = value in Node.render.
 func (c *TagContext) Set(name string, value any) { c.ctx.Private[name] = value }
+
+// Render renders the body b of the tag and returns the output, HTML ready
+// to write, as Django's NodeList.render.
+func (c *TagContext) Render(b *Block) (string, error) {
+	var out strings.Builder
+	if err := b.body.Execute(c.ctx, &out); err != nil {
+		return "", err
+	}
+	return out.String(), nil
+}
 
 // Autoescape reports whether autoescaping is on where the tag is.
 func (c *TagContext) Autoescape() bool { return c.ctx.Autoescape }
@@ -297,14 +356,14 @@ func libraryFilter(name string) pongo2.FilterFunction {
 
 // libraryTag returns the pongo2 tag that compiles the registered tag name.
 func libraryTag(name string) pongo2.TagParser {
-	return func(_ *pongo2.Parser, start *pongo2.Token, args *pongo2.Parser) (pongo2.INodeTag, *pongo2.Error) {
+	return func(doc *pongo2.Parser, start *pongo2.Token, args *pongo2.Parser) (pongo2.INodeTag, *pongo2.Error) {
 		libMu.Lock()
 		parse, ok := libTags[name]
 		libMu.Unlock()
 		if !ok {
 			return nil, args.Error(fmt.Sprintf("Invalid block tag on line %d: '%s'. Did you forget to register or load this tag?", start.Line, name), start)
 		}
-		fn, err := parse(&TagParser{name: name, start: start, args: args})
+		fn, err := parse(&TagParser{name: name, start: start, args: args, doc: doc})
 		if err != nil {
 			var perr *pongo2.Error
 			if errors.As(err, &perr) {
