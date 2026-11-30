@@ -337,8 +337,14 @@ type TemporalDialect interface {
 // render writes "(left op right)", or tmpl with the sides in its "{}". The
 // parentheses keep the precedence of nested combinations as it was written in
 // Go. The operators without a common infix form are written as functions or
-// identities that both dialects run.
+// identities that both dialects run. A decimal result is cast to NUMERIC on
+// SQLite, as Django's CombinedExpression does, so that it compares equal to
+// a decimal parameter, which SQLite binds as text.
 func (n binaryNode) render(w *sqlWriter) {
+	if n.vtype() == typeDecimal && w.d.Name() == "sqlite" {
+		w.write("CAST(")
+		defer w.write(" AS NUMERIC)")
+	}
 	if n.tmpl != "" {
 		before, rest, _ := strings.Cut(n.tmpl, "{}")
 		middle, after, _ := strings.Cut(rest, "{}")

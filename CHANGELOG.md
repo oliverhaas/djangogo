@@ -2185,6 +2185,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - On PostgreSQL, `Cast` of a boolean to `KindInt` or `KindSmallInt` failed
   with "cannot cast type boolean to bigint". It now casts through
   `integer`.
+- On SQLite, a filter of decimal arithmetic against a decimal, such as an
+  annotation `orm.F("price").Add(1)` filtered on `orm.MustDecimal("31")`,
+  matched no row. The arithmetic is now cast to `NUMERIC`, as Django does.
 
 ### Security
 

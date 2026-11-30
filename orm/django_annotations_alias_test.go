@@ -27,6 +27,7 @@ type anPublisher struct {
 
 // anBook is tests/annotations/models.py::Book.
 type anBook struct {
+	orm.RelCache
 	ID        int64
 	Isbn      string `orm:"max_length=9"`
 	Name      string `orm:"max_length=255"`

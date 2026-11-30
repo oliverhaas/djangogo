@@ -3,6 +3,7 @@ package orm_test
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -582,5 +583,391 @@ func TestAnnotationsAggregateOverAnnotation(t *testing.T) {
 			t.Fatalf("Aggregate: %v", err)
 		}
 		djangotest.AssertEqual(t, agg["otherage_sum"], otherAgg["age_sum"])
+	})
+}
+
+// Ported from Django: tests/annotations/tests.py::NonAggregateAnnotationTestCase.test_distinct_on_with_annotation
+func TestAnnotationsDistinctOnWithAnnotation(t *testing.T) {
+	djangotest.EachDB(t, anAllModels(), func(t *testing.T, db *orm.DB) {
+		if !doDistinctOn(db) {
+			t.Skip("can_distinct_on_fields")
+		}
+		anSetUp(t, db)
+		ctx := context.Background()
+		store := create(t, db, &anStore{
+			Name: "test store", OriginalOpening: time.Now(), FridayNightClosing: orm.Time{Hour: 21},
+		})
+		for _, name := range []string{
+			"Theodore Roosevelt", "Eleanor Roosevelt", "Franklin Roosevelt", "Ned Stark", "Catelyn Stark",
+		} {
+			first, last, _ := strings.Cut(name, " ")
+			create(t, db, &anEmployee{
+				Store: fkOf(store), FirstName: first, LastName: last, Age: 30, Salary: orm.MustDecimal("2000"),
+			})
+		}
+		people, err := orm.Query[anEmployee](db).Annotate("name_lower", orm.Lower("last_name")).
+			Distinct("name_lower").All(ctx)
+		if err != nil {
+			t.Fatalf("All: %v", err)
+		}
+		lastNames := map[string]bool{}
+		for _, p := range people {
+			lastNames[p.LastName] = true
+		}
+		djangotest.AssertEqual(t, lastNames, map[string]bool{"Stark": true, "Roosevelt": true})
+		djangotest.AssertEqual(t, len(people), 2)
+
+		people2, err := orm.Query[anEmployee](db).Annotate("test_alias", orm.F("store__name")).
+			Distinct("test_alias").All(ctx)
+		if err != nil {
+			t.Fatalf("All: %v", err)
+		}
+		djangotest.AssertEqual(t, len(people2), 1)
+
+		lengths, err := orm.Query[anEmployee](db).Annotate("name_len", orm.Length("first_name")).
+			Distinct("name_len").ValuesList("name_len").Flat(ctx)
+		if err != nil {
+			t.Fatalf("Flat: %v", err)
+		}
+		djangotest.AssertSequenceEqual(t, lengths, []any{int64(3), int64(7), int64(8)}, djangotest.Unordered())
+	})
+}
+
+// Ported from Django: tests/annotations/tests.py::NonAggregateAnnotationTestCase.test_filter_annotation
+func TestAnnotationsFilterAnnotation(t *testing.T) {
+	djangotest.EachDB(t, anAllModels(), func(t *testing.T, db *orm.DB) {
+		anSetUp(t, db)
+		anAssertEachAnnotation(t, orm.Query[anBook](db).Annotate("is_book", orm.Value(1)).Filter("is_book", 1),
+			"is_book", anOne[anBook])
+	})
+}
+
+// Ported from Django: tests/annotations/tests.py::NonAggregateAnnotationTestCase.test_filter_annotation_with_f
+//
+// Go: as in Django, no book has a rating of 3.5, so the test checks that the
+// query runs and that each row it returns has the rating.
+func TestAnnotationsFilterAnnotationWithF(t *testing.T) {
+	djangotest.EachDB(t, anAllModels(), func(t *testing.T, db *orm.DB) {
+		anSetUp(t, db)
+		for _, r := range anAnnotated(t, orm.Query[anBook](db).Annotate("other_rating", orm.F("rating")).
+			Filter("other_rating", 3.5)) {
+			djangotest.AssertEqual(t, r.Annotations["other_rating"], any(3.5))
+		}
+	})
+}
+
+// Ported from Django: tests/annotations/tests.py::NonAggregateAnnotationTestCase.test_filter_annotation_with_double_f
+func TestAnnotationsFilterAnnotationWithDoubleF(t *testing.T) {
+	djangotest.EachDB(t, anAllModels(), func(t *testing.T, db *orm.DB) {
+		anSetUp(t, db)
+		anAssertEachAnnotation(t, orm.Query[anBook](db).Annotate("other_rating", orm.F("rating")).
+			Filter("other_rating", orm.F("rating")), "other_rating", func(b anBook) any { return b.Rating })
+	})
+}
+
+// Ported from Django: tests/annotations/tests.py::NonAggregateAnnotationTestCase.test_filter_agg_with_double_f
+func TestAnnotationsFilterAggWithDoubleF(t *testing.T) {
+	djangotest.EachDB(t, anAllModels(), func(t *testing.T, db *orm.DB) {
+		anSetUp(t, db)
+		anAssertEachAnnotation(t, orm.Query[anBook](db).Annotate("sum_rating", orm.Sum("rating")).
+			Filter("sum_rating", orm.F("sum_rating")), "sum_rating", func(b anBook) any { return b.Rating })
+	})
+}
+
+// Ported from Django: tests/annotations/tests.py::NonAggregateAnnotationTestCase.test_filter_wrong_annotation
+func TestAnnotationsFilterWrongAnnotation(t *testing.T) {
+	djangotest.EachDB(t, anAllModels(), func(t *testing.T, db *orm.DB) {
+		_, err := orm.Query[anBook](db).Annotate("sum_rating", orm.Sum("rating")).
+			Filter("sum_rating", orm.F("nope")).All(context.Background())
+		assertFieldError(t, err, "annot resolve keyword 'nope' into field.")
+	})
+}
+
+// Ported from Django: tests/annotations/tests.py::NonAggregateAnnotationTestCase.test_values_wrong_annotation
+//
+// Go: the error comes when the query runs.
+func TestAnnotationsValuesWrongAnnotation(t *testing.T) {
+	djangotest.EachDB(t, anAllModels(), func(t *testing.T, db *orm.DB) {
+		_, err := orm.Query[anBook](db).Annotate("annotation", orm.Value(1)).
+			ValuesList("annotation_typo").All(context.Background())
+		assertFieldError(t, err, "annot resolve keyword 'annotation_typo' into field. Choices are: annotation, "+
+			"authors, contact, contact_id, id, isbn, name, pages, price, pubdate, publisher, publisher_id, rating, store")
+	})
+}
+
+// Ported from Django: tests/annotations/tests.py::NonAggregateAnnotationTestCase.test_decimal_annotation
+func TestAnnotationsDecimalAnnotation(t *testing.T) {
+	djangotest.EachDB(t, anAllModels(), func(t *testing.T, db *orm.DB) {
+		f := anSetUp(t, db)
+		create(t, db, &anEmployee{
+			FirstName: "Max", LastName: "Paine", Store: fkOf(f.s1), Age: 23, Salary: orm.MustDecimal("0.01"),
+		})
+		rows := anAnnotated(t, orm.Query[anEmployee](db).Annotate("new_salary", orm.F("salary").Div(10)))
+		if len(rows) != 1 {
+			t.Fatalf("got %d rows, want 1", len(rows))
+		}
+		got, ok := rows[0].Annotations["new_salary"].(orm.Decimal)
+		if !ok || got.Cmp(orm.MustDecimal("0.001")) != 0 {
+			t.Errorf("new_salary = %v (%T), want 0.001", rows[0].Annotations["new_salary"], rows[0].Annotations["new_salary"])
+		}
+	})
+}
+
+// Ported from Django: tests/annotations/tests.py::NonAggregateAnnotationTestCase.test_filter_decimal_annotation
+func TestAnnotationsFilterDecimalAnnotation(t *testing.T) {
+	djangotest.EachDB(t, anAllModels(), func(t *testing.T, db *orm.DB) {
+		anSetUp(t, db)
+		got, err := orm.Query[anBook](db).Annotate("new_price", orm.F("price").Add(1)).
+			Filter("new_price", orm.MustDecimal("31")).ValuesList("new_price").Flat(context.Background())
+		if err != nil {
+			t.Fatalf("Flat: %v", err)
+		}
+		if len(got) != 1 {
+			t.Fatalf("got %d rows, want 1", len(got))
+		}
+		if d, ok := got[0].(orm.Decimal); !ok || d.Cmp(orm.MustDecimal("31")) != 0 {
+			t.Errorf("new_price = %v (%T), want 31", got[0], got[0])
+		}
+	})
+}
+
+// anAnnotation returns the annotation name of the book with primary key pk.
+func anAnnotation(t *testing.T, qs *orm.QuerySet[anBook], pk int64, name string) any {
+	t.Helper()
+	rows := anAnnotated(t, qs.Filter("pk", pk))
+	if len(rows) != 1 {
+		t.Fatalf("got %d rows, want 1", len(rows))
+	}
+	return rows[0].Annotations[name]
+}
+
+// Ported from Django: tests/annotations/tests.py::NonAggregateAnnotationTestCase.test_combined_annotation_commutative
+func TestAnnotationsCombinedAnnotationCommutative(t *testing.T) {
+	djangotest.EachDB(t, anAllModels(), func(t *testing.T, db *orm.DB) {
+		f := anSetUp(t, db)
+		books := orm.Query[anBook](db)
+		book1 := anAnnotation(t, books.Annotate("adjusted_rating", orm.F("rating").Add(2)), f.b1.ID, "adjusted_rating")
+		book2 := anAnnotation(t, books.Annotate("adjusted_rating", orm.Value(2).Add(orm.F("rating"))), f.b1.ID, "adjusted_rating")
+		djangotest.AssertEqual(t, book1, book2)
+		book1 = anAnnotation(t, books.Annotate("adjusted_rating", orm.F("rating").Add(nil)), f.b1.ID, "adjusted_rating")
+		book2 = anAnnotation(t, books.Annotate("adjusted_rating", orm.Value(nil).Add(orm.F("rating"))), f.b1.ID, "adjusted_rating")
+		djangotest.AssertEqual(t, book1, nil)
+		djangotest.AssertEqual(t, book1, book2)
+	})
+}
+
+// Ported from Django: tests/annotations/tests.py::NonAggregateAnnotationTestCase.test_update_with_annotation
+func TestAnnotationsUpdateWithAnnotation(t *testing.T) {
+	djangotest.EachDB(t, anAllModels(), func(t *testing.T, db *orm.DB) {
+		f := anSetUp(t, db)
+		ctx := context.Background()
+		pre := mustGet(t, orm.Query[anBook](db), "pk", f.b2.ID)
+		if _, err := orm.Query[anBook](db).Annotate("other_rating", orm.F("rating").Sub(1)).
+			Update(ctx, "rating", orm.F("other_rating")); err != nil {
+			t.Fatalf("Update: %v", err)
+		}
+		post := mustGet(t, orm.Query[anBook](db), "pk", f.b2.ID)
+		djangotest.AssertEqual(t, pre.Rating-1, post.Rating)
+	})
+}
+
+// Ported from Django: tests/annotations/tests.py::NonAggregateAnnotationTestCase.test_annotation_with_m2m
+func TestAnnotationsAnnotationWithM2M(t *testing.T) {
+	djangotest.EachDB(t, anAllModels(), func(t *testing.T, db *orm.DB) {
+		f := anSetUp(t, db)
+		rows := anAnnotated(t, orm.Query[anBook](db).Annotate("author_age", orm.F("authors__age")).
+			Filter("pk", f.b1.ID).OrderBy("author_age"))
+		if len(rows) < 2 {
+			t.Fatalf("got %d rows, want 2", len(rows))
+		}
+		djangotest.AssertEqual(t, rows[0].Annotations["author_age"], any(int64(34)))
+		djangotest.AssertEqual(t, rows[1].Annotations["author_age"], any(int64(35)))
+	})
+}
+
+// Ported from Django: tests/annotations/tests.py::NonAggregateAnnotationTestCase.test_annotation_reverse_m2m
+func TestAnnotationsAnnotationReverseM2M(t *testing.T) {
+	djangotest.EachDB(t, anAllModels(), func(t *testing.T, db *orm.DB) {
+		anSetUp(t, db)
+		rows := anAnnotated(t, orm.Query[anBook](db).Annotate("store_name", orm.F("store__name")).
+			Filter("name", "Practical Django Projects").OrderBy("store_name"))
+		names := make([]any, len(rows))
+		for i, r := range rows {
+			names[i] = r.Annotations["store_name"]
+		}
+		djangotest.AssertEqual(t, names, []any{"Amazon.com", "Books.com", "Mamma and Pappa's Books"})
+	})
+}
+
+// anValuesGet returns the one row of the values queryset that matches args,
+// the Go form of Django's get() on values().
+func anValuesGet(t *testing.T, vs *orm.ValuesQuerySet, args ...any) map[string]any {
+	t.Helper()
+	rows, err := vs.Filter(args...).All(context.Background())
+	if err != nil {
+		t.Fatalf("Values: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("got %d rows, want 1", len(rows))
+	}
+	return rows[0]
+}
+
+// Ported from Django: tests/annotations/tests.py::NonAggregateAnnotationTestCase.test_values_annotation
+func TestAnnotationsValuesAnnotation(t *testing.T) {
+	djangotest.EachDB(t, anAllModels(), func(t *testing.T, db *orm.DB) {
+		f := anSetUp(t, db)
+		// Annotate references a field in Values.
+		qs := orm.Query[anBook](db).Values("rating").Annotate("other_rating", orm.F("rating").Sub(1))
+		book := anValuesGet(t, qs, "pk", f.b1.ID)
+		djangotest.AssertEqual(t, any(book["rating"].(float64)-1), book["other_rating"])
+		// Filter refers to the annotated value.
+		book = anValuesGet(t, qs, "other_rating", 4)
+		djangotest.AssertEqual(t, book["other_rating"], any(4.0))
+		// Annotate adds a field to an existing Values.
+		book = anValuesGet(t, qs.Annotate("other_isbn", orm.F("isbn")), "other_rating", 4)
+		djangotest.AssertEqual(t, book["other_rating"], any(4.0))
+		djangotest.AssertEqual(t, book["other_isbn"], any("155860191"))
+	})
+}
+
+// Ported from Django: tests/annotations/tests.py::NonAggregateAnnotationTestCase.test_values_fields_annotations_order
+//
+// Go: a map has no order, so the order of the columns shows in ValuesList
+// with the same keys.
+func TestAnnotationsValuesFieldsAnnotationsOrder(t *testing.T) {
+	djangotest.EachDB(t, anAllModels(), func(t *testing.T, db *orm.DB) {
+		f := anSetUp(t, db)
+		qs := orm.Query[anBook](db).Annotate("other_rating", orm.F("rating").Sub(1))
+		book := anValuesGet(t, qs.Values("other_rating", "rating"), "pk", f.b1.ID)
+		djangotest.AssertEqual(t, book, map[string]any{"other_rating": f.b1.Rating - 1, "rating": f.b1.Rating})
+		assertValuesList(t, qs.Filter("pk", f.b1.ID).ValuesList("other_rating", "rating"),
+			[][]any{{f.b1.Rating - 1, f.b1.Rating}})
+	})
+}
+
+// Ported from Django: tests/annotations/tests.py::NonAggregateAnnotationTestCase.test_values_with_pk_annotation
+func TestAnnotationsValuesWithPKAnnotation(t *testing.T) {
+	djangotest.EachDB(t, anAllModels(), func(t *testing.T, db *orm.DB) {
+		f := anSetUp(t, db)
+		publishers, err := orm.Query[anPublisher](db).Values("id", "book__rating").
+			Annotate("total", orm.Sum("book__rating")).Filter("pk", f.p1.ID).All(context.Background())
+		if err != nil {
+			t.Fatalf("Values: %v", err)
+		}
+		if len(publishers) == 0 {
+			t.Fatal("no rows")
+		}
+		for _, p := range publishers {
+			djangotest.AssertEqual(t, p["book__rating"], p["total"])
+		}
+	})
+}
+
+// Ported from Django: tests/annotations/tests.py::NonAggregateAnnotationTestCase.test_defer_annotation
+//
+// Go: RefreshFromDB loads the deferred field, which Django loads on access.
+func TestAnnotationsDeferAnnotation(t *testing.T) {
+	djangotest.EachDB(t, anAllModels(), func(t *testing.T, db *orm.DB) {
+		anSetUp(t, db)
+		ctx := context.Background()
+		qs := orm.Query[anBook](db).Defer("rating").Annotate("other_rating", orm.F("rating").Sub(1))
+		djangotest.AssertNumQueries(t, db, 2, func() {
+			rows := anAnnotated(t, qs.Filter("other_rating", 4))
+			if len(rows) != 1 {
+				t.Fatalf("got %d rows, want 1", len(rows))
+			}
+			book := &rows[0].Object
+			if err := orm.Query[anBook](db).RefreshFromDB(ctx, book, "rating"); err != nil {
+				t.Fatalf("RefreshFromDB: %v", err)
+			}
+			djangotest.AssertEqual(t, book.Rating, 5.0)
+			djangotest.AssertEqual(t, rows[0].Annotations["other_rating"], any(4.0))
+		})
+		_, err := qs.Defer("other_rating").Filter("other_rating", 4).All(ctx)
+		assertFieldError(t, err, "has no field named 'other_rating'")
+	})
+}
+
+// Ported from Django: tests/annotations/tests.py::NonAggregateAnnotationTestCase.test_mti_annotations
+func TestAnnotationsMTIAnnotations(t *testing.T) {
+	djangotest.EachDB(t, anAllModels(), func(t *testing.T, db *orm.DB) {
+		anSetUp(t, db)
+		ctx := context.Background()
+		d := create(t, db, &anDepartmentStore{
+			anStore: anStore{
+				Name:               "Angus & Robinson",
+				OriginalOpening:    time.Date(2014, 3, 8, 0, 0, 0, 0, time.UTC),
+				FridayNightClosing: orm.Time{Hour: 21},
+			},
+			Chain: "Westfield",
+		})
+		books, err := orm.Query[anBook](db).Filter("rating__gt", 4).All(ctx)
+		if err != nil {
+			t.Fatalf("All: %v", err)
+		}
+		for i := range books {
+			if err := orm.Many[anBook](db, d, "books").Add(ctx, &books[i]); err != nil {
+				t.Fatalf("add books: %v", err)
+			}
+		}
+		qs := orm.Query[anDepartmentStore](db).Annotate(
+			"other_name", orm.F("name"),
+			"other_chain", orm.F("chain"),
+			"is_open", orm.Value(true),
+			"book_isbn", orm.F("books__isbn"),
+		).OrderBy("book_isbn").Filter("chain", "Westfield")
+		rows := anAnnotated(t, qs)
+		got := make([][]any, len(rows))
+		for i, r := range rows {
+			a := r.Annotations
+			got[i] = []any{a["other_name"], a["other_chain"], a["is_open"], a["book_isbn"]}
+		}
+		djangotest.AssertEqual(t, got, [][]any{
+			{"Angus & Robinson", "Westfield", true, "155860191"},
+			{"Angus & Robinson", "Westfield", true, "159059725"},
+		})
+	})
+}
+
+// Ported from Django: tests/annotations/tests.py::NonAggregateAnnotationTestCase.test_null_annotation
+func TestAnnotationsNullAnnotation(t *testing.T) {
+	djangotest.EachDB(t, anAllModels(), func(t *testing.T, db *orm.DB) {
+		anSetUp(t, db)
+		book := anFirstAnnotations(t, orm.Query[anBook](db).Annotate("no_value",
+			orm.ExpressionWrapper(orm.Value(nil), orm.Field{Kind: orm.KindInt})))
+		v, ok := book["no_value"]
+		djangotest.AssertEqual(t, ok, true)
+		djangotest.AssertEqual(t, v, nil)
+	})
+}
+
+// Ported from Django: tests/annotations/tests.py::NonAggregateAnnotationTestCase.test_order_by_annotation
+func TestAnnotationsOrderByAnnotation(t *testing.T) {
+	djangotest.EachDB(t, anAllModels(), func(t *testing.T, db *orm.DB) {
+		anSetUp(t, db)
+		rows := anAnnotated(t, orm.Query[anAuthor](db).Annotate("other_age", orm.F("age")).OrderBy("other_age"))
+		ages := make([]any, len(rows))
+		for i, r := range rows {
+			ages[i] = r.Annotations["other_age"]
+		}
+		djangotest.AssertEqual(t, ages, []any{
+			int64(25), int64(29), int64(29), int64(34), int64(35), int64(37), int64(45), int64(46), int64(57),
+		})
+	})
+}
+
+// Ported from Django: tests/annotations/tests.py::NonAggregateAnnotationTestCase.test_order_by_aggregate
+func TestAnnotationsOrderByAggregate(t *testing.T) {
+	djangotest.EachDB(t, anAllModels(), func(t *testing.T, db *orm.DB) {
+		anSetUp(t, db)
+		authors := orm.Query[anAuthor](db).Values("age").Annotate("age_count", orm.Count("age")).
+			OrderBy("age_count", "age")
+		rows := [][2]int64{{25, 1}, {34, 1}, {35, 1}, {37, 1}, {45, 1}, {46, 1}, {57, 1}, {29, 2}}
+		want := make([]map[string]any, 0, len(rows))
+		for _, r := range rows {
+			want = append(want, map[string]any{"age": r[0], "age_count": r[1]})
+		}
+		assertValues(t, authors, want)
 	})
 }
