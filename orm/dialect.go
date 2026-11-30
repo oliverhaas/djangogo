@@ -36,6 +36,10 @@ type Features struct {
 	// ORDER BY and LIMIT, as on PostgreSQL. Without it a part is written
 	// bare and a sliced or ordered part is an error, as on SQLite.
 	SlicingOrderingInCompound bool
+	// DistinctOnFields reports that SELECT DISTINCT ON (...) keeps one row
+	// for each value of the expressions in parentheses, as on PostgreSQL
+	// (Django's can_distinct_on_fields).
+	DistinctOnFields bool
 }
 
 // FeatureDialect is an optional capability of a Dialect: it reports the

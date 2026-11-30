@@ -234,7 +234,6 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
   A transform of `RegisterTransform` applies to one
   field kind, where Django's registration on `CharField` also covers its
   subclasses. There is no `extra()` and no fetch modes.
-  `Distinct` takes no field names, so there is no `DISTINCT ON`.
   `Aggregate` on a queryset of `Union`, `Intersection` or `Difference`
   computes `Count("*")` only. On SQLite, the querysets that these combine
   cannot have `OrderBy`, `Limit` or `Offset`, as in Django, but the

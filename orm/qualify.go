@@ -17,7 +17,8 @@ const (
 // QUALIFY. The statement without the window conditions, its ordering and its
 // slice selects every column under an alias, "col1", "col2" and so on for a
 // column without one. An outer statement filters its rows on the
-// conditions, then orders and slices them. An operand of a condition or a
+// conditions, then orders and slices them. A statement with DISTINCT ON
+// keeps its ordering, which decides the row that it keeps of each value. An operand of a condition or a
 // term of the ordering that the statement does not select is selected as
 // "qual0", "qual1" and so on, and an outermost statement then selects the
 // columns of the statement only.
@@ -25,7 +26,11 @@ func (s *selectStmt) renderQualify(w *sqlWriter) {
 	c := s.c
 	inner := *s
 	inner.items = slices.Clone(s.items)
-	inner.order, inner.limit, inner.offset, inner.forUpdate = nil, -1, 0, false
+	inner.limit, inner.offset, inner.forUpdate = -1, 0, false
+	// The ordering decides which row DISTINCT ON keeps.
+	if len(inner.distinctOn) == 0 {
+		inner.order = nil
+	}
 	aliases := make(map[string]string, len(inner.items))
 	for i := range inner.items {
 		it := &inner.items[i]

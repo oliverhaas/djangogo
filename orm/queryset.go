@@ -335,8 +335,18 @@ func (qs *QuerySet[T]) Offset(n int) *QuerySet[T] {
 }
 
 // Distinct returns a clone that removes duplicate rows (SELECT DISTINCT).
-func (qs *QuerySet[T]) Distinct() *QuerySet[T] {
-	return &QuerySet[T]{q: qs.q.withDistinct()}
+//
+// With fields, it keeps one row for each value of them instead (SELECT
+// DISTINCT ON), as Django's distinct(*fields). A field is a key, which can
+// span relations and end in transforms, or the name of an annotation. The
+// first terms of OrderBy must be the same fields, and they decide which row
+// of each value is kept. Only PostgreSQL has DISTINCT ON. Distinct without
+// fields removes the fields of an earlier call.
+//
+//	// The newest entry of each blog.
+//	orm.Query[Entry](db).Distinct("blog").OrderBy("blog", "-pub_date")
+func (qs *QuerySet[T]) Distinct(fields ...string) *QuerySet[T] {
+	return &QuerySet[T]{q: qs.q.withDistinct(fields)}
 }
 
 // SelectForUpdate returns a clone whose rows are locked until the end of the

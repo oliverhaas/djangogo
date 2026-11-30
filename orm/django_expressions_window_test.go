@@ -1180,8 +1180,27 @@ func TestWindowRowRangeBothFollowing(t *testing.T) {
 }
 
 // Ported from Django: tests/expressions_window/tests.py::WindowFunctionTests.test_distinct_window_function
+//
+// Django reads the rows one by one with qs[idx]; the port reads them all.
 func TestWindowDistinctWindowFunction(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: Distinct on fields (DISTINCT ON), Django: test_distinct_window_function runs distinct(\"year\")")
+	ewEach(t, func(t *testing.T, db *orm.DB) {
+		if !doDistinctOn(db) {
+			t.Skip("can_distinct_on_fields")
+		}
+		year := orm.ExtractYear(orm.F("hire_date"))
+		qs := ewQS(db).Annotate(
+			"sum", orm.Window(orm.Sum("salary")).PartitionBy(year).OrderBy(year),
+			"year", year,
+		).Filter("sum__gte", 45000).ValuesList("year", "sum").Distinct("year").OrderBy("year")
+		ewAssert(t, qs, [][]any{
+			{2005, 225000},
+			{2007, 55000},
+			{2008, 45000},
+			{2009, 128000},
+			{2011, 60000},
+			{2013, 84000},
+		})
+	})
 }
 
 // Ported from Django: tests/expressions_window/tests.py::WindowFunctionTests.test_fail_update

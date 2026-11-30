@@ -309,7 +309,17 @@ func TestBasicEmptyQuerySetValuesOrder(t *testing.T) {
 
 // Ported from Django: tests/basic/tests.py::ModelTest.test_emptyqs_distinct
 func TestBasicEmptyQuerySetDistinct(t *testing.T) {
-	t.Skip("needs Distinct on fields, which the ORM does not have")
+	djangotest.EachDB(t, basModels(), func(t *testing.T, db *orm.DB) {
+		if !doDistinctOn(db) {
+			t.Skip("can_distinct_on_fields")
+		}
+		create(t, db, &basArticle{Headline: "foo", PubDate: time.Now()})
+		djangotest.AssertNumQueries(t, db, 0, func() {
+			rows, err := orm.Query[basArticle](db).None().Distinct("headline", "pub_date").All(context.Background())
+			must(t, err)
+			djangotest.AssertEqual(t, len(rows), 0)
+		})
+	})
 }
 
 // Ported from Django: tests/basic/tests.py::ModelLookupTest.test_all_lookup

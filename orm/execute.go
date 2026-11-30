@@ -254,7 +254,9 @@ func (qs *QuerySet[T]) AllAnnotated(ctx context.Context) ([]Annotated[T], error)
 //
 // The ordering of the queryset is dropped, as Django's get() drops it: the
 // order of at most one row does not matter. A queryset with a limit or an
-// offset keeps it, because there it decides which rows are looked at. On a
+// offset keeps it, because there it decides which rows are looked at, and so
+// does a queryset of Distinct with fields, where it decides which row of
+// each value is kept. On a
 // queryset of Union, Intersection or Difference, Get takes no arguments, as
 // Django's get() refuses filters there.
 func (qs *QuerySet[T]) Get(ctx context.Context, args ...any) (T, error) {
@@ -267,7 +269,8 @@ func (qs *QuerySet[T]) Get(ctx context.Context, args ...any) (T, error) {
 		return zero, fmt.Errorf("orm: calling QuerySet.get(...) with filters after %s() is not supported",
 			qs.q.combinator)
 	}
-	if !matching.q.sliced() {
+	// The ordering decides the row that Distinct with fields keeps.
+	if !matching.q.sliced() && len(matching.q.distinctFields) == 0 {
 		matching = matching.OrderBy()
 	}
 	// A few rows more than one are fetched to say how many matched. A
@@ -512,6 +515,9 @@ func (q *query) update(ctx context.Context, assignments []any) (int64, error) {
 func (qs *QuerySet[T]) Delete(ctx context.Context, opts ...DeleteOption) (int64, error) {
 	if err := qs.q.combinedErr("delete"); err != nil {
 		return 0, err
+	}
+	if len(qs.q.distinctFields) > 0 {
+		return 0, errors.New("orm: cannot call delete() after .distinct(*fields)")
 	}
 	var cfg deleteConfig
 	for _, o := range opts {

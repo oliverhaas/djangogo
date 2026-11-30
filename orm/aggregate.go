@@ -499,6 +499,9 @@ func (q *query) runAggregate(ctx context.Context, args []any) (map[string]any, e
 	if q.err != nil {
 		return nil, q.err
 	}
+	if len(q.distinctFields) > 0 {
+		return nil, errors.New("orm: aggregate() + distinct(fields) not implemented")
+	}
 	aggs, err := parseAnnotations(args, "aggregates")
 	if err != nil {
 		return nil, err

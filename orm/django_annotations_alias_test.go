@@ -431,7 +431,14 @@ func TestAnnotationsAliasDeferOnlyAlias(t *testing.T) {
 
 // Ported from Django: tests/annotations/tests.py::AliasTests.test_distinct_on_alias
 func TestAnnotationsAliasDistinctOnAlias(t *testing.T) {
-	t.Skip("needs Distinct on fields, which the ORM does not have yet")
+	djangotest.EachDB(t, anModels(), func(t *testing.T, db *orm.DB) {
+		if !doDistinctOn(db) {
+			t.Skip("can_distinct_on_fields")
+		}
+		qs := orm.Query[anBook](db).Alias("rating_alias", orm.F("rating").Sub(1))
+		_, err := qs.Distinct("rating_alias").First(context.Background())
+		assertFieldError(t, err, "cannot resolve keyword 'rating_alias' into field")
+	})
 }
 
 // Ported from Django: tests/annotations/tests.py::AliasTests.test_values_alias

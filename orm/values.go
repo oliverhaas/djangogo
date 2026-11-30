@@ -217,9 +217,10 @@ func (vs *ValuesQuerySet) None() *ValuesQuerySet {
 	return &ValuesQuerySet{q: vs.q.setNone()}
 }
 
-// Distinct returns a clone that removes duplicate rows.
-func (vs *ValuesQuerySet) Distinct() *ValuesQuerySet {
-	return &ValuesQuerySet{q: vs.q.withDistinct()}
+// Distinct returns a clone that removes duplicate rows, or with fields
+// keeps one row for each value of them; see QuerySet.Distinct.
+func (vs *ValuesQuerySet) Distinct(fields ...string) *ValuesQuerySet {
+	return &ValuesQuerySet{q: vs.q.withDistinct(fields)}
 }
 
 // Limit returns a clone capped to at most n rows.
@@ -342,9 +343,10 @@ func (vl *ValuesListQuerySet) None() *ValuesListQuerySet {
 	return &ValuesListQuerySet{q: vl.q.setNone()}
 }
 
-// Distinct returns a clone that removes duplicate rows.
-func (vl *ValuesListQuerySet) Distinct() *ValuesListQuerySet {
-	return &ValuesListQuerySet{q: vl.q.withDistinct()}
+// Distinct returns a clone that removes duplicate rows, or with fields
+// keeps one row for each value of them; see QuerySet.Distinct.
+func (vl *ValuesListQuerySet) Distinct(fields ...string) *ValuesListQuerySet {
+	return &ValuesListQuerySet{q: vl.q.withDistinct(fields)}
 }
 
 // Limit returns a clone capped to at most n rows.

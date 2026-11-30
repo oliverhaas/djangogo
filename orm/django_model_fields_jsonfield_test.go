@@ -667,7 +667,14 @@ func TestJSONFieldQueryingDeepValues(t *testing.T) {
 
 // Ported from Django: tests/model_fields/test_jsonfield.py::TestQuerying.test_deep_distinct
 func TestJSONFieldQueryingDeepDistinct(t *testing.T) {
-	t.Skip("FIXME-PORT: DISTINCT ON fields")
+	jfEachQuerying(t, func(t *testing.T, db *orm.DB, _ []*jfNullableJSONModel) {
+		if !doDistinctOn(db) {
+			t.Skip("can_distinct_on_fields")
+		}
+		vl := orm.Query[jfNullableJSONModel](db).Distinct("value__k__l").ValuesList("value__k__l")
+		// PostgreSQL orders NULL last (nulls_order_largest).
+		assertValuesList(t, vl, [][]any{{json.RawMessage(`"m"`)}, {nil}})
+	})
 }
 
 // Ported from Django: tests/model_fields/test_jsonfield.py::TestQuerying.test_isnull_key

@@ -34,7 +34,10 @@ type query struct {
 	limit           int // -1 means no limit
 	offset          int // 0 means no offset
 	distinct        bool
-	forUpdate       bool
+	// distinctFields are the keys of Distinct(fields...): the statement
+	// keeps one row for each value of them (DISTINCT ON).
+	distinctFields []string
+	forUpdate      bool
 	// none reports a queryset of None, which matches no row and runs no
 	// statement.
 	none bool

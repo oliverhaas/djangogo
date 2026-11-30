@@ -1665,9 +1665,18 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   the combined querysets return an error, as in Django.
 - The `in` lookup takes an expression, such as `OuterRef("pk")`, as the
   single value of its list.
+- `Distinct` takes field names on PostgreSQL, Django's `distinct(*fields)`:
+  the queryset keeps one row for each value of the fields (SELECT DISTINCT
+  ON), and its `OrderBy` decides which row. A field can span relations and
+  end in transforms, or name an annotation. `Get` and a subquery keep the
+  ordering that decides the row. `Aggregate`, `Delete` and an aggregate
+  annotation return an error with field names, as in Django. On SQLite,
+  `Distinct` with field names returns an error.
 
 ### Changed
 
+- `Distinct` on a queryset with `Limit` or `Offset` returns an error, as in
+  Django. Call `Distinct` before slicing.
 - **BREAKING**: `auth.PasswordChangeView` has no `Validators` field. The
   configured password validators check the new password, as in Django; set
   `PasswordChangeView.PasswordChangeForm` to a form with more checks

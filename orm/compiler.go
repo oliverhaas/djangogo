@@ -585,14 +585,17 @@ type orderItem struct {
 
 // selectStmt is a resolved SELECT statement, ready to render.
 type selectStmt struct {
-	c         *compiler
-	items     []selectItem
-	distinct  bool
-	groupBy   []sqlNode
-	order     []orderItem
-	limit     int // -1 means no limit
-	offset    int
-	forUpdate bool
+	c        *compiler
+	items    []selectItem
+	distinct bool
+	// distinctOn are the expressions of DISTINCT ON (...), written when
+	// distinct is set.
+	distinctOn []sqlNode
+	groupBy    []sqlNode
+	order      []orderItem
+	limit      int // -1 means no limit
+	offset     int
+	forUpdate  bool
 	// parts are the statements of the queries that a combined query
 	// combines with the set operator op, such as "UNION ALL". items are
 	// then those of the first part.
@@ -622,12 +625,70 @@ func (c *compiler) build(items []selectItem, ordered bool) (*selectStmt, error) 
 			return nil, err
 		}
 		s.order = order
-		if s.distinct {
+		if s.distinct && len(c.q.distinctFields) == 0 {
 			s.items = c.withOrderColumns(s.items, order)
 		}
 	}
+	if s.distinct && len(c.q.distinctFields) > 0 {
+		on, err := c.distinctOn(s.items)
+		if err != nil {
+			return nil, err
+		}
+		s.distinctOn = on
+	}
 	s.groupBy = c.groupBy(s.items, s.order)
+	if s.distinctOn != nil && s.groupBy != nil {
+		return nil, errors.New("orm: annotate() + distinct(fields) is not implemented")
+	}
 	return s, nil
+}
+
+// selectableNames returns the names of the annotations that the rows
+// select, which are not those of Alias, and of the filtered relations: the
+// choices of an error about a field that the rows cannot select.
+func (c *compiler) selectableNames() []string {
+	var out []string
+	for _, a := range c.q.annotations {
+		if !a.alias && !slices.Contains(out, a.name) {
+			out = append(out, a.name)
+		}
+	}
+	for _, fr := range c.q.filtered {
+		out = append(out, fr.name)
+	}
+	return out
+}
+
+// distinctOn resolves the fields of Distinct(fields...) for the statement
+// that selects items, as Django's get_distinct does. A field is a key, which
+// can span relations and end in transforms, and a relation stands for its
+// key column. An annotation that items select is written by its alias, and
+// any other annotation as its expression. An annotation of Alias is no
+// field, as in Django.
+func (c *compiler) distinctOn(items []selectItem) ([]sqlNode, error) {
+	if !dialectFeatures(c.d).DistinctOnFields {
+		return nil, errors.New("orm: DISTINCT ON fields is not supported by this database backend")
+	}
+	out := make([]sqlNode, 0, len(c.q.distinctFields))
+	for _, name := range c.q.distinctFields {
+		if slices.ContainsFunc(c.q.annotations, func(a annotation) bool { return a.alias && a.name == name }) {
+			return nil, &FieldError{
+				Model: c.q.model.Name(),
+				Message: "cannot resolve keyword '" + name + "' into field. Choices are: " +
+					fieldChoices(c.q.model, c.selectableNames()),
+			}
+		}
+		if n, ok := c.annots[name]; ok && slices.ContainsFunc(items, func(it selectItem) bool { return it.alias == name }) {
+			out = append(out, refNode{alias: name, typ: n.vtype()})
+			continue
+		}
+		n, err := c.resolveExpr(F(name))
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, n)
+	}
+	return out, nil
 }
 
 // resolveOrder resolves the ORDER BY terms. A term is an annotation name, a
@@ -1085,6 +1146,16 @@ func (s *selectStmt) renderSelect(w *sqlWriter) {
 	w.write("SELECT ")
 	if s.distinct {
 		w.write("DISTINCT ")
+		if len(s.distinctOn) > 0 {
+			w.write("ON (")
+			for i, n := range s.distinctOn {
+				if i > 0 {
+					w.write(", ")
+				}
+				n.render(w)
+			}
+			w.write(") ")
+		}
 	}
 	for i, it := range s.items {
 		if i > 0 {
@@ -1301,8 +1372,9 @@ func (q *query) subselect(parent *compiler, lookup string) (*selectStmt, []outer
 	if err := checkSelected(lookup, len(items)); err != nil {
 		return nil, nil, err
 	}
-	// The order of a subquery only matters when it is sliced.
-	s, err := c.build(items, q.sliced())
+	// The order of a subquery only matters when it is sliced, or when it
+	// decides which row of each value of the fields of Distinct is kept.
+	s, err := c.build(items, q.sliced() || len(q.distinctFields) > 0)
 	if err != nil {
 		return nil, nil, err
 	}

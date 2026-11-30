@@ -96,14 +96,21 @@ func (q *query) combinedErr(op string) error {
 	return fmt.Errorf("orm: calling QuerySet.%s() after %s() is not supported", op, q.combinator)
 }
 
-// withDistinct returns a clone that selects distinct rows.
-func (q *query) withDistinct() *query {
+// withDistinct returns a clone that selects distinct rows, or one row for
+// each value of fields. As in Django, a sliced query cannot be made
+// distinct.
+func (q *query) withDistinct(fields []string) *query {
 	cp := q.clone()
 	if err := q.combinedErr("distinct"); err != nil {
 		cp.setErr(err)
 		return cp
 	}
+	if q.sliced() {
+		cp.setErr(errors.New("orm: cannot create distinct fields once a slice has been taken"))
+		return cp
+	}
 	cp.distinct = true
+	cp.distinctFields = slices.Clone(fields)
 	return cp
 }
 

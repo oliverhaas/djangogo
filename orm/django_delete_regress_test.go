@@ -693,7 +693,10 @@ func TestDeleteRegressSelfReferenceWithThroughM2MAtSecondLevel(t *testing.T) {
 
 // Ported from Django: tests/delete_regress/tests.py::DeleteDistinct.test_disallowed_delete_distinct_on
 func TestDeleteRegressDisallowedDeleteDistinctOn(t *testing.T) {
-	t.Skip("FIXME-PORT: needs QuerySet.distinct(*fields), which the ORM does not have")
+	djangotest.EachDB(t, deleteRegressModels(), func(t *testing.T, db *orm.DB) {
+		_, err := orm.Query[dlBook](db).Distinct("id").Delete(context.Background())
+		assertErrorContains(t, err, "cannot call delete() after .distinct(*fields)")
+	})
 }
 
 // Django deletes a loaded object, Go deletes through a queryset, which

@@ -266,6 +266,29 @@ func TestQueriesTicket18414(t *testing.T) {
 	})
 }
 
+// Ported from Django: tests/queries/tests.py::ExistsSql.test_ticket_18414_distinct_on
+func TestQueriesTicket18414DistinctOn(t *testing.T) {
+	djangotest.EachDB(t, qModels(), func(t *testing.T, db *orm.DB) {
+		if !doDistinctOn(db) {
+			t.Skip("can_distinct_on_fields")
+		}
+		for _, name := range []string{"one", "one", "two"} {
+			create(t, db, &qArticle{Name: name, Created: time.Now().UTC()})
+		}
+		articles := orm.Query[qArticle](db)
+		exists := func(qs *orm.QuerySet[qArticle]) bool {
+			t.Helper()
+			ok, err := qs.Exists(context.Background())
+			must(t, err)
+			return ok
+		}
+		djangotest.AssertEqual(t, exists(articles.Distinct("name")), true)
+		// Django's [1:2] and [2:3] slices.
+		djangotest.AssertEqual(t, exists(articles.Distinct("name").Offset(1).Limit(1)), true)
+		djangotest.AssertEqual(t, exists(articles.Distinct("name").Offset(2).Limit(1)), false)
+	})
+}
+
 // Ported from Django: tests/queries/tests.py::Ticket12807Tests.test_ticket_12807
 //
 // Django's Paragraph has no field of its own; LeafA stands in for it.

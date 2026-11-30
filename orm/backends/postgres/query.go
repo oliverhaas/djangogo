@@ -26,12 +26,13 @@ const (
 const maxQueryParams = 65535
 
 // Features reports the SQL capabilities of PostgreSQL: row locking with
-// SELECT ... FOR UPDATE, the protocol's parameter cap, and parts of a
-// compound statement in parentheses with their own ORDER BY and LIMIT.
+// SELECT ... FOR UPDATE, the protocol's parameter cap, parts of a compound
+// statement in parentheses with their own ORDER BY and LIMIT, and SELECT
+// DISTINCT ON.
 func (Dialect) Features() orm.Features {
 	return orm.Features{
 		MaxQueryParams: maxQueryParams, SelectForUpdate: true, UniqueNullsNotDistinct: true, CastJoinColumns: true,
-		SlicingOrderingInCompound: true,
+		SlicingOrderingInCompound: true, DistinctOnFields: true,
 	}
 }
 
