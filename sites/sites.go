@@ -16,12 +16,14 @@
 //	CurrentSiteMiddleware                    sites.CurrentSiteMiddleware
 //	request.site                             sites.FromRequest(r)
 //	create_default_site (post_migrate)       sites.CreateDefaultSite(ctx, db, opts)
-//	SITE_ID                                  conf.Settings.SiteID
+//	CurrentSiteManager(field_name)           sites.NewCurrentSiteManager[T](name, field)
+//	SITE_ID                                  conf.Settings.SiteID, sites.CurrentConfig().SiteID
 //
 // "django.contrib.sites" in INSTALLED_APPS is sites.App passed to
 // djangogo.New. The application then serves every request with
 // sites.Middleware, so GetCurrentSite finds the Site of the request, and the
-// migrate command creates the example.com site.
+// migrate command creates the example.com site. djangogo.New also passes the
+// SiteID of the settings to Configure, for the CurrentSiteManagers.
 //
 // # Differences from Django
 //

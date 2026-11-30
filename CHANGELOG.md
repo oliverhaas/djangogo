@@ -1545,6 +1545,8 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - The sites framework: install `sites.App{}` and set `SiteID`. `migrate`
   creates the `example.com` site, `sites.GetCurrentSite(r)` returns the
   current site, and `sites.CurrentSiteMiddleware` is Django's.
+  `sites.NewCurrentSiteManager` limits a model to the rows of the current
+  site, and `check` reports its errors `sites.E001` and `sites.E002`.
 
 ### Changed
 

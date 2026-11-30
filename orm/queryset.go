@@ -30,6 +30,10 @@ func Query[T any](db *DB) *QuerySet[T] {
 	return &QuerySet[T]{q: q}
 }
 
+// Model returns the metadata of T, Django's QuerySet.model, or nil when T is
+// not a model of the registry.
+func (qs *QuerySet[T]) Model() *Model { return qs.q.model }
+
 // subquery exposes the query, so that a QuerySet can be the value of an "in"
 // lookup: Filter("author__in", orm.Query[Author](db).Filter(...)).
 func (qs *QuerySet[T]) subquery() *query { return qs.q }

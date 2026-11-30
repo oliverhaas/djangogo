@@ -155,6 +155,7 @@ func New(settings conf.Settings, appConfigs ...apps.Config) (*Application, error
 		return nil, err
 	}
 	app.configureFiles()
+	sites.Configure(sites.Config{SiteID: app.Settings.SiteID})
 	// The receivers of post_migrate that contenttypes, auth and sites connect
 	// when they are ready, so they run before the hooks of the project.
 	if appReg.IsInstalled(contenttypes.App{}.Name()) {

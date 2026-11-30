@@ -56,6 +56,7 @@ func newWiredAppErr(t *testing.T, s conf.Settings, configs ...apps.Config) (*App
 	prev := auth.CurrentConfig()
 	t.Cleanup(func() { auth.Configure(prev) })
 	t.Cleanup(files.Configure(files.CurrentConfig()))
+	t.Cleanup(sites.Configure(sites.CurrentConfig()))
 	if s.SecretKey == "" {
 		s.SecretKey = "k"
 	}
@@ -539,6 +540,7 @@ func TestSitesMiddlewareIsInstalled(t *testing.T) {
 	rec := request(app, http.MethodGet, "/")
 	djangotest.AssertEqual(t, rec.Code, http.StatusOK)
 	djangotest.AssertEqual(t, rec.Body.String(), "*sites.Site Example")
+	djangotest.AssertEqual(t, sites.CurrentConfig(), sites.Config{SiteID: 1})
 
 	app = newWiredApp(t, conf.Settings{}, routes)
 	rec = request(app, http.MethodGet, "/")
