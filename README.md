@@ -142,6 +142,7 @@ go run . startproject --template https://example.com/blog_template.tgz blog
 | `admin`           | The admin site: changelist, actions, add/change/delete, history, permissions. |
 | `scaffold`        | Project and app scaffolding used by `startproject`/`startapp`.             |
 | `contenttypes`    | Content types of the installed models.                                     |
+| `sites`           | The `Site` model and the current site of a request (Django's sites framework). |
 | `messages`        | One-time messages for the next page, in a signed cookie or the session.    |
 | `mail`            | Email messages and the SMTP, console, file, locmem and dummy backends.     |
 | `files`           | File storages on disk or in memory, uploaded files and `STORAGES` aliases. |

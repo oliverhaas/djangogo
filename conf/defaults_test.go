@@ -43,6 +43,7 @@ var djangoDefaults = map[string]any{
 	"FILE_UPLOAD_DIRECTORY_PERMISSIONS": fs.FileMode(0),
 
 	"FIXTURE_DIRS": []string(nil),
+	"SITE_ID":      int64(0), // global_settings has no SITE_ID: zero is unset
 
 	"AUTH_USER_MODEL":     "auth.User",
 	"LOGIN_URL":           "/accounts/login/",

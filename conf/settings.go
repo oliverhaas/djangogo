@@ -107,6 +107,10 @@ type Settings struct {
 	// FixtureDirs lists extra directories searched for fixtures after the
 	// apps' own (FIXTURE_DIRS).
 	FixtureDirs []string `env:"FIXTURE_DIRS"`
+	// SiteID is the ID of the current site of the sites framework (SITE_ID,
+	// default unset). Zero leaves it unset: the current site is then the
+	// site whose domain is the host of the request.
+	SiteID int64 `env:"SITE_ID"`
 
 	// AuthUserModel names the model of the users as "app_label.ModelName"
 	// (AUTH_USER_MODEL, default "auth.User"). Another value swaps auth.User

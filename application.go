@@ -24,6 +24,7 @@ import (
 	"github.com/oliverhaas/djangogo/orm/backends/postgres"
 	"github.com/oliverhaas/djangogo/orm/backends/sqlite"
 	"github.com/oliverhaas/djangogo/sessions"
+	"github.com/oliverhaas/djangogo/sites"
 	"github.com/oliverhaas/djangogo/staticfiles"
 	"github.com/oliverhaas/djangogo/templates"
 	"github.com/oliverhaas/djangogo/urls"
@@ -154,10 +155,13 @@ func New(settings conf.Settings, appConfigs ...apps.Config) (*Application, error
 		return nil, err
 	}
 	app.configureFiles()
-	// The receivers of post_migrate that contenttypes and auth connect when
-	// they are ready, so they run before the hooks of the project.
+	// The receivers of post_migrate that contenttypes, auth and sites connect
+	// when they are ready, so they run before the hooks of the project.
 	if appReg.IsInstalled(contenttypes.App{}.Name()) {
 		app.OnPostMigrate(app.syncContentTypes)
+	}
+	if appReg.IsInstalled(sites.App{}.Name()) {
+		app.OnPostMigrate(app.createDefaultSite)
 	}
 
 	if err := app.start(); err != nil {
@@ -325,8 +329,10 @@ func (a *Application) compose() {
 // Recover comes before all of them, so a panic anywhere below it becomes a
 // 500 response, and host validation follows it, because Django validates the
 // host when the first middleware reads it. The APPEND_SLASH redirect of
-// CommonMiddleware is done by the router. It reads the root handler, so
-// buildHandler sets that first.
+// CommonMiddleware is done by the router. With the sites app installed,
+// sites.Middleware comes before authentication, so that GetCurrentSite finds
+// the Site of a request. It reads the root handler, so buildHandler sets that
+// first.
 func (a *Application) defaultMiddleware() ([]func(http.Handler) http.Handler, error) {
 	s := a.Settings
 	security, err := middleware.Security(middleware.SecurityOptions{
@@ -363,6 +369,10 @@ func (a *Application) defaultMiddleware() ([]func(http.Handler) http.Handler, er
 		security,
 		sessions.MiddlewareWithOptions(a.sessions, a.sessionOptions()),
 		csrf.MiddlewareWithOptions(a.csrfOptions(a.HandlerFor)),
+	}
+	// With the sites app, GetCurrentSite finds the Site of a request.
+	if a.DB != nil && a.Apps.IsInstalled(sites.App{}.Name()) {
+		stack = append(stack, sites.Middleware(sites.Manager{DB: a.DB, SiteID: s.SiteID}))
 	}
 	// Authentication loads the request user from the database.
 	if a.DB != nil {

@@ -27,6 +27,7 @@ import (
 	"github.com/oliverhaas/djangogo/migrations"
 	"github.com/oliverhaas/djangogo/orm"
 	"github.com/oliverhaas/djangogo/sessions"
+	"github.com/oliverhaas/djangogo/sites"
 	"github.com/oliverhaas/djangogo/urls"
 )
 
@@ -470,6 +471,79 @@ func TestPostMigrateCreatesPermissions(t *testing.T) {
 		t.Fatal(err)
 	}
 	djangotest.AssertEqual(t, n, int64(1))
+}
+
+// Running the post-migrate hooks creates the default site (#23641), once the
+// migrations of the sites app are applied, with the SiteID of the settings.
+//
+// Ported from Django: tests/sites_tests/tests.py::CreateDefaultSiteTests.test_signal
+func TestPostMigrateCreatesDefaultSite(t *testing.T) {
+	app := newWiredApp(t, conf.Settings{Database: memoryDB(t), SiteID: 7}, sites.App{})
+	ctx := context.Background()
+	if len(app.postMigrate) != 1 {
+		t.Fatalf("%d post-migrate hooks, want 1", len(app.postMigrate))
+	}
+	hook := app.postMigrate[0]
+
+	// Before the migrations are applied the table is missing and the hook
+	// does nothing.
+	if err := hook(ctx, app.DB); err != nil {
+		t.Fatalf("hook before the migrations: %v", err)
+	}
+
+	for _, m := range app.Models.Models() {
+		if err := app.DB.CreateTable(ctx, m); err != nil {
+			t.Fatalf("CreateTable(%s): %v", m.Name(), err)
+		}
+	}
+	rec := migrations.NewRecorder(app.DB)
+	if err := rec.EnsureSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := rec.RecordApplied(ctx, migrations.Key{App: "sites", Name: "0001_initial"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := hook(ctx, app.DB); err != nil {
+		t.Fatalf("hook: %v", err)
+	}
+	site, err := orm.Query[sites.Site](app.DB).Get(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	djangotest.AssertEqual(t, site, sites.Site{ID: 7, Domain: "example.com", Name: "example.com"})
+}
+
+// TestSitesMiddlewareIsInstalled lets a view find the Site of the SiteID
+// setting with GetCurrentSite once the sites app is installed, and the
+// RequestSite of the host without it.
+func TestSitesMiddlewareIsInstalled(t *testing.T) {
+	view := func(w http.ResponseWriter, r *http.Request) {
+		site, err := sites.GetCurrentSite(r)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		_, _ = fmt.Fprintf(w, "%T %s", site, site.SiteName())
+	}
+	routes := routeApp{[]urls.Route{urls.PathFunc("GET /{$}", view, "home")}}
+
+	app := newWiredApp(t, conf.Settings{Database: memoryDB(t), SiteID: 1}, sites.App{}, routes)
+	ctx := context.Background()
+	if err := app.DB.CreateTable(ctx, app.Models.Models()[0]); err != nil {
+		t.Fatal(err)
+	}
+	site := &sites.Site{ID: 1, Domain: "example.com", Name: "Example"}
+	if err := orm.Query[sites.Site](app.DB).Create(ctx, site); err != nil {
+		t.Fatal(err)
+	}
+	rec := request(app, http.MethodGet, "/")
+	djangotest.AssertEqual(t, rec.Code, http.StatusOK)
+	djangotest.AssertEqual(t, rec.Body.String(), "*sites.Site Example")
+
+	app = newWiredApp(t, conf.Settings{}, routes)
+	rec = request(app, http.MethodGet, "/")
+	djangotest.AssertEqual(t, rec.Code, http.StatusOK)
+	djangotest.AssertEqual(t, rec.Body.String(), "sites.RequestSite example.com")
 }
 
 // TestNotFoundRendersThe404Template answers an unknown path with the

@@ -1542,6 +1542,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `intcomma` reads a string as Python's `Decimal()` does, so `"1.5e6"` gives
   `1,500,000` and full-width digits give ASCII ones, and it writes a whole
   float with `.0`, as Django does.
+- The sites framework: install `sites.App{}` and set `SiteID`. `migrate`
+  creates the `example.com` site, `sites.GetCurrentSite(r)` returns the
+  current site, and `sites.CurrentSiteMiddleware` is Django's.
 
 ### Changed
 

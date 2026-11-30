@@ -29,6 +29,8 @@ func envValueFor(f taggedField) (raw string, want any) {
 		return "90", 90 * time.Second
 	case int:
 		return "42", 42
+	case int64:
+		return "42", int64(42)
 	case fs.FileMode:
 		return "0o751", fs.FileMode(0o751)
 	}

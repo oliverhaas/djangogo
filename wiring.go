@@ -23,6 +23,7 @@ import (
 	"github.com/oliverhaas/djangogo/migrations"
 	"github.com/oliverhaas/djangogo/orm"
 	"github.com/oliverhaas/djangogo/sessions"
+	"github.com/oliverhaas/djangogo/sites"
 	"github.com/oliverhaas/djangogo/templates"
 )
 
@@ -538,6 +539,23 @@ func (a *Application) syncContentTypes(ctx context.Context, db *orm.DB) error {
 	}
 	_, err = contenttypes.Sync(ctx, db)
 	return err
+}
+
+// createDefaultSite is the post-migrate hook of the sites app: it creates the
+// example.com site in an empty django_site table (Django's
+// create_default_site receiver). It does nothing until the migrations of the
+// sites app are applied.
+func (a *Application) createDefaultSite(ctx context.Context, db *orm.DB) error {
+	applied, err := migrations.NewRecorder(db).AppliedMigrations(ctx)
+	if err != nil {
+		return err
+	}
+	for key := range applied {
+		if key.App == (sites.App{}).Name() {
+			return sites.CreateDefaultSite(ctx, db, sites.DefaultSiteOptions{SiteID: a.Settings.SiteID})
+		}
+	}
+	return nil
 }
 
 // lastSegment returns the part of a dotted name after its last dot.
