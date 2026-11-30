@@ -128,6 +128,93 @@ func TestCharFieldChoicesInMaxLength(t *testing.T) {
 	))
 }
 
+// TestFileFieldValidDefaultCase accepts a file field without options.
+//
+// Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::FileFieldTests.test_valid_default_case
+func TestFileFieldValidDefaultCase(t *testing.T) {
+	type Model struct {
+		ID    int64
+		Field orm.FieldFile
+	}
+	reg := modelRegistry(t, invalidModelsApp, &Model{})
+
+	assertMessages(t, modelMessages(reg))
+}
+
+// TestFileFieldValidCase accepts a file field with a relative upload_to.
+//
+// Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::FileFieldTests.test_valid_case
+func TestFileFieldValidCase(t *testing.T) {
+	type Model struct {
+		ID    int64
+		Field orm.FieldFile `orm:"upload_to=somewhere"`
+	}
+	reg := modelRegistry(t, invalidModelsApp, &Model{})
+
+	assertMessages(t, modelMessages(reg))
+}
+
+// TestFileFieldPrimaryKey reports a file field that is a primary key.
+// Django reports primary_key=False too, as an argument that was given; Go
+// has no unset state for it, so the port sets primary_key in the metadata.
+//
+// Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::FileFieldTests.test_primary_key
+func TestFileFieldPrimaryKey(t *testing.T) {
+	type Model struct {
+		ID    int64
+		Field orm.FieldFile `orm:"upload_to=somewhere"`
+	}
+	reg := modelRegistry(t, invalidModelsApp, &Model{})
+	field(t, reg, &Model{}, "Field").PrimaryKey = true
+
+	assertMessages(t, modelMessages(reg), checks.Error(
+		"'primary_key' is not a valid argument for a FileField.",
+		checks.Obj("invalid_models_tests.Model.field"),
+		checks.ID("fields.E201"),
+	))
+}
+
+// TestFileFieldUploadToStartsWithSlash reports an absolute upload_to.
+//
+// Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::FileFieldTests.test_upload_to_starts_with_slash
+func TestFileFieldUploadToStartsWithSlash(t *testing.T) {
+	type Model struct {
+		ID    int64
+		Field orm.FieldFile `orm:"upload_to=/somewhere"`
+	}
+	reg := modelRegistry(t, invalidModelsApp, &Model{})
+
+	assertMessages(t, modelMessages(reg), checks.Error(
+		"FileField's 'upload_to' argument must be a relative path, not an absolute path.",
+		checks.Hint("Remove the leading slash."),
+		checks.Obj("invalid_models_tests.Model.field"),
+		checks.ID("fields.E202"),
+	))
+}
+
+// CallableUploadTo names its files with a function from Meta.UploadTo.
+type CallableUploadTo struct {
+	ID    int64
+	Field orm.FieldFile
+}
+
+// Meta returns a function for Field that gives absolute names.
+func (*CallableUploadTo) Meta() orm.Meta {
+	return orm.Meta{UploadTo: map[string]orm.UploadToFunc{
+		"Field": func(_ any, filename string) (string, error) { return "/" + filename, nil },
+	}}
+}
+
+// TestFileFieldUploadToCallableNotChecked accepts a function for upload_to,
+// whose names are not checked.
+//
+// Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::FileFieldTests.test_upload_to_callable_not_checked
+func TestFileFieldUploadToCallableNotChecked(t *testing.T) {
+	reg := modelRegistry(t, invalidModelsApp, &CallableUploadTo{})
+
+	assertMessages(t, modelMessages(reg))
+}
+
 // TestFieldNamesEndingWithUnderscore reports a field whose name ends with an
 // underscore. Django's second field is a many-to-many field, which the ORM
 // does not have; the port keeps the first.

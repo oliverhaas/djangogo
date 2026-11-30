@@ -201,6 +201,7 @@ var kindClasses = map[orm.Kind][]FieldClass{
 	orm.KindJSON:             {JSONField},
 	orm.KindBinary:           {BinaryField},
 	orm.KindGenericIPAddress: {GenericIPAddressField},
+	orm.KindFile:             {FileField},
 }
 
 // fieldClasses returns the classes of mf, most specific first, as the mro of

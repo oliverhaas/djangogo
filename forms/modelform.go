@@ -225,7 +225,9 @@ func FromStruct(m *orm.Model, obj any, opts ...ModelFormOption) *Form {
 // name; a model field without an entry keeps its value. A nil value sets the
 // field to its zero value, and a relation takes a primary key (int64 or
 // string) or an instance of the related model; a pointer to an instance is
-// kept on the relation.
+// kept on the relation. A file field takes its value as Field.SaveFormData
+// does: nil keeps the file, false clears it, and an upload is stored when
+// dest is saved.
 func PopulateStruct(m *orm.Model, cleaned map[string]any, dest any) error {
 	rv := reflect.ValueOf(dest)
 	if rv.Kind() != reflect.Pointer || rv.IsNil() || rv.Elem().Kind() != reflect.Struct {
@@ -262,6 +264,12 @@ func PopulateStruct(m *orm.Model, cleaned map[string]any, dest any) error {
 				return fmt.Errorf("forms: field %s: relation type %s has no SetKey method", mf.Attr, fv.Type())
 			}
 			keyed.SetKey(key)
+			continue
+		}
+		if mf.Kind == orm.KindFile {
+			if err := mf.SaveFormData(dest, val); err != nil {
+				return err
+			}
 			continue
 		}
 		if err := setScalar(mf, fv, val); err != nil {

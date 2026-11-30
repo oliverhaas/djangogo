@@ -289,6 +289,7 @@ const (
 	JSONField
 	BinaryField
 	GenericIPAddressField
+	FileField
 	ForeignKey
 	OneToOneField
 	ManyToManyField

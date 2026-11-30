@@ -25,7 +25,7 @@ import (
 // context form.
 //
 // FIXME-PORT: test_FileField, test_inheritance and
-// test_formfield_overrides_for_custom_field need file fields.
+// test_formfield_overrides_for_custom_field need the AdminFileWidget.
 //
 // Ported from Django: tests/admin_widgets/tests.py::AdminFormfieldForDBFieldTests.test_DateField
 // Ported from Django: tests/admin_widgets/tests.py::AdminFormfieldForDBFieldTests.test_DateTimeField

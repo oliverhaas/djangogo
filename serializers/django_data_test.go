@@ -159,6 +159,10 @@ func setStructDataField(t *testing.T, fv reflect.Value, data any) {
 		fv.Set(rv)
 		return
 	}
+	if s, ok := data.(string); ok && fv.Type() == reflect.TypeFor[orm.FieldFile]() {
+		fv.Set(reflect.ValueOf(orm.FieldFile{Name: s}))
+		return
+	}
 	switch fv.Kind() {
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
 		fv.SetInt(rv.Int())
@@ -273,6 +277,10 @@ func readAnyInt(v any) int64 {
 // Decimal, time.Time, integer, float, boolean, string, Date, Time, and UUID.
 func assertDataValueEqual(t *testing.T, pk int64, want, got any) {
 	t.Helper()
+	if ff, ok := got.(orm.FieldFile); ok {
+		// Compare the name, as FieldFile.__eq__ does.
+		got = ff.Name
+	}
 	switch w := want.(type) {
 	case orm.Decimal:
 		g, ok := got.(orm.Decimal)
@@ -590,7 +598,9 @@ var serializerTestData = []dataTestRow{
 	{dataObj, 31, &DateTimeData{}, nil},
 	{dataObj, 40, &EmailData{}, "hovercraft@example.com"},
 	{dataObj, 42, &EmailData{}, ""},
-	// Rows 50, 52 (FileData) and 60, 62 (FilePathData) are in unsupportedSerializerTestData.
+	{dataObj, 50, &FileData{}, "file:///foo/bar/whiz.txt"},
+	{dataObj, 52, &FileData{}, ""},
+	// Rows 60, 62 (FilePathData) are in unsupportedSerializerTestData.
 	{dataObj, 70, &DecimalData{}, orm.MustDecimal("12.345")},
 	{dataObj, 71, &DecimalData{}, orm.MustDecimal("-12.345")},
 	{dataObj, 72, &DecimalData{}, orm.MustDecimal("0.0")},
@@ -706,8 +716,6 @@ var serializerTestData = []dataTestRow{
 // unsupportedSerializerTestData holds the rows from Django's test_data that
 // need features not implemented in djangogo.
 var unsupportedSerializerTestData = []unsupportedDataTestRow{
-	{feature: "FileField", helper: "data_obj", pk: 50, modelName: "FileData", data: "file:///foo/bar/whiz.txt"},
-	{feature: "FileField", helper: "data_obj", pk: 52, modelName: "FileData", data: ""},
 	{feature: "FilePathField", helper: "data_obj", pk: 60, modelName: "FilePathData", data: "/foo/bar/whiz.txt"},
 	{feature: "FilePathField", helper: "data_obj", pk: 62, modelName: "FilePathData", data: ""},
 	{feature: "FilePathField", helper: "pk_obj", pk: 660, modelName: "FilePathPKData", data: "/foo/bar/whiz.txt"},

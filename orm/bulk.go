@@ -91,6 +91,9 @@ func (qs *QuerySet[T]) BulkCreate(ctx context.Context, objs []*T, opts ...BulkOp
 			return err
 		}
 		applyAutoNowOnCreate(v, m.fields, now)
+		if err := commitFiles(m, v, m.fields); err != nil {
+			return err
+		}
 		if auto && v.FieldByIndex(pk.Index).IsZero() {
 			withoutPK = append(withoutPK, v)
 		} else {

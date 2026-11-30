@@ -180,8 +180,9 @@ Djan-Go-Go covers a large part of Django's developer experience, but not all of
 it. The known gaps are below. The template engine's divergences from Django are
 listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
 
-- **Model fields:** no file, image or generated fields and no composite
-  primary keys. No field has a `db_default`. A callable default and the
+- **Model fields:** no image, file path or generated fields and no
+  composite primary keys. `FieldFile.Delete` removes the file but does not
+  save the object, where Django's `delete()` saves it. No field has a `db_default`. A callable default and the
   value of `on_delete=SET(callable)` come from `orm.Meta.DefaultFunc` and
   `orm.Meta.OnDeleteSet`, whose functions get a context. Use a pointer field
   (`*int64`) for a nullable column: a plain field reads NULL as its zero value.
@@ -239,7 +240,7 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
   `cache` tag libraries are missing, and output is English only.
   `{% lorem %}` is pongo2's tag. A template never runs a query: a relation renders empty unless the view loaded it with
   `SelectRelated` or `PrefetchRelated`.
-- **Forms:** no file fields, no localization and no custom
+- **Forms:** no localization and no custom
   renderers. The widget options of `ModelChoiceField` and `ModelMultipleChoiceField` do
   not carry the model instance, and a `limit_choices_to` function runs on each
   query of the options, where Django runs it once per form.

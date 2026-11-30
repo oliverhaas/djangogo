@@ -4,6 +4,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/oliverhaas/djangogo/files"
+	"github.com/oliverhaas/djangogo/orm"
 )
 
 // InitialCleaner is a field whose cleaning depends on the initial value, as
@@ -61,10 +62,16 @@ func AllowEmptyFile() FieldOption {
 	return func(o *fieldOptions) { o.allowEmptyFile = true }
 }
 
-// fileTruth reports the truth of a file value: an uploaded file is true when
-// it has a name, as Django's File.__bool__ is.
+// fileTruth reports the truth of a file value: an uploaded file or the file
+// of a model field is true when it has a name, as Django's File.__bool__
+// and FieldFile.__bool__ are.
 func fileTruth(v any) bool {
-	if f, ok := v.(*files.UploadedFile); ok {
+	switch f := v.(type) {
+	case *files.UploadedFile:
+		return f != nil && f.Name != ""
+	case orm.FieldFile:
+		return f.Name != ""
+	case *orm.FieldFile:
 		return f != nil && f.Name != ""
 	}
 	return pyTruth(v)

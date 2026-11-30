@@ -489,6 +489,10 @@ func kindValue(f *orm.Field, fv reflect.Value) (any, error) {
 		return fv.Bool(), nil
 	case orm.KindChar, orm.KindText, orm.KindSlug, orm.KindEmail, orm.KindURL:
 		return fv.String(), nil
+	case orm.KindFile:
+		if ff, ok := fv.Interface().(orm.FieldFile); ok {
+			return ff.Name, nil
+		}
 	case orm.KindDecimal:
 		if dec, ok := fv.Interface().(orm.Decimal); ok {
 			return dec, nil
@@ -972,14 +976,15 @@ func toPythonKey(keyField *orm.Field, raw any) (any, error) {
 }
 
 var (
-	ormDecimalType = reflect.TypeFor[orm.Decimal]()
-	ormDateType    = reflect.TypeFor[orm.Date]()
-	ormTimeType    = reflect.TypeFor[orm.Time]()
-	ormUUIDType    = reflect.TypeFor[orm.UUID]()
-	goTimeType     = reflect.TypeFor[time.Time]()
-	netipAddrType  = reflect.TypeFor[netip.Addr]()
-	rawMsgType     = reflect.TypeFor[json.RawMessage]()
-	byteSliceType  = reflect.TypeFor[[]byte]()
+	ormDecimalType   = reflect.TypeFor[orm.Decimal]()
+	ormDateType      = reflect.TypeFor[orm.Date]()
+	ormTimeType      = reflect.TypeFor[orm.Time]()
+	ormUUIDType      = reflect.TypeFor[orm.UUID]()
+	ormFieldFileType = reflect.TypeFor[orm.FieldFile]()
+	goTimeType       = reflect.TypeFor[time.Time]()
+	netipAddrType    = reflect.TypeFor[netip.Addr]()
+	rawMsgType       = reflect.TypeFor[json.RawMessage]()
+	byteSliceType    = reflect.TypeFor[[]byte]()
 )
 
 // setModelField writes val, a value of orm.Field.ToPython, onto the struct
@@ -1029,6 +1034,11 @@ func setModelField(f *orm.Field, fv reflect.Value, val any) error {
 	}
 
 	switch fv.Type() {
+	case ormFieldFileType:
+		if name, ok := val.(string); ok {
+			fv.Set(reflect.ValueOf(orm.FieldFile{Name: name}))
+			return nil
+		}
 	case ormDecimalType:
 		if d, ok := val.(orm.Decimal); ok {
 			fv.Set(reflect.ValueOf(d))

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oliverhaas/djangogo/files"
 	"github.com/oliverhaas/djangogo/internal/naming"
 )
 
@@ -61,6 +62,9 @@ const (
 	KindURL
 	// KindGenericIPAddress maps to IPv4/IPv6 addresses (netip.Addr or string with type=ip).
 	KindGenericIPAddress
+	// KindFile maps to the names of stored files (orm.FieldFile, default
+	// max_length=100).
+	KindFile
 )
 
 // String returns a human-readable name for the Kind.
@@ -168,6 +172,20 @@ type Field struct {
 	// UnpackIPv4 unpacks IPv4-mapped IPv6 addresses (::ffff:a.b.c.d) to IPv4 on
 	// KindGenericIPAddress fields (Django's unpack_ipv4).
 	UnpackIPv4 bool
+	// UploadTo is the directory in the storage of a KindFile field where it
+	// stores new files, a strftime format of the current time (Django's
+	// upload_to).
+	UploadTo string
+	// UploadToFunc is the function of Meta.UploadTo, Django's callable
+	// upload_to; it replaces UploadTo.
+	UploadToFunc UploadToFunc
+	// Storage is the storage of a KindFile field that Meta.Storage gives,
+	// or nil.
+	Storage files.Storage
+	// StorageAlias is the alias in the file settings of the storage of a
+	// KindFile field without Storage (its storage= tag); "" means the
+	// default storage.
+	StorageAlias string
 	// HasChoices reports whether choices were explicitly declared on the field
 	// (distinguishing an empty choice set from an unconstrained field).
 	HasChoices bool

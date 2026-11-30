@@ -89,6 +89,10 @@ func TestMigrationsCreateAndAddNewKindsWithDefaults(t *testing.T) {
 					Model: "Item",
 					Field: migrations.FieldState{Name: "StampedT", Column: "stamped_t", Kind: orm.KindTime, AutoNowAdd: true},
 				},
+				migrations.AddField{
+					Model: "Item",
+					Field: migrations.FieldState{Name: "Doc", Column: "doc", Kind: orm.KindFile, MaxLength: 100, Blank: true},
+				},
 			},
 		}
 
@@ -99,6 +103,19 @@ func TestMigrationsCreateAndAddNewKindsWithDefaults(t *testing.T) {
 		djangotest.AssertEqual(t, err, nil)
 
 		migrate(t, exec, k("kindsapp", "0002_add_kinds"))
+		// The file column of the seeded row holds "", the default of a
+		// blank file field without one.
+		rows, err := db.QueryRows(ctx, `SELECT "doc" FROM "kindsapp_item"`)
+		djangotest.AssertEqual(t, err, nil)
+		defer func() { _ = rows.Close() }()
+		var docs []string
+		for rows.Next() {
+			var doc string
+			djangotest.AssertEqual(t, rows.Scan(&doc), nil)
+			docs = append(docs, doc)
+		}
+		djangotest.AssertEqual(t, rows.Err(), nil)
+		djangotest.AssertEqual(t, docs, []string{""})
 	})
 }
 

@@ -69,6 +69,7 @@ Kind Table:
   KindEmail            | string                       | type=email; max_length (254)                   | VARCHAR(N)                                        | VARCHAR(N)                           | string                                                  | forms.EmailField          | "..."
   KindURL              | string                       | type=url; max_length (200)                     | VARCHAR(N)                                        | VARCHAR(N)                           | string                                                  | forms.URLField            | "..."
   KindGenericIPAddress | netip.Addr, string           | inferred / type=ip; protocol=both|ipv4|ipv6    | CHAR(39)                                          | INET                                 | trimmed canonical IP text ("" -> NULL when nullable)    | forms.GenericIPAddressField | "..."
+  KindFile             | orm.FieldFile                | inferred; max_length (100), upload_to, storage | VARCHAR(N)                                        | VARCHAR(N)                           | the name of the file (Name)                             | forms.FileField           | "..."
   KindBool             | bool                         | inferred                                       | BOOLEAN                                           | BOOLEAN                              | bool (SQLite 0/1)                                       | forms.BooleanField        | true / false
   KindDateTime         | time.Time                    | inferred; auto_now, auto_now_add               | DATETIME                                          | TIMESTAMPTZ                          | time.Time                                               | forms.DateTimeField       | migrations.Now
   KindDate             | orm.Date, time.Time          | inferred / type=date; auto_now, auto_now_add   | DATE                                              | DATE                                 | "YYYY-MM-DD" / orm.Date (time.Time midnight UTC)        | forms.DateField           | orm.MustDate("...")
@@ -98,6 +99,7 @@ var (
 	jsonRawMessageType = reflect.TypeOf(json.RawMessage(nil))
 	byteSliceType      = reflect.TypeOf([]byte(nil))
 	netipAddrType      = reflect.TypeOf(netip.Addr{})
+	fieldFileType      = reflect.TypeOf(FieldFile{})
 )
 
 // kindString returns the name of every Kind added beyond the initial six.
@@ -137,6 +139,8 @@ func kindString(k Kind) string {
 		return "URL"
 	case KindGenericIPAddress:
 		return "GenericIPAddress"
+	case KindFile:
+		return "File"
 	default:
 		return fmt.Sprintf("Kind(%d)", k)
 	}
@@ -177,6 +181,8 @@ func (k Kind) FieldClassName() string {
 		return "URLField"
 	case KindGenericIPAddress:
 		return "GenericIPAddressField"
+	case KindFile:
+		return "FileField"
 	case KindBool:
 		return "BooleanField"
 	case KindDateTime:
@@ -312,6 +318,10 @@ func inferFieldKind(f *Field, rt reflect.Type, fieldName, tag string) error {
 		f.Kind = KindGenericIPAddress
 		f.Protocol = "both"
 		return nil
+	case fieldFileType:
+		f.Kind = KindFile
+		f.MaxLength = 100
+		return nil
 	}
 
 	switch rt.Kind() {
@@ -361,6 +371,17 @@ func applyKindTagOption(f *Field, fieldName, token string) (bool, error) {
 			f.Protocol = proto
 		default:
 			return true, fmt.Errorf("orm: field %s: invalid protocol %q: must be both, ipv4, or ipv6", fieldName, proto)
+		}
+		return true, nil
+	case strings.HasPrefix(token, "upload_to="), strings.HasPrefix(token, "storage="):
+		if f.Kind != KindFile {
+			return true, fmt.Errorf("orm: field %s: %s is only valid for file fields", fieldName, token)
+		}
+		option, value, _ := strings.Cut(token, "=")
+		if option == "upload_to" {
+			f.UploadTo = value
+		} else {
+			f.StorageAlias = value
 		}
 		return true, nil
 	case token == "unpack_ipv4":
@@ -550,7 +571,7 @@ func parseKindDefault(kind Kind, raw string) (any, error) {
 			return nil, fmt.Errorf("invalid default %q: %w", raw, err)
 		}
 		return d, nil
-	case KindSlug, KindEmail, KindURL:
+	case KindSlug, KindEmail, KindURL, KindFile:
 		return raw, nil
 	case KindGenericIPAddress:
 		ip, err := normalizeIPAddress(raw, "both")
@@ -670,10 +691,13 @@ func setKindDefaultValue(fv reflect.Value, def any) {
 			fv.Set(reflect.ValueOf(cp))
 		}
 	case string:
-		if fv.Type() == netipAddrType {
+		switch fv.Type() {
+		case netipAddrType:
 			if addr, err := netip.ParseAddr(d); err == nil {
 				fv.Set(reflect.ValueOf(addr))
 			}
+		case fieldFileType:
+			fv.Set(reflect.ValueOf(FieldFile{Name: d}))
 		}
 	}
 }
@@ -785,6 +809,14 @@ func bindField(d Dialect, f *Field, v any) (any, error) {
 		}
 	case KindGenericIPAddress:
 		return bindIPAddress(f, v)
+	case KindFile:
+		switch x := v.(type) {
+		case FieldFile:
+			return x.Name, nil
+		case string:
+			return x, nil
+		}
+		return nil, fmt.Errorf("orm: field %s: expected orm.FieldFile or string, got %T", f.Name, v)
 	case KindUUID:
 		u, err := toUUID(v)
 		if err != nil {
@@ -1087,6 +1119,15 @@ func assignFieldScanned(d Dialect, f *Field, dst reflect.Value, v any) error {
 	}
 
 	switch f.Kind {
+	case KindFile:
+		if dst.Type() == fieldFileType {
+			var name string
+			if err := assignScanned(reflect.ValueOf(&name).Elem(), v); err != nil {
+				return err
+			}
+			dst.Set(reflect.ValueOf(FieldFile{Name: name, field: f}))
+			return nil
+		}
 	case KindDateTime:
 		// PostgreSQL returns a timestamp in the local time zone of the
 		// process. Read it in UTC, as Django does with USE_TZ.

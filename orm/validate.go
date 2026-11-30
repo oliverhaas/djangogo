@@ -371,6 +371,8 @@ func fieldValueState(f *Field, value any) (unwrapped any, isNull, isEmpty bool) 
 	switch v := value.(type) {
 	case string:
 		return v, false, v == ""
+	case FieldFile:
+		return v, false, v.Name == ""
 	case []byte:
 		return v, false, len(v) == 0
 	case json.RawMessage:

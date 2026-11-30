@@ -173,7 +173,7 @@ func clearCheckboxName(name string) string { return name + "-clear" }
 // initial file: a value that is not empty and has a URL method (Django's
 // is_initial). An error of the URL method is returned.
 func initialURL(value any) (string, bool, error) {
-	if !pyTruth(value) {
+	if !fileTruth(value) {
 		return "", false, nil
 	}
 	u, ok := value.(interface{ URL() (string, error) })

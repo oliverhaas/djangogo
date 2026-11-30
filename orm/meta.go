@@ -1,6 +1,10 @@
 package orm
 
-import "context"
+import (
+	"context"
+
+	"github.com/oliverhaas/djangogo/files"
+)
 
 // Index declares a model-level database index in Meta.Indexes, the analog of
 // Django's models.Index. Name is optional: when omitted, the registry derives
@@ -81,6 +85,14 @@ type Meta struct {
 	// NULL. The delete calls the function only when rows refer to the
 	// deleted ones. See ValueFunc for the context.
 	OnDeleteSet map[string]ValueFunc
+	// UploadTo declares per-file-field functions that name new files, keyed
+	// like Choices (Django's FileField(upload_to=callable)). One replaces
+	// the upload_to= tag of its field.
+	UploadTo map[string]UploadToFunc
+	// Storage declares per-file-field storages, keyed like Choices
+	// (Django's FileField(storage=...)). One replaces the storage= tag of
+	// its field.
+	Storage map[string]files.Storage
 	// Managers declares the managers of the model in order, Django's manager
 	// attributes. The first is the default manager unless DefaultManager
 	// names another. Each is a Manager of the model.
@@ -124,8 +136,8 @@ type Meta struct {
 	// no Meta method gets the Meta of its abstract base through Go's method
 	// promotion, without Abstract. A model that declares one gets only the
 	// options of the fields of the base (Choices, ChoicesFunc, Validators,
-	// ErrorMessages, LimitChoicesTo, LimitChoicesToFunc, DefaultFunc and
-	// OnDeleteSet); to extend the
+	// ErrorMessages, LimitChoicesTo, LimitChoicesToFunc, DefaultFunc,
+	// OnDeleteSet, UploadTo and Storage); to extend the
 	// Meta of the base, start from it and clear Abstract:
 	//	m := CommonInfo{}.Meta()
 	//	m.Abstract = false

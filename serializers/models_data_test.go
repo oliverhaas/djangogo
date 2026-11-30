@@ -52,6 +52,12 @@ type EmailData struct {
 	Data *string `orm:"type=email;null"`
 }
 
+// FileData is Django's serializers.FileData.
+type FileData struct {
+	ID   int64
+	Data orm.FieldFile `orm:"null"`
+}
+
 // FloatData is Django's serializers.FloatData.
 type FloatData struct {
 	ID   int64
@@ -336,6 +342,7 @@ func serializerDataModels() []any {
 		&DateTimeData{},
 		&DecimalData{},
 		&EmailData{},
+		&FileData{},
 		&FloatData{},
 		&IntegerData{},
 		&BigIntegerData{},

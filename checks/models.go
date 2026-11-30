@@ -119,7 +119,8 @@ func checkModel(reg *orm.Registry, m *orm.Model) []Message {
 
 // checkField returns the messages of one field in the order of Django's
 // Field.check, followed by the checks of its field class: CharField for a
-// string field with a length, ForeignKey for a relation.
+// string field with a length, FileField for a file field, ForeignKey for a
+// relation.
 func checkField(reg *orm.Registry, m *orm.Model, f *orm.Field) []Message {
 	obj := Obj(m.Label() + "." + f.Attr)
 	messages := checkFieldName(f, obj)
@@ -134,6 +135,9 @@ func checkField(reg *orm.Registry, m *orm.Model, f *orm.Field) []Message {
 	}
 	if f.Kind == orm.KindChar {
 		messages = append(messages, checkMaxLength(f, obj)...)
+	}
+	if f.Kind == orm.KindFile {
+		messages = append(messages, checkFileField(f, obj)...)
 	}
 	if f.Rel != nil {
 		messages = append(messages, checkRelation(reg, m, f, obj)...)
@@ -187,6 +191,30 @@ func checkMaxLength(f *orm.Field, obj Option) []Message {
 		return []Message{Error("'max_length' must be a positive integer.", obj, ID("fields.E121"))}
 	}
 	return nil
+}
+
+// checkFileField reports a file field that is a primary key (fields.E201)
+// and one whose upload_to is an absolute path (fields.E202). A function
+// from Meta.UploadTo is not checked.
+func checkFileField(f *orm.Field, obj Option) []Message {
+	var messages []Message
+	class := f.Kind.FieldClassName()
+	if f.PrimaryKey {
+		messages = append(messages, Error(
+			fmt.Sprintf("'primary_key' is not a valid argument for a %s.", class),
+			obj,
+			ID("fields.E201"),
+		))
+	}
+	if f.UploadToFunc == nil && strings.HasPrefix(f.UploadTo, "/") {
+		messages = append(messages, Error(
+			fmt.Sprintf("%s's 'upload_to' argument must be a relative path, not an absolute path.", class),
+			Hint("Remove the leading slash."),
+			obj,
+			ID("fields.E202"),
+		))
+	}
+	return messages
 }
 
 // checkRelation reports a relation to a model that is not registered

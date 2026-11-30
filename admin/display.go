@@ -470,6 +470,20 @@ func formatFieldHTML(m *orm.Model, obj any, f *orm.Field, fv reflect.Value, empt
 		return forms.Escape(emptyVal), extraClasses
 	}
 
+	// A file links to its URL unless avoidLink is set; a file whose URL
+	// fails shows its name.
+	if ff, ok := val.(orm.FieldFile); ok && f.Kind == orm.KindFile {
+		if ff.Name == "" {
+			return forms.Escape(emptyVal), extraClasses
+		}
+		if !avoidLink {
+			if u, err := f.BindFile(ff).URL(); err == nil {
+				return fmt.Sprintf(`<a href="%s">%s</a>`, forms.Escape(u), forms.Escape(ff.Name)), extraClasses
+			}
+		}
+		return forms.Escape(ff.Name), extraClasses
+	}
+
 	// Safe URL link unless avoidLink is true (field is already in list_display_links).
 	if f.Kind == orm.KindURL {
 		s := strings.TrimSpace(fmt.Sprint(val))

@@ -1470,6 +1470,19 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   with the options `Match`, `Recursive`, `AllowFiles` and `AllowFolders`,
   as Django's field. `NewFilePathField` returns the error of reading a
   directory, also for a subdirectory in recursive mode, which Django skips.
+- Models store files: a field of type `orm.FieldFile` (or `*orm.FieldFile`)
+  is Django's `FileField`, a `VARCHAR(100)` column that holds the name of
+  the file. Assign `orm.FileContent` or `orm.FileUpload`, and `Create` and
+  `Save` store the content first, under a name that the `upload_to=` tag (a
+  strftime pattern) or a function in `orm.Meta.UploadTo` and the storage
+  derive. The `storage=` tag names a storage alias, and `orm.Meta.Storage`
+  sets a storage directly. A loaded `FieldFile` gives `URL`, `Path`, `Size`,
+  `Open` and `Delete`; `Model.File` returns the bound file of an object.
+  Model forms get a `forms.FileField` and store its cleaned value as
+  `Field.SaveFormData` does, the admin change list links the file to its
+  URL, and the serializers write the name. The checks `fields.E201` and
+  `fields.E202` report a file field that is a primary key and an absolute
+  `upload_to`.
 
 ### Changed
 

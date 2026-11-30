@@ -65,8 +65,9 @@ func runAfterSave(ctx context.Context, v reflect.Value, created bool) error {
 }
 
 // Create inserts obj as a new row. Any filters on the queryset are ignored.
-// Fields with a default= that hold their zero value get the default, and
-// auto_now and auto_now_add fields are stamped. An auto primary key that is
+// Fields with a default= that hold their zero value get the default,
+// auto_now and auto_now_add fields are stamped, and the new content of the
+// file fields is stored (see FieldFile). An auto primary key that is
 // zero is assigned by the database and written back into obj; a non-zero one
 // is inserted as given. PreSave and PostSave handlers are fired.
 func (qs *QuerySet[T]) Create(ctx context.Context, obj *T) error {
@@ -109,6 +110,14 @@ func insertFrom(ctx context.Context, db *DB, m *Model, v reflect.Value, from int
 		}
 		applyAutoNowOnCreate(v, part.fields, db.now())
 	}
+	// Store new files after the stamps, which a function of Meta.UploadTo
+	// can read, as Django's FileField.pre_save runs after the auto_now ones
+	// of the fields before it.
+	for _, part := range m.tableParts()[from:] {
+		if err := commitFiles(m, v, part.fields); err != nil {
+			return err
+		}
+	}
 	if err := db.insertParts(ctx, m, v, from, update); err != nil {
 		markForRollbackOnError(ctx, err)
 		return err
@@ -137,8 +146,8 @@ func UpdateFields(keys ...string) SaveOption {
 // Save writes obj to the database, like Django's Model.save(). An object
 // whose primary key is zero is inserted, exactly as by Create. Otherwise its
 // row is updated: auto_now fields are stamped and every field but the primary
-// key is written. When no row has that primary key, the object is inserted
-// with it. PreSave and PostSave handlers are fired either way; Created tells a
+// key is written, after the new content of its file fields is stored. When
+// no row has that primary key, the object is inserted with it. PreSave and PostSave handlers are fired either way; Created tells a
 // PostSave handler which of the two happened.
 //
 // An object loaded with Defer or Only is saved as with UpdateFields of its
@@ -193,6 +202,9 @@ func saveObject(ctx context.Context, db *DB, m *Model, v reflect.Value, opts []S
 		if f.AutoNow && isTemporalAutoKind(f.Kind) {
 			stampTemporalAuto(v.FieldByIndex(f.Index), f.Kind, now)
 		}
+	}
+	if err := commitFiles(m, v, fields); err != nil {
+		return err
 	}
 	// Each table is updated, the ones of the ancestors first, as Django's
 	// _save_parents and _save_table do. The first table without a row of

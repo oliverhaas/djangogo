@@ -140,6 +140,11 @@ func kindField(mf *orm.Field, opts []FieldOption) ([]FieldOption, fieldClass) {
 			opts = append(opts, EmptyValue(nil))
 		}
 		return opts, Class(NewURLField)
+	case orm.KindFile:
+		if mf.MaxLength > 0 {
+			opts = append(opts, MaxLength(mf.MaxLength))
+		}
+		return opts, Class(NewFileField)
 	case orm.KindGenericIPAddress:
 		if mf.Protocol != "" {
 			opts = append(opts, Protocol(mf.Protocol))
@@ -318,6 +323,8 @@ func fieldInitial(mf *orm.Field, fv reflect.Value) any {
 	}
 	v := fv.Interface()
 	switch x := v.(type) {
+	case orm.FieldFile:
+		return mf.BindFile(x)
 	case time.Time:
 		if x.IsZero() {
 			return nil
