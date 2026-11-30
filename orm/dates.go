@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/oliverhaas/djangogo/timezone"
@@ -69,7 +70,7 @@ func (q *query) truncated(ctx context.Context, field, kind, order string, dateti
 		return nil, q.err
 	}
 	q = q.at(ctx)
-	if err := truncatable(q.model, field, kind, datetimes); err != nil {
+	if err := q.truncatable(field, kind, datetimes); err != nil {
 		return nil, err
 	}
 	parts := truncParts[kind]
@@ -107,31 +108,55 @@ func (q *query) truncated(ctx context.Context, field, kind, order string, dateti
 	return out, nil
 }
 
-// truncatable returns the error of Django's Trunc when field of m cannot be
-// truncated to kind, as a date (datetimes false) or as a datetime.
-func truncatable(m *Model, field, kind string, datetimes bool) error {
-	p, err := resolveFieldPath(m, field, nil)
+// truncatable returns the error of Django's Trunc when field of q, a field
+// path or the name of an annotation, cannot be truncated to kind, as a date
+// (datetimes false) or as a datetime.
+func (q *query) truncatable(field, kind string, datetimes bool) error {
+	name, k, relation, err := q.keyKind(field)
 	if err != nil {
 		return err
 	}
-	name, k := p.field.Attr, p.field.Kind
-	for _, t := range p.rest {
-		name, k = t, outputOf(k, t)
-	}
-	date := !p.relation && k == KindDate
+	date := !relation && k == KindDate
 	output := "DateField"
 	if datetimes {
 		output = "DateTimeField"
 	}
 	switch {
-	case !p.relation && k == KindTime:
+	case !relation && k == KindTime:
 		return fmt.Errorf("orm: Cannot truncate TimeField '%s' to %s", name, output)
 	case date && (datetimes || slices.Contains([]string{"hour", "minute", "second"}, kind)):
 		return fmt.Errorf("orm: Cannot truncate DateField '%s' to %s", name, output)
-	case !date && (p.relation || k != KindDateTime):
+	case !date && (relation || k != KindDateTime):
 		return fmt.Errorf("orm: '%s' isn't a DateField, TimeField, or DateTimeField", name)
 	}
 	return nil
+}
+
+// keyKind returns the last name of key, a field path or the name of an
+// annotation, either followed by transforms, the kind of the value it reads
+// and whether it ends on a relation.
+func (q *query) keyKind(key string) (string, Kind, bool, error) {
+	parts := strings.Split(key, lookupSep)
+	if _, ok := q.annotation(parts[0]); ok {
+		c, err := q.compileIn(nil)
+		if err != nil {
+			return "", 0, false, err
+		}
+		name, k := parts[0], c.annotKind(parts[0], c.annots[parts[0]])
+		for _, t := range parts[1:] {
+			name, k = t, outputOf(k, t)
+		}
+		return name, k, false, nil
+	}
+	p, err := resolveFieldPath(q.model, key, nil)
+	if err != nil {
+		return "", 0, false, err
+	}
+	name, k := p.field.Attr, p.field.Kind
+	for _, t := range p.rest {
+		name, k = t, outputOf(k, t)
+	}
+	return name, k, p.relation, nil
 }
 
 // truncatedTime returns the value in loc that the extracts n of

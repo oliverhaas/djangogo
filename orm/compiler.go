@@ -24,6 +24,9 @@ type compiler struct {
 	annots     map[string]sqlNode
 	annotNames []string
 	resolved   int
+	// aliases holds the names whose latest annotation is one of Alias,
+	// which the rows do not select.
+	aliases map[string]bool
 	// annotKinds holds the kinds of the annotations that resolveAnnotations
 	// resolved, by name, as annotationKind gives them.
 	annotKinds map[string]Kind
@@ -125,9 +128,32 @@ func (c *compiler) resolveAnnotations(filters int) error {
 		}
 		c.annotKinds[a.name] = c.annotationKind(a.expr, n)
 		c.annots[a.name] = n
+		if a.alias {
+			if c.aliases == nil {
+				c.aliases = map[string]bool{}
+			}
+			c.aliases[a.name] = true
+		} else {
+			delete(c.aliases, a.name)
+		}
 		c.resolved++
 	}
 	return nil
+}
+
+// selectedAnnots returns the names of names that the rows select: all but
+// those of Alias.
+func (c *compiler) selectedAnnots(names []string) []string {
+	if len(c.aliases) == 0 {
+		return names
+	}
+	out := make([]string, 0, len(names))
+	for _, name := range names {
+		if !c.aliases[name] {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 // column returns the column a resolved path ends on, joining the tables on

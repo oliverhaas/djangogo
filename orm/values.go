@@ -28,17 +28,30 @@ func (c *compiler) valuesItems() ([]selectItem, []string, error) {
 		for _, f := range c.q.model.fields {
 			add(attname(f), selectItem{node: c.baseColumn(f)})
 		}
-		for _, name := range c.annotNames[:spec.annotated] {
+		for _, name := range c.selectedAnnots(c.annotNames[:spec.annotated]) {
 			add(name, selectItem{node: c.annots[name], alias: name})
 		}
 	}
 	for _, key := range spec.keys {
 		if n, ok := c.annots[key]; ok {
+			if c.aliases[key] {
+				return nil, nil, &FieldError{
+					Model:   c.q.model.Name(),
+					Message: "cannot select the '" + key + "' alias; use Annotate to promote it",
+				}
+			}
 			it := selectItem{node: n}
 			if !have[key] {
 				it.alias = key
 			}
 			add(key, it)
+			continue
+		}
+		if n, ok, err := c.annotationTransform(key); ok || err != nil {
+			if err != nil {
+				return nil, nil, err
+			}
+			add(key, selectItem{node: n, alias: key})
 			continue
 		}
 		p, err := resolveFieldPath(c.q.model, key, c.annotNames)
@@ -58,7 +71,7 @@ func (c *compiler) valuesItems() ([]selectItem, []string, error) {
 		}
 		add(key, it)
 	}
-	for _, name := range c.annotNames[spec.annotated:] {
+	for _, name := range c.selectedAnnots(c.annotNames[spec.annotated:]) {
 		if !have[name] {
 			add(name, selectItem{node: c.annots[name], alias: name})
 		}
@@ -153,6 +166,12 @@ func (vs *ValuesQuerySet) OrderBy(terms ...any) *ValuesQuerySet {
 // QuerySet.Annotate.
 func (vs *ValuesQuerySet) Annotate(args ...any) *ValuesQuerySet {
 	return &ValuesQuerySet{q: vs.q.annotate(args)}
+}
+
+// Alias returns a clone with named expressions that the rows do not
+// select; see QuerySet.Alias.
+func (vs *ValuesQuerySet) Alias(args ...any) *ValuesQuerySet {
+	return &ValuesQuerySet{q: vs.q.alias(args)}
 }
 
 // Values returns a clone that selects the given keys instead, Django's
@@ -285,6 +304,12 @@ func (vl *ValuesListQuerySet) OrderBy(terms ...any) *ValuesListQuerySet {
 // ValuesQuerySet.Annotate.
 func (vl *ValuesListQuerySet) Annotate(args ...any) *ValuesListQuerySet {
 	return &ValuesListQuerySet{q: vl.q.annotate(args)}
+}
+
+// Alias returns a clone with named expressions that the rows do not
+// select; see QuerySet.Alias.
+func (vl *ValuesListQuerySet) Alias(args ...any) *ValuesListQuerySet {
+	return &ValuesListQuerySet{q: vl.q.alias(args)}
 }
 
 // Ordered reports whether the rows come in a defined order; see

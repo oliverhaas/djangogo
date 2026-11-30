@@ -82,6 +82,8 @@ type annotation struct {
 	// the later ones, so that it reuses the joins of the earlier filters, as
 	// Django does.
 	filters int
+	// alias marks an annotation of Alias, which the rows do not select.
+	alias bool
 }
 
 // valuesSpec records a Values or ValuesList call.
@@ -290,7 +292,13 @@ func (q *query) reversed() *query {
 // annotate returns a clone with the named expressions in args added. args
 // holds alternating names and expressions, or bare aggregates, which take
 // their default alias.
-func (q *query) annotate(args []any) *query {
+func (q *query) annotate(args []any) *query { return q.addAnnotations(args, false) }
+
+// alias is annotate for Alias: the expressions are not selected.
+func (q *query) alias(args []any) *query { return q.addAnnotations(args, true) }
+
+// addAnnotations implements annotate and, with alias set, alias.
+func (q *query) addAnnotations(args []any, alias bool) *query {
 	cp := q.clone()
 	annots, err := parseAnnotations(args, "annotations")
 	if err != nil {
@@ -305,6 +313,7 @@ func (q *query) annotate(args []any) *query {
 			}
 		}
 		a.filters = len(cp.filters)
+		a.alias = alias
 		cp.annotations = append(cp.annotations, a)
 	}
 	return cp
@@ -357,15 +366,15 @@ func (q *query) withValues(keys []string) *query {
 
 // forbiddenAlias matches what Django's FORBIDDEN_ALIAS_PATTERN refuses in the
 // name of an annotation: quotation marks, brackets, semicolons, whitespace,
-// hashes and SQL comments.
-var forbiddenAlias = regexp.MustCompile(`['"\x60\][;\s]|#|--|/\*|\*/`)
+// control characters, hashes and SQL comments.
+var forbiddenAlias = regexp.MustCompile(`['"\x60\][;\s\x00-\x1F\x{7F}-\x{9F}]|#|--|/\*|\*/`)
 
 // checkAlias refuses a name that forbiddenAlias matches, as Django's
 // Query.check_alias does.
 func checkAlias(name string) error {
 	if forbiddenAlias.MatchString(name) {
 		return errors.New("orm: column aliases cannot contain whitespace characters, hashes, " +
-			"quotation marks, semicolons, or SQL comments")
+			"control characters, quotation marks, semicolons, or SQL comments")
 	}
 	return nil
 }

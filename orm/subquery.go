@@ -292,6 +292,26 @@ func (q *query) refsKind(e Expr, kind exprKind) bool {
 	return mentionsKind(e, kind, false, ref)
 }
 
+// aliasRef returns the name of the annotation of Alias that e reads by its
+// name, which Aggregate refuses, as Django's resolve_ref does: the rows do
+// not select it.
+func (q *query) aliasRef(e Expr) (string, bool) {
+	var found string
+	mentionsKind(e, exprSubquery, false, func(key string) bool {
+		name, _, _ := strings.Cut(strings.TrimPrefix(key, "-"), lookupSep)
+		for i := len(q.annotations) - 1; i >= 0; i-- {
+			if a := q.annotations[i]; a.name == name {
+				if a.alias {
+					found = name
+				}
+				return a.alias
+			}
+		}
+		return false
+	})
+	return found, found != ""
+}
+
 // mentionsKind reports whether e holds an expression of kind, when direct
 // is set, or a key for which ref reports true.
 func mentionsKind(e Expr, kind exprKind, direct bool, ref func(key string) bool) bool {

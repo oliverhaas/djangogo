@@ -2235,7 +2235,7 @@ func TestAggregationAliasSQLInjection(t *testing.T) {
 		crafted := `injected_name" from "aggregation_author"; --`
 		_, err := orm.Query[agAuthor](db).Aggregate(context.Background(), crafted, orm.Avg("age"))
 		assertErrorContains(t, err, "column aliases cannot contain whitespace characters, hashes, "+
-			"quotation marks, semicolons, or SQL comments")
+			"control characters, quotation marks, semicolons, or SQL comments")
 	})
 }
 

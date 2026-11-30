@@ -343,6 +343,19 @@ func (qs *QuerySet[T]) Annotate(args ...any) *QuerySet[T] {
 	return &QuerySet[T]{q: qs.q.annotate(args)}
 }
 
+// Alias returns a clone with named expressions that later calls can use but
+// the rows do not select, Django's alias(). It takes the arguments of
+// Annotate. Filter, Exclude, OrderBy, Update, Dates, DateTimes and later
+// annotations read an alias by its name:
+//
+//	Alias("other_rating", orm.F("rating")).Filter("other_rating", 4.5)
+//
+// An alias is not computed for the rows, so Values, ValuesList and
+// Aggregate refuse its name: annotate the name again to select it.
+func (qs *QuerySet[T]) Alias(args ...any) *QuerySet[T] {
+	return &QuerySet[T]{q: qs.q.alias(args)}
+}
+
 // Values returns a queryset of rows as maps from key to value instead of
 // model structs. Without keys every field of the model is included, under its
 // attribute name, or "<attribute>_id" for a foreign key, followed by the

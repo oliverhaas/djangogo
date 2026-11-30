@@ -162,7 +162,7 @@ func (c *compiler) aggregateInner() ([]selectItem, map[string]bool, error) {
 			items = append(items, selectItem{node: c.baseColumn(f)})
 		}
 	}
-	for _, name := range c.annotNames {
+	for _, name := range c.selectedAnnots(c.annotNames) {
 		items = append(items, selectItem{node: c.annots[name], alias: name})
 		prunable[name] = !q.distinct
 	}
@@ -400,6 +400,14 @@ func emptyResult(v any, t valueType) (any, error) {
 // aggregate runs the aggregates over the rows of q and returns their values
 // by name.
 func (q *query) aggregate(ctx context.Context, aggs []annotation) (map[string]any, error) {
+	for _, a := range aggs {
+		if name, ok := q.aliasRef(a.expr); ok {
+			return nil, &FieldError{
+				Model:   q.model.Name(),
+				Message: "cannot aggregate over the '" + name + "' alias; use Annotate to promote it",
+			}
+		}
+	}
 	query, args, types, err := q.at(ctx).aggregateSQL(aggs)
 	if errors.Is(err, errEmptyResultSet) {
 		out := make(map[string]any, len(aggs))

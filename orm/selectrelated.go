@@ -186,7 +186,7 @@ func (q *query) rowsStmt() (*selectStmt, *rowPlan, error) {
 			items = append(items, selectItem{node: c.fieldColumn(r.join, f)})
 		}
 	}
-	for _, name := range c.annotNames {
+	for _, name := range c.selectedAnnots(c.annotNames) {
 		n := c.annots[name]
 		items = append(items, selectItem{node: n, alias: name})
 		plan.annots = append(plan.annots, name)

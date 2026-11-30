@@ -1640,6 +1640,14 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - `First` and `Last` on `Values` and `ValuesList` querysets. On an unordered
   queryset that groups for an aggregate they return an error, as Django's
   `first()` and `last()` raise one.
+- `QuerySet.Alias`, Django's `alias()`: a named expression that `Filter`,
+  `Exclude`, `OrderBy`, `Update`, `Dates`, `DateTimes` and later
+  annotations read, but that the rows do not select. `Values` and
+  `Aggregate` refuse an alias, as Django does.
+- `Dates`, `DateTimes`, `Values` and `ValuesList` read an annotation
+  followed by transforms, such as `"pubdate_alias__year"`.
+- Annotation names with control characters are refused, as Django's
+  `check_alias` refuses them.
 
 ### Changed
 
