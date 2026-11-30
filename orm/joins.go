@@ -54,6 +54,9 @@ type joinSet struct {
 	// when the join is created. reuse holds the multi-valued joins that the
 	// condition reuses, nil for any.
 	onFiltered func(j *join, reuse map[*join]bool)
+	// merge is the scope of the filters of a merged queryset while the
+	// compiler resolves them (see mergeScope), nil otherwise.
+	merge *mergeScope
 }
 
 // newJoinSet returns the join set of a query on model m. The base table is
@@ -140,6 +143,9 @@ func (js *joinSet) follow(parent *join, hops []hop, read bool, canReuse map[*joi
 				js.resolveFiltered(j, h.many, canReuse)
 			}
 		}
+		if js.merge != nil {
+			js.merge.touch(j)
+		}
 		if h.many && canReuse != nil {
 			canReuse[j] = true
 		}
@@ -191,22 +197,32 @@ func (js *joinSet) fieldColumn(j *join, f *Field, canReuse map[*join]bool) (colN
 }
 
 // find returns the existing join for hop h from parent, or nil. A multi-valued
-// hop is only reused when canReuse is nil (e.g. OrderBy/Values/Annotate) or
-// contains that join (same Filter call). Of several joins it returns the most
-// recent, as Django's Query.join does: an annotation after a second Filter
-// on a many-to-many relation reads the join of that Filter.
+// hop is only reused as mayReuse allows. Of several joins it returns the
+// most recent, as Django's Query.join does: an annotation after a second
+// Filter on a many-to-many relation reads the join of that Filter.
 func (js *joinSet) find(parent *join, h hop, canReuse map[*join]bool) *join {
 	for i := len(js.joins) - 1; i >= 0; i-- {
 		j := js.joins[i]
 		if j.parent == parent && j.model == h.target && j.fromColumn == h.fromColumn && j.toColumn == h.toColumn &&
 			j.generic == h.generic && j.genericOnParent == h.genericOnParent && j.filtered == h.filtered {
-			if h.many && canReuse != nil && !canReuse[j] {
+			if h.many && !js.mayReuse(j, canReuse) {
 				continue
 			}
 			return j
 		}
 	}
 	return nil
+}
+
+// mayReuse reports whether a multi-valued hop can reuse the join j: any
+// join when canReuse is nil (OrderBy, Values, Annotate), and otherwise one
+// of canReuse, the joins of the same Filter call. In the filters of a
+// merged queryset the scope of the merge decides.
+func (js *joinSet) mayReuse(j *join, canReuse map[*join]bool) bool {
+	if js.merge != nil {
+		return js.merge.mayReuse(j, canReuse)
+	}
+	return canReuse == nil || canReuse[j]
 }
 
 // newAlias returns the alias for a new use of table. For main queries, the
@@ -230,11 +246,13 @@ func (js *joinSet) newAlias(table string, fr *filteredRelation) string {
 	return "T" + strconv.Itoa(len(js.joins)+2)
 }
 
-// innerJoins returns the joins that are currently INNER.
+// innerJoins returns the joins that are currently INNER. In the filters of
+// a merged queryset it returns those that the filters use, the joins of
+// Django's query of their own.
 func (js *joinSet) innerJoins() []*join {
 	var out []*join
 	for _, j := range js.joins {
-		if !j.outer {
+		if !j.outer && (js.merge == nil || js.merge.touched[j]) {
 			out = append(out, j)
 		}
 	}

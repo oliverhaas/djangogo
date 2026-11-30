@@ -336,12 +336,39 @@ func (n *whereNode) split(negated, mustGroupBy bool) (where, having, qualify *wh
 	return part(whereParts), part(havingParts), part(qualifyParts), nil
 }
 
-// addFilters resolves every Filter and Exclude condition of the query, in
-// call order, into c.where, c.having and c.qualify, and before each one the
-// annotations added before it. A join that was INNER before a call is INNER
-// after it: a later call may only relax the joins it introduced itself, as
-// in Django's Query.add_q.
+// addFilters resolves the conditions of the query (filterTree) into
+// c.where, c.having and c.qualify.
 func (c *compiler) addFilters() error {
+	root, err := c.filterTree()
+	if err != nil {
+		return err
+	}
+	if c.q.none {
+		// Resolve the filters first, so that None reports an invalid one, as
+		// Django's set_empty adds its NothingNode next to them.
+		root.children = append(root.children, whereChild{pred: &predicate{empty: true}})
+	}
+	switch root.simplify() {
+	case matchNone:
+		// A statement that has to run all the same (an aggregate whose value over
+		// no rows only the database can tell) filters on a false condition.
+		c.empty = true
+		c.where = &whereNode{conn: connAnd, children: []whereChild{{pred: &predicate{empty: true}}}}
+		return nil
+	case matchAll:
+		return nil
+	}
+	c.where, c.having, c.qualify, err = root.split(false, c.q.hasAggregates())
+	return err
+}
+
+// filterTree resolves the conditions of the query into one tree: the
+// condition of a related manager, then each Filter and Exclude call and
+// each queryset that And, Or and Xor merged, in call order, and before each
+// one the annotations added before it. A join that was INNER before a
+// Filter call is INNER after it: a later call only relaxes the joins it
+// introduced itself, as in Django's Query.add_q.
+func (c *compiler) filterTree() (*whereNode, error) {
 	root := &whereNode{conn: connAnd}
 	if mf := c.q.m2mFilter; mf != nil && c.q.model != nil && mf.targetKey != nil {
 		h := hop{
@@ -351,10 +378,12 @@ func (c *compiler) addFilters() error {
 			nullable:   false,
 			many:       true,
 		}
-		joins := c.joins.setup([]hop{h}, nil)
+		// The join is one of its own, as that of Django's core filter of the
+		// manager: an And merge of another manager joins the table again.
+		joins := c.joins.setup([]hop{h}, map[*join]bool{})
 		arg, err := bindField(c.d, mf.sourceField, mf.ownerPK)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		pred := &predicate{
 			lookup: lookupExact,
@@ -382,48 +411,50 @@ func (c *compiler) addFilters() error {
 		for _, pk := range mp.parentPKs {
 			arg, err := bindField(c.d, mp.sourceFK, pk)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			pred.rhs = append(pred.rhs, paramNode{value: arg})
 		}
 		pred.empty = len(pred.rhs) == 0
 		root.children = append(root.children, whereChild{pred: pred})
 	}
-	for i, cond := range c.q.filters {
-		if err := c.resolveAnnotations(i); err != nil {
-			return err
+	merges := c.q.merges
+	k := 0
+	for i := 0; ; i++ {
+		for ; k < len(merges) && merges[k].at == i; k++ {
+			if err := c.resolveAnnotations(i, k); err != nil {
+				return nil, err
+			}
+			var err error
+			if root, err = c.mergeFilters(root, merges[k]); err != nil {
+				return nil, err
+			}
 		}
+		if i == len(c.q.filters) {
+			return root, nil
+		}
+		if err := c.resolveAnnotations(i, k); err != nil {
+			return nil, err
+		}
+		cond := c.q.filters[i]
 		if cond.err != nil {
-			return cond.err
+			return nil, cond.err
 		}
 		existing := c.joins.innerJoins()
 		c.reuse = make(map[*join]bool)
 		node, _, err := c.addQ(cond, false)
 		c.reuse = nil
 		if err != nil {
-			return err
+			return nil, err
+		}
+		if root.conn != connAnd {
+			// A filter after a merge by Or or Xor restricts the merged rows,
+			// as Django's where.add(clause, AND) wraps the other connector.
+			root = &whereNode{conn: connAnd, children: []whereChild{{node: root}}}
 		}
 		root.add(node)
 		c.joins.demote(existing)
 	}
-	if c.q.none {
-		// Resolve the filters first, so that None reports an invalid one, as
-		// Django's set_empty adds its NothingNode next to them.
-		root.children = append(root.children, whereChild{pred: &predicate{empty: true}})
-	}
-	switch root.simplify() {
-	case matchNone:
-		// A statement that has to run all the same (an aggregate whose value over
-		// no rows only the database can tell) filters on a false condition.
-		c.empty = true
-		c.where = &whereNode{conn: connAnd, children: []whereChild{{pred: &predicate{empty: true}}}}
-		return nil
-	case matchAll:
-		return nil
-	}
-	var err error
-	c.where, c.having, c.qualify, err = root.split(false, c.q.hasAggregates())
-	return err
 }
 
 // addQ resolves one condition tree. It returns the resolved node and the joins

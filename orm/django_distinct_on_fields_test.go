@@ -120,9 +120,6 @@ func doStaffTagID(s doStaffTag) int64   { return s.ID }
 func doTagID(tag doTag) int64           { return tag.ID }
 
 // Ported from Django: tests/distinct_on_fields/tests.py::DistinctOnTests.test_basic_distinct_on
-//
-// Go has no | and & on querysets, so the parts that combine querysets
-// with them are not ported.
 func TestDistinctOnBasic(t *testing.T) {
 	doEach(t, func(t *testing.T, db *orm.DB, f *doFixture) {
 		staff := orm.Query[doStaff](db)
@@ -137,6 +134,12 @@ func TestDistinctOnBasic(t *testing.T) {
 		doAssert(t, orm.Query[doCelebrity](db).
 			Filter("fan__in", []*doFan{f.fan1, f.fan2, f.fan3}).
 			Distinct("name").OrderBy("name"),
+			[]int64{f.celeb1.ID, f.celeb2.ID}, doCelebrityID)
+		// Does combining querysets work?
+		celebs := orm.Query[doCelebrity](db)
+		doAssert(t,
+			celebs.Filter("fan__in", []*doFan{f.fan1, f.fan2}).Distinct("name").OrderBy("name").Or(
+				celebs.Filter("fan__in", []*doFan{f.fan3}).Distinct("name").OrderBy("name")),
 			[]int64{f.celeb1.ID, f.celeb2.ID}, doCelebrityID)
 		doAssert(t, orm.Query[doStaffTag](db).Distinct("staff", "tag"),
 			[]int64{f.st1.ID}, doStaffTagID)
@@ -157,6 +160,13 @@ func TestDistinctOnBasic(t *testing.T) {
 			t.Fatalf("Count: %v", err)
 		}
 		djangotest.AssertEqual(t, n, int64(4))
+
+		// Combining queries with non-unique query is not allowed.
+		qAssertRunError(t, celebs.Distinct("id").And(celebs),
+			"orm: cannot combine a unique query with a non-unique query")
+		// Combining queries with different distinct_fields is not allowed.
+		qAssertRunError(t, celebs.Distinct("id").And(celebs.Distinct("name")),
+			"orm: cannot combine queries with different distinct fields")
 
 		// Test join unreffing.
 		c1 := orm.Query[doCelebrity](db).Distinct("greatest_fan__id", "greatest_fan__fan_of")

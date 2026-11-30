@@ -97,7 +97,7 @@ func (q *query) compileIn(parent *compiler) (*compiler, error) {
 	if err := c.addFilters(); err != nil {
 		return nil, err
 	}
-	if err := c.resolveAnnotations(len(q.filters)); err != nil {
+	if err := c.resolveAnnotations(len(q.filters), len(q.merges)); err != nil {
 		return nil, err
 	}
 	if q.values != nil && q.values.groups {
@@ -115,12 +115,13 @@ func (q *query) compileIn(parent *compiler) (*compiler, error) {
 }
 
 // resolveAnnotations resolves the annotations that were added before the
-// given number of Filter and Exclude calls and are not resolved yet. An
-// annotation of a name that is annotated already replaces the earlier one in
-// its place, and reads it by that name, as Django's annotate does.
-func (c *compiler) resolveAnnotations(filters int) error {
+// given numbers of Filter and Exclude calls and of merges by And, Or and
+// Xor, and are not resolved yet. An annotation of a name that is annotated
+// already replaces the earlier one in its place, and reads it by that name,
+// as Django's annotate does.
+func (c *compiler) resolveAnnotations(filters, merges int) error {
 	for _, a := range c.q.annotations[c.resolved:] {
-		if a.filters > filters {
+		if a.filters > filters || a.merges > merges {
 			return nil
 		}
 		n, err := c.resolveExpr(a.expr)

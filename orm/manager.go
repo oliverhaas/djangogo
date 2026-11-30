@@ -200,9 +200,10 @@ func managerQuery(db *DB, m *Model, mgr AnyManager) *query {
 }
 
 // hasFilters reports whether q restricts the rows, Django's
-// Query.has_filters: a Filter or Exclude call, or None.
+// Query.has_filters: a Filter or Exclude call, a merge by And, Or or Xor,
+// or None.
 func (q *query) hasFilters() bool {
-	return len(q.filters) > 0 || q.none
+	return len(q.filters) > 0 || len(q.merges) > 0 || q.none
 }
 
 // lookupManager returns the manager of m named name, or an error that names

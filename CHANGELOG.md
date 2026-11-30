@@ -1734,6 +1734,17 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   Q(b=2)`: `orm.Q("a", 1).Xor(orm.Q("b", 2))` holds where an odd number of
   them hold, in `Filter`, `Exclude` and check constraints. Neither backend has
   a logical XOR, so it is written as Django writes it for such a database.
+- `QuerySet.And`, `Or` and `Xor` combine two querysets of a model, as
+  Django's `qs1 & qs2`, `qs1 | qs2` and `qs1 ^ qs2`. `Or` and `Xor` reuse each
+  join of the left queryset to a multi-valued relation once, so that one
+  related row can meet the conditions of both sides; `And` joins the relation
+  again for the right side, as a further `Filter` call does. The result has
+  the ordering of the right queryset, or of the left one when the right has
+  none. A `None` side gives the other side under `Or` and `Xor`, and no rows
+  under `And`. Under `Or` and `Xor` a sliced side takes part through a
+  `pk__in` subquery. A sliced side under `And`, querysets of different models
+  or databases, `Distinct` on one side only, different `Distinct` fields and a
+  side of `Union`, `Intersection` or `Difference` are errors.
 
 ### Changed
 

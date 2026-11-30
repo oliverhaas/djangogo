@@ -21,7 +21,10 @@ type query struct {
 	routing *DB
 	// filters holds one condition per Filter or Exclude call, in call order.
 	// The order matters: each call may change the type of the joins it uses.
-	filters         []Cond
+	filters []Cond
+	// merges holds the querysets that And, Or and Xor merged into the
+	// query, in call order.
+	merges          []filterMerge
 	m2mFilter       *m2mCoreFilter
 	m2mPrefetch     *m2mPrefetchFilter
 	orders          []orderTerm
@@ -98,6 +101,9 @@ type annotation struct {
 	// the later ones, so that it reuses the joins of the earlier filters, as
 	// Django does.
 	filters int
+	// merges is the number of merges by And, Or and Xor before the Annotate
+	// call, which the compiler resolves before the annotation likewise.
+	merges int
 	// alias marks an annotation of Alias, which the rows do not select.
 	alias bool
 }
@@ -155,6 +161,7 @@ func (q *query) forWrite() *query {
 func (q *query) clone() *query {
 	cp := *q
 	cp.filters = append([]Cond(nil), q.filters...)
+	cp.merges = slices.Clone(q.merges)
 	cp.orders = append([]orderTerm(nil), q.orders...)
 	cp.selectRelated = append([]string(nil), q.selectRelated...)
 	cp.prefetchRelated = append([]Prefetch(nil), q.prefetchRelated...)
@@ -352,6 +359,7 @@ func (q *query) addAnnotations(args []any, alias bool) *query {
 			continue
 		}
 		a.filters = len(cp.filters)
+		a.merges = len(cp.merges)
 		a.alias = alias
 		cp.annotations = append(cp.annotations, a)
 	}

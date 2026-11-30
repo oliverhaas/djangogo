@@ -40,6 +40,21 @@ func xorRange(lo, hi int) []int {
 	return out
 }
 
+// Ported from Django: tests/xor_lookups/tests.py::XorLookupsTests.test_filter
+func TestXorLookupsFilter(t *testing.T) {
+	djangotest.EachDB(t, xorModels(), func(t *testing.T, db *orm.DB) {
+		xorSetup(t, db)
+		numbers := orm.Query[xorNumber](db)
+		want := []int{0, 1, 2, 8, 9}
+		djangotest.AssertQuerySetEqual(t,
+			numbers.Filter("num__lte", 7).Xor(numbers.Filter("num__gte", 3)),
+			want, xorNum, djangotest.Unordered())
+		djangotest.AssertQuerySetEqual(t,
+			numbers.Filter(orm.Q("num__lte", 7).Xor(orm.Q("num__gte", 3))),
+			want, xorNum, djangotest.Unordered())
+	})
+}
+
 // Ported from Django: tests/xor_lookups/tests.py::XorLookupsTests.test_filter_multiple
 func TestXorLookupsFilterMultiple(t *testing.T) {
 	djangotest.EachDB(t, xorModels(), func(t *testing.T, db *orm.DB) {
@@ -93,6 +108,18 @@ func TestXorLookupsExclude(t *testing.T) {
 		djangotest.AssertQuerySetEqual(t,
 			orm.Query[xorNumber](db).Exclude(orm.Q("num__lte", 7).Xor(orm.Q("num__gte", 3))),
 			xorRange(3, 8), xorNum, djangotest.Unordered())
+	})
+}
+
+// Ported from Django: tests/xor_lookups/tests.py::XorLookupsTests.test_stages
+func TestXorLookupsStages(t *testing.T) {
+	djangotest.EachDB(t, xorModels(), func(t *testing.T, db *orm.DB) {
+		xorSetup(t, db)
+		numbers := orm.Query[xorNumber](db)
+		djangotest.AssertQuerySetEqual(t,
+			numbers.Filter("num__gte", 0).Xor(numbers.Filter("num__lte", 11)), []int{}, xorNum)
+		djangotest.AssertQuerySetEqual(t,
+			numbers.Filter("num__gt", 0).Xor(numbers.Filter("num__lt", 11)), []int{0}, xorNum)
 	})
 }
 

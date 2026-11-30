@@ -83,15 +83,20 @@ func TestQueriesTicket7096(t *testing.T) {
 }
 
 // Ported from Django: tests/queries/tests.py::Queries1Tests.test_ticket7181
-//
-// The assertions that merge querysets with | and & are not ported: the ORM
-// combines conditions with Q, not querysets.
 func TestQueriesTicket7181(t *testing.T) {
 	djangotest.EachDB(t, qModels(), func(t *testing.T, db *orm.DB) {
 		qSetUp(t, db)
 		// Where NULL sorts depends on the database, so only the row count is
 		// checked: ordering through a nullable relation must not drop rows.
 		djangotest.AssertEqual(t, len(mustAll(t, orm.Query[qTag](db).OrderBy("parent__name"))), 5)
+
+		// Empty querysets can be merged with others.
+		notes := orm.Query[qNote](db).OrderBy("note")
+		all := []string{"n1", "n2", "n3"}
+		djangotest.AssertQuerySetEqual(t, notes.None().Or(notes), all, qNoteName)
+		djangotest.AssertQuerySetEqual(t, notes.Or(notes.None()), all, qNoteName)
+		djangotest.AssertQuerySetEqual(t, notes.None().And(notes), []string{}, qNoteName)
+		djangotest.AssertQuerySetEqual(t, notes.And(notes.None()), []string{}, qNoteName)
 	})
 }
 
