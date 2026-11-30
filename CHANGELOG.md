@@ -1570,6 +1570,13 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   a tag with positional and name=value arguments, as Django's `simple_tag`,
   `simple_block_tag` and `inclusion_tag` do. A custom tag compiles its body
   with `TagParser.ParseBlock` and renders it with `TagContext.Render`.
+- A template showed a time in its own location, usually UTC. With
+  `Settings.UseTZ` it now shows the time in the current time zone: the one
+  that `timezone.Activate` sets on the context of the request, or else
+  `Settings.TimeZone`. The `timezone` package ports
+  `django.utils.timezone`. The tags `{% localtime %}`, `{% timezone %}` and
+  `{% get_current_timezone %}`, the filters `localtime`, `utc` and
+  `timezone`, and `templates.TimeZoneProcessor` port Django's `tz` library.
 - Flat pages in the admin: `flatpages.Admin` and `flatpages.NewForm` reject
   a URL without its slashes or with the URL of another page of the same
   site. `flatpages.Sitemap` lists the public pages of a site, and the
@@ -1746,8 +1753,8 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `sidebar` and `extrabody`. The app list of the index hides its table head
   visually, and a link in a popup changelist carries `data-popup-opener`.
 - `{% now %}` printed the time in the server's local time zone. It now prints
-  it in `Settings.TimeZone` (`templates.TimeZone`, UTC by default), as Django
-  prints it in `TIME_ZONE`.
+  it in the current time zone, `Settings.TimeZone` (UTC by default) unless
+  the request activates another one, as Django does.
 - A command error prints as `CommandError: ...` without a stack trace. Exit
   code 1 is a command error and 2 a usage error. The hints of `migrate` and
   `makemigrations` name the program that runs. `startproject` and `startapp`

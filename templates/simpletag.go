@@ -156,7 +156,7 @@ func (c *TagContext) include(name string, values map[string]any) (string, error)
 		return "", err
 	}
 	inc := internalContext(c.ctx, st)
-	conv := converter{lookup: st.engine.modelLookup()}
+	conv := converter{lookup: st.engine.modelLookup(), zone: &st.zone}
 	for k, v := range values {
 		inc[k] = conv.value(v, 0)
 	}

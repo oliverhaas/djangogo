@@ -19,6 +19,7 @@ import (
 // Ported from Django: tests/template_tests/filter_tests/test_date.py::DateTests.test_date08
 // Ported from Django: tests/template_tests/filter_tests/test_date.py::DateTests.test_date09
 func TestDate(t *testing.T) {
+	noUseTZ(t)
 	runRenderCases(t, []renderCase{
 		{name: "test_date01", src: `{{ d|date:"m" }}`, ctx: map[string]any{"d": time.Date(2008, 1, 1, 0, 0, 0, 0, time.UTC)}, want: "01"},
 		{name: "test_date01_orm_date", src: `{{ d|date:"m" }}`, ctx: map[string]any{"d": orm.NewDate(2008, 1, 1)}, want: "01"},

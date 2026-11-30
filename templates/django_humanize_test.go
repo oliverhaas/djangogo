@@ -8,6 +8,7 @@ import (
 
 	"github.com/oliverhaas/djangogo/orm"
 	"github.com/oliverhaas/djangogo/templates"
+	"github.com/oliverhaas/djangogo/timezone"
 )
 
 // humanizeNow is the fixed current time of Django's humanize tests,
@@ -32,12 +33,10 @@ func humanizeCases(filter string, inputs []any, wants []string) []renderCase {
 	return cases
 }
 
-// setTimeZone sets templates.TimeZone until the test ends.
+// setTimeZone sets the default time zone until the test ends.
 func setTimeZone(t *testing.T, loc *time.Location) {
 	t.Helper()
-	saved := templates.TimeZone
-	t.Cleanup(func() { templates.TimeZone = saved })
-	templates.TimeZone = loc
+	t.Cleanup(timezone.Configure(timezone.Config{Location: loc, UseTZ: true}))
 }
 
 // Ported from Django: tests/humanize_tests/tests.py::HumanizeTests.test_ordinal

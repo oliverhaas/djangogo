@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oliverhaas/djangogo/templates"
+	"github.com/oliverhaas/djangogo/timezone"
 )
 
 // TestNowTag ports Django's NowTagTests.
@@ -21,7 +21,7 @@ import (
 func TestNowTag(t *testing.T) {
 	// Django builds the expected value from the current date, as here, in
 	// the current time zone.
-	now := time.Now().In(templates.TimeZone)
+	now := time.Now().In(timezone.Default())
 	day, month, year := now.Day(), int(now.Month()), now.Year()
 	today := fmt.Sprintf("%d %d %d", day, month, year)
 	runRenderCases(t, []renderCase{

@@ -181,6 +181,9 @@ type converter struct {
 	// ancestors tracks model instances currently being converted on this call
 	// stack to break circular relation back-references.
 	ancestors map[modelVisitKey]bool
+	// zone is the time zone state of the render that the converted times
+	// print in, nil outside a render.
+	zone *zoneState
 }
 
 // value returns v as the template should see it.
@@ -202,16 +205,22 @@ func (c converter) wrap(m map[string]any) any {
 func (c converter) convert(v any, depth int) (any, bool) {
 	switch x := v.(type) {
 	case nil, string, bool, int, int64, float64, modelView,
-		templateTime, templateDate, templateTimeOfDay, templateDuration,
+		templateDate, templateTimeOfDay, templateDuration,
 		orm.Decimal, orm.UUID:
 		return v, false
+	case templateTime:
+		if c.zone == nil || x.zone == c.zone {
+			return v, false
+		}
+		x.zone = c.zone
+		return x, true
 	case time.Time:
-		return templateTime{x}, true
+		return templateTime{Time: x, zone: c.zone}, true
 	case *time.Time:
 		if x == nil {
 			return nil, true
 		}
-		return templateTime{*x}, true
+		return templateTime{Time: *x, zone: c.zone}, true
 	case orm.Date:
 		return templateDate{x}, true
 	case *orm.Date:
@@ -719,7 +728,7 @@ func methodsOf(t reflect.Type) []modelMethod {
 // result goes through a converter, so a method may return model instances;
 // they take the render form, because only a template sees them.
 func (c converter) method(ptr reflect.Value, meth modelMethod) func() (any, error) {
-	inner := converter{lookup: c.lookup}
+	inner := converter{lookup: c.lookup, zone: c.zone}
 	return func() (any, error) {
 		res := ptr.Method(meth.index).Call(nil)
 		if meth.withErr && !res[1].IsNil() {

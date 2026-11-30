@@ -15,6 +15,7 @@ import (
 // Ported from Django: tests/template_tests/filter_tests/test_time.py::TimeTests.test_time05
 // Ported from Django: tests/template_tests/filter_tests/test_time.py::TimeTests.test_time06
 func TestTime(t *testing.T) {
+	noUseTZ(t)
 	tzPlus0315 := time.FixedZone("+0315", 3*3600+15*60)
 	runRenderCases(t, []renderCase{
 		{name: "test_time00", src: "{{ dt|time }}", ctx: map[string]any{"dt": orm.NewTime(16, 25, 0, 0)}, want: "4:25 p.m."},

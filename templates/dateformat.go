@@ -36,7 +36,7 @@ var apMonths = [...]string{
 func Localize(v any) (s string, ok bool) {
 	switch x := v.(type) {
 	case time.Time:
-		return templateTime{x}.String(), true
+		return formatDate(x, namedDateFormats["DATETIME_FORMAT"]), true
 	case orm.Date:
 		return templateDate{x}.String(), true
 	case orm.Time:
@@ -47,14 +47,31 @@ func Localize(v any) (s string, ok bool) {
 
 // templateTime is the form a time.Time has inside a render. Printed bare it
 // reads like Django prints a datetime ("Dec. 25, 2024, 3:30 p.m."), where Go's
-// own String gives "2024-12-25 15:30:00 +0000 UTC". The methods of time.Time
-// stay reachable from a template ({{ t.Year }}).
+// own String gives "2024-12-25 15:30:00 +0000 UTC", and it shows the time in
+// the current time zone of the render. The methods of time.Time stay
+// reachable from a template ({{ t.Year }}) and read the time as it is.
 type templateTime struct {
 	time.Time
+	// zone is the time zone state of the render, nil outside a render.
+	zone *zoneState
+	// fixed is set on the result of the localtime, utc and timezone filters,
+	// which shows the time in its own location, Django's
+	// convert_to_local_time False.
+	fixed bool
+}
+
+// local returns the time as the template shows it.
+func (t templateTime) local() time.Time {
+	if t.fixed {
+		return t.Time
+	}
+	return localTime(t.Time, t.zone)
 }
 
 // String formats the time with Django's DATETIME_FORMAT.
-func (t templateTime) String() string { return formatDate(t.Time, namedDateFormats["DATETIME_FORMAT"]) }
+func (t templateTime) String() string {
+	return formatDate(t.local(), namedDateFormats["DATETIME_FORMAT"])
+}
 
 // templateDate is the render-side view of orm.Date. Printed bare it uses
 // Django's DATE_FORMAT ("Dec. 25, 2024") instead of ISO "2024-12-25", while
@@ -162,12 +179,12 @@ func asTime(v *pongo2.Value) (time.Time, bool) {
 func asDateOrTime(v *pongo2.Value) (tm time.Time, hasDate, hasTime, hasZone, ok bool) {
 	switch t := v.Interface().(type) {
 	case time.Time:
-		return t, true, true, true, true
+		return localTime(t, nil), true, true, true, true
 	case templateTime:
-		return t.Time, true, true, true, true
+		return t.local(), true, true, true, true
 	case *time.Time:
 		if t != nil {
-			return *t, true, true, true, true
+			return localTime(*t, nil), true, true, true, true
 		}
 	case orm.Date:
 		if !t.IsZero() {

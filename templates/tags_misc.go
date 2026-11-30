@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/flosch/pongo2/v6"
+
+	"github.com/oliverhaas/djangogo/timezone"
 )
 
 // writeOutput writes a tag's result the way a variable is printed: escaped
@@ -274,18 +276,18 @@ type nowTagNode struct {
 // timeNow returns the current time; a test replaces it.
 var timeNow = time.Now
 
-// TimeZone is the current time zone of the templates, Django's TIME_ZONE: the
-// {% now %} tag prints the time in it. It is UTC unless the application sets
-// it from Settings.TimeZone.
-var TimeZone = time.UTC
-
-// Execute prints or stores the current time in the given format.
+// Execute prints or stores the current time in the given format, in the
+// current time zone with USE_TZ and in the default one without it.
 func (n *nowTagNode) Execute(ctx *pongo2.ExecutionContext, w pongo2.TemplateWriter) *pongo2.Error {
 	format, err := n.format.Evaluate(ctx)
 	if err != nil {
 		return err
 	}
-	out := formatDate(timeNow().In(TimeZone), format.String())
+	loc := timezone.Default()
+	if st := stateFrom(ctx); st != nil && timezone.CurrentConfig().UseTZ {
+		loc = st.zone.loc
+	}
+	out := formatDate(timeNow().In(loc), format.String())
 	if n.asVar != "" {
 		ctx.Private[n.asVar] = out
 		return nil

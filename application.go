@@ -27,6 +27,7 @@ import (
 	"github.com/oliverhaas/djangogo/sites"
 	"github.com/oliverhaas/djangogo/staticfiles"
 	"github.com/oliverhaas/djangogo/templates"
+	"github.com/oliverhaas/djangogo/timezone"
 	"github.com/oliverhaas/djangogo/urls"
 	"github.com/oliverhaas/djangogo/views"
 )
@@ -156,6 +157,10 @@ func New(settings conf.Settings, appConfigs ...apps.Config) (*Application, error
 	}
 	app.configureFiles()
 	sites.Configure(sites.Config{SiteID: app.Settings.SiteID})
+	// Validate reports a TimeZone that does not load; the default time zone
+	// is then UTC.
+	loc, _ := app.Settings.Location()
+	timezone.Configure(timezone.Config{Location: loc, UseTZ: app.Settings.UseTZ})
 	// The receivers of post_migrate that contenttypes, auth and sites connect
 	// when they are ready, so they run before the hooks of the project.
 	if appReg.IsInstalled(contenttypes.App{}.Name()) {
@@ -273,10 +278,6 @@ func (a *Application) templateEngine() (*templates.Engine, error) {
 	// templates package; it is written only when it changes.
 	if s.StaticURL != "" && templates.StaticBase != s.StaticURL {
 		templates.StaticBase = s.StaticURL
-	}
-	// {% now %} prints the time in TIME_ZONE, global to the package as well.
-	if loc, err := s.Location(); err == nil && templates.TimeZone.String() != loc.String() {
-		templates.TimeZone = loc
 	}
 	return engine, nil
 }

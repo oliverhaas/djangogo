@@ -139,6 +139,7 @@ go run . startproject --template https://example.com/blog_template.tgz blog
 | `templates`       | A pongo2 engine with Django's tags and filters, humanize's among them.     |
 | `forms`           | Form fields, widgets, file uploads, and `ModelForm` from model metadata.   |
 | `validators`      | Django's validators and `ValidationError`, shared by models and forms.     |
+| `timezone`        | The default time zone of the settings and the current one of a request.  |
 | `admin`           | The admin site: changelist, actions, add/change/delete, history, permissions. |
 | `scaffold`        | Project and app scaffolding used by `startproject`/`startapp`.             |
 | `contenttypes`    | Content types of the installed models.                                     |
@@ -243,8 +244,11 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
   migration runs, where Django asks for a default. A change
   to the type of a primary key does not change the foreign keys that reference
   it, and PostgreSQL rejects it.
-- **Templates:** the engine is built on pongo2. The `i18n`, `l10n`, `tz` and
-  `cache` tag libraries are missing, and output is English only.
+- **Templates:** the engine is built on pongo2. The `i18n`, `l10n` and
+  `cache` tag libraries are missing, and output is English only. A time
+  that a template reaches through a struct or a method that is not of a
+  model shows in the default time zone, not in the current one of the
+  request.
   `{% lorem %}` is pongo2's tag. A relation renders empty unless the view
   loaded it with `SelectRelated` or `PrefetchRelated`. Custom filters and
   tags come from a `templates.Library` that `templates.Register` adds to

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"slices"
 
+	"github.com/oliverhaas/djangogo/timezone"
 	"github.com/oliverhaas/djangogo/urls"
 )
 
@@ -116,6 +117,13 @@ func resolverMatchView(m *urls.ResolverMatch) map[string]any {
 		"kwargs":     map[string]any(m.Kwargs),
 		"args":       m.Args,
 	}
+}
+
+// TimeZoneProcessor adds TIME_ZONE, the name of the current time zone of
+// the request, Django's django.template.context_processors.tz. Add it with
+// Engine.AddContextProcessor; it runs for RenderRequest.
+func TimeZoneProcessor(r *http.Request) map[string]any {
+	return map[string]any{"TIME_ZONE": timezone.CurrentName(r.Context())}
 }
 
 // StaticProcessor is Django's context processor "static": it adds STATIC_URL,

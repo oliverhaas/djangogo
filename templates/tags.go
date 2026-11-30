@@ -93,6 +93,9 @@ func registerTags() {
 	mustRegister("partial", partialTagParser)
 	mustRegister(partialTemplateTag, partialTemplateTagParser)
 	mustRegister(extendsVarTag, extendsVarTagParser)
+	mustRegister("localtime", localtimeTagParser)
+	mustRegister("timezone", timezoneTagParser)
+	mustRegister("get_current_timezone", getCurrentTimezoneTagParser)
 }
 
 // mustRegister registers a tag and panics if pongo2 rejects it. A rejection means

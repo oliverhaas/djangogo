@@ -12,6 +12,7 @@ import (
 	"github.com/flosch/pongo2/v6"
 
 	"github.com/oliverhaas/djangogo/orm"
+	"github.com/oliverhaas/djangogo/timezone"
 )
 
 // The filters of django.contrib.humanize: ordinal, intcomma, intword,
@@ -342,18 +343,20 @@ func calendarDay(t time.Time) time.Time {
 // filterNaturalday implements humanize's naturalday: "today", "tomorrow" or
 // "yesterday" for a date or a time on one of these days, and otherwise the
 // date in the format of the argument or DATE_FORMAT, as the date filter
-// writes it. A time is compared in TimeZone, as Django compares it in the
-// current time zone; a value that is no date is given back as it is.
+// writes it. A time is compared in the current time zone and a date in the
+// default one, as Django compares them; a value that is no date is given
+// back as it is.
 func filterNaturalday(in, param *pongo2.Value) (*pongo2.Value, *pongo2.Error) {
 	t, hasDate, hasTime, _, ok := asDateOrTime(in)
 	if !ok || !hasDate {
 		return in, nil
 	}
+	loc := timezone.Default()
 	if hasTime {
-		t = t.In(TimeZone)
+		loc = t.Location()
 	}
 	day := calendarDay(t)
-	switch day.Sub(calendarDay(timeNow().In(TimeZone))) / (24 * time.Hour) {
+	switch day.Sub(calendarDay(timeNow().In(loc))) / (24 * time.Hour) {
 	case 0:
 		return pongo2.AsValue("today"), nil
 	case 1:
@@ -423,15 +426,15 @@ func naturalTime(t, now time.Time) string {
 // filterNaturaltime implements humanize's naturaltime: how long ago or from
 // now a time is, in seconds, minutes or hours ("30 seconds ago", "an hour
 // from now") for less than a day and as timesince writes it for more ("1
-// day, 2 hours ago"). A date counts from midnight in TimeZone; a value that
-// is no date or time is given back as it is.
+// day, 2 hours ago"). A date counts from midnight in the default time zone;
+// a value that is no date or time is given back as it is.
 func filterNaturaltime(in, _ *pongo2.Value) (*pongo2.Value, *pongo2.Error) {
 	t, hasDate, hasTime, _, ok := asDateOrTime(in)
 	if !ok || !hasDate {
 		return in, nil
 	}
 	if !hasTime {
-		t = time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, TimeZone)
+		t = time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, timezone.Default())
 	}
 	return pongo2.AsValue(naturalTime(t, timeNow())), nil
 }

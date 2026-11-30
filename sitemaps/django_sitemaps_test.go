@@ -14,6 +14,7 @@ import (
 	"github.com/oliverhaas/djangogo/sitemaps"
 	"github.com/oliverhaas/djangogo/sites"
 	"github.com/oliverhaas/djangogo/templates"
+	"github.com/oliverhaas/djangogo/timezone"
 	"github.com/oliverhaas/djangogo/urls"
 	"github.com/oliverhaas/djangogo/views"
 )
@@ -552,7 +553,11 @@ func TestSitemapGetLatestLastmod(t *testing.T) {
 }
 
 // Ported from Django: tests/sitemaps_tests/test_http.py::HTTPSitemapTests.test_sitemap_latest_lastmod_timezone
+//
+// The settings of Django's test suite turn USE_TZ off, so the time keeps
+// its own offset.
 func TestSitemapLatestLastmodTimezone(t *testing.T) {
+	t.Cleanup(timezone.Configure(timezone.Config{UseTZ: false}))
 	sitemapTests(t, func(t *testing.T, e *sitemapEnv) {
 		resp := get(t, e.client(t), "/lastmod/latest-lastmod-timezone-sitemap.xml")
 		djangotest.AssertContains(t, resp, "<lastmod>2013-03-13T10:00:00-05:00</lastmod>")

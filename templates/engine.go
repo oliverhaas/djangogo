@@ -61,6 +61,9 @@ type renderState struct {
 	// variant of it.
 	current string
 	source  []byte
+	// zone is the time zone the render shows times in. The times of the
+	// context point to it, see templateTime.
+	zone zoneState
 }
 
 // stateFrom returns the renderState of the render ctx belongs to, or nil for a
@@ -94,15 +97,16 @@ func (e *Engine) Sources() []string { return e.loader.labels() }
 // state and this engine's resolver. The caller's map is copied, never mutated.
 func (e *Engine) context(ctx map[string]any, st *renderState) pongo2.Context {
 	pc := make(pongo2.Context, len(ctx)+2)
-	conv := converter{lookup: e.modelLookup()}
+	if st == nil {
+		st = &renderState{}
+	}
+	st.zone = zoneOf(st)
+	conv := converter{lookup: e.modelLookup(), zone: &st.zone}
 	for k, v := range ctx {
 		pc[k] = conv.value(v, 0)
 	}
 	if e.resolver != nil {
 		pc[resolverContextKey] = e.resolver
-	}
-	if st == nil {
-		st = &renderState{}
 	}
 	st.engine = e
 	pc[stateContextKey] = st
