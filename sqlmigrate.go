@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/oliverhaas/djangogo/conf"
 	"github.com/oliverhaas/djangogo/migrations"
 )
 
@@ -28,6 +29,8 @@ func (c *sqlmigrateCommand) Run(args []string) error {
 		fs.PrintDefaults()
 	}
 	backwards := fs.Bool("backwards", false, "print the SQL that unapplies the migration")
+	database := fs.String("database", conf.DefaultDatabaseAlias,
+		"Nominates a database to create SQL for. Defaults to the \"default\" database.")
 	pos, err := parseInterleaved(fs, args)
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -39,12 +42,13 @@ func (c *sqlmigrateCommand) Run(args []string) error {
 		return commandError(2, "sqlmigrate takes an app label and a migration name")
 	}
 	// The dialect of the database decides how the SQL looks.
-	if app.DB == nil {
-		return errNoDatabase
+	db, err := app.commandDB(*database)
+	if err != nil {
+		return err
 	}
 
 	ctx := context.Background()
-	loader, err := migrations.NewLoader(ctx, app.Migrations, app.DB, app.Apps.Names())
+	loader, err := migrations.NewLoader(ctx, app.Migrations, db, app.Apps.Names())
 	if err != nil {
 		return err
 	}
@@ -65,7 +69,7 @@ func (c *sqlmigrateCommand) Run(args []string) error {
 		return err
 	}
 
-	statements, err := loader.CollectSQL(ctx, app.DB.Dialect(), []migrations.PlanStep{{Migration: m, Backwards: *backwards}})
+	statements, err := loader.CollectSQL(ctx, db.Dialect(), []migrations.PlanStep{{Migration: m, Backwards: *backwards}})
 	if err != nil {
 		return err
 	}

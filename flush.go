@@ -53,11 +53,9 @@ func (c *flushCommand) Flags(fs *flag.FlagSet) {
 // tables, and runs the application's post-migrate hooks.
 func (c *flushCommand) Run(_ []string) error {
 	a := c.app
-	if err := checkDatabaseAliases(a.Settings, []string{c.database}); err != nil {
+	db, err := a.commandDB(c.database)
+	if err != nil {
 		return err
-	}
-	if a.DB == nil {
-		return errNoDatabase
 	}
 
 	dbCfg := a.Settings.DefaultDatabase()
@@ -88,8 +86,8 @@ func (c *flushCommand) Run(_ []string) error {
 	tables := installedModelTables(a.Models)
 	ctx := context.Background()
 	if len(tables) > 0 {
-		err := a.DB.Atomic(ctx, func(txCtx context.Context) error {
-			return orm.Flush(txCtx, a.DB, tables...)
+		err := db.Atomic(ctx, func(txCtx context.Context) error {
+			return orm.Flush(txCtx, db, tables...)
 		})
 		if err != nil {
 			return manage.Errorf(
@@ -112,7 +110,7 @@ func (c *flushCommand) Run(_ []string) error {
 			}
 		}
 		for _, hook := range a.postMigrate {
-			if err := hook(ctx, a.DB); err != nil {
+			if err := hook(ctx, db); err != nil {
 				return fmt.Errorf("djangogo: post-migrate hook: %w", err)
 			}
 		}

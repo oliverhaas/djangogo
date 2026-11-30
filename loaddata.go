@@ -80,11 +80,9 @@ func (c *loaddataCommand) Run(fixtureLabels []string) error {
 		}
 	}
 	a := c.app
-	if err := checkDatabaseAliases(a.Settings, []string{c.database}); err != nil {
+	db, err := a.commandDB(c.database)
+	if err != nil {
 		return err
-	}
-	if a.DB == nil {
-		return errNoDatabase
 	}
 	excludedModels, excludedApps, err := parseAppsAndModelLabels(a, c.exclude)
 	if err != nil {
@@ -93,6 +91,7 @@ func (c *loaddataCommand) Run(fixtureLabels []string) error {
 
 	state := &loaddataState{
 		cmd:                  c,
+		db:                   db,
 		excludedModels:       excludedModels,
 		excludedApps:         excludedApps,
 		serializationFormats: serializers.PublicFormats(),
@@ -116,14 +115,14 @@ func (c *loaddataCommand) Run(fixtureLabels []string) error {
 	}
 
 	ctx := context.Background()
-	err = a.DB.Atomic(ctx, func(txCtx context.Context) error {
+	err = db.Atomic(ctx, func(txCtx context.Context) error {
 		for _, label := range fixtureLabels {
 			if err := state.loadLabel(txCtx, label); err != nil {
 				return err
 			}
 		}
 		for _, obj := range state.objsWithDeferredFields {
-			if err := obj.SaveDeferredFields(txCtx, a.DB); err != nil {
+			if err := obj.SaveDeferredFields(txCtx, db); err != nil {
 				return err
 			}
 		}
@@ -132,7 +131,7 @@ func (c *loaddataCommand) Run(fixtureLabels []string) error {
 		for i, m := range state.loadedModels {
 			tableNames[i] = m.Table()
 		}
-		if err := orm.CheckForeignKeys(txCtx, a.DB, tableNames...); err != nil {
+		if err := orm.CheckForeignKeys(txCtx, db, tableNames...); err != nil {
 			return manage.Errorf("Problem installing fixtures: %w", err)
 		}
 
@@ -177,6 +176,7 @@ type fixtureMatch struct {
 // loaddataState holds the per-run state of a loaddata execution.
 type loaddataState struct {
 	cmd                    *loaddataCommand
+	db                     *orm.DB
 	excludedModels         map[*orm.Model]bool
 	excludedApps           map[string]bool
 	serializationFormats   []string
@@ -193,7 +193,7 @@ type loaddataState struct {
 
 // resetSequences resets database sequences for the loaded models.
 func (s *loaddataState) resetSequences(ctx context.Context) error {
-	db := s.cmd.app.DB
+	db := s.db
 	if db.Dialect().Name() == "postgres" && s.cmd.verbosity >= 2 {
 		hasSeq := false
 		for _, m := range s.loadedModels {
@@ -244,7 +244,7 @@ func (s *loaddataState) loadLabel(ctx context.Context, fixtureLabel string) erro
 		}
 
 		var loadErr error
-		for obj, err := range serializers.Deserialize(ctx, a.DB, serFmt, rc, opts...) {
+		for obj, err := range serializers.Deserialize(ctx, s.db, serFmt, rc, opts...) {
 			if err != nil {
 				loadErr = err
 				break
@@ -296,7 +296,7 @@ func (s *loaddataState) saveObj(ctx context.Context, obj *serializers.Deserializ
 		s.loadedModelSet[obj.Model] = true
 		s.loadedModels = append(s.loadedModels, obj.Model)
 	}
-	if err := obj.Save(ctx, s.cmd.app.DB); err != nil {
+	if err := obj.Save(ctx, s.db); err != nil {
 		return false, manage.Errorf("Could not load %s(pk=%s): %w",
 			obj.Model.Label(), formatDeserializedPK(obj), err)
 	}

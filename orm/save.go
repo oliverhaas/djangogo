@@ -119,7 +119,7 @@ func insertFrom(ctx context.Context, db *DB, m *Model, v reflect.Value, from int
 		}
 	}
 	if err := db.insertParts(ctx, m, v, from, update); err != nil {
-		markForRollbackOnError(ctx, err)
+		db.markForRollbackOnError(ctx, err)
 		return err
 	}
 	// The row holds every field of v now.
@@ -215,7 +215,7 @@ func saveObject(ctx context.Context, db *DB, m *Model, v reflect.Value, opts []S
 		if len(own) > 0 || len(cfg.updateFields) == 0 {
 			updated, err = db.updatePart(ctx, m, part, v, own)
 			if err != nil {
-				markForRollbackOnError(ctx, err)
+				db.markForRollbackOnError(ctx, err)
 				return err
 			}
 		} else {
@@ -228,7 +228,7 @@ func saveObject(ctx context.Context, db *DB, m *Model, v reflect.Value, opts []S
 		if forced {
 			err := fmt.Errorf("orm: save %s: save with update_fields did not affect any rows: %w",
 				m.Name(), ErrDoesNotExist)
-			markForRollbackOnError(ctx, err)
+			db.markForRollbackOnError(ctx, err)
 			return err
 		}
 		return insertFrom(ctx, db, m, v, i, false)

@@ -248,7 +248,7 @@ func (p *updatePlan) execRelated(ctx context.Context, q *query) (int64, error) {
 	rows, err := q.db.conn(ctx).QueryContext(ctx, w.String(), w.args...)
 	if err != nil {
 		err = fmt.Errorf("orm: update %s: %w", q.model.Name(), err)
-		markForRollbackOnError(ctx, err)
+		q.db.markForRollbackOnError(ctx, err)
 		return 0, err
 	}
 	var keys [][]any
@@ -330,7 +330,7 @@ func execUpdateByKeys(ctx context.Context, db *DB, d Dialect, m *Model, pk *Fiel
 		res, err := db.conn(ctx).ExecContext(ctx, w.String(), w.args...)
 		if err != nil {
 			err = fmt.Errorf("orm: update %s: %w", m.Name(), err)
-			markForRollbackOnError(ctx, err)
+			db.markForRollbackOnError(ctx, err)
 			return 0, err
 		}
 		n, err := res.RowsAffected()

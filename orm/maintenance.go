@@ -43,7 +43,7 @@ func Flush(ctx context.Context, db *DB, tables ...string) error {
 	}
 	for _, stmt := range stmts {
 		if _, err := db.conn(ctx).ExecContext(ctx, stmt); err != nil {
-			markForRollbackOnError(ctx, err)
+			db.markForRollbackOnError(ctx, err)
 			return fmt.Errorf("orm: flush: %w", db.classify(err))
 		}
 	}
@@ -82,7 +82,7 @@ func ResetSequences(ctx context.Context, db *DB, models ...*Model) error {
 			strings.ReplaceAll(pk.Column, "'", "''") + "'), coalesce(max(" + col + "), 1), max(" + col +
 			") IS NOT null) FROM " + d.Quote(m.Table())
 		if _, err := db.conn(ctx).ExecContext(ctx, stmt); err != nil {
-			markForRollbackOnError(ctx, err)
+			db.markForRollbackOnError(ctx, err)
 			return fmt.Errorf("orm: reset sequence of %s: %w", m.Table(), err)
 		}
 	}
@@ -103,11 +103,11 @@ func CheckForeignKeys(ctx context.Context, db *DB, tables ...string) error {
 	switch db.dialect.Name() {
 	case "postgres":
 		if _, err := db.conn(ctx).ExecContext(ctx, "SET CONSTRAINTS ALL IMMEDIATE"); err != nil {
-			markForRollbackOnError(ctx, err)
+			db.markForRollbackOnError(ctx, err)
 			return db.classify(err)
 		}
 		if _, err := db.conn(ctx).ExecContext(ctx, "SET CONSTRAINTS ALL DEFERRED"); err != nil {
-			markForRollbackOnError(ctx, err)
+			db.markForRollbackOnError(ctx, err)
 			return err
 		}
 		return nil

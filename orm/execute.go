@@ -418,7 +418,7 @@ func (q *query) update(ctx context.Context, assignments []any) (int64, error) {
 	result, err := q.db.conn(ctx).ExecContext(ctx, query, args...)
 	if err != nil {
 		err = fmt.Errorf("orm: update %s: %w", q.model.Name(), err)
-		markForRollbackOnError(ctx, err)
+		q.db.markForRollbackOnError(ctx, err)
 		return 0, err
 	}
 	affected, err := result.RowsAffected()
@@ -462,7 +462,7 @@ func (qs *QuerySet[T]) deleteRows(ctx context.Context) (int64, error) {
 	result, err := qs.q.db.conn(ctx).ExecContext(ctx, query, args...)
 	if err != nil {
 		err = fmt.Errorf("orm: delete %s: %w", qs.q.model.Name(), err)
-		markForRollbackOnError(ctx, err)
+		qs.q.db.markForRollbackOnError(ctx, err)
 		return 0, err
 	}
 	affected, err := result.RowsAffected()

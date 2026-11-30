@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oliverhaas/djangogo/conf"
 	"github.com/oliverhaas/djangogo/migrations"
 )
 
@@ -34,6 +35,8 @@ func (c *showmigrationsCommand) Run(args []string) error {
 	fs.BoolVar(&list, "l", false, "short for --list")
 	fs.BoolVar(&plan, "plan", false, "show all migrations in the order they are applied")
 	fs.BoolVar(&plan, "p", false, "short for --plan")
+	database := fs.String("database", conf.DefaultDatabaseAlias,
+		"Nominates a database to show migrations for. Defaults to the \"default\" database.")
 	c.verbosity = 1
 	c.verbosity.declare(fs)
 	labels, err := parseInterleaved(fs, args)
@@ -47,9 +50,13 @@ func (c *showmigrationsCommand) Run(args []string) error {
 		return commandError(2, "argument --plan: not allowed with argument --list")
 	}
 
+	if err := checkDatabaseAliases(app.Settings, []string{*database}); err != nil {
+		return err
+	}
 	// Without a database nothing counts as applied.
+	db := app.Database(*database)
 	ctx := context.Background()
-	loader, err := migrations.NewLoader(ctx, app.Migrations, app.DB, app.Apps.Names())
+	loader, err := migrations.NewLoader(ctx, app.Migrations, db, app.Apps.Names())
 	if err != nil {
 		return err
 	}
@@ -61,8 +68,8 @@ func (c *showmigrationsCommand) Run(args []string) error {
 		return nil
 	}
 	recorded := map[migrations.Key]time.Time{}
-	if app.DB != nil {
-		if recorded, err = migrations.NewRecorder(app.DB).AppliedMigrations(ctx); err != nil {
+	if db != nil {
+		if recorded, err = migrations.NewRecorder(db).AppliedMigrations(ctx); err != nil {
 			return err
 		}
 	}

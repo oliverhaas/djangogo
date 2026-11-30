@@ -57,13 +57,14 @@ func (e *AmbiguityError) Error() string {
 type InconsistentMigrationHistoryError struct {
 	Migration  Key
 	Dependency Key
+	// Database is the alias of the database with the history.
+	Database string
 }
 
-// Error returns Django's message. Django names the database alias at the end;
-// a Djan-Go-Go project has one database, reported as 'default'.
+// Error returns Django's message.
 func (e *InconsistentMigrationHistoryError) Error() string {
-	return fmt.Sprintf("Migration %s is applied before its dependency %s on database 'default'.",
-		e.Migration, e.Dependency)
+	return fmt.Sprintf("Migration %s is applied before its dependency %s on database '%s'.",
+		e.Migration, e.Dependency, e.Database)
 }
 
 // IrreversibleError reports an attempt to unapply a migration that contains an

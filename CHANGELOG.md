@@ -1601,6 +1601,14 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   site. `flatpages.Sitemap` lists the public pages of a site, and the
   `{% get_flatpages %}` tag of `flatpages.Library` lists the pages of the
   current site in a template.
+- Multiple databases: a `--database` option that named another database
+  still ran the command on the default database. The application now opens
+  every alias of `Settings.Databases` (`Application.Database`), and
+  `migrate`, `showmigrations`, `sqlmigrate`, `createsuperuser`,
+  `changepassword`, `flush`, `loaddata`, `dumpdata` and
+  `remove_stale_contenttypes` use the database of `--database`. An atomic
+  block on one database no longer holds the queries of another, and
+  `orm.WithAlias` names the alias of a handle.
 
 ### Changed
 

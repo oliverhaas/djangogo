@@ -14,7 +14,7 @@ import (
 // the related manager's create(), get_or_create() and update_or_create()
 // outside an atomic block, and only their writes mark it.
 func runInTx(ctx context.Context, db *DB, fn func(context.Context) error) error {
-	if txStateFrom(ctx) != nil {
+	if db.txState(ctx) != nil {
 		return fn(ctx)
 	}
 	return db.Atomic(ctx, fn)

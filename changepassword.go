@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/oliverhaas/djangogo/auth"
+	"github.com/oliverhaas/djangogo/conf"
 	"github.com/oliverhaas/djangogo/manage"
 	"github.com/oliverhaas/djangogo/orm"
 )
@@ -42,20 +43,22 @@ func (*changepasswordCommand) Help() string {
 
 // Run asks for the new password of the user named in args.
 func (c *changepasswordCommand) Run(args []string) error {
-	if c.app.DB == nil {
-		return errNoDatabase
-	}
 	fs := flag.NewFlagSet("changepassword", flag.ContinueOnError)
 	fs.SetOutput(c.app.Out)
 	fs.Usage = func() {
 		_, _ = fmt.Fprintln(fs.Output(), "usage: changepassword [username]")
 		_, _ = fmt.Fprintln(fs.Output(), "  username  Username to change password for; by default, it's the current username.")
 	}
+	database := fs.String("database", conf.DefaultDatabaseAlias, "Specifies the database to use. Default is \"default\".")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if fs.NArg() > 1 {
 		return fmt.Errorf("changepassword: unrecognized arguments: %s", strings.Join(fs.Args()[1:], " "))
+	}
+	db, err := c.app.commandDB(*database)
+	if err != nil {
+		return err
 	}
 	username := fs.Arg(0)
 	if username == "" {
@@ -67,7 +70,7 @@ func (c *changepasswordCommand) Run(args []string) error {
 	}
 
 	ctx := context.Background()
-	u, err := orm.Query[auth.User](c.app.DB).Get(ctx, "username", username)
+	u, err := orm.Query[auth.User](db).Get(ctx, "username", username)
 	if errors.Is(err, orm.ErrDoesNotExist) {
 		return &manage.CommandError{Msg: fmt.Sprintf("user '%s' does not exist", username)}
 	}
@@ -80,7 +83,7 @@ func (c *changepasswordCommand) Run(args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := auth.ChangePassword(ctx, c.app.DB, &u, password); err != nil {
+	if err := auth.ChangePassword(ctx, db, &u, password); err != nil {
 		return err
 	}
 	_, _ = fmt.Fprintf(c.app.Out, "Password changed successfully for user '%s'\n", u.Username)

@@ -10,6 +10,7 @@ import (
 
 	"github.com/oliverhaas/djangogo/auth"
 	"github.com/oliverhaas/djangogo/manage"
+	"github.com/oliverhaas/djangogo/orm"
 )
 
 // mockInputs emulates Django's mock_inputs decorator. A key is a shortcut
@@ -285,6 +286,31 @@ func TestChangepasswordCommandWorksWithNonASCIIOutput(t *testing.T) {
 }
 
 // Ported from Django: tests/auth_tests/test_management.py::MultiDBChangepasswordManagementCommandTestCase.test_that_changepassword_command_with_database_option_uses_given_db
+//
+// changepassword --database should operate on the specified DB.
 func TestChangepasswordCommandWithDatabaseOptionUsesGivenDB(t *testing.T) {
-	t.Skip("Djan-Go-Go has one database")
+	app := newMultiDBSuperuserApp(t)
+	other := app.Database("other")
+	ctx := context.Background()
+	user, err := auth.CreateUser(ctx, other, "joe", "", "qwerty", false, false, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !user.CheckPassword("qwerty") {
+		t.Fatal("the password of the new user does not check")
+	}
+
+	c := &changepasswordCommand{app: app, stderr: &bytes.Buffer{}, getpass: fixedPassword("not qwerty")}
+	if err := c.Run([]string{"--database", "other", "joe"}); err != nil {
+		t.Fatal(err)
+	}
+	assertTrimmed(t, app.Out.(*bytes.Buffer),
+		"Changing password for user 'joe'\nPassword changed successfully for user 'joe'")
+	got, err := orm.Query[auth.User](other).Get(ctx, "username", "joe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.CheckPassword("not qwerty") {
+		t.Error("the password on the database other was not changed")
+	}
 }

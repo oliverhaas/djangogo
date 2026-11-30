@@ -53,13 +53,13 @@ func SaveRaw(ctx context.Context, db *DB, obj any) error {
 		var err error
 		updated, err = db.updatePart(ctx, m, own, v, own.nonKey())
 		if err != nil {
-			markForRollbackOnError(ctx, err)
+			db.markForRollbackOnError(ctx, err)
 			return err
 		}
 	}
 	if !updated {
 		if err := db.insert(ctx, m, own, []reflect.Value{v}, false); err != nil {
-			markForRollbackOnError(ctx, err)
+			db.markForRollbackOnError(ctx, err)
 			return err
 		}
 	}

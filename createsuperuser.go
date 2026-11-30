@@ -16,6 +16,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/oliverhaas/djangogo/auth"
+	"github.com/oliverhaas/djangogo/conf"
 	"github.com/oliverhaas/djangogo/forms"
 	"github.com/oliverhaas/djangogo/manage"
 	"github.com/oliverhaas/djangogo/orm"
@@ -114,6 +115,8 @@ type createsuperuserCommand struct {
 	getpass func(prompt string) (string, error)
 	// systemUsername replaces auth.SystemUsername in tests.
 	systemUsername func() string
+	// db is the database of the --database option during a run.
+	db *orm.DB
 }
 
 // Name returns "createsuperuser".
@@ -163,7 +166,7 @@ func (c *createsuperuserCommand) newSuperuserModel() (*superuserModel, error) {
 
 // Run creates the superuser from args, the prompts and the environment.
 func (c *createsuperuserCommand) Run(args []string) error {
-	if c.app.DB == nil {
+	if c.app.DB == nil && len(c.app.databases) == 0 {
 		return errNoDatabase
 	}
 	sm, err := c.newSuperuserModel()
@@ -191,6 +194,7 @@ func (c *createsuperuserCommand) Run(args []string) error {
 		fs.Var(o, f.Attr, help)
 		options[f.Attr] = o
 	}
+	database := fs.String("database", conf.DefaultDatabaseAlias, "Specifies the database to use. Default is \"default\".")
 	verbosity := fs.Int("verbosity", 1, "Verbosity level; 0=minimal output, 1=normal output.")
 	fs.IntVar(verbosity, "v", 1, "Verbosity level (short form).")
 	if err := fs.Parse(args); err != nil {
@@ -198,6 +202,9 @@ func (c *createsuperuserCommand) Run(args []string) error {
 	}
 	if fs.NArg() > 0 {
 		return fmt.Errorf("createsuperuser: unrecognized arguments: %s", strings.Join(fs.Args(), " "))
+	}
+	if c.db, err = c.app.commandDB(*database); err != nil {
+		return err
 	}
 
 	ctx := context.Background()
@@ -208,7 +215,7 @@ func (c *createsuperuserCommand) Run(args []string) error {
 		data, err = c.collectInteractive(ctx, sm, username, options)
 	}
 	if err == nil {
-		_, err = auth.CreateModelSuperuser(ctx, c.app.DB, sm.model, data)
+		_, err = auth.CreateModelSuperuser(ctx, c.db, sm.model, data)
 	}
 	if err != nil {
 		var ve *orm.ValidationError
@@ -458,7 +465,7 @@ func (c *createsuperuserCommand) cleanField(ctx context.Context, f *orm.Field, v
 	if value, err = f.Clean(value, nil); err != nil {
 		return nil, err
 	}
-	if err := f.ValidateRelated(ctx, c.app.DB, value); err != nil {
+	if err := f.ValidateRelated(ctx, c.db, value); err != nil {
 		return nil, err
 	}
 	return value, nil
@@ -527,7 +534,7 @@ func (c *createsuperuserCommand) usernameTaken(ctx context.Context, sm *superuse
 	if err != nil {
 		return false, nil //nolint:nilerr // A value of another type matches no user.
 	}
-	n, err := orm.DefaultQueryModel(c.app.DB, sm.model).Filter(sm.username.Attr, key).Count(ctx)
+	n, err := orm.DefaultQueryModel(c.db, sm.model).Filter(sm.username.Attr, key).Count(ctx)
 	if err != nil {
 		return false, fmt.Errorf("djangogo: look up %s: %w", sm.username.Attr, err)
 	}
@@ -545,7 +552,7 @@ func (c *createsuperuserCommand) defaultUsername(ctx context.Context, m *orm.Mod
 	if c.systemUsername != nil {
 		system = c.systemUsername
 	}
-	return auth.DefaultUsername(ctx, c.app.DB, system())
+	return auth.DefaultUsername(ctx, c.db, system())
 }
 
 // isManyToMany reports whether f is a many-to-many field.

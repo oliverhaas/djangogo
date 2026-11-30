@@ -18,7 +18,7 @@ import (
 // *sql.DB inside the returned handle forwards statements to the transaction,
 // and a nested transaction (orm.DB.Atomic) becomes a savepoint.
 func newTxBoundDB(base *orm.DB, run sqlRunner) *orm.DB {
-	db := orm.NewDB(sql.OpenDB(&txConnector{run: run}), base.Dialect(), base.Registry())
+	db := orm.NewDB(sql.OpenDB(&txConnector{run: run}), base.Dialect(), base.Registry(), orm.WithAlias(base.Alias()))
 	db.Now = base.Now
 	return db
 }

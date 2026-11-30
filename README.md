@@ -217,7 +217,10 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
   condition and expressions of a constraint as Go code, which covers every
   expression except aggregates, window expressions and the time zone of
   `In`. A constraint cannot hold a subquery.
-- **Database:** one database per application.
+- **Database:** an application opens every alias of `Settings.Databases`,
+  and a query runs on the handle it starts from, the Go form of `using()`.
+  There are no database routers, and an instance does not record the
+  database it came from, so nothing refuses a relation across databases.
 - **Querying:** the SQL of a constraint or an index reads a datetime in UTC
   in the date and time transforms (`__year`, `__date`, `__hour` and the
   others), `Extract` and `Trunc`, where Django uses the current time zone.

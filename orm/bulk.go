@@ -124,7 +124,7 @@ func (qs *QuerySet[T]) BulkCreate(ctx context.Context, objs []*T, opts ...BulkOp
 	}
 	// One statement is atomic by itself. Inside a transaction a failure marks
 	// it for rollback, as with Django's atomic(savepoint=False).
-	if txStateFrom(ctx) == nil && len(batches) == 1 {
+	if db.txState(ctx) == nil && len(batches) == 1 {
 		return run(ctx)
 	}
 	return db.Atomic(ctx, run, WithoutSavepoint())

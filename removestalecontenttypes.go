@@ -55,12 +55,9 @@ func (c *removeStaleContentTypesCommand) Flags(fs *flag.FlagSet) {
 // --noinput it lists them with the rows that depend on them and asks first.
 func (c *removeStaleContentTypesCommand) Run(_ []string) error {
 	a := c.app
-	if err := checkDatabaseAliases(a.Settings, []string{c.database}); err != nil {
+	db, err := a.commandDB(c.database)
+	if err != nil {
 		return err
-	}
-	db := a.DB
-	if db == nil {
-		return errNoDatabase
 	}
 	ctx := context.Background()
 	c.answers = bufio.NewReader(a.in())

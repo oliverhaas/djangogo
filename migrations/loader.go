@@ -382,8 +382,9 @@ func (l *Loader) MigrationByPrefix(app, prefix string) (*Migration, error) {
 // rows of the tracking table, or Applied for a loader without a database.
 func (l *Loader) CheckConsistentHistory() error {
 	set := l.Applied
+	alias := orm.DefaultAlias
 	if l.db != nil {
-		set = l.recorded
+		set, alias = l.recorded, l.db.Alias()
 	}
 	applied := slices.Collect(maps.Keys(set))
 	slices.SortFunc(applied, compareKeys)
@@ -400,7 +401,7 @@ func (l *Loader) CheckConsistentHistory() error {
 			if l.allReplacedApplied(parent, set) {
 				continue
 			}
-			return &InconsistentMigrationHistoryError{Migration: key, Dependency: parent}
+			return &InconsistentMigrationHistoryError{Migration: key, Dependency: parent, Database: alias}
 		}
 	}
 	return nil

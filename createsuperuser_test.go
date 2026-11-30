@@ -30,18 +30,45 @@ func newSuperuserApp(t *testing.T) *Application {
 // userModel and the apps extra installed after auth and sessions.
 func buildSuperuserApp(t *testing.T, userModel string, extra ...apps.Config) *Application {
 	t.Helper()
-	app, err := New(conf.Settings{
+	return startSuperuserApp(t, conf.Settings{
 		SecretKey:     "k",
 		Database:      conf.Database{Driver: "sqlite", DSN: "file:" + t.Name() + "?mode=memory&cache=shared"},
 		AuthUserModel: userModel,
-	}, append([]apps.Config{auth.App{}, sessions.App{}}, extra...)...)
+	}, extra...)
+}
+
+// newMultiDBSuperuserApp is newSuperuserApp with a second database "other"
+// that has the same tables, as Django's databases = {"default", "other"}.
+func newMultiDBSuperuserApp(t *testing.T) *Application {
+	t.Helper()
+	return startSuperuserApp(t, conf.Settings{
+		SecretKey: "k",
+		Databases: map[string]conf.Database{
+			"default": {Driver: "sqlite", DSN: "file:" + t.Name() + "?mode=memory&cache=shared"},
+			"other":   {Driver: "sqlite", DSN: "file:" + t.Name() + "_other?mode=memory&cache=shared"},
+		},
+	})
+}
+
+// startSuperuserApp builds the Application of s with auth, sessions and the
+// apps extra installed, and creates the tables in each of its databases.
+func startSuperuserApp(t *testing.T, s conf.Settings, extra ...apps.Config) *Application {
+	t.Helper()
+	app, err := New(s, append([]apps.Config{auth.App{}, sessions.App{}}, extra...)...)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
+	t.Cleanup(func() { _ = app.Close() })
 	ctx := context.Background()
-	for _, m := range app.Models.Models() {
-		if err := app.DB.CreateTable(ctx, m); err != nil {
-			t.Fatalf("CreateTable(%s): %v", m.Name(), err)
+	for _, alias := range []string{conf.DefaultDatabaseAlias, "other"} {
+		db := app.Database(alias)
+		if db == nil {
+			continue
+		}
+		for _, m := range app.Models.Models() {
+			if err := db.CreateTable(ctx, m); err != nil {
+				t.Fatalf("CreateTable(%s) on %s: %v", m.Name(), alias, err)
+			}
 		}
 	}
 	app.Out = &bytes.Buffer{}

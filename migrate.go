@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/oliverhaas/djangogo/conf"
 	"github.com/oliverhaas/djangogo/migrations"
 )
 
@@ -150,6 +151,8 @@ func (c *migrateCommand) Run(args []string) error {
 	prune := fs.Bool("prune", false, "delete the rows of the tracking table that name migrations that no longer exist")
 	noInput := fs.Bool("noinput", false, "never prompt for input")
 	fs.BoolVar(noInput, "no-input", false, "never prompt for input")
+	database := fs.String("database", conf.DefaultDatabaseAlias,
+		"Nominates a database to synchronize. Defaults to the \"default\" database.")
 	pos, err := parseInterleaved(fs, args)
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -160,12 +163,13 @@ func (c *migrateCommand) Run(args []string) error {
 	if len(pos) > 2 {
 		return commandError(2, "migrate takes at most an app label and a migration name, got: %s", strings.Join(pos, " "))
 	}
-	if app.DB == nil {
-		return errNoDatabase
+	db, err := app.commandDB(*database)
+	if err != nil {
+		return err
 	}
 
 	ctx := context.Background()
-	executor, err := migrations.NewExecutor(ctx, app.DB, app.Migrations, app.Apps.Names())
+	executor, err := migrations.NewExecutor(ctx, db, app.Migrations, app.Apps.Names())
 	if err != nil {
 		return err
 	}
@@ -251,7 +255,7 @@ func (c *migrateCommand) Run(args []string) error {
 	}
 
 	for _, hook := range app.postMigrate {
-		if err := hook(ctx, app.DB); err != nil {
+		if err := hook(ctx, db); err != nil {
 			return fmt.Errorf("djangogo: post-migrate hook: %w", err)
 		}
 	}

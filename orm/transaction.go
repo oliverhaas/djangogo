@@ -40,9 +40,11 @@ func scanOne(ctx context.Context, q querier, query string, args []any, dest ...a
 	return rows.Close()
 }
 
-// txKey is the context key under which the state of the active transaction is
-// stored.
-type txKey struct{}
+// txKey is the context key under which the state of the active transaction of
+// a database is stored. Each pool has its own key, so a transaction on one
+// database never carries the queries of another, as Django keeps an atomic
+// block per connection.
+type txKey struct{ pool *sql.DB }
 
 // txState is the state of one transaction, shared by the atomic blocks of one
 // outermost Atomic call. It holds what Django keeps on the database connection
@@ -74,9 +76,9 @@ type commitHook struct {
 	robust     bool
 }
 
-// txStateFrom returns the state of the transaction bound to ctx, or nil.
-func txStateFrom(ctx context.Context) *txState {
-	st, _ := ctx.Value(txKey{}).(*txState)
+// txState returns the state of the transaction of db bound to ctx, or nil.
+func (db *DB) txState(ctx context.Context) *txState {
+	st, _ := ctx.Value(txKey{db.sqlDB}).(*txState)
 	return st
 }
 
@@ -200,7 +202,7 @@ func errNoAtomicBlock() error {
 // conn returns the active transaction bound to ctx, or the underlying *sql.DB,
 // wrapped so that every statement is reported to the DB's query hooks.
 func (db *DB) conn(ctx context.Context) querier {
-	if st := txStateFrom(ctx); st != nil {
+	if st := db.txState(ctx); st != nil {
 		return hookedQuerier{db: db, q: st.tx, st: st}
 	}
 	return hookedQuerier{db: db, q: db.sqlDB}
@@ -239,7 +241,7 @@ func (db *DB) Atomic(ctx context.Context, fn func(ctx context.Context) error, op
 	for _, opt := range opts {
 		opt(&cfg)
 	}
-	if st := txStateFrom(ctx); st != nil {
+	if st := db.txState(ctx); st != nil {
 		return db.atomicNested(ctx, st, fn, !cfg.noSavepoint)
 	}
 	return db.atomicBegin(ctx, fn)
@@ -255,7 +257,7 @@ var ErrDurableNested = errors.New("orm: a durable atomic block cannot be nested 
 // inside another atomic block it does not run fn and returns
 // ErrDurableNested. Atomic blocks nested in fn work as usual.
 func (db *DB) AtomicDurable(ctx context.Context, fn func(ctx context.Context) error) error {
-	if txStateFrom(ctx) != nil {
+	if db.txState(ctx) != nil {
 		return ErrDurableNested
 	}
 	return db.atomicBegin(ctx, fn)
@@ -276,7 +278,7 @@ func (db *DB) atomicBegin(ctx context.Context, fn func(ctx context.Context) erro
 			_ = tx.Rollback()
 		}
 	}()
-	err = fn(context.WithValue(ctx, txKey{}, st))
+	err = fn(context.WithValue(ctx, txKey{db.sqlDB}, st))
 	done = true
 	if err != nil || st.rollbackFlag() {
 		_ = tx.Rollback()
@@ -350,7 +352,7 @@ func (db *DB) atomicNestedFailed(ctx context.Context, st *txState, sid string, e
 // name, like Django's transaction.savepoint_create() (savepoint() before
 // Django 6.1). Outside a transaction it does nothing and returns "".
 func (db *DB) SavepointCreate(ctx context.Context) (string, error) {
-	st := txStateFrom(ctx)
+	st := db.txState(ctx)
 	if st == nil {
 		return "", nil
 	}
@@ -366,7 +368,7 @@ func (db *DB) SavepointCreate(ctx context.Context) (string, error) {
 // callbacks registered inside the Atomic block of that savepoint. Outside a
 // transaction it does nothing.
 func (db *DB) SavepointRollback(ctx context.Context, sid string) error {
-	st := txStateFrom(ctx)
+	st := db.txState(ctx)
 	if st == nil {
 		return nil
 	}
@@ -381,7 +383,7 @@ func (db *DB) SavepointRollback(ctx context.Context, sid string) error {
 // Django's transaction.savepoint_commit(). Outside a transaction it does
 // nothing.
 func (db *DB) SavepointCommit(ctx context.Context, sid string) error {
-	if txStateFrom(ctx) == nil {
+	if db.txState(ctx) == nil {
 		return nil
 	}
 	if _, err := db.conn(ctx).ExecContext(ctx, "RELEASE SAVEPOINT "+sid); err != nil {
@@ -394,7 +396,7 @@ func (db *DB) SavepointCommit(ctx context.Context, sid string) error {
 // like Django's transaction.get_rollback(). Outside a transaction it returns
 // an error matched by ErrTransactionManagement.
 func (db *DB) GetRollback(ctx context.Context) (bool, error) {
-	st := txStateFrom(ctx)
+	st := db.txState(ctx)
 	if st == nil {
 		return false, errNoAtomicBlock()
 	}
@@ -408,7 +410,7 @@ func (db *DB) GetRollback(ctx context.Context) (bool, error) {
 // known good state, for example with SavepointRollback. Outside a transaction
 // it returns an error matched by ErrTransactionManagement.
 func (db *DB) SetRollback(ctx context.Context, rollback bool) error {
-	st := txStateFrom(ctx)
+	st := db.txState(ctx)
 	if st == nil {
 		return errNoAtomicBlock()
 	}
@@ -428,17 +430,17 @@ func (db *DB) SetRollback(ctx context.Context, rollback bool) error {
 // transaction.
 func (db *DB) MarkForRollbackOnError(ctx context.Context, fn func(ctx context.Context) error) error {
 	err := fn(ctx)
-	markForRollbackOnError(ctx, err)
+	db.markForRollbackOnError(ctx, err)
 	return err
 }
 
-// markForRollbackOnError marks the transaction of ctx for rollback when err is
-// not nil.
-func markForRollbackOnError(ctx context.Context, err error) {
+// markForRollbackOnError marks the transaction of db bound to ctx for
+// rollback when err is not nil.
+func (db *DB) markForRollbackOnError(ctx context.Context, err error) {
 	if err == nil {
 		return
 	}
-	if st := txStateFrom(ctx); st != nil {
+	if st := db.txState(ctx); st != nil {
 		st.markForRollback(err)
 	}
 }
@@ -456,22 +458,22 @@ var errNilCallback = errors.New("orm: OnCommit's callback must not be nil")
 //
 // Outside a transaction fn runs at once, and OnCommit returns its error.
 func (db *DB) OnCommit(ctx context.Context, fn func(ctx context.Context) error) error {
-	return onCommit(ctx, fn, false)
+	return db.onCommit(ctx, fn, false)
 }
 
 // OnCommitRobust is OnCommit for a callback whose error is logged with slog
 // instead of stopping the other callbacks, like Django's on_commit(robust=True).
 func (db *DB) OnCommitRobust(ctx context.Context, fn func(ctx context.Context) error) error {
-	return onCommit(ctx, fn, true)
+	return db.onCommit(ctx, fn, true)
 }
 
-// onCommit registers fn on the transaction of ctx, or runs it at once outside
-// a transaction.
-func onCommit(ctx context.Context, fn func(ctx context.Context) error, robust bool) error {
+// onCommit registers fn on the transaction of db bound to ctx, or runs it at
+// once outside a transaction.
+func (db *DB) onCommit(ctx context.Context, fn func(ctx context.Context) error, robust bool) error {
 	if fn == nil {
 		return errNilCallback
 	}
-	if st := txStateFrom(ctx); st != nil {
+	if st := db.txState(ctx); st != nil {
 		st.addHook(fn, robust)
 		return nil
 	}

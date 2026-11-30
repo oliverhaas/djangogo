@@ -33,6 +33,8 @@ type dumpdataCommand struct {
 	primaryKeys           string
 	output                string
 	verbosity             verbosityValue
+	// db is the database of the --database option during a run.
+	db *orm.DB
 }
 
 // Name returns "dumpdata".
@@ -83,12 +85,11 @@ func (c *dumpdataCommand) Flags(fs *flag.FlagSet) {
 // order.
 func (c *dumpdataCommand) Run(appLabels []string) error {
 	a := c.app
-	if err := checkDatabaseAliases(a.Settings, []string{c.database}); err != nil {
+	db, err := a.commandDB(c.database)
+	if err != nil {
 		return err
 	}
-	if a.DB == nil {
-		return errNoDatabase
-	}
+	c.db = db
 
 	var primaryKeys []string
 	if c.primaryKeys != "" {
@@ -146,7 +147,7 @@ func (c *dumpdataCommand) Run(appLabels []string) error {
 	if err != nil {
 		return manage.Errorf("Unable to serialize database: %s", err)
 	}
-	serErr := serializers.SerializeTo(ctx, a.DB, w, c.format, objs, opts...)
+	serErr := serializers.SerializeTo(ctx, db, w, c.format, objs, opts...)
 	closeErr := closeFn()
 	if serErr != nil {
 		return manage.Errorf("Unable to serialize database: %s", serErr)
@@ -283,9 +284,9 @@ func (c *dumpdataCommand) collectModels(
 // filtered by primaryKeys when non-empty: the rows of the default manager of
 // m, or of its base manager with --all.
 func (c *dumpdataCommand) buildModelQuerySet(m *orm.Model, primaryKeys []string) *orm.ModelQuerySet {
-	qs := orm.DefaultQueryModel(c.app.DB, m)
+	qs := orm.DefaultQueryModel(c.db, m)
 	if c.useBaseManager {
-		qs = orm.BaseQueryModel(c.app.DB, m)
+		qs = orm.BaseQueryModel(c.db, m)
 	}
 	qs = qs.OrderBy("pk")
 	if len(primaryKeys) > 0 {

@@ -1,6 +1,7 @@
 package djangogo
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"strings"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"github.com/oliverhaas/djangogo/auth"
+	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/orm"
 )
 
@@ -366,13 +368,62 @@ func TestCreatesuperuserIgnoreEnvironmentVariableInteractive(t *testing.T) {
 }
 
 // Ported from Django: tests/auth_tests/test_management.py::MultiDBCreatesuperuserTestCase.test_createsuperuser_command_with_database_option
+//
+// createsuperuser --database should operate on the specified DB.
 func TestCreatesuperuserCommandWithDatabaseOption(t *testing.T) {
-	t.Skip("Djan-Go-Go has one database")
+	clearSuperuserEnv(t)
+	app := newMultiDBSuperuserApp(t)
+	out := app.Out.(*bytes.Buffer)
+	c := &createsuperuserCommand{app: app, stderr: out}
+	err := c.Run([]string{"--noinput", "--username", "joe", "--email", "joe@somewhere.org", "--database", "other"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertTrimmed(t, out, "Superuser created successfully.")
+	user, err := orm.Query[auth.User](app.Database("other")).Get(context.Background(), "username", "joe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	djangotest.AssertEqual(t, user.Email, "joe@somewhere.org")
 }
 
 // Ported from Django: tests/auth_tests/test_management.py::MultiDBCreatesuperuserTestCase.test_createsuperuser_command_suggested_username_with_database_option
 func TestCreatesuperuserCommandSuggestedUsernameWithDatabaseOption(t *testing.T) {
-	t.Skip("Djan-Go-Go has one database")
+	clearSuperuserEnv(t)
+	app := newMultiDBSuperuserApp(t)
+	other := app.Database("other")
+	ctx := context.Background()
+	defaultUsername, err := auth.DefaultUsername(ctx, other, auth.SystemUsername())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if defaultUsername == "" {
+		t.Skip("the system username gives no default username")
+	}
+	exists := func(username string) bool {
+		t.Helper()
+		ok, err := orm.Query[auth.User](other).Filter("username", username).Exists(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+
+	// test_other_create_with_suggested_username
+	c := &createsuperuserCommand{app: app, stderr: app.Out}
+	mockInputs{"password": "nopasswd", "username": "", "email": ""}.install(t, c, nil)
+	if err := c.Run([]string{"--verbosity", "0", "--database", "other"}); err != nil {
+		t.Fatal(err)
+	}
+	djangotest.AssertEqual(t, exists(defaultUsername), true)
+
+	// test_other_no_suggestion
+	c = &createsuperuserCommand{app: app, stderr: app.Out}
+	mockInputs{"password": "nopasswd", "Username: ": "other", "email": ""}.install(t, c, nil)
+	if err := c.Run([]string{"--verbosity", "0", "--database", "other"}); err != nil {
+		t.Fatal(err)
+	}
+	djangotest.AssertEqual(t, exists("other"), true)
 }
 
 // Ported from Django: tests/auth_tests/test_management.py::CreatesuperuserManagementCommandTestCase.test_swappable_user

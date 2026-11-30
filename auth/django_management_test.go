@@ -279,5 +279,20 @@ func TestGetDefaultUsernameI18n(t *testing.T) {
 
 // Ported from Django: tests/auth_tests/test_management.py::GetDefaultUsernameTestCase.test_with_database
 func TestGetDefaultUsernameWithDatabase(t *testing.T) {
-	t.Skip("Djan-Go-Go has one database")
+	ctx := context.Background()
+	db, other := newTestDB(t), newTestDB(t)
+	err := orm.Query[auth.User](db).Create(ctx, &auth.User{Username: "joe"})
+	must(t, err)
+	got, err := auth.DefaultUsername(ctx, db, "joe")
+	must(t, err)
+	djangotest.AssertEqual(t, got, "")
+	got, err = auth.DefaultUsername(ctx, other, "joe")
+	must(t, err)
+	djangotest.AssertEqual(t, got, "joe")
+
+	err = orm.Query[auth.User](other).Create(ctx, &auth.User{Username: "joe"})
+	must(t, err)
+	got, err = auth.DefaultUsername(ctx, other, "joe")
+	must(t, err)
+	djangotest.AssertEqual(t, got, "")
 }

@@ -5,8 +5,15 @@ import (
 	"time"
 )
 
+// DefaultAlias is the alias of the default database, Django's
+// DEFAULT_DB_ALIAS.
+const DefaultAlias = "default"
+
 // DB is a handle bundling a *sql.DB, its Dialect, and the model Registry.
 type DB struct {
+	// alias names the database among the databases of the project, Django's
+	// connection alias.
+	alias    string
 	sqlDB    *sql.DB
 	dialect  Dialect
 	registry *Registry
@@ -18,10 +25,26 @@ type DB struct {
 	hooks queryHooks
 }
 
-// NewDB returns a DB that pairs the given *sql.DB with a Dialect and Registry.
-func NewDB(sqlDB *sql.DB, d Dialect, r *Registry) *DB {
-	return &DB{sqlDB: sqlDB, dialect: d, registry: r}
+// DBOption configures a DB made by NewDB.
+type DBOption func(*DB)
+
+// WithAlias names the database with its alias, the key of the database in
+// Django's DATABASES. Without it the alias is DefaultAlias.
+func WithAlias(alias string) DBOption {
+	return func(db *DB) { db.alias = alias }
 }
+
+// NewDB returns a DB that pairs the given *sql.DB with a Dialect and Registry.
+func NewDB(sqlDB *sql.DB, d Dialect, r *Registry, opts ...DBOption) *DB {
+	db := &DB{alias: DefaultAlias, sqlDB: sqlDB, dialect: d, registry: r}
+	for _, opt := range opts {
+		opt(db)
+	}
+	return db
+}
+
+// Alias returns the alias of the database, Django's connection.alias.
+func (db *DB) Alias() string { return db.alias }
 
 // Dialect returns the DB's SQL dialect.
 func (db *DB) Dialect() Dialect { return db.dialect }

@@ -2,8 +2,10 @@ package djangogo
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -62,16 +64,48 @@ type Application struct {
 	stack, project []func(http.Handler) http.Handler
 	root           http.Handler
 
-	DB            *orm.DB              // nil if no database configured
+	DB            *orm.DB              // the default database; nil if no database configured
 	Models        *orm.Registry        // frozen registry built from app models
 	Migrations    *migrations.Registry // known migrations, seeded from the default registry
 	MigrationsDir string               // base dir for generated migration files (default "migrations")
 
 	postMigrate []func(ctx context.Context, db *orm.DB) error // hooks run after a successful migrate
 
+	// databases holds the open databases of the aliases of
+	// Settings.Databases other than "default".
+	databases map[string]*orm.DB
+
 	// sessions is the store of the session middleware, which clearsessions
 	// cleans.
 	sessions sessions.Store
+}
+
+// Database returns the database of alias, a key of Settings.Databases, like
+// Django's connections[alias]. It returns nil for an unknown alias and for an
+// alias whose database has no DSN.
+func (a *Application) Database(alias string) *orm.DB {
+	if alias == conf.DefaultDatabaseAlias {
+		return a.DB
+	}
+	return a.databases[alias]
+}
+
+// commandDB returns the database of the --database option of a command. It
+// returns the usage error of an unknown alias, and an error for an alias
+// whose database has no DSN.
+func (a *Application) commandDB(alias string) (*orm.DB, error) {
+	if err := checkDatabaseAliases(a.Settings, []string{alias}); err != nil {
+		return nil, err
+	}
+	db := a.Database(alias)
+	switch {
+	case db != nil:
+		return db, nil
+	case alias == conf.DefaultDatabaseAlias:
+		return nil, errNoDatabase
+	default:
+		return nil, fmt.Errorf("djangogo: no database configured for the alias %q (set its DSN in Settings.Databases)", alias)
+	}
 }
 
 // OnPostMigrate registers a hook that runs after the migrate command has
@@ -141,11 +175,15 @@ func New(settings conf.Settings, appConfigs ...apps.Config) (*Application, error
 		app.Migrations.Add(m)
 	}
 
-	db, err := openDatabase(s.DefaultDatabase(), modelReg)
+	db, err := openDatabase(conf.DefaultDatabaseAlias, s.DefaultDatabase(), modelReg)
 	if err != nil {
 		return nil, err
 	}
 	app.DB = db
+	if err := app.openDatabases(modelReg); err != nil {
+		_ = app.Close()
+		return nil, err
+	}
 
 	if err := app.configureAuth(); err != nil {
 		_ = app.Close()
@@ -200,10 +238,33 @@ func New(settings conf.Settings, appConfigs ...apps.Config) (*Application, error
 	return app, nil
 }
 
-// openDatabase opens the database of the settings, or returns nil when it has
-// no DSN. The driver names "postgres", "postgresql" and "pgx" select
+// openDatabases opens the databases of the aliases of Settings.Databases
+// other than "default", in the order of the aliases. An alias whose database
+// has no DSN stays closed.
+func (a *Application) openDatabases(reg *orm.Registry) error {
+	for _, alias := range slices.Sorted(maps.Keys(a.Settings.Databases)) {
+		if alias == conf.DefaultDatabaseAlias {
+			continue
+		}
+		db, err := openDatabase(alias, a.Settings.Databases[alias], reg)
+		if err != nil {
+			return err
+		}
+		if db == nil {
+			continue
+		}
+		if a.databases == nil {
+			a.databases = make(map[string]*orm.DB)
+		}
+		a.databases[alias] = db
+	}
+	return nil
+}
+
+// openDatabase opens the database of alias, or returns nil when it has no
+// DSN. The driver names "postgres", "postgresql" and "pgx" select
 // PostgreSQL, "sqlite" and "sqlite3" SQLite.
-func openDatabase(db conf.Database, reg *orm.Registry) (*orm.DB, error) {
+func openDatabase(alias string, db conf.Database, reg *orm.Registry) (*orm.DB, error) {
 	if db.DSN == "" {
 		return nil, nil
 	}
@@ -221,9 +282,9 @@ func openDatabase(db conf.Database, reg *orm.Registry) (*orm.DB, error) {
 	}
 	sqlDB, err := open(db.DSN)
 	if err != nil {
-		return nil, fmt.Errorf("djangogo: open %s database: %w", driver, err)
+		return nil, fmt.Errorf("djangogo: open %s database %q: %w", driver, alias, err)
 	}
-	return orm.NewDB(sqlDB, dialect, reg), nil
+	return orm.NewDB(sqlDB, dialect, reg, orm.WithAlias(alias)), nil
 }
 
 // start runs the wire and ready passes of the apps and builds what depends
@@ -455,16 +516,21 @@ func (a *Application) Use(mws ...func(http.Handler) http.Handler) {
 	a.compose()
 }
 
-// Close releases the database connections. It does nothing for an
+// Close releases the connections of every database. It does nothing for an
 // application without a database, and a second call does nothing.
 func (a *Application) Close() error {
-	if a.DB == nil {
-		return nil
+	var errs []error
+	if a.DB != nil {
+		if err := a.DB.SQL().Close(); err != nil {
+			errs = append(errs, fmt.Errorf("djangogo: close database: %w", err))
+		}
 	}
-	if err := a.DB.SQL().Close(); err != nil {
-		return fmt.Errorf("djangogo: close database: %w", err)
+	for _, alias := range slices.Sorted(maps.Keys(a.databases)) {
+		if err := a.databases[alias].SQL().Close(); err != nil {
+			errs = append(errs, fmt.Errorf("djangogo: close database %q: %w", alias, err))
+		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // adminSite builds the admin site and lets every app that implements

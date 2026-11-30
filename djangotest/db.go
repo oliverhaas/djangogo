@@ -44,6 +44,21 @@ func Swap(setting, label string) SwapSetting {
 	return SwapSetting{Setting: setting, Label: label}
 }
 
+// Alias names the database that NewDB, NewPostgresDB or EachDB builds, the
+// alias of a database of Django's TestCase.databases. Pass it next to the
+// models. Without it the alias is orm.DefaultAlias.
+type Alias string
+
+// aliasOf returns the alias that models name, or orm.DefaultAlias.
+func aliasOf(models []any) string {
+	for _, entry := range models {
+		if a, ok := entry.(Alias); ok {
+			return string(a)
+		}
+	}
+	return orm.DefaultAlias
+}
+
 // App groups models under the app label, so they are registered as
 // "<label>.<Model>" with the default table "<label>_<model>", as Django names
 // them. Pass the result to NewDB, NewPostgresDB, or EachDB.
@@ -68,7 +83,7 @@ type modelApp interface {
 // element is either a pointer to a model struct, registered without an app
 // label, or an app (anything with Name and Models methods, such as the result
 // of App or auth.App{}), whose models are registered under its name, or a
-// SwapSetting.
+// SwapSetting, or an Alias, which NewRegistry skips.
 func NewRegistry(t testing.TB, models ...any) *orm.Registry {
 	t.Helper()
 	reg := orm.NewRegistry()
@@ -80,7 +95,8 @@ func NewRegistry(t testing.TB, models ...any) *orm.Registry {
 		}
 	}
 	for _, entry := range models {
-		if _, ok := entry.(SwapSetting); ok {
+		switch entry.(type) {
+		case SwapSetting, Alias:
 			continue
 		}
 		if app, ok := entry.(modelApp); ok {
@@ -113,7 +129,7 @@ func NewDB(t testing.TB, models ...any) *orm.DB {
 		t.Fatalf("djangotest: open sqlite: %v", err)
 	}
 	t.Cleanup(func() { _ = sdb.Close() })
-	db := orm.NewDB(sdb, sqlite.New(), reg)
+	db := orm.NewDB(sdb, sqlite.New(), reg, orm.WithAlias(aliasOf(models)))
 	createTables(t, db)
 	return db
 }
@@ -159,7 +175,7 @@ func NewPostgresDB(t testing.TB, models ...any) *orm.DB {
 	// before the schema is dropped.
 	t.Cleanup(func() { _ = pdb.Close() })
 
-	db := orm.NewDB(pdb, postgres.New(), reg)
+	db := orm.NewDB(pdb, postgres.New(), reg, orm.WithAlias(aliasOf(models)))
 	createTables(t, db)
 	return db
 }
