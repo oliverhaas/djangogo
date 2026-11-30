@@ -210,8 +210,7 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
   its parents unless `orm.KeepParents()` is given. The serializers write
   the fields a child declares itself, as Django's do. An inline formset
   finds a foreign key to an ancestor of its parent model.
-  `unique_for_date`, `unique_for_year` and `unique_for_month` read a datetime
-  in UTC. A constraint has no `deferrable`, `include` or `opclasses`,
+  A constraint has no `deferrable`, `include` or `opclasses`,
   cannot refer to a field across a relation, and its expressions cannot be
   ordered. SQLite does not create a unique constraint with
   `NullsNotDistinct`, which PostgreSQL 15 needs. A migration writes the
@@ -219,9 +218,11 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
   expression except aggregates, window expressions and the time zone of
   `In`. A constraint cannot hold a subquery.
 - **Database:** one database per application.
-- **Querying:** the date and time transforms (`__year`, `__date`, `__hour` and
-  the others) read a datetime in UTC, and so do `Extract` and `Trunc` unless
-  `In` gives a time zone. A transform of `RegisterTransform` applies to one
+- **Querying:** the SQL of a constraint or an index reads a datetime in UTC
+  in the date and time transforms (`__year`, `__date`, `__hour` and the
+  others), `Extract` and `Trunc`, where Django uses the current time zone.
+  Without `UseTZ` a query also reads a datetime in UTC, as it is stored.
+  A transform of `RegisterTransform` applies to one
   field kind, where Django's registration on `CharField` also covers its
   subclasses. There is no `extra()`, no fetch modes, no `Alias`, no
   `FilteredRelation`, no `Latest` or `Earliest` and no `get_next_by_FOO`.

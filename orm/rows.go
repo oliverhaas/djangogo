@@ -121,7 +121,7 @@ func labeledRows(ctx context.Context, q *query, key *Field, where Cond, keys []a
 	if !q.explicitOrder && len(m.Ordering()) == 0 {
 		q = q.orderBy([]string{"pk"})
 	}
-	c, err := q.compile()
+	c, err := q.at(ctx).compile()
 	if err != nil {
 		return nil, fmt.Errorf("orm: labeled rows %s: %w", m.Name(), err)
 	}

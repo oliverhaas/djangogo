@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/oliverhaas/djangogo/internal/pyjson"
+	"github.com/oliverhaas/djangogo/timezone"
 )
 
 /*
@@ -781,13 +782,18 @@ func setKindDefaultValue(fv reflect.Value, def any) {
 }
 
 // stampTemporalAuto writes now into an auto_now or auto_now_add field of kind
-// DateTime, Date, or Time (handling both value and pointer struct fields).
+// DateTime, Date, or Time (handling both value and pointer struct fields). A
+// date and a time of day are those of now in the default time zone, as
+// Django's date.today() and datetime.now().time() are in TIME_ZONE.
 func stampTemporalAuto(fv reflect.Value, kind Kind, now time.Time) {
 	if fv.Kind() == reflect.Pointer {
 		elem := reflect.New(fv.Type().Elem())
 		stampTemporalAuto(elem.Elem(), kind, now)
 		fv.Set(elem)
 		return
+	}
+	if kind != KindDateTime {
+		now = now.In(timezone.Default())
 	}
 	switch kind {
 	case KindDateTime:
@@ -942,6 +948,27 @@ func bindField(d Dialect, f *Field, v any) (any, error) {
 	return bindUntyped(v)
 }
 
+// adaptUnknown converts an argument of a raw query, whose field is not
+// known, as Django's adapt_unknown_value does: a datetime, a date, a time of
+// day and a decimal are bound as the values of their fields are, so that a
+// datetime is written in UTC. Any other value is passed as it is.
+func adaptUnknown(d Dialect, v any) (any, error) {
+	var kind Kind
+	switch v.(type) {
+	case time.Time:
+		kind = KindDateTime
+	case Date:
+		kind = KindDate
+	case Time:
+		kind = KindTime
+	case Decimal:
+		kind = KindDecimal
+	default:
+		return v, nil
+	}
+	return bindField(d, &Field{Kind: kind}, v)
+}
+
 // bindUntyped normalizes values that database/sql does not accept directly
 // (such as uint64 or custom Value types) when no field metadata is available.
 func bindUntyped(v any) (any, error) {
@@ -1055,7 +1082,7 @@ func bindDate(v any) (any, error) {
 		if x.IsZero() {
 			return nil, nil
 		}
-		return DateFromTime(x).String(), nil
+		return dateOfTime(x).String(), nil
 	case string:
 		d, err := ParseDate(x)
 		if err != nil {

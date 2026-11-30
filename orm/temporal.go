@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/oliverhaas/djangogo/timezone"
 )
 
 // Date is a calendar date without a time of day or timezone, the Go
@@ -33,6 +35,24 @@ func DateFromTime(t time.Time) Date {
 	}
 	y, m, d := t.Date()
 	return Date{Year: y, Month: m, Day: d}
+}
+
+// dateOfTime returns the date of t that a date field takes, Django's
+// DateField.to_python of an aware datetime: the date in the default time
+// zone with Settings.UseTZ, and the date by the clock of t without it. A time
+// at midnight UTC keeps its date: it is the form of a date that Date.Time
+// gives and that a date field of type time.Time holds.
+func dateOfTime(t time.Time) Date {
+	if timezone.CurrentConfig().UseTZ && !isUTCMidnight(t) {
+		t = t.In(timezone.Default())
+	}
+	return DateFromTime(t)
+}
+
+// isUTCMidnight reports whether t is midnight in UTC, by its location and
+// its clock.
+func isUTCMidnight(t time.Time) bool {
+	return t.Location() == time.UTC && t.Hour() == 0 && t.Minute() == 0 && t.Second() == 0 && t.Nanosecond() == 0
 }
 
 // ParseDate parses an ISO-8601 calendar date ("YYYY-MM-DD"). It also accepts a

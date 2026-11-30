@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"time"
+
+	"github.com/oliverhaas/djangogo/timezone"
 )
 
 // runInTx runs fn inside the active transaction if one exists, or starts a new
@@ -288,13 +290,14 @@ func (c *manyCore) insertPairs(
 }
 
 // temporalAutoValue returns the stamped Go value for an auto_now or
-// auto_now_add field of kind k at timestamp now.
+// auto_now_add field of kind k at timestamp now: for a date and a time of
+// day, those of now in the default time zone, as stampTemporalAuto stamps.
 func temporalAutoValue(k Kind, now time.Time) any {
 	switch k {
 	case KindDate:
-		return DateFromTime(now)
+		return DateFromTime(now.In(timezone.Default()))
 	case KindTime:
-		return TimeFromTime(now)
+		return TimeFromTime(now.In(timezone.Default()))
 	default:
 		return now
 	}

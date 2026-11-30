@@ -234,7 +234,7 @@ func (qs *QuerySet[T]) deleteWithCollector(ctx context.Context, cfg deleteConfig
 
 // selectPKs fetches the primary keys of every row matching q.
 func (q *query) selectPKs(ctx context.Context) ([]any, error) {
-	c, err := q.compile()
+	c, err := q.at(ctx).compile()
 	if err != nil {
 		return nil, err
 	}

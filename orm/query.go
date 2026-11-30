@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 )
 
 // query is the type-independent description of a queryset: what to filter,
@@ -46,7 +47,10 @@ type query struct {
 	// refresh reports the query of RefreshFromDB, which copies the loaded
 	// fields itself, so the model needs no orm.RelCache to load some of them.
 	refresh bool
-	err     error
+	// zone is the current time zone of the context the query runs in, which
+	// at sets: the zone the transforms of a datetime read it in. Nil is UTC.
+	zone *time.Location
+	err  error
 }
 
 // orderTerm is one ORDER BY term: a field key or annotation name, or the

@@ -1577,6 +1577,12 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `django.utils.timezone`. The tags `{% localtime %}`, `{% timezone %}` and
   `{% get_current_timezone %}`, the filters `localtime`, `utc` and
   `timezone`, and `templates.TimeZoneProcessor` port Django's `tz` library.
+- Queries read a datetime in UTC. With `Settings.UseTZ` the date and time
+  lookups, `Extract`, `Trunc`, `Dates`, `DateTimes` and the `unique_for_date`
+  checks now read it in the current time zone of the context. A date filter
+  with a datetime and an `auto_now` date use `Settings.TimeZone`. A time
+  argument of `orm.Raw` outside UTC matched no row on SQLite; it is now
+  converted like a field value.
 - Flat pages in the admin: `flatpages.Admin` and `flatpages.NewForm` reject
   a URL without its slashes or with the URL of another page of the same
   site. `flatpages.Sitemap` lists the public pages of a site, and the

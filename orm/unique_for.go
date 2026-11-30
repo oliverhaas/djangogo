@@ -62,9 +62,14 @@ func (m *Model) dateChecks(exclude map[string]bool) []DateCheck {
 // DatePeriod returns the part of value, a value of the date field of check,
 // that the check compares: the whole date for DateCheckDate, a Date that holds
 // only the year for DateCheckYear and one that holds only the month for
-// DateCheckMonth. A datetime is read in UTC, the time zone of the date
-// transforms. It reports false for a null or zero value.
+// DateCheckMonth. A datetime is read in UTC. It reports false for a null or
+// zero value.
 func (m *Model) DatePeriod(check DateCheck, value any) (Date, bool) {
+	return m.datePeriodIn(check, value, time.UTC)
+}
+
+// datePeriodIn is DatePeriod with a datetime read in loc.
+func (m *Model) datePeriodIn(check DateCheck, value any, loc *time.Location) (Date, bool) {
 	f, ok := m.byAttr[check.DateField]
 	if !ok {
 		return Date{}, false
@@ -79,7 +84,7 @@ func (m *Model) DatePeriod(check DateCheck, value any) (Date, bool) {
 		d = v
 	case time.Time:
 		if f.Kind == KindDateTime {
-			v = v.UTC()
+			v = v.In(loc)
 		}
 		d = DateFromTime(v)
 	default:
@@ -133,10 +138,12 @@ func performDateChecks(ctx context.Context, db *DB, m *Model, rv reflect.Value, 
 	adding bool, errs map[string][]*ValidationError,
 ) error {
 	pk := m.PrimaryKey()
+	// Read a datetime in the zone that the date lookups of the check read it.
+	loc := newQuery(db, m).at(ctx).location()
 	for _, check := range m.dateChecks(exclude) {
 		f := m.byAttr[check.Field]
 		df := m.byAttr[check.DateField]
-		period, ok := m.DatePeriod(check, rv.FieldByIndex(df.Index).Interface())
+		period, ok := m.datePeriodIn(check, rv.FieldByIndex(df.Index).Interface(), loc)
 		if !ok {
 			continue
 		}

@@ -609,7 +609,7 @@ func holdsFor(ctx context.Context, db *DB, m *Model, rv reflect.Value, cond Cond
 	if err != nil {
 		return false, err
 	}
-	c, err := againstQuery(db, m, against).filter([]any{cond}, false).compile()
+	c, err := againstQuery(db, m, against).filter([]any{cond}, false).at(ctx).compile()
 	switch {
 	case err != nil:
 		return false, err

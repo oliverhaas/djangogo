@@ -12,14 +12,14 @@ import (
 
 	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/orm"
+	"github.com/oliverhaas/djangogo/timezone"
 )
 
 // The ports of Django's tests/db_functions/datetime/test_extract_trunc.py run
-// the DateFunctionWithTimeZoneTests variant: USE_TZ = True in UTC. The ORM
-// has no current time zone, so the parts of the tests that set one with
-// timezone.override are skipped. A Trunc value of a datetime is an instant,
-// which the asserts compare as instants, where Django compares the wall time
-// in the zone of the tzinfo argument.
+// the DateFunctionWithTimeZoneTests variant: USE_TZ = True in UTC. A
+// timezone.override is a context that timezone.Activate gives. A Trunc value
+// of a datetime is an instant, which the asserts compare as instants, where
+// Django compares the wall time in the zone of the tzinfo argument.
 
 // dtModel is Django's db_functions.DTModel.
 type dtModel struct {
@@ -99,7 +99,13 @@ func dtTruncated(t *testing.T, qs *orm.QuerySet[dtModel], want ...[2]any) {
 // assertEqual of each attribute of qs.get().
 func dtAssertGet(t *testing.T, qs *orm.QuerySet[dtModel], want map[string]any) {
 	t.Helper()
-	assertValues(t, qs.Values(slices.Sorted(maps.Keys(want))...), []map[string]any{want})
+	dtAssertGetIn(context.Background(), t, qs, want)
+}
+
+// dtAssertGetIn is dtAssertGet for a query that runs in ctx.
+func dtAssertGetIn(ctx context.Context, t *testing.T, qs *orm.QuerySet[dtModel], want map[string]any) {
+	t.Helper()
+	assertValuesIn(ctx, t, qs.Values(slices.Sorted(maps.Keys(want))...), []map[string]any{want})
 }
 
 // dtAssertAnnotateError fails t unless annotating the rows with expr fails
@@ -1008,8 +1014,18 @@ func TestDBFunctionsExtractFuncWithTimezone(t *testing.T) {
 			"hour_with_delta_neg":   int64(18),
 			"minute_with_delta_neg": int64(47),
 		})
-		t.Run("override", func(t *testing.T) {
-			t.Skip("FIXME-PORT: the ORM has no current time zone")
+		dtAssertGetIn(timezone.Activate(context.Background(), melb), t, qs, map[string]any{
+			"day":             int64(16),
+			"day_melb":        int64(16),
+			"week":            int64(25),
+			"isoyear":         int64(2015),
+			"weekday":         int64(3),
+			"isoweekday":      int64(2),
+			"quarter":         int64(2),
+			"weekday_melb":    int64(3),
+			"isoweekday_melb": int64(2),
+			"hour":            int64(9),
+			"hour_melb":       int64(9),
 		})
 	})
 }
@@ -1027,15 +1043,23 @@ func TestDBFunctionsExtractFuncWithTimezoneMinusNoOffset(t *testing.T) {
 			"hour_tz", orm.ExtractHour("start_datetime").In(ustNera),
 		).OrderBy("start_datetime")
 		dtAssertGet(t, qs, map[string]any{"hour": int64(23), "hour_tz": int64(9)})
-		t.Run("override", func(t *testing.T) {
-			t.Skip("FIXME-PORT: the ORM has no current time zone")
-		})
+		dtAssertGetIn(timezone.Activate(context.Background(), ustNera), t, qs, map[string]any{"hour": int64(9), "hour_tz": int64(9)})
 	})
 }
 
 // Ported from Django: tests/db_functions/datetime/test_extract_trunc.py::DateFunctionWithTimeZoneTests.test_extract_func_explicit_timezone_priority
 func TestDBFunctionsExtractFuncExplicitTimezonePriority(t *testing.T) {
-	t.Skip("FIXME-PORT: the ORM has no current time zone")
+	djangotest.EachDB(t, dtModels(), func(t *testing.T, db *orm.DB) {
+		start := time.Date(2015, 6, 15, 23, 30, 1, 321000, time.UTC)
+		end := time.Date(2015, 6, 16, 13, 11, 27, 123000, time.UTC)
+		dtCreate(t, db, start, end)
+		melb := dtLocation(t, "Australia/Melbourne")
+		qs := orm.Query[dtModel](db).Annotate(
+			"day_melb", orm.Extract("start_datetime", "day"),
+			"day_utc", orm.Extract("start_datetime", "day").In(time.UTC),
+		).OrderBy("start_datetime")
+		dtAssertGetIn(timezone.Activate(context.Background(), melb), t, qs, map[string]any{"day_melb": int64(16), "day_utc": int64(15)})
+	})
 }
 
 // Ported from Django: tests/db_functions/datetime/test_extract_trunc.py::DateFunctionWithTimeZoneTests.test_extract_invalid_field_with_timezone

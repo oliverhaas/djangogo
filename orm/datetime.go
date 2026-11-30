@@ -1,6 +1,7 @@
 package orm
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"regexp"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oliverhaas/djangogo/timezone"
 	"github.com/oliverhaas/djangogo/validators"
 )
 
@@ -37,8 +39,9 @@ func datetimeCall(fn string, arg any, name string) Expr {
 //	Annotate("year", orm.Extract("pub_date", "year"))
 //	Filter("start_datetime__year", orm.Extract("end_datetime", "year"))
 //
-// A datetime is read in TransformTimeZone, or in the zone of In. A date has
-// no hour, minute or second, and a duration has only the day and the time
+// A datetime is read in the zone of In, or else in the current time zone of
+// the context the query runs in (see the timezone package). A date has no
+// hour, minute or second, and a duration has only the day and the time
 // parts; SQLite cannot extract from a duration. A wrong part or argument
 // makes the query fail with Django's message.
 func Extract(arg any, lookupName string) Expr { return datetimeCall(fnExtract, arg, lookupName) }
@@ -90,8 +93,9 @@ func ExtractSecond(arg any) Expr { return Extract(arg, transformSecond) }
 //	Annotate("month", orm.Trunc("pub_date", "month"))
 //	Annotate("day", orm.Trunc("start_datetime", "day").Output(orm.KindDate))
 //
-// A datetime is truncated in TransformTimeZone, or in the zone of In, and the
-// value is the instant the truncated wall time has in that zone. A date
+// A datetime is truncated in the zone of In, or else in the current time
+// zone of the context the query runs in, and the value is the instant the
+// truncated wall time has in that zone. A date
 // cannot be truncated to a time part and a time of day not to a date part.
 func Trunc(arg any, kind string) Expr { return datetimeCall(fnTrunc, arg, kind) }
 
@@ -121,8 +125,8 @@ func TruncMinute(arg any) Expr { return Trunc(arg, transformMinute) }
 func TruncSecond(arg any) Expr { return Trunc(arg, transformSecond) }
 
 // TruncDate returns the date of a datetime, Django's TruncDate: the SQL of
-// the "date" transform, in TransformTimeZone or the zone of In. The value is
-// a Date. A date is returned as it is.
+// the "date" transform, in the zone of In or the current time zone. The
+// value is a Date. A date is returned as it is.
 func TruncDate(arg any) Expr { return datetimeCall(fnTruncDate, arg, transformDate) }
 
 // TruncTime returns the time of day of a datetime, Django's TruncTime: the
@@ -209,6 +213,12 @@ func (c *compiler) resolveExtract(name string, arg sqlNode, input Kind, field, t
 	if tzname != "" && input != KindDateTime {
 		return nil, errTimeZoneField
 	}
+	if tzname == "" && input == KindDateTime {
+		var err error
+		if tzname, err = c.tzname(); err != nil {
+			return nil, err
+		}
+	}
 	td, ok := c.d.(TransformDialect)
 	if ok {
 		_, _, ok = td.TransformSQL(transformDay, input, TransformTimeZone)
@@ -274,6 +284,12 @@ func (c *compiler) resolveTrunc(e Expr, arg sqlNode, input Kind, field string, n
 	if tzname != "" && input != KindDateTime {
 		return nil, errTimeZoneField
 	}
+	if tzname == "" && input == KindDateTime {
+		var err error
+		if tzname, err = c.tzname(); err != nil {
+			return nil, err
+		}
+	}
 	if classOutput != 0 {
 		// TruncDate and TruncTime cast, as Django's do, with the SQL of the
 		// date and time transforms. A value that has the kind already is
@@ -282,11 +298,6 @@ func (c *compiler) resolveTrunc(e Expr, arg sqlNode, input Kind, field string, n
 			return arg, nil
 		}
 		return transformNode{name: kind, inner: arg, input: input, tzname: tzname}, nil
-	}
-	if input != KindDateTime {
-		tzname = ""
-	} else if tzname == "" {
-		tzname = TransformTimeZone
 	}
 	td, ok := c.d.(TruncDialect)
 	if ok {
@@ -347,6 +358,51 @@ func (n truncNode) vtype() valueType { return fieldValueType(&Field{Kind: n.outp
 // aggregate reports whether the truncated expression holds an aggregate.
 func (n truncNode) aggregate() bool { return n.inner.aggregate() }
 
+// at returns q to run in ctx: with the current time zone of ctx, which the
+// transforms, Extract, Trunc, the year lookups and DateTimes read a
+// datetime in, as Django's do with USE_TZ. Without Settings.UseTZ they read
+// it in UTC, the time zone the ORM writes. The copy shares the slices of q,
+// which no statement builder changes.
+func (q *query) at(ctx context.Context) *query {
+	if !timezone.CurrentConfig().UseTZ {
+		return q
+	}
+	loc := timezone.Current(ctx)
+	if loc == q.zone {
+		return q
+	}
+	cp := *q
+	cp.zone = loc
+	return &cp
+}
+
+// location returns the current time zone of q, UTC when it has none.
+func (q *query) location() *time.Location {
+	if q.zone == nil {
+		return time.UTC
+	}
+	return q.zone
+}
+
+// location returns the current time zone of the compiled query, UTC when
+// it has none.
+func (c *compiler) location() *time.Location {
+	if c.zone == nil {
+		return time.UTC
+	}
+	return c.zone
+}
+
+// tzname returns the name of the time zone that a transform, Extract or
+// Trunc of a datetime reads it in when it names none: the current time zone
+// of the query, or TransformTimeZone.
+func (c *compiler) tzname() (string, error) {
+	if c.zone == nil {
+		return TransformTimeZone, nil
+	}
+	return timeZoneName(c.zone)
+}
+
 // zoneProbes are the instants at which timeZoneName compares the offsets of
 // two zones: winter and summer of a year in the past and of the year 2030.
 var zoneProbes = []time.Time{
@@ -378,11 +434,11 @@ func timeZoneName(loc *time.Location) (string, error) {
 	_, offset := zoneProbes[0].In(loc).Zone()
 	for _, p := range zoneProbes[1:] {
 		if _, o := p.In(loc).Zone(); o != offset {
-			return "", fmt.Errorf("orm: the time zone %q of In is neither a zone of the IANA database nor a fixed offset", name)
+			return "", fmt.Errorf("orm: the time zone %q is neither a zone of the IANA database nor a fixed offset", name)
 		}
 	}
 	if offset%60 != 0 {
-		return "", fmt.Errorf("orm: the offset of the time zone %q of In is not a whole number of minutes", name)
+		return "", fmt.Errorf("orm: the offset of the time zone %q is not a whole number of minutes", name)
 	}
 	if offset == 0 {
 		return "UTC", nil

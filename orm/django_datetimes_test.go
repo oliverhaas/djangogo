@@ -9,10 +9,11 @@ import (
 
 	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/orm"
+	"github.com/oliverhaas/djangogo/timezone"
 )
 
-// The ports of Django's tests/datetimes/tests.py read the datetimes in UTC,
-// the time zone the ORM has.
+// Django runs tests/datetimes/tests.py with USE_TZ = False, where the ORM
+// reads the datetimes in UTC.
 
 // datetimesArticle is Django's datetimes.Article.
 type datetimesArticle struct {
@@ -99,12 +100,23 @@ func TestDateTimesRelatedModelTraverse(t *testing.T) {
 }
 
 // Ported from Django: tests/datetimes/tests.py::DateTimesTests.test_21432
+//
+// Django's default TIME_ZONE is America/Chicago.
 func TestDateTimes21432(t *testing.T) {
+	chicago, err := time.LoadLocation("America/Chicago")
+	if err != nil {
+		t.Fatalf("LoadLocation: %v", err)
+	}
+	t.Cleanup(timezone.Configure(timezone.Config{Location: chicago, UseTZ: true}))
 	djangotest.EachDB(t, datetimesModels(), func(t *testing.T, db *orm.DB) {
-		now := time.Now().UTC().Truncate(time.Second)
+		ctx := context.Background()
+		now := timezone.Localtime(ctx, timezone.Now().Truncate(time.Second))
 		create(t, db, &datetimesArticle{Title: "First one", PubDate: now})
-		got, err := orm.Query[datetimesArticle](db).DateTimes(context.Background(), "pub_date", "second", "ASC")
+		got, err := orm.Query[datetimesArticle](db).DateTimes(ctx, "pub_date", "second", "ASC")
 		assertDateTimes(t, got, err, now)
+		if len(got) == 1 && got[0].Location() != chicago {
+			t.Errorf("DateTimes()[0] is in %v, want %v", got[0].Location(), chicago)
+		}
 	})
 }
 

@@ -29,8 +29,11 @@ const (
 )
 
 // TransformTimeZone is the time zone a datetime is converted to before a
-// transform reads it: Django's TIME_ZONE with USE_TZ = True. The ORM has no
-// other time zone, so "pub_date__date" is the date in UTC.
+// transform reads it when the query has no current time zone: without
+// Settings.UseTZ, and for a statement that runs without a context, such as
+// the DDL of a constraint. Otherwise a transform reads a datetime in the
+// current time zone of the context, timezone.Current, as Django's read it
+// in get_current_timezone, so that "pub_date__date" is the date there.
 const TransformTimeZone = "UTC"
 
 // dateTransforms are the transforms of a date, in Django's registration order.
@@ -110,7 +113,8 @@ func lookupCandidates(k Kind) []string {
 // TransformDialect is an optional capability of a Dialect: the SQL of a date
 // or time transform. input is the kind of the transformed expression:
 // KindDate, KindDateTime or KindTime. tzname is the time zone a datetime is
-// converted to first (TransformTimeZone).
+// converted to first: the current time zone of the query, or
+// TransformTimeZone.
 //
 // The SQL is returned as a template and its parameters: "{}" in the template
 // stands for the transformed expression and each "%s" for the next
@@ -126,8 +130,9 @@ type transformNode struct {
 	inner sqlNode
 	// input is the kind of inner.
 	input Kind
-	// tzname is the zone a datetime is read in, the zone of In of Extract,
-	// TruncDate or TruncTime. Empty is TransformTimeZone.
+	// tzname is the zone a datetime is read in: the zone of In of Extract,
+	// TruncDate or TruncTime, or the current time zone of the query. Empty
+	// is TransformTimeZone.
 	tzname string
 }
 
@@ -200,7 +205,12 @@ func (c *compiler) transform(n sqlNode, input Kind, name string) (sqlNode, error
 	if input == KindJSON {
 		return c.keyTransform(n, name, false)
 	}
-	return applyTransform(c.d, n, input, name)
+	tn, err := applyTransform(c.d, n, input, name)
+	if err != nil || input != KindDateTime {
+		return tn, err
+	}
+	tn.tzname, err = c.tzname()
+	return tn, err
 }
 
 // withColumn returns n with its innermost column replaced by col. It moves a
@@ -272,7 +282,7 @@ func (c *compiler) yearPredicate(lookup string, tn transformNode, value any) (*p
 	if err != nil {
 		return nil, err
 	}
-	start, finish := yearBounds(year, tn.input, tn.name == transformIsoYear)
+	start, finish := yearBounds(year, tn.input, tn.name == transformIsoYear, c.location())
 	bound := &Field{Kind: tn.input}
 	pick := func(vs ...any) ([]sqlNode, error) {
 		out := make([]sqlNode, 0, len(vs))
@@ -321,13 +331,13 @@ func yearValue(v any) (int, error) {
 // yearBounds returns the first and the last value of a year for a column of
 // kind input, Django's year_lookup_bounds_for_date_field and
 // year_lookup_bounds_for_datetime_field: dates for a date, and the first
-// and the last microsecond, in TransformTimeZone, for a datetime. An ISO year
-// starts on the Monday of its first ISO week.
-func yearBounds(year int, input Kind, iso bool) (start, finish any) {
-	first := time.Date(year, 1, 1, 0, 0, 0, 0, time.UTC)
-	next := time.Date(year+1, 1, 1, 0, 0, 0, 0, time.UTC)
+// and the last microsecond in loc, the current time zone, for a datetime. An
+// ISO year starts on the Monday of its first ISO week.
+func yearBounds(year int, input Kind, iso bool, loc *time.Location) (start, finish any) {
+	first := time.Date(year, 1, 1, 0, 0, 0, 0, loc)
+	next := time.Date(year+1, 1, 1, 0, 0, 0, 0, loc)
 	if iso {
-		first, next = isoYearStart(year), isoYearStart(year+1)
+		first, next = isoYearStart(year, loc), isoYearStart(year+1, loc)
 	}
 	if input == KindDateTime {
 		return first, next.Add(-time.Microsecond)
@@ -335,11 +345,11 @@ func yearBounds(year int, input Kind, iso bool) (start, finish any) {
 	return DateFromTime(first), DateFromTime(next.AddDate(0, 0, -1))
 }
 
-// isoYearStart returns the Monday of week 1 of ISO year year, Python's
-// date.fromisocalendar(year, 1, 1): the Monday of the week that holds the
-// fourth of January.
-func isoYearStart(year int) time.Time {
-	jan4 := time.Date(year, 1, 4, 0, 0, 0, 0, time.UTC)
+// isoYearStart returns midnight in loc of the Monday of week 1 of ISO year
+// year, Python's date.fromisocalendar(year, 1, 1): the Monday of the week
+// that holds the fourth of January.
+func isoYearStart(year int, loc *time.Location) time.Time {
+	jan4 := time.Date(year, 1, 4, 0, 0, 0, 0, loc)
 	offset := (int(jan4.Weekday()) + 6) % 7
 	return jan4.AddDate(0, 0, -offset)
 }

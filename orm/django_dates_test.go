@@ -115,8 +115,8 @@ func TestDatesFailsWhenGivenInvalidOrderArgument(t *testing.T) {
 	})
 }
 
-// Django runs the test with USE_TZ = False; the datetimes are in UTC, the
-// time zone the ORM reads them in.
+// Django runs the test with USE_TZ = False, where the ORM reads the
+// datetimes in UTC.
 //
 // Ported from Django: tests/dates/tests.py::DatesTests.test_dates_trunc_datetime_fields
 func TestDatesTruncDatetimeFields(t *testing.T) {

@@ -849,7 +849,7 @@ func validateUniqueInternal(ctx context.Context, db *DB, m *Model, instance any,
 
 // queryExists executes SELECT EXISTS(...) for an untyped *query.
 func queryExists(ctx context.Context, q *query) (bool, error) {
-	sqlText, args, err := q.existsSQL()
+	sqlText, args, err := q.at(ctx).existsSQL()
 	if errors.Is(err, errEmptyResultSet) {
 		return false, nil
 	}

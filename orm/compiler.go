@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // compiler turns one query into SQL. Compiling has two phases. The first
@@ -52,6 +53,9 @@ type compiler struct {
 	outerRefs []outerRef
 	// groupKeys are the resolved valuesSpec.groupKeys.
 	groupKeys []sqlNode
+	// zone is the current time zone of the query, query.zone, which a
+	// subquery takes from its parent. Nil is UTC.
+	zone *time.Location
 }
 
 // compile runs the first phase for q: it resolves the annotations and the
@@ -67,8 +71,10 @@ func (q *query) compileIn(parent *compiler) (*compiler, error) {
 		return nil, q.err
 	}
 	js := newJoinSet(q.model)
+	zone := q.zone
 	if parent != nil {
 		js = newSubqueryJoinSet(q.model, nextAliasPrefix(parent.joins.aliasPrefix), 0)
+		zone = parent.zone
 	}
 	c := &compiler{
 		q:      q,
@@ -76,6 +82,7 @@ func (q *query) compileIn(parent *compiler) (*compiler, error) {
 		joins:  js,
 		annots: make(map[string]sqlNode, len(q.annotations)),
 		parent: parent,
+		zone:   zone,
 	}
 	if err := c.addFilters(); err != nil {
 		return nil, err

@@ -242,7 +242,15 @@ func (r *RawQuerySet[T]) fetch(ctx context.Context, each func(row reflect.Value,
 		return r.err
 	}
 	m := r.model
-	rows, err := r.db.QueryRows(ctx, r.query, r.args...)
+	args := make([]any, len(r.args))
+	for i, v := range r.args {
+		a, err := adaptUnknown(r.db.Dialect(), v)
+		if err != nil {
+			return fmt.Errorf("orm: raw query %s: %w", m.Name(), err)
+		}
+		args[i] = a
+	}
+	rows, err := r.db.QueryRows(ctx, r.query, args...)
 	if err != nil {
 		return fmt.Errorf("orm: raw query %s: %w", m.Name(), err)
 	}

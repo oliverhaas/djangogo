@@ -331,7 +331,7 @@ func toPythonDate(f *Field, value any) (any, error) {
 	case Date:
 		return v, nil
 	case time.Time:
-		return DateFromTime(v.UTC()), nil
+		return dateOfTime(v), nil
 	case string:
 		d, wellFormatted, validDate := parseDateString(v)
 		if validDate {

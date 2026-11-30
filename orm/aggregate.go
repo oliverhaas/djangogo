@@ -400,7 +400,7 @@ func emptyResult(v any, t valueType) (any, error) {
 // aggregate runs the aggregates over the rows of q and returns their values
 // by name.
 func (q *query) aggregate(ctx context.Context, aggs []annotation) (map[string]any, error) {
-	query, args, types, err := q.aggregateSQL(aggs)
+	query, args, types, err := q.at(ctx).aggregateSQL(aggs)
 	if errors.Is(err, errEmptyResultSet) {
 		out := make(map[string]any, len(aggs))
 		for i, a := range aggs {

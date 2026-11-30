@@ -68,7 +68,7 @@ func (c *compiler) valuesItems() ([]selectItem, []string, error) {
 // valuesRows runs the Values query and returns its keys and rows, each value
 // converted to the Go type of its field or expression.
 func (q *query) valuesRows(ctx context.Context) ([]string, [][]any, error) {
-	c, err := q.compile()
+	c, err := q.at(ctx).compile()
 	if err != nil {
 		return nil, nil, err
 	}

@@ -8,6 +8,7 @@ import (
 
 	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/orm"
+	"github.com/oliverhaas/djangogo/timezone"
 )
 
 // uniqueForDateModel mirrors Django's tests/validation/models.py::UniqueForDateModel.
@@ -123,8 +124,8 @@ func TestPerformUniqueForDateChecksWithNullableDate(t *testing.T) {
 }
 
 // No Django test exists: a row passes its own date checks when it is changed,
-// and a datetime is compared by its date in UTC, the time zone of the date
-// transforms.
+// and a datetime is compared by its date in UTC, the current time zone of the
+// test.
 func TestPerformUniqueForDateChecksOnDatetime(t *testing.T) {
 	djangotest.EachDB(t, []any{djangotest.App("validation", &uniqueForDateModel{})}, func(t *testing.T, db *orm.DB) {
 		ctx := context.Background()
@@ -157,6 +158,47 @@ func TestPerformUniqueForDateChecksOnDatetime(t *testing.T) {
 
 		other.EndDate = time.Date(2009, 1, 1, 0, 30, 0, 0, time.UTC)
 		djangotest.AssertEqual(t, orm.FullClean(ctx, db, other), nil)
+	})
+}
+
+// No Django test exists: a datetime is compared by its date in the current
+// time zone, the zone that the date lookups read the stored rows in.
+func TestPerformUniqueForDateChecksInCurrentTimezone(t *testing.T) {
+	t.Cleanup(timezone.Configure(timezone.Config{Location: time.UTC, UseTZ: true}))
+	djangotest.EachDB(t, []any{djangotest.App("validation", &uniqueForDateModel{})}, func(t *testing.T, db *orm.DB) {
+		east := time.FixedZone("UTC+2", 2*60*60)
+		ctx := timezone.Activate(context.Background(), east)
+		// 2008-12-31 23:30 in UTC is 2009-01-01 01:30 at UTC+2.
+		row := &uniqueForDateModel{
+			StartDate: orm.NewDate(2008, 9, 3),
+			EndDate:   time.Date(2008, 12, 31, 23, 30, 0, 0, time.UTC),
+			Count:     1,
+			Order:     2,
+			Name:      "first",
+		}
+		if err := orm.Query[uniqueForDateModel](db).Create(ctx, row); err != nil {
+			t.Fatal(err)
+		}
+
+		// 2009-01-01 01:00 at UTC+2 is 2008-12-31 23:00 in UTC: the same year
+		// and month as the stored row at UTC+2.
+		other := &uniqueForDateModel{
+			StartDate: orm.NewDate(2008, 9, 4),
+			EndDate:   time.Date(2008, 12, 31, 23, 0, 0, 0, time.UTC),
+			Count:     1,
+			Order:     2,
+			Name:      "second",
+		}
+		assertMessageDict(t, orm.FullClean(ctx, db, other), map[string][]string{
+			"count": {"Count must be unique for End date year."},
+			"order": {"Order must be unique for End date month."},
+		})
+
+		// 2009-01-01 00:30 in UTC is in another year and month than the stored
+		// row in UTC, and in the same ones at UTC+2.
+		other.EndDate = time.Date(2009, 1, 1, 0, 30, 0, 0, time.UTC)
+		djangotest.AssertEqual(t, orm.FullClean(context.Background(), db, other), nil)
+		djangotest.AssertEqual(t, orm.FullClean(ctx, db, other) != nil, true)
 	})
 }
 

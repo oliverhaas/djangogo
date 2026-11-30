@@ -100,7 +100,13 @@ func equalValue(got, want any) bool {
 // assertValues runs a Values queryset and checks its rows, in order.
 func assertValues(t *testing.T, vs *orm.ValuesQuerySet, want []map[string]any) {
 	t.Helper()
-	got, err := vs.All(context.Background())
+	assertValuesIn(context.Background(), t, vs, want)
+}
+
+// assertValuesIn runs a Values queryset in ctx and checks its rows, in order.
+func assertValuesIn(ctx context.Context, t *testing.T, vs *orm.ValuesQuerySet, want []map[string]any) {
+	t.Helper()
+	got, err := vs.All(ctx)
 	if err != nil {
 		t.Errorf("Values: %v", err)
 		return

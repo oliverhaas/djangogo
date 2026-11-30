@@ -166,7 +166,7 @@ func (q *query) fetch(ctx context.Context, each func(row reflect.Value, plan *ro
 // fetchWithParent runs the SELECT of model rows and calls each with every row,
 // its optional M2M prefetch parent key, the row plan, and annotation values.
 func (q *query) fetchWithParent(ctx context.Context, each func(row reflect.Value, parentKey any, plan *rowPlan, annots []any)) error {
-	query, args, plan, err := q.selectSQL()
+	query, args, plan, err := q.at(ctx).selectSQL()
 	if errors.Is(err, errEmptyResultSet) {
 		return nil
 	}
@@ -356,7 +356,7 @@ func (qs *QuerySet[T]) Exists(ctx context.Context) (bool, error) {
 			return len(cached) > 0, nil
 		}
 	}
-	query, args, err := qs.q.existsSQL()
+	query, args, err := qs.q.at(ctx).existsSQL()
 	if errors.Is(err, errEmptyResultSet) {
 		return false, nil
 	}
@@ -400,6 +400,7 @@ func (qs *QuerySet[T]) Update(ctx context.Context, assignments ...any) (int64, e
 // update runs the UPDATE of Update and its counterparts on the values
 // querysets.
 func (q *query) update(ctx context.Context, assignments []any) (int64, error) {
+	q = q.at(ctx)
 	plan, err := q.updatePlan(assignments)
 	if errors.Is(err, errEmptyResultSet) {
 		return 0, nil
@@ -451,7 +452,7 @@ func (qs *QuerySet[T]) Delete(ctx context.Context, opts ...DeleteOption) (int64,
 
 // deleteRows runs the DELETE and returns the number of rows affected.
 func (qs *QuerySet[T]) deleteRows(ctx context.Context) (int64, error) {
-	query, args, err := qs.q.deleteSQL()
+	query, args, err := qs.q.at(ctx).deleteSQL()
 	if errors.Is(err, errEmptyResultSet) {
 		return 0, nil
 	}

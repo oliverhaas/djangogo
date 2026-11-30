@@ -53,6 +53,7 @@ func (c *compiler) splitExclude(path fieldPath, transforms []string, lookup stri
 		subC := &compiler{
 			q:     c.q,
 			d:     c.d,
+			zone:  c.zone,
 			joins: subJS,
 			where: &whereNode{
 				conn:     connAnd,
@@ -102,6 +103,7 @@ func (c *compiler) splitExclude(path fieldPath, transforms []string, lookup stri
 	subC := &compiler{
 		q:     c.q,
 		d:     c.d,
+		zone:  c.zone,
 		joins: subJS,
 		where: &whereNode{
 			conn:     connAnd,

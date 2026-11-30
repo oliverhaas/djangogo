@@ -25,8 +25,8 @@ var truncParts = map[string][]string{
 // each truncated to kind, Django's QuerySet.dates: "year" gives the first day
 // of the year, "month" the first day of the month, "week" the Monday of the
 // ISO week and "day" the date. order is "ASC" or "DESC". The field may span
-// relations ("article__pub_date"). A datetime is read in TransformTimeZone,
-// and the rows where the field is NULL are left out.
+// relations ("article__pub_date"). A datetime is read in the current time
+// zone of ctx, and the rows where the field is NULL are left out.
 //
 //	years, err := orm.Query[Article](db).Dates(ctx, "pub_date", "year", "ASC")
 func (qs *QuerySet[T]) Dates(ctx context.Context, field, kind, order string) ([]Date, error) {
@@ -46,7 +46,8 @@ func (qs *QuerySet[T]) Dates(ctx context.Context, field, kind, order string) ([]
 
 // DateTimes returns the distinct values of a datetime field of the rows, each
 // truncated to kind, Django's QuerySet.datetimes: the kinds of Dates, and
-// "hour", "minute" and "second". The values are in TransformTimeZone.
+// "hour", "minute" and "second". The values are in the current time zone of
+// ctx, timezone.Current, with Settings.UseTZ, and in UTC without it.
 func (qs *QuerySet[T]) DateTimes(ctx context.Context, field, kind, order string) ([]time.Time, error) {
 	if _, ok := truncParts[kind]; !ok {
 		return nil, errors.New("orm: 'kind' must be one of 'year', 'month', 'week', 'day', 'hour', 'minute', or 'second'")
@@ -65,6 +66,7 @@ func (q *query) truncated(ctx context.Context, field, kind, order string, dateti
 	if q.err != nil {
 		return nil, q.err
 	}
+	q = q.at(ctx)
 	if err := truncatable(q.model, field, kind, datetimes); err != nil {
 		return nil, err
 	}
@@ -92,7 +94,7 @@ func (q *query) truncated(ctx context.Context, field, kind, order string, dateti
 			}
 			n[i] = int(x)
 		}
-		out = append(out, truncatedTime(kind, n))
+		out = append(out, truncatedTime(kind, n, q.location()))
 	}
 	slices.SortFunc(out, func(a, b time.Time) int {
 		if order == "DESC" {
@@ -130,16 +132,16 @@ func truncatable(m *Model, field, kind string, datetimes bool) error {
 	return nil
 }
 
-// truncatedTime returns the value in TransformTimeZone that the extracts n of
+// truncatedTime returns the value in loc that the extracts n of
 // truncParts[kind] identify.
-func truncatedTime(kind string, n []int) time.Time {
+func truncatedTime(kind string, n []int, loc *time.Location) time.Time {
 	if kind == "week" {
 		// January 4 is in week 1 of its ISO year.
-		jan4 := time.Date(n[0], time.January, 4, 0, 0, 0, 0, time.UTC)
+		jan4 := time.Date(n[0], time.January, 4, 0, 0, 0, 0, loc)
 		monday := jan4.AddDate(0, 0, -((int(jan4.Weekday()) + 6) % 7))
 		return monday.AddDate(0, 0, 7*(n[1]-1))
 	}
 	d := []int{0, 1, 1, 0, 0, 0}
 	copy(d, n)
-	return time.Date(d[0], time.Month(d[1]), d[2], d[3], d[4], d[5], 0, time.UTC)
+	return time.Date(d[0], time.Month(d[1]), d[2], d[3], d[4], d[5], 0, loc)
 }
