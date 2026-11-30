@@ -1583,6 +1583,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   with a datetime and an `auto_now` date use `Settings.TimeZone`. A time
   argument of `orm.Raw` outside UTC matched no row on SQLite; it is now
   converted like a field value.
+- A form read a date and time without an offset in UTC. With
+  `Settings.UseTZ`, `DateTimeField` and `SplitDateTimeField` now read it in
+  the current time zone of the context of the form (`Form.SetContext`), show
+  a time in that zone, and reject a clock time that a change to daylight
+  saving time skips or repeats.
 - Flat pages in the admin: `flatpages.Admin` and `flatpages.NewForm` reject
   a URL without its slashes or with the URL of another page of the same
   site. `flatpages.Sitemap` lists the public pages of a site, and the

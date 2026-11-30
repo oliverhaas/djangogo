@@ -1,6 +1,7 @@
 package forms
 
 import (
+	"context"
 	"maps"
 	"time"
 )
@@ -209,9 +210,12 @@ func appendNew(errs []*ValidationError, add ...*ValidationError) []*ValidationEr
 
 // SplitDateTimeField is a date and time entered as a date and a time of day,
 // Django's SplitDateTimeField. Its widget is a SplitDateTimeWidget; its
-// cleaned value is a time.Time in UTC, or nil when empty.
+// cleaned value is a time.Time, or nil when empty. The date and time are
+// read in the current time zone of the context of the form, and a time shows
+// in it. Without timezone UseTZ the zone is UTC.
 type SplitDateTimeField struct {
 	MultiValueField
+	zoned
 }
 
 // NewSplitDateTimeField returns a SplitDateTimeField. It reads the options
@@ -248,5 +252,26 @@ func (f *SplitDateTimeField) compressDateTime(values []any) (any, error) {
 	if !ok || len(values) < 2 {
 		return nil, f.Error("invalid_time")
 	}
-	return time.Date(d.Year(), d.Month(), d.Day(), tm.Hour(), tm.Minute(), tm.Second(), tm.Nanosecond(), time.UTC), nil
+	wall := time.Date(d.Year(), d.Month(), d.Day(), tm.Hour(), tm.Minute(), tm.Second(), tm.Nanosecond(), time.UTC)
+	return f.fromCurrentZone(wall)
+}
+
+// WithContext implements ContextField: it returns a copy whose current time
+// zone is the one of ctx.
+func (f *SplitDateTimeField) WithContext(ctx context.Context) (Field, error) {
+	clone := *f
+	clone.self = &clone
+	clone.compress = clone.compressDateTime
+	clone.ctx = ctx
+	return &clone, nil
+}
+
+// PrepareValue shows a time.Time in the current time zone, as Django's
+// SplitDateTimeWidget.decompress does.
+func (f *SplitDateTimeField) PrepareValue(value any) any { return f.toCurrentZone(value) }
+
+// HasChanged implements Field: an initial time.Time is compared in the
+// current time zone, in which the date and the time are entered.
+func (f *SplitDateTimeField) HasChanged(initial, data any) bool {
+	return f.MultiValueField.HasChanged(f.toCurrentZone(initial), data)
 }

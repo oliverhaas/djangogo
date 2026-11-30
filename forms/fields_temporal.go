@@ -1,6 +1,7 @@
 package forms
 
 import (
+	"context"
 	"math"
 	"regexp"
 	"strconv"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"github.com/oliverhaas/djangogo/internal/duration"
+	"github.com/oliverhaas/djangogo/timezone"
 )
 
 // strftimeLayouts maps the strftime directives a form uses to Go layout
@@ -76,11 +78,12 @@ var (
 )
 
 // parseISODateTime parses an ISO 8601 date and time, Django's parse_datetime.
-// A value without an offset is read as UTC.
-func parseISODateTime(s string) (time.Time, bool) {
+// A value without an offset is read as UTC; offset reports whether it has
+// one.
+func parseISODateTime(s string) (t time.Time, offset, ok bool) {
 	m := isoDateTimeRE.FindStringSubmatch(s)
 	if m == nil {
-		return time.Time{}, false
+		return time.Time{}, false, false
 	}
 	num := func(i int) int {
 		n, _ := strconv.Atoi(m[i])
@@ -105,25 +108,109 @@ func parseISODateTime(s string) (time.Time, bool) {
 		loc = time.FixedZone("", offset)
 	}
 	year, month, day, hour, minute, second := num(1), num(2), num(3), num(4), num(5), num(6)
-	t := time.Date(year, time.Month(month), day, hour, minute, second, nanos, loc)
+	t = time.Date(year, time.Month(month), day, hour, minute, second, nanos, loc)
 	// time.Date normalizes out-of-range parts (February 30 becomes March 2);
 	// Python rejects them.
 	if t.Month() != time.Month(month) || t.Day() != day || t.Hour() != hour || t.Minute() != minute ||
 		t.Second() != second {
-		return time.Time{}, false
+		return time.Time{}, false, false
 	}
-	return t, true
+	return t, m[8] != "", true
 }
 
 // parseTemporal tries each format in turn and returns the first time that
 // parses, in UTC unless the value carries an offset.
 func parseTemporal(s string, formats []string) (time.Time, bool) {
+	t, _, ok := parseTemporalOffset(s, formats)
+	return t, ok
+}
+
+// parseTemporalOffset is parseTemporal that also reports whether the format
+// that parsed s reads an offset or a zone, %z or %Z.
+func parseTemporalOffset(s string, formats []string) (t time.Time, offset, ok bool) {
 	for _, format := range formats {
 		if t, err := time.Parse(parseLayout(format), s); err == nil {
-			return t, true
+			return t, strings.Contains(format, "%z") || strings.Contains(format, "%Z"), true
 		}
 	}
-	return time.Time{}, false
+	return time.Time{}, false, false
+}
+
+// zoned is the time zone part of the date and time fields: the current time
+// zone of the context of the form reads a value without an offset and shows
+// a time. Without timezone UseTZ the zone is UTC.
+type zoned struct {
+	ctx context.Context
+}
+
+// location returns the current time zone of the field.
+func (z zoned) location() *time.Location {
+	if !timezone.CurrentConfig().UseTZ {
+		return time.UTC
+	}
+	ctx := z.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return timezone.Current(ctx)
+}
+
+// fromCurrentZone returns the time that the clock time of t names in the
+// current time zone, Django's from_current_timezone. A clock time that a
+// change to daylight saving time skips or repeats is an error. Without
+// timezone UseTZ t stays as it is.
+func (z zoned) fromCurrentZone(t time.Time) (time.Time, error) {
+	if !timezone.CurrentConfig().UseTZ {
+		return t, nil
+	}
+	loc := z.location()
+	aware := timezone.MakeAware(t, loc)
+	if ambiguousOrImaginary(t, aware) {
+		return time.Time{}, NewValidationError("%(datetime)s couldn’t be interpreted in time zone "+
+			"%(current_timezone)s; it may be ambiguous or it may not exist.", "ambiguous_timezone",
+			map[string]any{"datetime": formatDateTime(t), "current_timezone": timezone.Name(loc)})
+	}
+	return aware, nil
+}
+
+// toCurrentZone returns a time.Time in the current time zone, Django's
+// to_current_timezone, and any other value unchanged.
+func (z zoned) toCurrentZone(value any) any {
+	if t, ok := value.(time.Time); ok {
+		return t.In(z.location())
+	}
+	return value
+}
+
+// ambiguousOrImaginary reports whether the clock time of wall names no time or
+// two times in the location of aware, the time that time.Date gave for it.
+func ambiguousOrImaginary(wall, aware time.Time) bool {
+	if !sameClock(wall, aware) {
+		return true
+	}
+	_, offset := aware.Zone()
+	for _, probe := range [...]time.Time{aware.Add(-24 * time.Hour), aware.Add(24 * time.Hour)} {
+		_, other := probe.Zone()
+		if other == offset {
+			continue
+		}
+		at := wall.Add(-time.Duration(other) * time.Second).In(aware.Location())
+		if sameClock(wall, at) {
+			return true
+		}
+	}
+	return false
+}
+
+// sameClock reports whether a and b show the same date and clock time, each
+// in its own location.
+func sameClock(a, b time.Time) bool {
+	ay, am, ad := a.Date()
+	by, bm, bd := b.Date()
+	ah, amin, as := a.Clock()
+	bh, bmin, bs := b.Clock()
+	return ay == by && am == bm && ad == bd && ah == bh && amin == bmin && as == bs &&
+		a.Nanosecond() == b.Nanosecond()
 }
 
 // formatDateTime renders t as Python's str(datetime) does.
@@ -231,9 +318,12 @@ func (f *TimeField) ToGo(value any) (any, error) {
 }
 
 // DateTimeField is a date and time field; its cleaned value is a time.Time, or
-// nil when empty. A value without an offset is read as UTC.
+// nil when empty. A value without an offset is read in the current time zone
+// of the context of the form, and a time shows in it. Without timezone UseTZ
+// the zone is UTC.
 type DateTimeField struct {
 	temporalField
+	zoned
 }
 
 // NewDateTimeField returns a DateTimeField. It reads the options InputFormats,
@@ -247,25 +337,41 @@ func NewDateTimeField(opts ...FieldOption) *DateTimeField {
 	return f
 }
 
-// PrepareValue shows a time.Time in UTC, the current time zone of the
-// package, as Django's to_current_timezone does: a database driver may return
-// it in the local time zone.
-func (f *DateTimeField) PrepareValue(value any) any {
-	if t, ok := value.(time.Time); ok {
-		return t.UTC()
-	}
-	return value
+// WithContext implements ContextField: it returns a copy whose current time
+// zone is the one of ctx.
+func (f *DateTimeField) WithContext(ctx context.Context) (Field, error) {
+	clone := *f
+	clone.self = &clone
+	clone.ctx = ctx
+	return &clone, nil
 }
 
+// PrepareValue shows a time.Time in the current time zone, Django's
+// to_current_timezone.
+func (f *DateTimeField) PrepareValue(value any) any { return f.toCurrentZone(value) }
+
 // ToGo parses a date and time. ISO 8601 is tried first, as the values of a
-// datetime-local input and of an API client have that form.
+// datetime-local input and of an API client have that form. A time.Time is
+// kept as it is.
 func (f *DateTimeField) ToGo(value any) (any, error) {
-	if s, ok := value.(string); ok {
-		if t, ok := parseISODateTime(strings.TrimSpace(s)); ok {
-			return t, nil
-		}
+	if isEmpty(value) {
+		return nil, nil
 	}
-	return f.parse(value)
+	if t, ok := value.(time.Time); ok {
+		return t, nil
+	}
+	s := strings.TrimSpace(pyString(value))
+	t, offset, ok := parseISODateTime(s)
+	if !ok {
+		t, offset, ok = parseTemporalOffset(s, f.InputFormats)
+	}
+	if !ok {
+		return nil, f.Error("invalid")
+	}
+	if offset {
+		return t, nil
+	}
+	return f.fromCurrentZone(t)
 }
 
 // DurationField is a duration field; its cleaned value is a time.Duration, or

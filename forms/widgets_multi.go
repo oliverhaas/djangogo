@@ -254,11 +254,11 @@ func (w SplitDateTimeWidget) multi(inputType string) MultiWidget {
 }
 
 // decompressDateTime splits a time.Time into its date and its time of day in
-// UTC, the current time zone of the package, both the time.Time itself, which
-// the date and time inputs format. Any other value gives two empty values.
+// its own location, both the time.Time itself, which the date and time inputs
+// format. A field shows the time in the current time zone, see
+// SplitDateTimeField.PrepareValue. Any other value gives two empty values.
 func decompressDateTime(value any) []any {
 	if t, ok := value.(time.Time); ok {
-		t = t.UTC()
 		return []any{t, t}
 	}
 	return []any{nil, nil}
