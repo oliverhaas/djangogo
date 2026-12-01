@@ -2,9 +2,8 @@
 // tests/model_inheritance_regress. It lives in its own package because the
 // tests declare models with names that other tests use as well.
 //
-// Django's ParkingLot3, ParkingLot4, ParkingLot4A and ParkingLot4B declare an
-// explicit parent_link field and Politician, Congressman and Senator have
-// two concrete parents. The ORM has neither, so the models are left out.
+// Django's Politician, Congressman and Senator have two concrete parents.
+// The ORM does not support that, so the models are left out.
 package modelinheritanceregress_test
 
 import (
@@ -41,13 +40,35 @@ type ItalianRestaurant struct {
 	ServesGnocchi bool `orm:"default=false"`
 }
 
-// ParkingLot is tests/model_inheritance_regress/models.py::ParkingLot with
-// the automatic parent link place_ptr in place of the explicit parent link
-// parent.
+// ParkingLot is tests/model_inheritance_regress/models.py::ParkingLot. Its
+// parent link to Place is the explicit link parent.
 type ParkingLot struct {
-	Place
+	Place    `orm:"parent_link=parent"`
 	Capacity int64 `orm:"type=int"`
 }
+
+// ParkingLot3 is tests/model_inheritance_regress/models.py::ParkingLot3: the
+// parent link parent is not its primary key.
+type ParkingLot3 struct {
+	Place      `orm:"parent_link=parent"`
+	PrimaryKey int64 `orm:"pk"`
+}
+
+// ParkingLot4 is tests/model_inheritance_regress/models.py::ParkingLot4, an
+// abstract base that declares the parent link parent.
+type ParkingLot4 struct {
+	Place `orm:"parent_link=parent"`
+}
+
+// Meta makes ParkingLot4 abstract.
+func (ParkingLot4) Meta() orm.Meta { return orm.Meta{Abstract: true} }
+
+// ParkingLot4A is tests/model_inheritance_regress/models.py::ParkingLot4A.
+type ParkingLot4A struct{ ParkingLot4 }
+
+// ParkingLot4B is tests/model_inheritance_regress/models.py::ParkingLot4B.
+// Go has no order of bases, so it is ParkingLot4A under another name.
+type ParkingLot4B struct{ ParkingLot4 }
 
 // Supplier is tests/model_inheritance_regress/models.py::Supplier.
 type Supplier struct {
@@ -269,6 +290,7 @@ type Profile struct {
 func regressModels() []any {
 	return []any{djangotest.App("model_inheritance_regress",
 		&Place{}, &Restaurant{}, &ItalianRestaurant{}, &ParkingLot{},
+		&ParkingLot3{}, &ParkingLot4A{}, &ParkingLot4B{},
 		&Supplier{}, &Wholesaler{}, &Parent{}, &Child{},
 		&SelfRefParent{}, &SelfRefChild{}, &Article{}, &ArticleWithAuthor{},
 		&M2MBase{}, &M2MChild{}, &QualityControl{}, &BaseM{}, &DerivedM{},

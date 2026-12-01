@@ -43,9 +43,27 @@ type EventGuide struct {
 	Event orm.FK[Event] `orm:"on_delete=do_nothing"`
 }
 
+// Vehicle is Django's admin_utils.Vehicle.
+type Vehicle struct {
+	ID int64
+}
+
+// VehicleMixin is Django's admin_utils.VehicleMixin, an abstract base that
+// declares the parent link vehicle with a related name of placeholders.
+type VehicleMixin struct {
+	Vehicle `orm:"parent_link=vehicle;related_name=vehicle_%(app_label)s_%(class)s"`
+}
+
+// Meta makes VehicleMixin abstract.
+func (VehicleMixin) Meta() orm.Meta { return orm.Meta{Abstract: true} }
+
+// Car is Django's admin_utils.Car.
+type Car struct{ VehicleMixin }
+
 // adminUtilsModels returns the models of Django's admin_utils app.
 func adminUtilsModels() []any {
-	return []any{djangotest.App("admin_utils", &Cascade{}, &Event{}, &Location{}, &Guest{}, &EventGuide{})}
+	return []any{djangotest.App("admin_utils", &Cascade{}, &Event{}, &Location{}, &Guest{}, &EventGuide{},
+		&Vehicle{}, &Car{})}
 }
 
 // nestedObjectsEnv holds the five Cascade rows of Django's
@@ -203,10 +221,28 @@ func TestNestedObjectsOnDeleteDoNothing(t *testing.T) {
 	})
 }
 
-// FIXME-PORT: tests/admin_utils/tests.py::NestedObjectsTests.test_relation_on_abstract
-// declares the parent link of VehicleMixin with parent_link=True and a
-// related_name with %(app_label)s and %(class)s; the ORM has no explicit
-// parent link.
+// Ported from Django: tests/admin_utils/tests.py::NestedObjectsTests.test_relation_on_abstract
+//
+// Go: the test also reads the reverse relation by its expanded name.
+func TestNestedObjectsRelationOnAbstract(t *testing.T) {
+	djangotest.EachDB(t, adminUtilsModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		car := &Car{}
+		if err := orm.Query[Car](db).Create(ctx, car); err != nil {
+			t.Fatalf("Create car: %v", err)
+		}
+		plan, err := orm.CollectDelete(ctx, db, modelOf(t, db, &Vehicle{}), []any{car.ID})
+		if err != nil {
+			t.Fatalf("CollectDelete: %v", err)
+		}
+		djangotest.AssertEqual(t, len(plan.Tree), 1)
+		n, err := orm.Query[Vehicle](db).Filter("vehicle_admin_utils_car__isnull", false).Count(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, n, int64(1))
+	})
+}
 
 // FIXME-PORT: tests/admin_utils/tests.py::DBNestedObjectsTests needs
 // on_delete=DB_CASCADE, which the ORM does not support.

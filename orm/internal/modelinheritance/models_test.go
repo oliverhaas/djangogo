@@ -133,11 +133,10 @@ type CustomSupplier struct {
 	Supplier
 }
 
-// ParkingLot is tests/model_inheritance/models.py::ParkingLot. Django's
-// explicit parent link "parent" is the automatic link place_ptr here, as Go
-// has no parent_link=True field.
+// ParkingLot is tests/model_inheritance/models.py::ParkingLot. Its parent
+// link to Place is the explicit link parent.
 type ParkingLot struct {
-	Place
+	Place    `orm:"parent_link=parent"`
 	MainSite orm.FK[Place] `orm:"related_name=lot;on_delete=cascade"`
 }
 

@@ -91,14 +91,15 @@ func metaProvider(st reflect.Type) reflect.Type {
 // structLayout is what the struct of a model declares: its fields, those of
 // the embedded abstract bases included, the options of fields of the bases,
 // inner bases first, the index sequence of its orm.RelCache, and the parent
-// model it embeds for multi-table inheritance with the index of the
-// embedded struct.
+// model it embeds for multi-table inheritance with the index and the orm tag
+// of the embedded struct.
 type structLayout struct {
 	fields      []structField
 	bases       []fieldOptions
 	cacheIndex  []int
 	parent      *Model
 	parentIndex []int
+	parentTag   string
 }
 
 // structFields returns the layout of the model struct st named name. It
@@ -126,7 +127,7 @@ func (r *Registry) structFields(name string, st reflect.Type) (structLayout, err
 					if err := checkParent(name, bm, lay.parent); err != nil {
 						return err
 					}
-					lay.parent, lay.parentIndex = bm, index
+					lay.parent, lay.parentIndex, lay.parentTag = bm, index, sf.Tag.Get("orm")
 					continue
 				}
 				if meta, ok := abstractMeta(sf.Type); ok {
@@ -181,14 +182,54 @@ func checkParent(name string, parent, earlier *Model) error {
 	return nil
 }
 
+// parentLinkOptions are the options of the orm tag of an embedded parent
+// model: the name of an explicit parent link, Django's OneToOneField with
+// parent_link=True, and the related names of the link.
+type parentLinkOptions struct {
+	name             string
+	relatedName      string
+	relatedQueryName string
+}
+
+// parseParentLinkTag returns the options of tag, the orm tag of the struct of
+// parent that the model named name embeds. It accepts parent_link=<name>,
+// related_name= and related_query_name=.
+func parseParentLinkTag(name string, parent *Model, tag string) (parentLinkOptions, error) {
+	var opts parentLinkOptions
+	for token := range strings.SplitSeq(tag, ";") {
+		token = strings.TrimSpace(token)
+		if token == "" {
+			continue
+		}
+		key, value, _ := strings.Cut(token, "=")
+		switch key {
+		case "parent_link":
+			opts.name = value
+		case "related_name":
+			opts.relatedName = value
+		case "related_query_name":
+			opts.relatedQueryName = value
+		default:
+			return opts, fmt.Errorf("orm: model %s: unknown option %q on the embedded parent %s "+
+				"(use parent_link=, related_name= or related_query_name=)", name, token, parent.Name())
+		}
+	}
+	if opts.name == "" && (opts.relatedName != "" || opts.relatedQueryName != "") {
+		return opts, fmt.Errorf("orm: model %s: the related names of the embedded parent %s need parent_link=<name>",
+			name, parent.Name())
+	}
+	return opts, nil
+}
+
 // inheritParent returns the fields that the model named name inherits from
 // parent, the model it embeds at index, and the fields of its parent link.
 // The inherited fields are copies of the fields of parent with the index
 // sequences that lead through the embedded struct. The parent link is
-// Django's automatic OneToOneField "<parent>_ptr" with parent_link=True;
-// it reads and writes the primary key of the embedded parent. Of a proxy
-// parent, the fields and the parent link are those of its concrete model.
-func inheritParent(parent *Model, index []int) (fields, m2m []*Field, link *Field) {
+// Django's OneToOneField with parent_link=True, the explicit one that opts
+// names or the automatic "<parent>_ptr"; it reads and writes the primary key
+// of the embedded parent. Of a proxy parent, the fields and the parent link
+// are those of its concrete model.
+func inheritParent(parent *Model, index []int, opts parentLinkOptions) (fields, m2m []*Field, link *Field) {
 	concrete := parent.ConcreteModel()
 	prefix := func(fi []int) []int {
 		if fi == nil {
@@ -211,6 +252,9 @@ func inheritParent(parent *Model, index []int) (fields, m2m []*Field, link *Fiel
 		m2m = append(m2m, inherit(f))
 	}
 	attr := strings.ToLower(concrete.Name()) + "_ptr"
+	if opts.name != "" {
+		attr = opts.name
+	}
 	link = &Field{
 		Name:     concrete.Name(),
 		Attr:     attr,
@@ -226,6 +270,9 @@ func inheritParent(parent *Model, index []int) (fields, m2m []*Field, link *Fiel
 			targetType: concrete.goType,
 			Target:     concrete,
 			ParentLink: true,
+
+			RelatedName:      opts.relatedName,
+			RelatedQueryName: opts.relatedQueryName,
 		},
 	}
 	applyFKTargetKind(link, parent.pk)
@@ -302,6 +349,10 @@ func clashesWithParent(name string, parent *Model, parentIndex []int, local, inh
 			name, f.Attr, pf.Attr, pf.inheritedFrom.LabelLower())
 	}
 	for _, f := range local {
+		if f.Attr == link.Attr && !lost[f] && link.Attr != strings.ToLower(parent.ConcreteModel().Name())+"_ptr" {
+			return nil, fmt.Errorf("orm: model %s: the field '%s' clashes with the parent link '%s' to '%s'",
+				name, f.Attr, link.Attr, parent.Name())
+		}
 		if f.Attr == link.Attr && !lost[f] {
 			return nil, fmt.Errorf("orm: auto-generated field '%s' in class '%s' for parent_link to base class '%s' clashes with declared field of the same name", //nolint:revive,staticcheck // Django's message
 				link.Attr, name, parent.Name())

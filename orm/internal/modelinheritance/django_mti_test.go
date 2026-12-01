@@ -203,9 +203,28 @@ func TestCreateCopyWithInheritedM2M(t *testing.T) {
 // test_init_subclass, test_set_name, test_queryset_class_getitem and the
 // test_shadow_parent_* tests test Python class creation.
 
+// plA is the model A of test_abstract_parent_link.
+type plA struct{ ID int64 }
+
+// plB is the abstract model B of test_abstract_parent_link. It declares the
+// parent link a to plA.
+type plB struct {
+	plA `orm:"parent_link=a"`
+}
+
+// Meta makes plB abstract.
+func (plB) Meta() orm.Meta { return orm.Meta{Abstract: true} }
+
+// plC is the model C of test_abstract_parent_link.
+type plC struct{ plB }
+
 // Ported from Django: tests/model_inheritance/tests.py::ModelInheritanceTests.test_abstract_parent_link
 func TestAbstractParentLink(t *testing.T) {
-	t.Skip("FIXME-PORT: an explicit parent link (parent_link=True) is not supported")
+	c := inheritanceModel(t, &plA{}, &plC{})
+	if c.ParentLink() != field(t, c, "a") {
+		t.Errorf("parent link = %v, want the field a", c.ParentLink())
+	}
+	djangotest.AssertEqual(t, c.ParentLink().Rel.Target.Name(), "plA")
 }
 
 // Ported from Django: tests/model_inheritance/tests.py::ModelInheritanceTests.test_inherited_ordering_pk_desc

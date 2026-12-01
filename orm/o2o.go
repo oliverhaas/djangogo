@@ -213,8 +213,12 @@ func ownerAs(m *Model, ptr reflect.Value, target *Model) reflect.Value {
 // shareParentRelations gives child, a value of the model child that a parent
 // link of owner reached, the objects that owner, a value of m, has loaded
 // on the relations they both inherit, as Django's
-// ForwardManyToOneDescriptor reads the object cached on an ancestor.
+// ForwardManyToOneDescriptor reads the object cached on an ancestor. The
+// cache of owner becomes the ancestor of the cache of child, which the
+// many-to-many managers of child read as Django's
+// ManyRelatedManager.get_prefetch_cache does.
 func shareParentRelations(m *Model, owner reflect.Value, child *Model, childVal reflect.Value) {
+	linkAncestorCache(m, owner, child, childVal)
 	declaring := func(model *Model, f *Field) *Model {
 		if f.inheritedFrom != nil {
 			return f.inheritedFrom
@@ -241,6 +245,30 @@ func shareParentRelations(m *Model, owner reflect.Value, child *Model, childVal 
 		if cur, ok := childVal.FieldByIndex(f.Index).Interface().(relationObject); ok && cur.Key() == src.Key() {
 			dst.setLoadedObject(obj, src.Key())
 		}
+	}
+}
+
+// shareWithCachedChildren gives the children that reached sv, a value of m,
+// through a parent link and that the cache of sv holds, the objects sv has
+// loaded on the relations they inherit, down the whole chain of cached
+// children, as Django's ForwardManyToOneDescriptor finds an object cached on
+// an ancestor.
+func shareWithCachedChildren(m *Model, sv reflect.Value) {
+	c := getRelCache(m, sv, false)
+	if c == nil {
+		return
+	}
+	for _, rev := range m.reverseRels {
+		if rev.Kind != RelO2O || !rev.Field.Rel.ParentLink {
+			continue
+		}
+		e, ok := c.ones[rev.Name]
+		if !ok || e.missing || e.obj == nil {
+			continue
+		}
+		childVal := reflect.ValueOf(e.obj).Elem()
+		shareParentRelations(m, sv, rev.Source, childVal)
+		shareWithCachedChildren(rev.Source, childVal)
 	}
 }
 

@@ -69,8 +69,7 @@ func TestModelInheritance(t *testing.T) {
 		italian := &ItalianRestaurant{Restaurant: *restaurant, ServesGnocchi: true}
 		mustSaveRaw(t, db, italian)
 
-		// Create a child-parent chain. Django's ParkingLot has an explicit
-		// parent link; this one has place_ptr.
+		// Create a child-parent chain with an explicit parent link.
 		place2 := &Place{Name: "Main St", Address: "111 Main St"}
 		mustSaveRaw(t, db, place2)
 		park := &ParkingLot{Place: *place2, Capacity: 100}
@@ -321,10 +320,37 @@ func TestQuerysetUpdateOnParentModel(t *testing.T) {
 	})
 }
 
-// No Go counterpart: tests/model_inheritance_regress/tests.py::ModelInheritanceTest.test_use_explicit_o2o_to_parent_as_pk
-// and test_use_explicit_o2o_to_parent_from_abstract_model declare an
-// explicit parent_link field, which the ORM does not have: a child links to
-// its parent through the automatic <parent>_ptr.
+// Ported from Django: tests/model_inheritance_regress/tests.py::ModelInheritanceTest.test_use_explicit_o2o_to_parent_as_pk
+func TestUseExplicitO2OToParentAsPK(t *testing.T) {
+	reg := djangotest.NewRegistry(t, regressModels()...)
+	m, ok := reg.ModelOf(&ParkingLot3{})
+	if !ok {
+		t.Fatal("ParkingLot3 is not registered")
+	}
+	// The connector from child to parent need not be the pk on the child.
+	djangotest.AssertEqual(t, m.PrimaryKey().Attr, "primary_key")
+	// The child to parent link.
+	djangotest.AssertEqual(t, m.ParentLink().Attr, "parent")
+}
+
+// Ported from Django: tests/model_inheritance_regress/tests.py::ModelInheritanceTest.test_use_explicit_o2o_to_parent_from_abstract_model
+func TestUseExplicitO2OToParentFromAbstractModel(t *testing.T) {
+	djangotest.EachDB(t, regressModels(), func(t *testing.T, db *orm.DB) {
+		m, ok := db.Registry().ModelOf(&ParkingLot4A{})
+		if !ok {
+			t.Fatal("ParkingLot4A is not registered")
+		}
+		djangotest.AssertEqual(t, m.PrimaryKey().Attr, "parent")
+		mustCreate(t, db, &ParkingLot4A{ParkingLot4{Place{Name: "Parking4A", Address: "21 Jump Street"}}})
+
+		m, ok = db.Registry().ModelOf(&ParkingLot4B{})
+		if !ok {
+			t.Fatal("ParkingLot4B is not registered")
+		}
+		djangotest.AssertEqual(t, m.PrimaryKey().Attr, "parent")
+		mustCreate(t, db, &ParkingLot4A{ParkingLot4{Place{Name: "Parking4B", Address: "21 Jump Street"}}})
+	})
+}
 
 // Ported from Django: tests/model_inheritance_regress/tests.py::ModelInheritanceTest.test_all_fields_from_abstract_base_class
 func TestAllFieldsFromAbstractBaseClass(t *testing.T) {

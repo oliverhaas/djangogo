@@ -735,3 +735,86 @@ func TestPrefetchRelatedNestedNotOverwrittenByBackRef(t *testing.T) {
 		})
 	})
 }
+
+// Ported from Django: tests/prefetch_related/tests.py::CustomPrefetchTests.test_traverse_qs
+//
+// Go: Django's traverse_qs helper walks the lookup path through attributes.
+// The test reads the prefetched cache of each person instead.
+func TestPrefetchRelatedTraverseQS(t *testing.T) {
+	djangotest.EachDB(t, prModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		prCustomSetUp(t, db)
+		people := mustAll(t, orm.Query[prPerson](db).PrefetchRelated("houses"))
+		djangotest.AssertNumQueries(t, db, 0, func() {
+			for i := range people {
+				cached, ok := orm.Prefetched[prHouse](&people[i], "houses")
+				djangotest.AssertEqual(t, ok, true)
+				houses, err := orm.Many[prHouse](db, &people[i], "houses").All(ctx)
+				if err != nil {
+					t.Fatalf("houses.All: %v", err)
+				}
+				djangotest.AssertEqual(t, prHouseNames(cached), prHouseNames(houses))
+			}
+		})
+	})
+}
+
+// No Go counterpart: tests/prefetch_related/tests.py::CustomPrefetchTests.test_traverse_single_item_property
+// No Go counterpart: tests/prefetch_related/tests.py::CustomPrefetchTests.test_traverse_multiple_items_property
+// No Go counterpart: tests/prefetch_related/tests.py::LookupOrderingTest.test_order
+//
+// These prefetch through the Python properties primary_house and all_houses.
+// A Go model has no property that prefetch_related can traverse.
+
+// Ported from Django: tests/prefetch_related/tests.py::CustomPrefetchTests.test_to_attr_doesnt_cache_through_attr_as_list
+//
+// Go: the rooms accessor keeps no cached list, so it runs a query.
+func TestPrefetchRelatedToAttrDoesntCacheThroughAttr(t *testing.T) {
+	djangotest.EachDB(t, prModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		f := prCustomSetUp(t, db)
+		house, err := orm.Query[prHouse](db).PrefetchRelated(orm.Prefetch{
+			Lookup:   "rooms",
+			QuerySet: orm.Query[prRoom](db),
+			ToAttr:   "to_rooms",
+		}).Get(ctx, "pk", f.house3.ID)
+		if err != nil {
+			t.Fatalf("Get: %v", err)
+		}
+		toRooms, ok := orm.Prefetched[prRoom](&house, "to_rooms")
+		djangotest.AssertEqual(t, ok, true)
+		djangotest.AssertEqual(t, len(toRooms), 3)
+		_, ok = orm.Prefetched[prRoom](&house, "rooms")
+		djangotest.AssertEqual(t, ok, false)
+		djangotest.AssertNumQueries(t, db, 1, func() {
+			rooms, err := orm.RelatedSet[prRoom](db, &house, "rooms").All(ctx)
+			if err != nil {
+				t.Fatalf("rooms.All: %v", err)
+			}
+			djangotest.AssertEqual(t, len(rooms), 3)
+		})
+	})
+}
+
+// Ported from Django: tests/prefetch_related/tests.py::CustomPrefetchTests.test_to_attr_cached_property
+//
+// Go: the to_attr list takes the place of the cached_property, and
+// Prefetched reads it.
+func TestPrefetchRelatedToAttrCachedProperty(t *testing.T) {
+	djangotest.EachDB(t, prModels(), func(t *testing.T, db *orm.DB) {
+		prCustomSetUp(t, db)
+		persons := mustAll(t, orm.Query[prPerson](db).PrefetchRelated(orm.Prefetch{
+			Lookup:   "houses",
+			QuerySet: orm.Query[prHouse](db),
+			ToAttr:   "cached_all_houses",
+		}))
+		for i := range persons {
+			allHouses := mustAll(t, orm.Query[prHouse](db).Filter("occupants", persons[i].ID))
+			djangotest.AssertNumQueries(t, db, 0, func() {
+				cached, ok := orm.Prefetched[prHouse](&persons[i], "cached_all_houses")
+				djangotest.AssertEqual(t, ok, true)
+				djangotest.AssertEqual(t, prHouseNames(cached), prHouseNames(allHouses))
+			})
+		}
+	})
+}

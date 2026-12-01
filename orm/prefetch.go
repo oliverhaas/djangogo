@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 )
 
@@ -353,7 +354,10 @@ func resolvePrefetchStep(m *Model, objs []reflect.Value, part string) prefetchSt
 			cacheName:   f.Attr,
 		}
 	}
-	if rev, found, _ := m.lookupReverseAccessor(part); found && !rev.Hidden {
+	// A child inherits the reverse relations of its ancestors under
+	// multi-table inheritance, as a Python subclass inherits their
+	// descriptors.
+	if rev, found, _ := m.lookupInheritedReverseAccessor(part); found && !rev.Hidden {
 		switch rev.Kind {
 		case RelO2O:
 			return prefetchStep{
@@ -431,6 +435,29 @@ func stepFromConcreteField(f *Field) prefetchStep {
 	default:
 		return prefetchStep{kind: stepNone, field: f, nonRelField: true}
 	}
+}
+
+// prefetchesWithDefaultManager reports whether a step of kind k without a
+// custom queryset loads the related objects with the default manager of the
+// target, as Django's reverse many-to-one and many-to-many related managers
+// do; a forward relation and a reverse one-to-one use the base manager.
+func prefetchesWithDefaultManager(k prefetchStepKind) bool {
+	return k == stepReverseFK || k == stepForwardM2M || k == stepReverseM2M
+}
+
+// loadsChildOfTarget reports whether a custom queryset of model qm loads the
+// objects of the forward relation of step: qm is a child of the target of
+// step under multi-table inheritance, as Django takes a queryset of a
+// subclass of the related model. Each object of the relation is then the
+// parent struct that a row of qm embeds.
+func loadsChildOfTarget(step prefetchStep, qm *Model) bool {
+	if step.kind != stepForwardFK && step.kind != stepForwardO2O {
+		return false
+	}
+	if step.field.Rel.ParentLink {
+		return false
+	}
+	return slices.Contains(qm.Parents(), step.targetModel)
 }
 
 // toAttrConflicts reports whether toAttr collides with any concrete field,
@@ -543,6 +570,9 @@ func prefetchLevel(
 		generic     []genericJob
 		customQ     *query
 		customDone  bool
+		// managerNested holds the targets whose default manager added its
+		// prefetch lookups to nestedSpecs.
+		managerNested = map[*Model]bool{}
 	)
 	// singleQuery returns the custom queryset of a relation other than a
 	// generic foreign key. Its nested prefetches are stripped so they merge
@@ -615,7 +645,21 @@ func prefetchLevel(
 		if err != nil {
 			return nil, nil, err
 		}
-		if relQ != nil && relQ.model != step.targetModel {
+		if relQ == nil && prefetchesWithDefaultManager(step.kind) {
+			// The related manager runs the query of the default manager of
+			// the target, whose prefetch lookups join the queue, as Django's
+			// prefetch_one_level takes the lookups of the queryset of the
+			// prefetcher.
+			if mq := managerQuery(db, step.targetModel, step.targetModel.DefaultManager()); len(mq.prefetchRelated) > 0 {
+				relQ = mq.clone()
+				relQ.prefetchRelated = nil
+				if !managerNested[step.targetModel] {
+					managerNested[step.targetModel] = true
+					nestedSpecs = append(nestedSpecs, mq.prefetchRelated...)
+				}
+			}
+		}
+		if relQ != nil && relQ.model != step.targetModel && !loadsChildOfTarget(step, relQ.model) {
 			return nil, nil, fmt.Errorf(
 				"orm: prefetch_related queryset for '%s' is for %s, expected %s",
 				task.rawLookup, relQ.model.Name(), step.targetModel.Name(),
@@ -628,18 +672,24 @@ func prefetchLevel(
 			continue
 		}
 		var objs []reflect.Value
+		nextModel := step.targetModel
 		if len(toFetch) > 0 {
 			objs, err = prefetchOneLevel(ctx, db, g.model, toFetch, step, relQ, cacheKey, isToAttr, nestedSpecs)
 			if err != nil {
 				return nil, nil, err
 			}
+			if relQ != nil && loadsChildOfTarget(step, relQ.model) {
+				// The rows are objects of the child model.
+				nextModel = relQ.model
+			}
 			if len(toFetch) < len(g.objs) {
 				objs = collectStepObjects(g.model, g.objs, step, cacheKey, isToAttr)
+				nextModel = step.targetModel
 			}
 		} else {
 			objs = collectStepObjects(g.model, g.objs, step, cacheKey, isToAttr)
 		}
-		next = addPrefetchGroup(next, step.targetModel, objs)
+		next = addPrefetchGroup(next, nextModel, objs)
 	}
 
 	if len(generic) > 0 {

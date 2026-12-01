@@ -129,7 +129,12 @@ func (r *Registry) RegisterApp(app string, model any) (*Model, error) {
 	// first, then the parent link, as Django's Options.fields lists them.
 	var parentLink *Field
 	if lay.parent != nil {
-		parentFields, parentM2M, link := inheritParent(lay.parent, lay.parentIndex)
+		opts, err := parseParentLinkTag(name, lay.parent, lay.parentTag)
+		if err != nil {
+			return nil, err
+		}
+		parentFields, parentM2M, link := inheritParent(lay.parent, lay.parentIndex, opts)
+		expandRelatedNames(app, name, []*Field{link}, nil)
 		lost, err := clashesWithParent(name, lay.parent, lay.parentIndex,
 			slices.Concat(fields, m2mFields), slices.Concat(parentFields, parentM2M), link)
 		if err != nil {

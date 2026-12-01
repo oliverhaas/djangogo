@@ -40,6 +40,10 @@ type relCache struct {
 	// deferred holds the attnames of the fields that Defer or Only left
 	// unloaded. ClearRelCache keeps it.
 	deferred []string
+	// ancestor is the cache of the object of a parent model that reached
+	// this object through a parent link, Django's object cached on the
+	// ancestor link of a child under multi-table inheritance.
+	ancestor *relCache
 }
 
 // relOneEntry records one cached single-object lookup: either a pointer to the
@@ -65,6 +69,7 @@ func (r *RelCache) ClearRelCache() {
 	}
 	clear(r.cache.ones)
 	clear(r.cache.lists)
+	r.cache.ancestor = nil
 }
 
 // ClearRelation removes the cached relation entry for name from this instance,
@@ -175,6 +180,45 @@ func getPrefetchListCache(m *Model, sv reflect.Value, name string) (items any, t
 		return nil, nil, false
 	}
 	return e.items, e.model, true
+}
+
+// getAncestorPrefetchListCache looks up a cached multi-valued prefetch entry
+// on sv and then on the ancestors that reached sv through a parent link, the
+// nearest first, as Django's ManyRelatedManager.get_prefetch_cache walks the
+// ancestor chain.
+func getAncestorPrefetchListCache(m *Model, sv reflect.Value, name string) (items any, target *Model, ok bool) {
+	for c := getRelCache(m, sv, false); c != nil; c = c.ancestor {
+		if e, found := c.lists[name]; found {
+			return e.items, e.model, true
+		}
+	}
+	return nil, nil, false
+}
+
+// clearAncestorPrefetchListCache deletes the cached multi-valued prefetch
+// entry for name on sv and on the ancestors that reached sv through a parent
+// link, as Django's ManyRelatedManager._remove_prefetched_objects does.
+func clearAncestorPrefetchListCache(m *Model, sv reflect.Value, name string) {
+	for c := getRelCache(m, sv, false); c != nil; c = c.ancestor {
+		delete(c.lists, name)
+	}
+}
+
+// linkAncestorCache records the cache of owner, a value of m, as the
+// ancestor of the cache of childVal, a value of the model child that a
+// parent link of owner reached. A link that would close a cycle is left out.
+func linkAncestorCache(m *Model, owner reflect.Value, child *Model, childVal reflect.Value) {
+	oc := getRelCache(m, owner, true)
+	cc := getRelCache(child, childVal, true)
+	if oc == nil || cc == nil {
+		return
+	}
+	for c := oc; c != nil; c = c.ancestor {
+		if c == cc {
+			return
+		}
+	}
+	cc.ancestor = oc
 }
 
 // clearPrefetchListCache deletes the cached multi-valued prefetch entry for

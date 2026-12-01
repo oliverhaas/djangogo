@@ -148,10 +148,10 @@ func (c *manyCore) managerKeys(ctx context.Context, q *query) ([]any, error) {
 }
 
 // clearPrefetch removes any cached prefetch list for this M2M relation on the
-// owner instance.
+// owner instance and on the ancestors that reached it through a parent link.
 func (c *manyCore) clearPrefetch() {
 	if c.ownerModel != nil && c.cacheName != "" && c.ownerVal.IsValid() {
-		clearPrefetchListCache(c.ownerModel, c.ownerVal, c.cacheName)
+		clearAncestorPrefetchListCache(c.ownerModel, c.ownerVal, c.cacheName)
 	}
 }
 
@@ -301,7 +301,7 @@ func (m *ManyManager[T]) QuerySet() *QuerySet[T] {
 	if m.core.named {
 		return &QuerySet[T]{q: cp}
 	}
-	if items, _, ok := getPrefetchListCache(m.core.ownerModel, m.core.ownerVal, m.core.cacheName); ok {
+	if items, _, ok := getAncestorPrefetchListCache(m.core.ownerModel, m.core.ownerVal, m.core.cacheName); ok {
 		cp.prefetchedList = items
 	}
 	return &QuerySet[T]{q: cp}
@@ -351,7 +351,7 @@ func (m *ManyManager[T]) Count(ctx context.Context) (int64, error) {
 	if !m.core.manager.plain() || m.core.named || m.core.targetFK.Rel.NoDBConstraint {
 		return m.QuerySet().Count(ctx)
 	}
-	if items, _, ok := getPrefetchListCache(m.core.ownerModel, m.core.ownerVal, m.core.cacheName); ok {
+	if items, _, ok := getAncestorPrefetchListCache(m.core.ownerModel, m.core.ownerVal, m.core.cacheName); ok {
 		if slice, ok := items.([]T); ok {
 			return int64(len(slice)), nil
 		}
@@ -392,7 +392,7 @@ func (m *ManyManager[T]) Exists(ctx context.Context) (bool, error) {
 	if !m.core.manager.plain() || m.core.named || m.core.targetFK.Rel.NoDBConstraint {
 		return m.QuerySet().Exists(ctx)
 	}
-	if items, _, ok := getPrefetchListCache(m.core.ownerModel, m.core.ownerVal, m.core.cacheName); ok {
+	if items, _, ok := getAncestorPrefetchListCache(m.core.ownerModel, m.core.ownerVal, m.core.cacheName); ok {
 		if slice, ok := items.([]T); ok {
 			return len(slice) > 0, nil
 		}

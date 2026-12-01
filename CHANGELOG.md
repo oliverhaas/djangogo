@@ -1966,6 +1966,20 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   returns the one matching row as a map or a list, Django's `get()` after
   `values()` and `values_list()`. No row and more than one row fail as
   `QuerySet.Get` does.
+- Models: the `orm` tag of an embedded parent model names an explicit parent
+  link, Django's `OneToOneField(..., parent_link=True)`. An embedded `Place`
+  with the tag `orm:"parent_link=parent"` names the link field `parent` with
+  the column `parent_id`, in place of `place_ptr`. `related_name=` and
+  `related_query_name=` in the same tag name the reverse accessor on the
+  parent.
+- ORM: `QuerySet.Raw(query, args...)` runs a raw query for the model of the
+  queryset and keeps its `PrefetchRelated` lookups, Django's `raw()` after
+  `prefetch_related()`.
+- Prefetch: the queryset of a `Prefetch` on a foreign key or one-to-one field
+  can load a multi-table child of the target model, such as
+  `Prefetch{Lookup: "author", QuerySet: orm.Query[AuthorWithAge](db)}` on
+  books. `PrefetchRelated` of the parent link of a child, such as `"author"`
+  on `AuthorWithAge`, runs no query: the child already holds its parent.
 
 ### Changed
 
@@ -2636,6 +2650,22 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   or a foreign key, such as `Filter("author", "abc")`, now has Django's text
   `Field 'id' expected a number but got 'abc'.` and names the key field of
   the related model for a foreign key.
+- `PrefetchRelated` of a reverse relation that a multi-table child inherits
+  from its parent, such as `PrefetchRelated("addresses")` on `AuthorWithAge`,
+  failed with "Cannot find 'addresses'". `PrefetchRelated` of the reverse
+  parent link, such as `"authorwithage"` on `Author`, failed with "has no
+  authorwithage". Both now prefetch, as in Django.
+- A multi-table child loaded with `SelectRelated` from its parent, such as
+  `Query[Author](db).SelectRelated("authorwithage").PrefetchRelated("first_book")`,
+  ran a query for each foreign key or many-to-many relation that the query
+  prefetched on the parent. The child now reads the objects that the parent
+  holds, as Django does. `Add`, `Remove`, `Set` and `Clear` on the
+  many-to-many manager of the child also clear the prefetched list of the
+  parent, so the next read sees the change.
+- The `PrefetchRelated` lookups of a default manager, such as a manager whose
+  queryset prefetches `"qualifications"`, ran once per object when a reverse
+  foreign key or many-to-many prefetch used that manager. They now run once
+  for all objects, after the related rows, as in Django.
 
 ### Security
 

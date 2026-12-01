@@ -2,6 +2,7 @@ package orm_test
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -9,10 +10,9 @@ import (
 	"github.com/oliverhaas/djangogo/orm"
 )
 
-// Models ported from Django's tests/prefetch_related/models.py.
-// Multi-table inheritance is out of scope. The GenericForeignKey and
-// GenericRelation models, which need the contenttypes package, live in
-// contenttypes/django_prefetch_related_test.go.
+// Models ported from Django's tests/prefetch_related/models.py. The
+// GenericForeignKey and GenericRelation models, which need the contenttypes
+// package, live in contenttypes/django_prefetch_related_test.go.
 
 type prAuthor struct {
 	orm.RelCache
@@ -25,6 +25,16 @@ type prAuthor struct {
 
 func (prAuthor) Meta() orm.Meta   { return orm.Meta{Ordering: []string{"id"}} }
 func (a prAuthor) String() string { return a.Name }
+
+// prAuthorWithAge is Django's AuthorWithAge, a child of prAuthor with the
+// explicit parent link author.
+type prAuthorWithAge struct {
+	prAuthor `orm:"parent_link=author"`
+	Age      int64 `orm:"type=int"`
+}
+
+// prAuthorWithAgeChild is Django's AuthorWithAgeChild.
+type prAuthorWithAgeChild struct{ prAuthorWithAge }
 
 // prPlainAuthor omits orm.RelCache to verify forward FK prefetching works
 // without RelCache by populating FK.SetObject directly.
@@ -40,7 +50,7 @@ type prFavoriteAuthors struct {
 	ID          int64
 	Author      orm.FK[prAuthor] `orm:"on_delete=cascade;to_field=name;related_name=i_like"`
 	LikesAuthor orm.FK[prAuthor] `orm:"on_delete=cascade;to_field=name;related_name=likes_me"`
-	IsActive    bool
+	IsActive    bool             `orm:"default=true"`
 }
 
 func (prFavoriteAuthors) Meta() orm.Meta { return orm.Meta{Ordering: []string{"id"}} }
@@ -62,6 +72,14 @@ type prBook struct {
 
 func (prBook) Meta() orm.Meta   { return orm.Meta{Ordering: []string{"id"}} }
 func (b prBook) String() string { return b.Title }
+
+// prBookWithYear is Django's BookWithYear, a child of prBook with the
+// explicit parent link book.
+type prBookWithYear struct {
+	prBook        `orm:"parent_link=book"`
+	PublishedYear int64                    `orm:"type=int"`
+	AgedAuthors   orm.M2M[prAuthorWithAge] `orm:"related_name=books_with_year"`
+}
 
 type prBio struct {
 	orm.RelCache
@@ -89,8 +107,8 @@ func (r prReader) String() string { return r.Name }
 type prBookReview struct {
 	orm.RelCache
 	ID    int64
-	Book  orm.FK[prBook] `orm:"null;on_delete=cascade"`
-	Notes string         `orm:"type=text;blank"`
+	Book  orm.FK[prBookWithYear] `orm:"null;on_delete=cascade"`
+	Notes string                 `orm:"type=text;null;blank"`
 }
 
 func (prBookReview) Meta() orm.Meta { return orm.Meta{Ordering: []string{"id"}} }
@@ -103,6 +121,9 @@ type prEmployee struct {
 }
 
 func (prEmployee) Meta() orm.Meta { return orm.Meta{Ordering: []string{"id"}} }
+
+// prSelfDirectedEmployee is Django's SelfDirectedEmployee.
+type prSelfDirectedEmployee struct{ prEmployee }
 
 type prLessonEntry struct {
 	orm.RelCache
@@ -140,9 +161,10 @@ func (prPet) Meta() orm.Meta { return orm.Meta{Ordering: []string{"name"}} }
 // prModels returns the model list for the prefetch_related test app.
 func prModels() []any {
 	return []any{djangotest.App("prefetch_related",
-		&prBook{}, &prAuthor{}, &prPlainAuthor{}, &prFavoriteAuthors{},
+		&prBook{}, &prAuthor{}, &prAuthorWithAge{}, &prAuthorWithAgeChild{},
+		&prBookWithYear{}, &prPlainAuthor{}, &prFavoriteAuthors{},
 		&prAuthorAddress{}, &prBio{}, &prBookProfile{}, &prReader{},
-		&prBookReview{}, &prEmployee{}, &prLessonEntry{}, &prWordEntry{},
+		&prBookReview{}, &prEmployee{}, &prSelfDirectedEmployee{}, &prLessonEntry{}, &prWordEntry{},
 		&prAuthor2{}, &prHouse{}, &prRoom{}, &prPerson{}, &prPet{}, &prFlea{},
 	)}
 }
@@ -757,7 +779,12 @@ func TestPrefetchRelatedM2MJoinReuse(t *testing.T) {
 	djangotest.EachDB(t, prModels(), func(t *testing.T, db *orm.DB) {
 		fx := prSetUp(t, db)
 		create(t, db, &prFavoriteAuthors{Author: fkOf(fx.author1), LikesAuthor: fkOf(fx.author3), IsActive: true})
-		create(t, db, &prFavoriteAuthors{Author: fkOf(fx.author1), LikesAuthor: fkOf(fx.author4), IsActive: false})
+		// Go: create replaces the zero value false with the default true,
+		// so the inactive row gets its false from an update.
+		inactive := create(t, db, &prFavoriteAuthors{Author: fkOf(fx.author1), LikesAuthor: fkOf(fx.author4)})
+		if _, err := orm.Query[prFavoriteAuthors](db).Filter("pk", inactive.ID).Update(context.Background(), "is_active", false); err != nil {
+			t.Fatalf("Update: %v", err)
+		}
 		create(t, db, &prFavoriteAuthors{Author: fkOf(fx.author2), LikesAuthor: fkOf(fx.author3), IsActive: true})
 		create(t, db, &prFavoriteAuthors{Author: fkOf(fx.author2), LikesAuthor: fkOf(fx.author4), IsActive: true})
 
@@ -978,12 +1005,13 @@ func TestPrefetchRelatedObjectsAndCacheInvalidation(t *testing.T) {
 	djangotest.EachDB(t, prModels(), func(t *testing.T, db *orm.DB) {
 		ctx := context.Background()
 		fx := prSetUp(t, db)
-		rev1 := create(t, db, &prBookReview{Book: fkTo[prBook](fx.book1.ID), Notes: "great"})
+		bookWithYear := create(t, db, &prBookWithYear{prBook: prBook{Title: "Poems"}, PublishedYear: 2010})
+		rev1 := create(t, db, &prBookReview{Book: fkTo[prBookWithYear](bookWithYear.ID), Notes: "great"})
 
-		var b1 prBook
+		var b1 prBookWithYear
 		djangotest.AssertNumQueries(t, db, 2, func() {
 			var err error
-			b1, err = orm.Query[prBook](db).PrefetchRelated("prbookreview_set").Get(ctx, "pk", fx.book1.ID)
+			b1, err = orm.Query[prBookWithYear](db).PrefetchRelated("prbookreview_set").Get(ctx, "pk", bookWithYear.ID)
 			if err != nil {
 				t.Fatalf("Get: %v", err)
 			}
@@ -998,7 +1026,7 @@ func TestPrefetchRelatedObjectsAndCacheInvalidation(t *testing.T) {
 		})
 		// Calling PrefetchRelatedObjects on an already-prefetched instance runs 0 queries.
 		djangotest.AssertNumQueries(t, db, 0, func() {
-			if err := orm.PrefetchRelatedObjects(ctx, db, []*prBook{&b1}, "prbookreview_set"); err != nil {
+			if err := orm.PrefetchRelatedObjects(ctx, db, []*prBookWithYear{&b1}, "prbookreview_set"); err != nil {
 				t.Fatalf("PrefetchRelatedObjects: %v", err)
 			}
 		})
@@ -1026,7 +1054,7 @@ func TestPrefetchRelatedObjectsAndCacheInvalidation(t *testing.T) {
 		})
 
 		// Remove clears the prefetch cache on RelatedManager.
-		if err := orm.PrefetchRelatedObjects(ctx, db, []*prBook{&b1}, "prbookreview_set"); err != nil {
+		if err := orm.PrefetchRelatedObjects(ctx, db, []*prBookWithYear{&b1}, "prbookreview_set"); err != nil {
 			t.Fatalf("PrefetchRelatedObjects: %v", err)
 		}
 		if err := orm.RelatedSet[prBookReview](db, &b1, "prbookreview_set").Remove(ctx, rev1); err != nil {
@@ -1042,7 +1070,7 @@ func TestPrefetchRelatedObjectsAndCacheInvalidation(t *testing.T) {
 		})
 
 		// Clear and Set clear the prefetch cache on RelatedManager.
-		if err := orm.PrefetchRelatedObjects(ctx, db, []*prBook{&b1}, "prbookreview_set"); err != nil {
+		if err := orm.PrefetchRelatedObjects(ctx, db, []*prBookWithYear{&b1}, "prbookreview_set"); err != nil {
 			t.Fatalf("PrefetchRelatedObjects: %v", err)
 		}
 		if err := orm.RelatedSet[prBookReview](db, &b1, "prbookreview_set").Clear(ctx); err != nil {
@@ -1056,7 +1084,7 @@ func TestPrefetchRelatedObjectsAndCacheInvalidation(t *testing.T) {
 			djangotest.AssertEqual(t, len(revs), 0)
 		})
 
-		if err := orm.PrefetchRelatedObjects(ctx, db, []*prBook{&b1}, "prbookreview_set"); err != nil {
+		if err := orm.PrefetchRelatedObjects(ctx, db, []*prBookWithYear{&b1}, "prbookreview_set"); err != nil {
 			t.Fatalf("PrefetchRelatedObjects: %v", err)
 		}
 		if err := orm.RelatedSet[prBookReview](db, &b1, "prbookreview_set").Set(ctx, []*prBookReview{rev1}); err != nil {
@@ -1282,5 +1310,394 @@ func TestPrefetchRelatedM2MPrefetchingIteratorWithoutChunksError(t *testing.T) {
 		}
 		assertErrorContains(t, err,
 			"chunk_size must be provided when using QuerySet.iterator() after prefetch_related().")
+	})
+}
+
+// Ported from Django: tests/prefetch_related/tests.py::PrefetchRelatedTests.test_len
+//
+// Go: a QuerySet keeps no result cache; All loads the rows once and the
+// length and the loop read the slice.
+func TestPrefetchRelatedLen(t *testing.T) {
+	djangotest.EachDB(t, prModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		prSetUp(t, db)
+		djangotest.AssertNumQueries(t, db, 2, func() {
+			books := mustAll(t, orm.Query[prBook](db).PrefetchRelated("first_time_authors"))
+			djangotest.AssertEqual(t, len(books), 4)
+			for i := range books {
+				if _, err := orm.RelatedSet[prAuthor](db, &books[i], "first_time_authors").All(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	})
+}
+
+// Ported from Django: tests/prefetch_related/tests.py::PrefetchRelatedTests.test_bool
+//
+// Go: a QuerySet keeps no result cache; All loads the rows once and the
+// test of emptiness and the loop read the slice.
+func TestPrefetchRelatedBool(t *testing.T) {
+	djangotest.EachDB(t, prModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		prSetUp(t, db)
+		djangotest.AssertNumQueries(t, db, 2, func() {
+			books := mustAll(t, orm.Query[prBook](db).PrefetchRelated("first_time_authors"))
+			djangotest.AssertEqual(t, len(books) > 0, true)
+			for i := range books {
+				if _, err := orm.RelatedSet[prAuthor](db, &books[i], "first_time_authors").All(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	})
+}
+
+// Ported from Django: tests/prefetch_related/tests.py::PrefetchRelatedTests.test_in_and_prefetch_related
+func TestPrefetchRelatedInAndPrefetchRelated(t *testing.T) {
+	djangotest.EachDB(t, prModels(), func(t *testing.T, db *orm.DB) {
+		qs := orm.Query[prBook](db).PrefetchRelated("first_time_authors")
+		prSetUp(t, db)
+		first, err := qs.First(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		books := mustAll(t, qs)
+		djangotest.AssertEqual(t, slices.ContainsFunc(books, func(b prBook) bool { return b.ID == first.ID }), true)
+	})
+}
+
+// prLastQueryArgCount returns how often the arguments of the last query
+// that capture holds contain needle, Django's assertWhereContains on the
+// SQL with its parameters filled in.
+func prLastQueryArgCount(t *testing.T, capture *djangotest.QueryCapture, needle any) int {
+	t.Helper()
+	queries := capture.Queries()
+	if len(queries) == 0 {
+		t.Fatal("no query captured")
+	}
+	n := 0
+	for _, arg := range queries[len(queries)-1].Args {
+		if arg == needle {
+			n++
+		}
+	}
+	return n
+}
+
+// Ported from Django: tests/prefetch_related/tests.py::PrefetchRelatedTests.test_m2m_then_reverse_fk_object_ids
+func TestPrefetchRelatedM2MThenReverseFKObjectIDs(t *testing.T) {
+	djangotest.EachDB(t, prModels(), func(t *testing.T, db *orm.DB) {
+		fx := prSetUp(t, db)
+		capture := djangotest.CaptureQueries(db)
+		mustAll(t, orm.Query[prBook](db).PrefetchRelated("authors__addresses"))
+		capture.Stop()
+		djangotest.AssertEqual(t, prLastQueryArgCount(t, capture, any(fx.author1.Name)), 1)
+	})
+}
+
+// Ported from Django: tests/prefetch_related/tests.py::PrefetchRelatedTests.test_m2m_then_m2m_object_ids
+func TestPrefetchRelatedM2MThenM2MObjectIDs(t *testing.T) {
+	djangotest.EachDB(t, prModels(), func(t *testing.T, db *orm.DB) {
+		fx := prSetUp(t, db)
+		capture := djangotest.CaptureQueries(db)
+		mustAll(t, orm.Query[prBook](db).PrefetchRelated("authors__favorite_authors"))
+		capture.Stop()
+		djangotest.AssertEqual(t, prLastQueryArgCount(t, capture, any(fx.author1.Name)), 1)
+	})
+}
+
+// Ported from Django: tests/prefetch_related/tests.py::PrefetchRelatedTests.test_m2m_then_reverse_one_to_one_object_ids
+func TestPrefetchRelatedM2MThenReverseOneToOneObjectIDs(t *testing.T) {
+	djangotest.EachDB(t, prModels(), func(t *testing.T, db *orm.DB) {
+		fx := prSetUp(t, db)
+		capture := djangotest.CaptureQueries(db)
+		mustAll(t, orm.Query[prBook](db).PrefetchRelated("authors__prauthorwithage"))
+		capture.Stop()
+		djangotest.AssertEqual(t, prLastQueryArgCount(t, capture, any(fx.author1.ID)), 1)
+	})
+}
+
+// No Go counterpart: tests/prefetch_related/tests.py::PrefetchRelatedTests.test_prefetch_eq
+// compares Prefetch objects with ==, which Django defines by their lookup
+// path; a Go Prefetch is a plain struct without an equality of its own.
+
+// No Go counterpart: tests/prefetch_related/tests.py::PrefetchRelatedTests.test_filter_deferred
+// No Go counterpart: tests/prefetch_related/tests.py::CustomPrefetchTests.test_filter_deferred
+//
+// Both count the calls of Django's internal Query.add_q with a mock.
+
+// Ported from Django: tests/prefetch_related/tests.py::PrefetchRelatedTests.test_prefetch_queryset_child_class
+func TestPrefetchRelatedPrefetchQuerysetChildClass(t *testing.T) {
+	djangotest.EachDB(t, prModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		employee := create(t, db, &prSelfDirectedEmployee{prEmployee{Name: "Foo"}})
+		employee.Boss = fkTo[prEmployee](employee.ID)
+		if err := orm.Query[prSelfDirectedEmployee](db).Save(ctx, employee); err != nil {
+			t.Fatal(err)
+		}
+		var retrieved prSelfDirectedEmployee
+		djangotest.AssertNumQueries(t, db, 2, func() {
+			var err error
+			retrieved, err = orm.Query[prSelfDirectedEmployee](db).PrefetchRelated(orm.Prefetch{
+				Lookup: "boss", QuerySet: orm.Query[prSelfDirectedEmployee](db),
+			}).Get(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
+		djangotest.AssertNumQueries(t, db, 0, func() {
+			djangotest.AssertEqual(t, retrieved.ID, employee.ID)
+			boss, err := retrieved.Boss.Fetch(ctx, db)
+			if err != nil {
+				t.Fatal(err)
+			}
+			djangotest.AssertEqual(t, boss.ID, retrieved.ID)
+		})
+	})
+}
+
+// Ported from Django: tests/prefetch_related/tests.py::RawQuerySetTests.test_prefetch_before_raw
+func TestPrefetchRelatedRawPrefetchBeforeRaw(t *testing.T) {
+	djangotest.EachDB(t, prModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		fx := prSetUp(t, db)
+		var book1 prBook
+		djangotest.AssertNumQueries(t, db, 2, func() {
+			books, err := orm.Query[prBook](db).PrefetchRelated("authors").
+				Raw("SELECT * FROM prefetch_related_prbook WHERE id = ?", fx.book1.ID).All(ctx)
+			if err != nil {
+				t.Fatalf("Raw.All: %v", err)
+			}
+			book1 = books[0]
+		})
+		djangotest.AssertNumQueries(t, db, 0, func() {
+			authors, err := orm.Many[prAuthor](db, &book1, "authors").All(ctx)
+			if err != nil {
+				t.Fatalf("authors.All: %v", err)
+			}
+			names := prAuthorNames(authors)
+			slices.Sort(names)
+			djangotest.AssertEqual(t, names, []string{"Anne", "Charlotte", "Emily"})
+		})
+	})
+}
+
+// prToFieldFixture holds the rows of ForeignKeyToFieldTest.setUpTestData.
+type prToFieldFixture struct {
+	author1, author2, author3 *prAuthor
+	authorAddress             *prAuthorAddress
+}
+
+// prToFieldSetUp creates three authors who like each other in a ring and
+// an address of the first.
+func prToFieldSetUp(t *testing.T, db *orm.DB) prToFieldFixture {
+	t.Helper()
+	var fx prToFieldFixture
+	book := create(t, db, &prBook{Title: "Poems"})
+	fx.author1 = create(t, db, &prAuthor{Name: "Jane", FirstBook: fkTo[prBook](book.ID)})
+	fx.author2 = create(t, db, &prAuthor{Name: "Tom", FirstBook: fkTo[prBook](book.ID)})
+	fx.author3 = create(t, db, &prAuthor{Name: "Robert", FirstBook: fkTo[prBook](book.ID)})
+	fx.authorAddress = create(t, db, &prAuthorAddress{Author: fkOf(fx.author1), Address: "SomeStreet 1"})
+	create(t, db, &prFavoriteAuthors{Author: fkOf(fx.author1), LikesAuthor: fkOf(fx.author2)})
+	create(t, db, &prFavoriteAuthors{Author: fkOf(fx.author2), LikesAuthor: fkOf(fx.author3)})
+	create(t, db, &prFavoriteAuthors{Author: fkOf(fx.author3), LikesAuthor: fkOf(fx.author1)})
+	return fx
+}
+
+// Ported from Django: tests/prefetch_related/tests.py::ForeignKeyToFieldTest.test_foreignkey
+func TestPrefetchRelatedToFieldForeignKey(t *testing.T) {
+	djangotest.EachDB(t, prModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		fx := prToFieldSetUp(t, db)
+		var addresses [][]string
+		djangotest.AssertNumQueries(t, db, 2, func() {
+			authors := mustAll(t, orm.Query[prAuthor](db).PrefetchRelated("addresses"))
+			for i := range authors {
+				rows, err := orm.RelatedSet[prAuthorAddress](db, &authors[i], "addresses").All(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				out := []string{}
+				for _, r := range rows {
+					out = append(out, r.Address)
+				}
+				addresses = append(addresses, out)
+			}
+		})
+		djangotest.AssertEqual(t, addresses, [][]string{{fx.authorAddress.Address}, {}, {}})
+	})
+}
+
+// Ported from Django: tests/prefetch_related/tests.py::ForeignKeyToFieldTest.test_m2m
+func TestPrefetchRelatedToFieldM2M(t *testing.T) {
+	djangotest.EachDB(t, prModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		prToFieldSetUp(t, db)
+		var favorites [][2][]string
+		djangotest.AssertNumQueries(t, db, 3, func() {
+			authors := mustAll(t, orm.Query[prAuthor](db).PrefetchRelated("favorite_authors", "favors_me"))
+			for i := range authors {
+				iLike, err := orm.Many[prAuthor](db, &authors[i], "favorite_authors").All(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				likesMe, err := orm.Many[prAuthor](db, &authors[i], "favors_me").All(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				favorites = append(favorites, [2][]string{prAuthorNames(iLike), prAuthorNames(likesMe)})
+			}
+		})
+		djangotest.AssertEqual(t, favorites, [][2][]string{
+			{{"Tom"}, {"Robert"}},
+			{{"Robert"}, {"Jane"}},
+			{{"Jane"}, {"Tom"}},
+		})
+	})
+}
+
+// Ported from Django: tests/prefetch_related/tests.py::NullableTest.test_in_bulk
+func TestPrefetchRelatedNullableInBulk(t *testing.T) {
+	djangotest.EachDB(t, prModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		boss := create(t, db, &prEmployee{Name: "Peter"})
+		create(t, db, &prEmployee{Name: "Joe", Boss: fkTo[prEmployee](boss.ID)})
+		create(t, db, &prEmployee{Name: "Angela", Boss: fkTo[prEmployee](boss.ID)})
+		boss1 := create(t, db, &prEmployee{Name: "Peter"})
+		boss2 := create(t, db, &prEmployee{Name: "Jack"})
+		djangotest.AssertNumQueries(t, db, 2, func() {
+			// The prefetch runs and causes no error.
+			bulk, err := orm.InBulk[int64](ctx, orm.Query[prEmployee](db).PrefetchRelated("serfs"), []int64{boss1.ID, boss2.ID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			djangotest.AssertEqual(t, len(bulk), 2)
+			for _, b := range bulk {
+				if _, err := orm.RelatedSet[prEmployee](db, &b, "serfs").All(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	})
+}
+
+// prQualification is Django's prefetch_related.Qualification.
+type prQualification struct {
+	ID   int64
+	Name string `orm:"max_length=10"`
+}
+
+func (prQualification) Meta() orm.Meta { return orm.Meta{Ordering: []string{"id"}} }
+
+// prTeacher is Django's prefetch_related.Teacher, whose default manager
+// prefetches the qualifications.
+type prTeacher struct {
+	orm.RelCache
+	ID             int64
+	Name           string                   `orm:"max_length=50"`
+	Qualifications orm.M2M[prQualification] `orm:"related_name=teachers"`
+}
+
+// prTeachers is the default manager of prTeacher, Django's TeacherManager.
+var prTeachers = orm.NewManager("objects", func(qs *orm.QuerySet[prTeacher]) *orm.QuerySet[prTeacher] {
+	return qs.PrefetchRelated("qualifications")
+})
+
+func (prTeacher) Meta() orm.Meta {
+	return orm.Meta{Ordering: []string{"id"}, Managers: []orm.AnyManager{prTeachers}}
+}
+
+// prDepartment is Django's prefetch_related.Department.
+type prDepartment struct {
+	orm.RelCache
+	ID       int64
+	Name     string             `orm:"max_length=50"`
+	Teachers orm.M2M[prTeacher] `orm:"related_name=departments"`
+}
+
+func (prDepartment) Meta() orm.Meta { return orm.Meta{Ordering: []string{"id"}} }
+
+// Ported from Django: tests/prefetch_related/tests.py::DefaultManagerTests.test_m2m_then_m2m
+func TestPrefetchRelatedDefaultManagerM2MThenM2M(t *testing.T) {
+	models := []any{djangotest.App("prefetch_related", &prQualification{}, &prTeacher{}, &prDepartment{})}
+	djangotest.EachDB(t, models, func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		qual := func(name string) *prQualification { return create(t, db, &prQualification{Name: name}) }
+		qual1, qual2, qual3, qual4 := qual("BA"), qual("BSci"), qual("MA"), qual("PhD")
+		teacher := func(name string, quals ...*prQualification) *prTeacher {
+			te := create(t, db, &prTeacher{Name: name})
+			if err := orm.Many[prQualification](db, te, "qualifications").Add(ctx, quals...); err != nil {
+				t.Fatal(err)
+			}
+			return te
+		}
+		teacher1 := teacher("Mr Cleese", qual1, qual2, qual3, qual4)
+		teacher2 := teacher("Mr Idle", qual1)
+		teacher3 := teacher("Mr Chapman", qual2)
+		dept := func(name string, teachers ...*prTeacher) {
+			d := create(t, db, &prDepartment{Name: name})
+			if err := orm.Many[prTeacher](db, d, "teachers").Add(ctx, teachers...); err != nil {
+				t.Fatal(err)
+			}
+		}
+		dept("English", teacher1, teacher2)
+		dept("Physics", teacher1, teacher3)
+
+		// teacherString is Django's Teacher.__str__.
+		teacherString := func(te *prTeacher) string {
+			quals, err := orm.Many[prQualification](db, te, "qualifications").All(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			names := make([]string, len(quals))
+			for i, q := range quals {
+				names[i] = q.Name
+			}
+			return te.Name + " (" + strings.Join(names, ", ") + ")"
+		}
+		var depts strings.Builder
+		djangotest.AssertNumQueries(t, db, 3, func() {
+			// The prefetch of the teachers takes the qualifications that
+			// the default manager prefetches in one query, not one query
+			// per teacher.
+			for _, d := range mustAll(t, orm.Query[prDepartment](db).PrefetchRelated("teachers")) {
+				teachers, err := orm.Many[prTeacher](db, &d, "teachers").All(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				strs := make([]string, len(teachers))
+				for i := range teachers {
+					strs[i] = teacherString(&teachers[i])
+				}
+				depts.WriteString(d.Name + " department: " + strings.Join(strs, ", ") + "\n")
+			}
+		})
+		djangotest.AssertEqual(t, depts.String(),
+			"English department: Mr Cleese (BA, BSci, MA, PhD), Mr Idle (BA)\n"+
+				"Physics department: Mr Cleese (BA, BSci, MA, PhD), Mr Chapman (BSci)\n")
+	})
+}
+
+// Ported from Django: tests/prefetch_related/tests.py::Ticket21760Tests.test_bug
+//
+// Go: the test reads the query of the prefetch of the house of the rooms,
+// where Django builds it with get_prefetcher.
+func TestPrefetchRelatedTicket21760(t *testing.T) {
+	djangotest.EachDB(t, prModels(), func(t *testing.T, db *orm.DB) {
+		for range 3 {
+			house := create(t, db, &prHouse{})
+			create(t, db, &prRoom{House: fkTo[prHouse](house.ID), MainRoomOf: o2oTo[prHouse](house.ID)})
+			create(t, db, &prRoom{House: fkTo[prHouse](house.ID)})
+			create(t, db, &prRoom{House: fkTo[prHouse](house.ID)})
+		}
+		capture := djangotest.CaptureQueries(db)
+		mustAll(t, orm.Query[prRoom](db).PrefetchRelated("house"))
+		capture.Stop()
+		queries := capture.Queries()
+		djangotest.AssertEqual(t, len(queries), 2)
+		if strings.Contains(queries[1].SQL, " JOIN ") {
+			t.Errorf("house prefetch query joins: %s", queries[1].SQL)
+		}
 	})
 }

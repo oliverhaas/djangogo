@@ -218,6 +218,9 @@ func prefetchForwardToOne(
 	isToAttr bool,
 	nestedSpecs []Prefetch,
 ) ([]reflect.Value, error) {
+	if step.field.Rel.ParentLink {
+		return prefetchParentLink(parentModel, parents, step, customQ, cacheKey, isToAttr)
+	}
 	targetModel := step.targetModel
 	seenPK := make(map[any]bool, len(parents))
 	pks := make([]any, 0, len(parents))
@@ -236,8 +239,14 @@ func prefetchForwardToOne(
 	}
 
 	// The foreign key holds the value of the target key: the field of the
-	// tag to_field=, or the primary key.
-	targetKey := targetModel.relatedKeyOf(step.field.Rel)
+	// tag to_field=, or the primary key. A custom queryset of a child of the
+	// target loads rows of the child, which hold the key as the field they
+	// inherit.
+	rowModel := targetModel
+	if customQ != nil {
+		rowModel = customQ.model
+	}
+	targetKey := rowModel.relatedKeyOf(step.field.Rel)
 	keyLookup := "pk__in"
 	if step.field.Rel.targetKey != nil {
 		keyLookup = targetKey.Attr + "__in"
@@ -261,6 +270,10 @@ func prefetchForwardToOne(
 					return
 				}
 				ptr := row.Addr()
+				if rowModel != targetModel {
+					// The object is the parent struct the child embeds.
+					ptr = ownerAs(rowModel, ptr, targetModel)
+				}
 				targetByPK[pk] = ptr
 				nextObjs = append(nextObjs, row)
 			})
@@ -293,6 +306,7 @@ func prefetchForwardToOne(
 		}
 		if found {
 			setForwardObject(sv, step.field, targetPtr, fkPK)
+			shareWithCachedChildren(parentModel, sv)
 			if backRev != nil {
 				if _, _, already := getReverseOneCache(targetModel, targetPtr.Elem(), backRev.Name); !already {
 					setReverseOneCacheModel(targetModel, targetPtr.Elem(), backRev.Name, sv.Addr().Interface(), parentModel, false)
@@ -305,6 +319,39 @@ func prefetchForwardToOne(
 		}
 	}
 	return nextObjs, nil
+}
+
+// prefetchParentLink returns the parents that the parent link of step
+// reaches from parents, the struct of the parent model that each child
+// embeds, for the nested lookups below it; under a to_attr each child also
+// caches its parent. The query of the children loaded the parents, so the
+// step runs no query where Django's runs one, and a custom queryset adds
+// only its nested prefetches: one that filters, slices or annotates is an
+// error.
+func prefetchParentLink(
+	parentModel *Model,
+	parents []reflect.Value,
+	step prefetchStep,
+	customQ *query,
+	cacheKey string,
+	isToAttr bool,
+) ([]reflect.Value, error) {
+	if customQ != nil && (len(customQ.filters) > 0 || customQ.limit >= 0 || customQ.offset > 0 || len(customQ.annotations) > 0) {
+		return nil, fmt.Errorf("orm: the prefetch_related queryset of the parent link '%s' of %s cannot filter, slice or annotate: the query of %s loads the parent",
+			step.field.Name, parentModel.Name(), parentModel.Name())
+	}
+	next := make([]reflect.Value, 0, len(parents))
+	for _, sv := range parents {
+		ptr := ownerAs(parentModel, sv.Addr(), step.targetModel)
+		if !ptr.IsValid() {
+			continue
+		}
+		if isToAttr {
+			setReverseOneCacheModel(parentModel, sv, cacheKey, ptr.Interface(), step.targetModel, false)
+		}
+		next = append(next, ptr.Elem())
+	}
+	return next, nil
 }
 
 // prefetchReverseO2O fetches reverse one-to-one targets in one batched IN
@@ -353,7 +400,7 @@ func prefetchReverseO2O(
 			chunk := pks[start:min(start+bs, len(pks))]
 			q := base.filter([]any{fkFilterKey, chunk}, false)
 			err := q.fetch(ctx, func(row reflect.Value, _ *rowPlan, _ []any) {
-				fkPK, ok := extractForwardFKKey(row, step.rev.Field)
+				fkPK, ok := forwardKeyOf(targetModel, row, step.rev.Field)
 				if !ok {
 					return
 				}
@@ -377,6 +424,11 @@ func prefetchReverseO2O(
 		setReverseOneCacheModel(parentModel, sv, cacheKey, childPtr.Interface(), targetModel, false)
 		if populateBackRef && pk != nil && !isForwardLoaded(childPtr.Elem(), step.rev.Field) {
 			setForwardObject(childPtr.Elem(), step.rev.Field, sv.Addr(), pk)
+		}
+		if populateBackRef && step.rev.Field.Rel.ParentLink {
+			// The child reads what its parent has loaded, as Django caches
+			// the parent on the parent link of the child.
+			shareParentRelations(parentModel, sv, targetModel, childPtr.Elem())
 		}
 	}
 	return nextObjs, nil
@@ -968,6 +1020,17 @@ func extractForwardFKKey(sv reflect.Value, f *Field) (any, bool) {
 		return pk, true
 	}
 	return nil, false
+}
+
+// forwardKeyOf returns the key that the forward FK/O2O field f of sv, a value
+// of m, holds: for a parent link, the key of the embedded parent struct. It
+// reports false when the key is unset.
+func forwardKeyOf(m *Model, sv reflect.Value, f *Field) (any, bool) {
+	if f.Rel != nil && f.Rel.ParentLink {
+		key, zero := fieldKey(m.keyOf(f.Rel.Target), sv)
+		return key, !zero
+	}
+	return extractForwardFKKey(sv, f)
 }
 
 // isForwardLoaded reports whether forward FK/O2O field f on sv already holds a

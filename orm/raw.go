@@ -94,7 +94,7 @@ func skipQuoted(s string, start int) int {
 }
 
 // RawQuerySet maps the rows of a hand-written SELECT to model T, the
-// counterpart of Django's Manager.raw(). Build one with Raw.
+// counterpart of Django's Manager.raw(). Build one with Raw or QuerySet.Raw.
 type RawQuerySet[T any] struct {
 	db              *DB
 	model           *Model
@@ -157,6 +157,24 @@ func Raw[T any](db *DB, query string, args ...any) *RawQuerySet[T] {
 		r.db, r.err = db.route(m, false, nil)
 	}
 	return r
+}
+
+// Raw returns the raw query of Raw on the database of qs that keeps the
+// prefetch lookups of qs, Django's QuerySet.raw:
+//
+//	books, err := orm.Query[Book](db).PrefetchRelated("authors").
+//		Raw("SELECT * FROM book WHERE id = ?", id).All(ctx)
+//
+// The filters, the ordering and the other settings of qs do not apply.
+func (qs *QuerySet[T]) Raw(query string, args ...any) *RawQuerySet[T] {
+	return &RawQuerySet[T]{
+		db:              qs.q.db,
+		model:           qs.q.model,
+		query:           query,
+		args:            args,
+		prefetchRelated: append([]Prefetch(nil), qs.q.prefetchRelated...),
+		err:             qs.q.err,
+	}
 }
 
 // Translations returns a copy of r that maps the result columns named by the
