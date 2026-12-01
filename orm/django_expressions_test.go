@@ -93,7 +93,7 @@ type expSimulationRun struct {
 func expModels() []any {
 	return []any{djangotest.App("expressions",
 		&expEmployee{}, &expManager{}, &expCompany{}, &expNumber{},
-		&expExperiment{}, &expResult{}, &expTime{}, &expSimulationRun{})}
+		&expExperiment{}, &expResult{}, &expTime{}, &expSimulationRun{}, &expText{})}
 }
 
 // expDialectIsSQLite reports whether the database is SQLite.

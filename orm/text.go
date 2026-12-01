@@ -1,6 +1,9 @@
 package orm
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+)
 
 // The SQL names of the text functions that resolveText binds.
 const (
@@ -121,6 +124,76 @@ func StrIndex(arg, substring any) Expr { return call(fnStrIndex, []any{arg, subs
 // makes the query fail with Django's message.
 func Substr(arg, pos, length any) Expr { return call(fnSubstr, []any{arg, pos, length}) }
 
+// Slice returns the characters of the text e from index start up to, but
+// not including, index stop, counted from 0, Django's F("name")[start:stop].
+// SliceFrom(start) is F("name")[start:], and Index(i) is F("name")[i]:
+//
+//	Update(ctx, "name", orm.F("name").Slice(0, 7))
+//	Annotate("initial", orm.F("first_name").Index(0))
+//
+// Slice(start, stop) is Substr(e, start+1, stop-start). A negative index,
+// stop below start, and a value of e that is not text, such as an
+// IntegerField, make the query fail with Django's messages. Django slices F
+// and OuterRef. Here e can be any text expression.
+func (e Expr) Slice(start, stop int) Expr {
+	s := sliceOf(e, start, stop-start)
+	switch {
+	case start < 0 || stop < 0:
+		s.err = errNegativeIndex
+	case stop < start:
+		s.err = errors.New("orm: slice stop must be greater than slice start")
+	}
+	return s
+}
+
+// SliceFrom returns the characters of the text e from index start, counted
+// from 0, to the end, Django's F("name")[start:]. See Slice.
+func (e Expr) SliceFrom(start int) Expr {
+	s := sliceOf(e, start, -1)
+	if start < 0 {
+		s.err = errNegativeIndex
+	}
+	return s
+}
+
+// Index returns the character of the text e at index i, counted from 0, or
+// the empty text when e is shorter, Django's F("name")[i]. See Slice.
+func (e Expr) Index(i int) Expr {
+	s := sliceOf(e, i, 1)
+	if i < 0 {
+		s.err = errNegativeIndex
+	}
+	return s
+}
+
+// errNegativeIndex is Django's error for a negative index of a slice.
+var errNegativeIndex = errors.New("orm: negative indexing is not supported")
+
+// sliceOf returns the length characters of e from index start, or the rest
+// of e when length is negative, as Django's CharField.slice_expression
+// returns Substr(expression, start + 1, length).
+func sliceOf(e Expr, start, length int) Expr {
+	var n any
+	if length >= 0 {
+		n = length
+	}
+	s := call(fnSubstr, []any{e, start + 1, n})
+	s.sliced = true
+	return s
+}
+
+// checkSliced returns an error when arg, resolved to n, is not text, as
+// Django's Field.slice_expression raises for a field other than a CharField
+// or a TextField.
+func (c *compiler) checkSliced(arg Expr, n sqlNode) error {
+	switch k := c.annotationKind(arg, n); k {
+	case KindChar, KindText, KindSlug, KindEmail, KindURL:
+		return nil
+	default:
+		return fmt.Errorf("orm: %s does not support slicing", k.FieldClassName())
+	}
+}
+
 // checkTextArgs validates the literal integer arguments of Left, Right, LPad,
 // RPad, Repeat and Substr with Django's error messages.
 func checkTextArgs(e Expr) error {
@@ -188,6 +261,11 @@ func (c *compiler) resolveText(e Expr) (sqlNode, error) {
 		n, err := c.resolveExpr(a)
 		if err != nil {
 			return nil, err
+		}
+		if e.sliced && i == 0 {
+			if err := c.checkSliced(a, n); err != nil {
+				return nil, err
+			}
 		}
 		if !sqlite && isTextIntArg(e.fn, i) {
 			n = castNode{node: n, typ: "INTEGER"}

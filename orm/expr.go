@@ -143,6 +143,9 @@ type Expr struct {
 	// sub is the query of an exprSubquery, and exists reports an Exists.
 	sub    *query
 	exists bool
+	// sliced marks the Substr of Slice, SliceFrom and Index, whose first
+	// argument has to be text.
+	sliced bool
 	// partition holds the terms of a Window's PartitionBy, and frame its
 	// Frame, nil without one. order holds the terms of its OrderBy.
 	partition []Expr

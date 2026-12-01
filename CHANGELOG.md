@@ -1765,6 +1765,12 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `Subquery` annotation that selects a `CharField`, such as
   `orm.Subquery(qs.Values("name"))`, and errors called the annotation a
   `TextField`. The annotation now has the kind of the field it selects.
+- `Expr.Slice`, `SliceFrom` and `Index` take characters of a text value, as
+  Django's `F("name")[2:7]`, `F("name")[8:]` and `F("name")[0]` do:
+  `orm.F("name").Slice(2, 7)` is `Substr("name", 3, 5)`. They apply to any
+  text expression, `OuterRef` included, in `Annotate`, `Filter` and
+  `Update`. A negative index, a stop below the start and a value that is not
+  text are errors.
 
 ### Changed
 

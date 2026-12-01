@@ -762,7 +762,12 @@ func TestExpressionsBooleanExpressionInQ(t *testing.T) {
 
 // Ported from Django: tests/expressions/tests.py::BasicExpressionsTests.test_slicing_of_outerref
 func TestExpressionsSlicingOfOuterRef(t *testing.T) {
-	t.Skip("needs slicing of F and OuterRef, which the ORM does not have")
+	djangotest.EachDB(t, expModels(), func(t *testing.T, db *orm.DB) {
+		expSetUpBasic(t, db)
+		inner := orm.Query[expCompany](db).Filter("name__startswith", orm.OuterRef("ceo__firstname").Index(0))
+		outer := orm.Query[expCompany](db).Filter(orm.Q(orm.Exists(inner))).ValuesList("name")
+		assertFlat(t, outer, []any{"Foobar Ltd."})
+	})
 }
 
 // Ported from Django: tests/expressions/tests.py::ExistsTests.test_optimizations
