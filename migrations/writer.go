@@ -242,7 +242,11 @@ func (w *writer) operation(op Operation) (string, error) {
 		if len(o.Indexes) > 0 {
 			b.WriteString("Indexes: []migrations.Index{\n")
 			for _, idx := range o.Indexes {
-				fmt.Fprintf(&b, "{%s},\n", indexParts(idx))
+				parts, err := w.indexParts(idx)
+				if err != nil {
+					return "", err
+				}
+				fmt.Fprintf(&b, "{%s},\n", parts)
 			}
 			b.WriteString("},\n")
 		}
@@ -274,7 +278,11 @@ func (w *writer) operation(op Operation) (string, error) {
 		}
 		b.WriteString("}")
 	case AddIndex:
-		fmt.Fprintf(&b, "migrations.AddIndex{\nModel: %q,\nIndex: migrations.Index{%s},\n}", o.Model, indexParts(o.Index))
+		parts, err := w.indexParts(o.Index)
+		if err != nil {
+			return "", err
+		}
+		fmt.Fprintf(&b, "migrations.AddIndex{\nModel: %q,\nIndex: migrations.Index{%s},\n}", o.Model, parts)
 	case RemoveIndex:
 		fmt.Fprintf(&b, "migrations.RemoveIndex{Model: %q, Name: %q}", o.Model, o.Name)
 	case AddConstraint:
@@ -500,9 +508,40 @@ func (w *writer) hints(b *strings.Builder, h orm.Hints) error {
 	return nil
 }
 
-// indexParts renders the key-value pairs of an Index literal.
-func indexParts(idx Index) string {
-	return fmt.Sprintf("Name: %q, Fields: %s", idx.Name, stringList(idx.Fields))
+// indexParts renders the key-value pairs of an Index literal: the fields or
+// the expressions, the condition, the included fields and the operator
+// classes that idx sets.
+func (w *writer) indexParts(idx Index) (string, error) {
+	parts := []string{fmt.Sprintf("Name: %q", idx.Name)}
+	if len(idx.Fields) > 0 {
+		parts = append(parts, "Fields: "+stringList(idx.Fields))
+	}
+	if len(idx.Expressions) > 0 {
+		exprs := make([]string, len(idx.Expressions))
+		for i, e := range idx.Expressions {
+			src, err := w.dbDefault(e)
+			if err != nil {
+				return "", fmt.Errorf("index %q: %w", idx.Name, err)
+			}
+			exprs[i] = src
+		}
+		parts = append(parts, "Expressions: []orm.Expr{"+strings.Join(exprs, ", ")+"}")
+	}
+	cond, err := orm.CondSource(idx.Condition, w.conditionLiteral)
+	if err != nil {
+		return "", fmt.Errorf("%w: index %q: %w", ErrNotSerializable, idx.Name, err)
+	}
+	if cond != "" {
+		w.usesORM = true
+		parts = append(parts, "Condition: "+cond)
+	}
+	if len(idx.Include) > 0 {
+		parts = append(parts, "Include: "+stringList(idx.Include))
+	}
+	if len(idx.OpClasses) > 0 {
+		parts = append(parts, "OpClasses: "+stringList(idx.OpClasses))
+	}
+	return strings.Join(parts, ", "), nil
 }
 
 // stringList renders a []string literal on one line.

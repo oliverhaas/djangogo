@@ -316,7 +316,7 @@ func cloneIndexes(indexes []Index) []Index {
 	}
 	out := make([]Index, len(indexes))
 	for i, idx := range indexes {
-		out[i] = Index{Name: idx.Name, Fields: slices.Clone(idx.Fields)}
+		out[i] = cloneIndex(idx)
 	}
 	return out
 }

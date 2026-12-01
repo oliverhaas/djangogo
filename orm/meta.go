@@ -7,15 +7,37 @@ import (
 )
 
 // Index declares a model-level database index in Meta.Indexes, the analog of
-// Django's models.Index. Name is optional: when omitted, the registry derives
-// Django's default 30-character name from the table and columns.
+// Django's models.Index. Name is optional for an index on fields: when
+// omitted, the registry derives Django's default 30-character name from the
+// table and columns. An index with Expressions, Condition, Include or
+// OpClasses needs a Name, as in Django.
 type Index struct {
 	// Name is the database index name. Leave empty for Django's default name.
+	// "%(app_label)s" and "%(class)s" are replaced by the lowercased app label
+	// and model name when the model is registered, as for an index that an
+	// abstract base declares.
 	Name string
 	// Fields lists the fields the index covers, in order. Entries accept Go
 	// struct names, attribute names, or column names, with an optional leading
 	// "-" for descending order.
 	Fields []string
+	// Expressions lists the expressions the index covers in place of Fields,
+	// Django's Index(*expressions), such as orm.Lower("title") or
+	// orm.F("height").Mul(orm.F("weight")). They refer to fields of the
+	// model's own table only.
+	Expressions []Expr
+	// Condition makes the index partial: it covers the rows that match the
+	// condition only, Django's condition. It refers to fields of the model's
+	// own table only.
+	Condition Cond
+	// Include lists the fields that a covering index stores without
+	// indexing them, Django's include. PostgreSQL writes them in INCLUDE;
+	// SQLite has no covering indexes and leaves them out.
+	Include []string
+	// OpClasses names the PostgreSQL operator class of each entry of Fields,
+	// such as "varchar_pattern_ops", Django's opclasses. Other databases
+	// leave them out.
+	OpClasses []string
 }
 
 // ValueFunc computes a value of a field when it is needed: a default of

@@ -42,6 +42,7 @@ type testModelOptions struct {
 	uniqueTogether bool
 	table          string
 	constraints    []orm.Constraint
+	indexes        []orm.Index
 }
 
 // applyOps runs the operations forwards in one schema editor, starting from
@@ -151,6 +152,7 @@ func setUpTestModel(t *testing.T, db *orm.DB, app string, opts testModelOptions)
 	if opts.uniqueTogether {
 		pony.UniqueTogether = [][]string{{"Pink", "Weight"}}
 	}
+	pony.Indexes = opts.indexes
 	ops := []migrations.Operation{pony}
 	if opts.index {
 		ops = append(ops, migrations.AddIndex{

@@ -73,6 +73,20 @@ func ExprSource(e Expr, literal func(any) (string, error)) (string, error) {
 	return sourceWriter{literal: literal}.expr(e)
 }
 
+// CondSource returns Go source code that builds c, such as
+//
+//	orm.Q("pub_date__gt", orm.Date{Year: 2015, Month: 1, Day: 1})
+//
+// for the migration writer, which writes the condition of an index with it,
+// and "" for the empty condition. literal renders a value of the condition,
+// as for ConstraintSource.
+func CondSource(c Cond, literal func(any) (string, error)) (string, error) {
+	if c.err == nil && c.empty() {
+		return "", nil
+	}
+	return sourceWriter{literal: literal}.cond(c)
+}
+
 // sourceWriter renders constraints, conditions and expressions as Go source.
 type sourceWriter struct {
 	literal func(any) (string, error)

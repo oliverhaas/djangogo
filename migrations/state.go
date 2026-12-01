@@ -166,12 +166,17 @@ func fieldStateFromField(f *orm.Field) FieldState {
 	return fs
 }
 
-// Index is a named index over one or more fields of a model.
-type Index struct {
-	// Name is the index name in the database. It is required.
-	Name string
-	// Fields lists the Go field names the index covers, in order.
-	Fields []string
+// Index is a named index of a model: orm.Index with a Name and the Go field
+// names of the model state in Fields and Include.
+type Index = orm.Index
+
+// cloneIndex returns a copy of idx that shares no slice with it.
+func cloneIndex(idx Index) Index {
+	idx.Fields = slices.Clone(idx.Fields)
+	idx.Expressions = slices.Clone(idx.Expressions)
+	idx.Include = slices.Clone(idx.Include)
+	idx.OpClasses = slices.Clone(idx.OpClasses)
+	return idx
 }
 
 // ModelState is the snapshot of one model: its app, table, fields, indexes and
@@ -236,26 +241,16 @@ func (m *ModelState) IndexByName(name string) (*Index, bool) {
 	return nil, false
 }
 
-// indexCol pairs a database column with whether an index orders it descending.
-type indexCol struct {
-	column string
-	desc   bool
-}
-
-// indexColumns resolves index field names (which may carry a leading "-" for
-// descending order) to their database columns.
-func (m *ModelState) indexColumns(fields []string) ([]indexCol, error) {
-	out := make([]indexCol, len(fields))
-	for i, raw := range fields {
-		desc := strings.HasPrefix(raw, "-")
+// checkIndexFields reports an index field name, which may carry a leading
+// "-" for descending order, that the model lacks.
+func (m *ModelState) checkIndexFields(fields []string) error {
+	for _, raw := range fields {
 		name := strings.TrimPrefix(raw, "-")
-		f, ok := m.FieldByName(name)
-		if !ok {
-			return nil, fmt.Errorf("migrations: %s has no field named %q", m.Label(), name)
+		if _, ok := m.FieldByName(name); !ok {
+			return fmt.Errorf("migrations: %s has no field named %q", m.Label(), name)
 		}
-		out[i] = indexCol{column: f.Column, desc: desc}
 	}
-	return out, nil
+	return nil
 }
 
 // columns resolves Go field names to their database columns.
@@ -275,13 +270,7 @@ func (m *ModelState) columns(fields []string) ([]string, error) {
 func (m *ModelState) clone() *ModelState {
 	out := *m
 	out.Fields = slices.Clone(m.Fields)
-	out.Indexes = make([]Index, len(m.Indexes))
-	for i, idx := range m.Indexes {
-		out.Indexes[i] = Index{Name: idx.Name, Fields: slices.Clone(idx.Fields)}
-	}
-	if len(m.Indexes) == 0 {
-		out.Indexes = nil
-	}
+	out.Indexes = cloneIndexes(m.Indexes)
 	out.UniqueTogether = cloneFieldSets(m.UniqueTogether)
 	out.Constraints = slices.Clone(m.Constraints)
 	return &out
@@ -497,14 +486,7 @@ func StateFromRegistry(r *orm.Registry) *ProjectState {
 				fields = append(fields, fieldStateFromField(f))
 			}
 		}
-		rawIndexes := m.Indexes()
-		var indexes []Index
-		if len(rawIndexes) > 0 {
-			indexes = make([]Index, len(rawIndexes))
-			for i, idx := range rawIndexes {
-				indexes[i] = Index{Name: idx.Name, Fields: idx.Fields}
-			}
-		}
+		indexes := m.Indexes()
 		ps.AddModel(&ModelState{
 			App:            m.App(),
 			Name:           m.Name(),

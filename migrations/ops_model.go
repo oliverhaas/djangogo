@@ -333,13 +333,16 @@ func (o AddIndex) StateForwards(app string, state *ProjectState) error {
 	if err != nil {
 		return err
 	}
-	if _, err := ms.indexColumns(o.Index.Fields); err != nil {
+	if err := ms.checkIndexFields(o.Index.Fields); err != nil {
+		return err
+	}
+	if _, err := ms.columns(o.Index.Include); err != nil {
 		return err
 	}
 	if _, exists := ms.IndexByName(o.Index.Name); exists {
 		return fmt.Errorf("migrations: %s already has an index named %q", ms.Label(), o.Index.Name)
 	}
-	ms.Indexes = append(ms.Indexes, Index{Name: o.Index.Name, Fields: slices.Clone(o.Index.Fields)})
+	ms.Indexes = append(ms.Indexes, cloneIndex(o.Index))
 	return nil
 }
 
@@ -352,7 +355,7 @@ func (o AddIndex) DatabaseForwards(ctx context.Context, app string, e *SchemaEdi
 	if !e.allowMigrateModel(ms) {
 		return nil
 	}
-	return e.addIndex(ctx, ms, o.Index)
+	return e.addIndex(ctx, to, ms, o.Index)
 }
 
 // DatabaseBackwards drops the index.
@@ -365,6 +368,18 @@ func (o AddIndex) DatabaseBackwards(ctx context.Context, app string, e *SchemaEd
 
 // Describe returns Django's description.
 func (o AddIndex) Describe() string {
+	if len(o.Index.Expressions) > 0 {
+		exprs := make([]string, len(o.Index.Expressions))
+		for i, e := range o.Index.Expressions {
+			src, err := (&writer{}).dbDefault(e)
+			if err != nil {
+				src = "?"
+			}
+			exprs[i] = src
+		}
+		return fmt.Sprintf("Create index %s on %s on model %s",
+			o.Index.Name, strings.Join(exprs, ", "), lowerName(o.Model))
+	}
 	attrs := make([]string, len(o.Index.Fields))
 	for i, f := range o.Index.Fields {
 		attrs[i] = naming.SnakeCase(strings.TrimPrefix(f, "-"))
@@ -422,7 +437,7 @@ func (o RemoveIndex) DatabaseBackwards(ctx context.Context, app string, e *Schem
 	if !ok {
 		return fmt.Errorf("migrations: %s has no index named %q", ms.Label(), o.Name)
 	}
-	return e.addIndex(ctx, ms, *idx)
+	return e.addIndex(ctx, to, ms, *idx)
 }
 
 // Describe returns Django's description.

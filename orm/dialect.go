@@ -45,6 +45,14 @@ type Features struct {
 	// supports_default_keyword_in_insert). Without it an insert writes the
 	// database default of the column itself.
 	DefaultKeywordInInsert bool
+	// CoveringIndexes reports that an index can store columns it does not
+	// index, CREATE INDEX ... INCLUDE (...), as on PostgreSQL (Django's
+	// supports_covering_indexes). Without it the included fields are left
+	// out of the index.
+	CoveringIndexes bool
+	// IndexOpClasses reports that a column of an index can name its operator
+	// class, as on PostgreSQL. Without it Index.OpClasses is left out.
+	IndexOpClasses bool
 }
 
 // FeatureDialect is an optional capability of a Dialect: it reports the

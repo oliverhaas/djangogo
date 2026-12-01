@@ -3,6 +3,7 @@ package migrations
 import (
 	"cmp"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -322,25 +323,38 @@ func (a *Autodetector) renameFields(key modelKey, names []string) []string {
 	return out
 }
 
+// sameIndex reports whether a and b define the same index: their Go sources
+// are the same. An index without source is compared by value.
+func sameIndex(a, b Index) bool {
+	srcA, errA := (&writer{}).indexParts(a)
+	srcB, errB := (&writer{}).indexParts(b)
+	if errA == nil && errB == nil {
+		return srcA == srcB
+	}
+	return reflect.DeepEqual(a, b)
+}
+
 // createAlteredIndexes compares the model-level indexes of the kept models. An
 // index over a renamed field is the same index.
 func (a *Autodetector) createAlteredIndexes() {
-	same := func(x, y Index) bool { return x.Name == y.Name && slices.Equal(x.Fields, y.Fields) }
 	for _, key := range a.keptModels {
 		newIndexes := a.to.Models[key.label()].Indexes
 		declared := a.oldModel(key).Indexes
 		oldIndexes := make([]Index, 0, len(declared))
 		for _, idx := range declared {
-			oldIndexes = append(oldIndexes, Index{Name: idx.Name, Fields: a.renameFields(key, idx.Fields)})
+			old := cloneIndex(idx)
+			old.Fields = a.renameFields(key, idx.Fields)
+			old.Include = a.renameFields(key, idx.Include)
+			oldIndexes = append(oldIndexes, old)
 		}
 		change := indexChange{key: key}
 		for _, idx := range newIndexes {
-			if !slices.ContainsFunc(oldIndexes, func(o Index) bool { return same(o, idx) }) {
+			if !slices.ContainsFunc(oldIndexes, func(o Index) bool { return sameIndex(o, idx) }) {
 				change.added = append(change.added, idx)
 			}
 		}
 		for _, idx := range oldIndexes {
-			if !slices.ContainsFunc(newIndexes, func(n Index) bool { return same(n, idx) }) {
+			if !slices.ContainsFunc(newIndexes, func(n Index) bool { return sameIndex(n, idx) }) {
 				change.removed = append(change.removed, idx)
 			}
 		}

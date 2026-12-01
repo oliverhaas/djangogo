@@ -243,6 +243,7 @@ func (o RenameField) StateForwards(app string, state *ProjectState) error {
 	f.Name = o.NewName
 	for i := range ms.Indexes {
 		renameIn(ms.Indexes[i].Fields, o.OldName, o.NewName)
+		renameIn(ms.Indexes[i].Include, o.OldName, o.NewName)
 	}
 	for _, set := range ms.UniqueTogether {
 		renameIn(set, o.OldName, o.NewName)

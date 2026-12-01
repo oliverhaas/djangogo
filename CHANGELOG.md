@@ -1785,6 +1785,21 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   the model form options build themselves: the fields of `WithFormField`
   and `WithQuerySet`.
 
+- `orm.Index` takes Django's index options: `Expressions` indexes
+  functions of columns, such as `orm.Lower("headline")`; `Condition` makes
+  a partial index; `Include` adds the columns of a covering index, which
+  PostgreSQL writes in `INCLUDE` and SQLite leaves out; and `OpClasses`
+  sets the PostgreSQL operator class of each field, such as
+  `varchar_pattern_ops`. An index with one of them needs a `Name`, and the
+  options are checked with Django's messages. `"%(app_label)s"` and
+  `"%(class)s"` in the name of an index are replaced by the app label and
+  the model name, so an abstract base can name its indexes. Migrations
+  write, compare and apply the new options.
+- `orm.IndexSQL(d, m, idx)` returns the `CREATE INDEX` statement of an
+  index, Django's `Index.create_sql`, and `orm.CondSource` the Go source of
+  a condition. `Features.CoveringIndexes` and `Features.IndexOpClasses`
+  report whether a dialect writes included columns and operator classes.
+
 ### Changed
 
 - **BREAKING**: on PostgreSQL, a query of rows or values with
@@ -2071,6 +2086,15 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   database returned the rows, and models ran in a depth-first order. They
   now run in the order of the primary keys, `PostDelete` handlers in the
   reverse order, and the models in the order of Django's collector.
+
+- `migrations.Index` is now an alias of `orm.Index`. Code that builds it
+  with field names compiles unchanged.
+- A field in `Meta.Indexes` that a model lacks failed registration with
+  "index names unknown field". It now fails with Django's message, such as
+  "'indexes' refers to the nonexistent field 'x'.", and an index without
+  fields fails with "At least one field or expression is required to
+  define an index.". A many-to-many field and a field of a parent model get
+  Django's messages too.
 
 ### Fixed
 

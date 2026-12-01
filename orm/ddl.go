@@ -25,21 +25,10 @@ func (db *DB) createTableExtras(ctx context.Context, m *Model) error {
 	}
 
 	for _, idx := range m.indexes {
-		colExprs := make([]string, len(idx.Fields))
-		for i, raw := range idx.Fields {
-			desc := strings.HasPrefix(raw, "-")
-			bare := strings.TrimPrefix(raw, "-")
-			f, ok := m.byName[bare]
-			if !ok {
-				return fmt.Errorf("orm: create index %s on %s: unknown field %q", idx.Name, table, raw)
-			}
-			if desc {
-				colExprs[i] = d.Quote(f.Column) + " DESC"
-			} else {
-				colExprs[i] = d.Quote(f.Column)
-			}
+		stmt, err := idx.ddl(db, m)
+		if err != nil {
+			return err
 		}
-		stmt := "CREATE INDEX " + d.Quote(idx.Name) + " ON " + d.Quote(table) + " (" + strings.Join(colExprs, ", ") + ")"
 		if _, err := db.conn(ctx).ExecContext(ctx, stmt); err != nil {
 			return fmt.Errorf("orm: create index %s on %s: %w", idx.Name, table, err)
 		}

@@ -242,19 +242,6 @@ func (e *SchemaEditor) createIndexSQL(name, table string, columns []string) stri
 	return "CREATE INDEX " + e.q(name) + " ON " + e.q(table) + " (" + e.qAll(columns) + ")"
 }
 
-// createOrderedIndexSQL renders CREATE INDEX with optional DESC per column.
-func (e *SchemaEditor) createOrderedIndexSQL(name, table string, cols []indexCol) string {
-	parts := make([]string, len(cols))
-	for i, c := range cols {
-		if c.desc {
-			parts[i] = e.q(c.column) + " DESC"
-		} else {
-			parts[i] = e.q(c.column)
-		}
-	}
-	return "CREATE INDEX " + e.q(name) + " ON " + e.q(table) + " (" + strings.Join(parts, ", ") + ")"
-}
-
 // addUniqueSQL renders the statement that makes columns unique together: a
 // unique index on SQLite, a table constraint on PostgreSQL, as in Django.
 func (e *SchemaEditor) addUniqueSQL(name, table string, columns []string) string {
@@ -282,12 +269,16 @@ func (e *SchemaEditor) indexStatements(state *ProjectState, ms *ModelState) ([]s
 			out = append(out, e.createIndexSQL(e.fieldIndexName(ms.Table, f.Column), ms.Table, []string{f.Column}))
 		}
 	}
+	var m *orm.Model
 	for _, idx := range ms.Indexes {
-		cols, err := ms.indexColumns(idx.Fields)
+		if m == nil {
+			m = stateModel(state, ms)
+		}
+		stmt, err := orm.IndexSQL(e.dialect, m, idx)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, e.createOrderedIndexSQL(idx.Name, ms.Table, cols))
+		out = append(out, stmt)
 	}
 	for _, set := range ms.UniqueTogether {
 		cols, err := ms.columns(set)
@@ -655,13 +646,13 @@ func (e *SchemaEditor) alterUniqueTogether(ctx context.Context, oldMS, newMS *Mo
 	return nil
 }
 
-// addIndex creates a named index on the table of ms.
-func (e *SchemaEditor) addIndex(ctx context.Context, ms *ModelState, idx Index) error {
-	cols, err := ms.indexColumns(idx.Fields)
+// addIndex creates a named index on the table of ms, a model of state.
+func (e *SchemaEditor) addIndex(ctx context.Context, state *ProjectState, ms *ModelState, idx Index) error {
+	stmt, err := orm.IndexSQL(e.dialect, stateModel(state, ms), idx)
 	if err != nil {
 		return err
 	}
-	return e.Execute(ctx, e.createOrderedIndexSQL(idx.Name, ms.Table, cols))
+	return e.Execute(ctx, stmt)
 }
 
 // removeIndex drops a named index.

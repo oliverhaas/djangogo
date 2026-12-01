@@ -702,31 +702,11 @@ func (c UniqueConstraint) ddl(db *DB, m *Model) (string, string, error) {
 	for _, name := range c.Fields {
 		cols = append(cols, d.Quote(m.byName[name].Column))
 	}
-	if len(c.Expressions) > 0 {
-		if _, err := constraintRefs(m, c.Name, Cond{}, c.Expressions...); err != nil {
-			return "", "", err
-		}
-		comp := &compiler{q: newQuery(db, m), d: d, joins: newJoinSet(m), annots: map[string]sqlNode{}}
-		for _, e := range c.Expressions {
-			n, err := comp.resolveExpr(e)
-			if err != nil {
-				return "", "", err
-			}
-			w := newSQLWriter(d)
-			w.ddl = true
-			n.render(w)
-			if w.err != nil {
-				return "", "", w.err
-			}
-			// An expression other than a plain column is written in
-			// parentheses, as an index on an expression needs.
-			if _, isColumn := n.(colNode); isColumn {
-				cols = append(cols, w.String())
-			} else {
-				cols = append(cols, "("+w.String()+")")
-			}
-		}
+	exprs, err := indexExpressionsSQL(db, m, c.Name, c.Expressions)
+	if err != nil {
+		return "", "", err
 	}
+	cols = append(cols, exprs...)
 	if c.Condition.empty() && len(c.Expressions) == 0 && !c.NullsNotDistinct {
 		return "CONSTRAINT " + d.Quote(c.Name) + " UNIQUE (" + strings.Join(cols, ", ") + ")", "", nil
 	}

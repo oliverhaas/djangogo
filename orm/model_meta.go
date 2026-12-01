@@ -38,14 +38,14 @@ func (m *Model) UniqueTogether() [][]string {
 
 // Indexes returns a deep copy of the model's declared Meta.Indexes. Every
 // returned Index carries a non-empty Name and canonical Go struct field names
-// (retaining a leading "-" for descending order).
+// in Fields (retaining a leading "-" for descending order) and Include.
 func (m *Model) Indexes() []Index {
 	if len(m.indexes) == 0 {
 		return nil
 	}
 	out := make([]Index, len(m.indexes))
 	for i, idx := range m.indexes {
-		out[i] = Index{Name: idx.Name, Fields: slices.Clone(idx.Fields)}
+		out[i] = idx.clone()
 	}
 	return out
 }
@@ -166,38 +166,19 @@ func applyModelMeta(m *Model, meta Meta, options []fieldOptions) error {
 		seenNames := make(map[string]bool, len(meta.Indexes))
 		m.indexes = make([]Index, len(meta.Indexes))
 		for i, idx := range meta.Indexes {
-			if len(idx.Fields) == 0 {
-				return fmt.Errorf("orm: model %s: index %q requires at least one field", m.name, idx.Name)
+			idx.Name = strings.NewReplacer(
+				"%(app_label)s", strings.ToLower(m.app),
+				"%(class)s", strings.ToLower(m.name),
+			).Replace(idx.Name)
+			prepared, err := idx.prepare(m)
+			if err != nil {
+				return fmt.Errorf("orm: model %s: %w", m.name, err)
 			}
-			normFields := make([]string, len(idx.Fields))
-			colsWithOrder := make([]string, len(idx.Fields))
-			for j, raw := range idx.Fields {
-				desc := strings.HasPrefix(raw, "-")
-				bare := strings.TrimPrefix(raw, "-")
-				f, ok := resolveMetaField(bare, m.byName, m.byAttr, m.byColumn)
-				if !ok {
-					return fmt.Errorf("orm: model %s: index names unknown field %q", m.name, raw)
-				}
-				if f.inheritedFrom != nil {
-					return notLocalError(m, "indexes", f)
-				}
-				if desc {
-					normFields[j] = "-" + f.Name
-					colsWithOrder[j] = "-" + f.Column
-				} else {
-					normFields[j] = f.Name
-					colsWithOrder[j] = f.Column
-				}
+			if seenNames[prepared.Name] {
+				return fmt.Errorf("orm: model %s: duplicate index name %q", m.name, prepared.Name)
 			}
-			idxName := idx.Name
-			if idxName == "" {
-				idxName = IndexName(m.table, colsWithOrder)
-			}
-			if seenNames[idxName] {
-				return fmt.Errorf("orm: model %s: duplicate index name %q", m.name, idxName)
-			}
-			seenNames[idxName] = true
-			m.indexes[i] = Index{Name: idxName, Fields: normFields}
+			seenNames[prepared.Name] = true
+			m.indexes[i] = prepared
 		}
 	}
 

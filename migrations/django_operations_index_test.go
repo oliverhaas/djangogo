@@ -351,3 +351,79 @@ func TestAlterFKNonFK(t *testing.T) {
 		djangotest.AssertFKExists(t, db, "test_afknfk_rider", "pony_id", "test_afknfk_pony", "id")
 	})
 }
+
+// Ported from Django: tests/migrations/test_operations.py::OperationTests.test_add_func_index
+//
+// Go: Describe writes the expressions as Go source, and the migration
+// source stands in for Django's deconstruct.
+func TestAddFuncIndex(t *testing.T) {
+	djangotest.EachDB(t, nil, func(t *testing.T, db *orm.DB) {
+		const app = "test_addfuncin"
+		indexName, table := app+"_pony_abs_idx", app+"_pony"
+		projectState := setUpTestModel(t, db, app, testModelOptions{})
+		index := migrations.Index{Expressions: []orm.Expr{orm.Abs("weight")}, Name: indexName}
+		operation := migrations.AddIndex{Model: "Pony", Index: index}
+		djangotest.AssertEqual(t, operation.Describe(),
+			`Create index test_addfuncin_pony_abs_idx on orm.Abs(orm.F("weight")) on model pony`)
+		djangotest.AssertEqual(t, operation.NameFragment(), "pony_test_addfuncin_pony_abs_idx")
+		newState := stateForwards(t, app, projectState, operation)
+		djangotest.AssertEqual(t, len(modelOf(t, newState, app, "Pony").Indexes), 1)
+		djangotest.AssertIndexNameNotExists(t, db, table, indexName)
+		// Add index.
+		databaseForwards(t, db, app, operation, projectState, newState)
+		djangotest.AssertIndexNameExists(t, db, table, indexName)
+		// Reversal.
+		databaseBackwards(t, db, app, operation, newState, projectState)
+		djangotest.AssertIndexNameNotExists(t, db, table, indexName)
+		// Deconstruction.
+		assertContains(t, renderOperation(t, operation), "\t\t\t\tModel: \"Pony\",\n"+
+			`				Index: migrations.Index{Name: "test_addfuncin_pony_abs_idx", `+
+			`Expressions: []orm.Expr{orm.Abs(orm.F("weight"))}},`)
+	})
+}
+
+// Ported from Django: tests/migrations/test_operations.py::OperationTests.test_remove_func_index
+func TestRemoveFuncIndex(t *testing.T) {
+	djangotest.EachDB(t, nil, func(t *testing.T, db *orm.DB) {
+		const app = "test_rmfuncin"
+		indexName, table := app+"_pony_abs_idx", app+"_pony"
+		projectState := setUpTestModel(t, db, app, testModelOptions{indexes: []orm.Index{
+			{Expressions: []orm.Expr{orm.Abs("weight")}, Name: indexName},
+		}})
+		djangotest.AssertTableExists(t, db, table)
+		djangotest.AssertIndexNameExists(t, db, table, indexName)
+		operation := migrations.RemoveIndex{Model: "Pony", Name: indexName}
+		djangotest.AssertEqual(t, operation.Describe(), "Remove index test_rmfuncin_pony_abs_idx from pony")
+		djangotest.AssertEqual(t, operation.NameFragment(), "remove_pony_test_rmfuncin_pony_abs_idx")
+		newState := stateForwards(t, app, projectState, operation)
+		djangotest.AssertEqual(t, len(modelOf(t, newState, app, "Pony").Indexes), 0)
+		// Remove index.
+		databaseForwards(t, db, app, operation, projectState, newState)
+		djangotest.AssertIndexNameNotExists(t, db, table, indexName)
+		// Reversal.
+		databaseBackwards(t, db, app, operation, newState, projectState)
+		djangotest.AssertIndexNameExists(t, db, table, indexName)
+		// Deconstruction.
+		assertContains(t, renderOperation(t, operation),
+			"migrations.RemoveIndex{Model: \"Pony\", Name: \"test_rmfuncin_pony_abs_idx\"}")
+	})
+}
+
+// Ported from Django: tests/migrations/test_operations.py::OperationTests.test_alter_field_with_func_index
+func TestAlterFieldWithFuncIndex(t *testing.T) {
+	djangotest.EachDB(t, nil, func(t *testing.T, db *orm.DB) {
+		const app = "test_alfuncin"
+		indexName, table := app+"_pony_idx", app+"_pony"
+		projectState := setUpTestModel(t, db, app, testModelOptions{indexes: []orm.Index{
+			{Expressions: []orm.Expr{orm.Abs("pink")}, Name: indexName},
+		}})
+		operation := migrations.AlterField{Model: "Pony", Field: migrations.FieldState{
+			Name: "Pink", Column: "pink", Kind: orm.KindInt, Null: true,
+		}}
+		newState := stateForwards(t, app, projectState, operation)
+		databaseForwards(t, db, app, operation, projectState, newState)
+		djangotest.AssertIndexNameExists(t, db, table, indexName)
+		databaseBackwards(t, db, app, operation, newState, projectState)
+		djangotest.AssertIndexNameExists(t, db, table, indexName)
+	})
+}

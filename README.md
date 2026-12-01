@@ -218,7 +218,10 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
   `NullsNotDistinct`, which PostgreSQL 15 needs. A migration writes the
   condition and expressions of a constraint as Go code, which covers every
   expression except aggregates, window expressions and the time zone of
-  `In`. A constraint cannot hold a subquery.
+  `In`. A constraint cannot hold a subquery. The expressions of an index
+  cannot be ordered either. There is no `db_tablespace`, no `RenameIndex`
+  operation, and on PostgreSQL no extra `varchar_pattern_ops` index next to
+  an indexed text field.
 - **Database:** an application opens every alias of `Settings.Databases`,
   and a query runs on the handle it starts from. With database routers,
   `Application.DB` asks them for the database of each queryset, and
