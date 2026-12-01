@@ -285,38 +285,53 @@ func (qs *QuerySet[T]) AllAnnotated(ctx context.Context) ([]Annotated[T], error)
 // queryset of Union, Intersection or Difference, Get takes no arguments, as
 // Django's get() refuses filters there.
 func (qs *QuerySet[T]) Get(ctx context.Context, args ...any) (T, error) {
-	var zero T
-	matching := qs
+	matching, limit := qs.q.getQuery(args)
+	rows, err := (&QuerySet[T]{q: matching}).All(ctx)
+	if err != nil {
+		var zero T
+		return zero, err
+	}
+	return singleRow(qs.q.model, rows, limit)
+}
+
+// getQuery returns the query that Get runs for the conditions args, and the
+// number of rows it reads at most.
+func (q *query) getQuery(args []any) (*query, int) {
+	matching := q
 	switch {
-	case qs.q.combinator == "":
-		matching = qs.Filter(args...)
+	case q.combinator == "":
+		matching = q.filter(args, false)
 	case len(args) > 0:
-		return zero, fmt.Errorf("orm: calling QuerySet.get(...) with filters after %s() is not supported",
-			qs.q.combinator)
+		cp := q.clone()
+		cp.setErr(fmt.Errorf("orm: calling QuerySet.get(...) with filters after %s() is not supported",
+			q.combinator))
+		return cp, maxGetResults
 	}
 	// The ordering decides the row that Distinct with fields keeps.
-	if !matching.q.sliced() && len(matching.q.distinctFields) == 0 {
-		matching = matching.OrderBy()
+	if !matching.sliced() && len(matching.distinctFields) == 0 {
+		matching = matching.orderByArgs(nil)
 	}
 	// A few rows more than one are fetched to say how many matched. A
 	// smaller limit of the caller stays: it hides no row from the count.
-	limit := maxGetResults
-	if own := matching.q.limit; own >= 0 && own <= maxGetResults {
-		limit = own + 1
-	} else {
-		matching = matching.Limit(maxGetResults)
+	if own := matching.limit; own >= 0 && own <= maxGetResults {
+		return matching, own + 1
 	}
-	rows, err := matching.All(ctx)
-	if err != nil {
-		return zero, err
-	}
+	matching = matching.clone()
+	matching.limit = maxGetResults
+	return matching, maxGetResults
+}
+
+// singleRow returns the one row of rows, the result of the query of
+// getQuery, or the error of Get for no row or several.
+func singleRow[R any](m *Model, rows []R, limit int) (R, error) {
+	var zero R
 	switch len(rows) {
 	case 0:
-		return zero, doesNotExist(qs.q.model)
+		return zero, doesNotExist(m)
 	case 1:
 		return rows[0], nil
 	default:
-		return zero, multipleObjects(qs.q.model, len(rows), limit)
+		return zero, multipleObjects(m, len(rows), limit)
 	}
 }
 

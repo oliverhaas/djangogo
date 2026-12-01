@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 )
 
 // errDeleteSliced is returned by Delete on a queryset with a limit or offset.
@@ -372,11 +373,36 @@ func nonConcreteField(m *Model, key string) (string, bool) {
 // boundValue returns the parameter that an UPDATE binds for value, a Go
 // value of field f such as a related object or the key of one.
 func boundValue(reg *Registry, d Dialect, f *Field, value any) (any, error) {
+	if err := unsavedInstance(reg, value); err != nil {
+		return nil, err
+	}
 	v, err := plainValue(reg, f, value)
 	if err != nil {
 		return nil, err
 	}
 	return bindField(d, f, v)
+}
+
+// unsavedInstance returns Django's error for value when it is an instance
+// of a model without a primary key, which an UPDATE cannot assign, and nil
+// otherwise.
+func unsavedInstance(reg *Registry, value any) error {
+	rv := reflect.ValueOf(value)
+	if rv.Kind() == reflect.Pointer {
+		if rv.IsNil() {
+			return nil
+		}
+		rv = rv.Elem()
+	}
+	m, ok := reg.ModelOf(value)
+	if !ok {
+		return nil
+	}
+	if _, zero, err := extractModelPK(m, rv); err == nil && zero {
+		return fmt.Errorf("orm: Unsaved model instance <%s: %s> cannot be used in an ORM query.", //nolint:revive,staticcheck // Django's message
+			m.Name(), Label(m, value))
+	}
+	return nil
 }
 
 // assignedValue resolves the value an UPDATE assigns to field f. An

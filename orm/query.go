@@ -184,6 +184,30 @@ func (q *query) clone() *query {
 // "in" lookup of another.
 func (q *query) subquery() *query { return q }
 
+// withLimit returns a clone capped to at most n rows, or that fails with
+// errNegativeIndex when n is negative.
+func (q *query) withLimit(n int) *query {
+	cp := q.clone()
+	if n < 0 {
+		cp.setErr(errNegativeIndex)
+		return cp
+	}
+	cp.limit = n
+	return cp
+}
+
+// withOffset returns a clone that skips the first n rows, or that fails
+// with errNegativeIndex when n is negative.
+func (q *query) withOffset(n int) *query {
+	cp := q.clone()
+	if n < 0 {
+		cp.setErr(errNegativeIndex)
+		return cp
+	}
+	cp.offset = n
+	return cp
+}
+
 // setErr records err unless an error is already recorded: the first error wins.
 func (q *query) setErr(err error) {
 	if q.err == nil {

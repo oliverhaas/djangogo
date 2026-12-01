@@ -148,16 +148,30 @@ func (q *query) aggregateSQL(aggs []annotation) (string, []any, []valueType, err
 // aggregateInner returns the items that the subquery of aggregateSQL selects
 // before the columns of the aggregates are added, and the aliases of the
 // annotations among them that pruneInner may leave out. A Values query
-// selects its keys, a distinct query every field and annotation, since
+// selects its keys, each named by its key as Django's get_select names the
+// columns of values(), a distinct query every field and annotation, since
 // DISTINCT compares them all, and any other query its annotations only, as
 // Django's get_aggregation drops the default columns.
 func (c *compiler) aggregateInner() ([]selectItem, map[string]bool, error) {
 	q := c.q
 	prunable := make(map[string]bool)
 	if q.values != nil {
-		items, _, err := c.valuesItems()
-		if err != nil || q.distinct {
+		items, keys, err := c.valuesItems()
+		if err != nil {
 			return items, prunable, err
+		}
+		named := make(map[string]bool)
+		for _, it := range items {
+			named[it.alias] = true
+		}
+		for i, key := range keys {
+			if items[i].alias == "" && !named[key] {
+				items[i].alias = key
+				named[key] = true
+			}
+		}
+		if q.distinct {
+			return items, prunable, nil
 		}
 		for _, name := range c.annotNames[q.values.annotated:] {
 			if !slices.Contains(q.values.keys, name) {

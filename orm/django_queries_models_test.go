@@ -225,6 +225,9 @@ func qModels() []any {
 		&qNullableName{}, &qArticle{}, &qLeafA{}, &qLeafB{}, &qJoin{},
 		&qFK1{}, &qFK2{}, &qFK3{}, &qBaseA{}, &qModelA{}, &qModelB{}, &qModelC{}, &qModelD{},
 		&qNode{}, &qObjectA{}, &qObjectB{}, &qObjectC{}, &qReservedName{}, &qCelebrity{}, &qTvChef{}, &qFan{},
+		&qValid{}, &qX{}, &qY{}, &qManagedModel{}, &qDetail{}, &qMember{}, &qChild{}, &qSharedConnection{},
+		&qPointerA{}, &qPointerB{}, &qSimpleCategory{}, &qSpecialCategory{}, &qCategoryItem{}, &qBaseUser{}, &qStaff{},
+		&qStaffUser{}, &qPerson{}, &qCompany{}, &qEmployment{},
 	)}
 }
 
@@ -342,4 +345,152 @@ func qAssertJoins[T any](t *testing.T, qs *orm.QuerySet[T], inner, outer int) {
 	if gotInner != inner || gotOuter != outer {
 		t.Errorf("joins: %d INNER and %d LEFT OUTER, want %d and %d\n%s", gotInner, gotOuter, inner, outer, sql)
 	}
+}
+
+// String returns the name, as Django's NamedCategory.__str__ does.
+func (c qNamedCategory) String() string { return c.Name }
+
+// qValid is Django's Valid.
+type qValid struct {
+	ID     int64
+	Valid  string          `orm:"max_length=10"`
+	Parent orm.M2M[qValid] `orm:"blank"`
+}
+
+// Meta orders the rows by valid.
+func (qValid) Meta() orm.Meta { return orm.Meta{Ordering: []string{"valid"}} }
+
+// qX is Django's X, which links to Y as Y links back to X.
+type qX struct {
+	ID int64
+	Y  orm.FK[qY] `orm:"on_delete=cascade"`
+}
+
+// qY is Django's Y.
+type qY struct {
+	ID int64
+	X1 orm.FK[qX] `orm:"on_delete=cascade;related_name=y1"`
+}
+
+// qManagedObjects is Django's CustomManager, the objects manager of
+// ManagedModel.
+var qManagedObjects = orm.NewManager("objects", func(qs *orm.QuerySet[qManagedModel]) *orm.QuerySet[qManagedModel] {
+	return qs.Filter("public", true, "tag__name", "t1")
+})
+
+// qManagedModel is Django's ManagedModel.
+type qManagedModel struct {
+	ID     int64
+	Data   string       `orm:"max_length=10"`
+	Tag    orm.FK[qTag] `orm:"on_delete=cascade"`
+	Public bool
+}
+
+// Meta declares the managers of the model: objects, which filters the
+// rows, and normal_manager, a plain one.
+func (qManagedModel) Meta() orm.Meta {
+	return orm.Meta{Managers: []orm.AnyManager{qManagedObjects, orm.NewManager[qManagedModel]("normal_manager", nil)}}
+}
+
+// qDetail is Django's Detail.
+type qDetail struct {
+	ID   int64
+	Data string `orm:"max_length=10"`
+}
+
+// qMember is Django's Member, keyed by its detail.
+type qMember struct {
+	Name    string           `orm:"max_length=10"`
+	Details orm.O2O[qDetail] `orm:"pk;on_delete=cascade"`
+}
+
+// Meta gives the model the manager of Django's MemberManager, which
+// selects the detail.
+func (qMember) Meta() orm.Meta {
+	return orm.Meta{Managers: []orm.AnyManager{orm.NewManager("objects", func(qs *orm.QuerySet[qMember]) *orm.QuerySet[qMember] {
+		return qs.SelectRelated("details")
+	})}}
+}
+
+// qChild is Django's Child, keyed by its person.
+type qChild struct {
+	Person orm.O2O[qMember] `orm:"pk;on_delete=cascade"`
+	Parent orm.FK[qMember]  `orm:"on_delete=cascade;related_name=children"`
+}
+
+// qSharedConnection is Django's SharedConnection.
+type qSharedConnection struct {
+	ID   int64
+	Data string `orm:"max_length=10"`
+}
+
+// qPointerA is Django's PointerA.
+type qPointerA struct {
+	ID         int64
+	Connection orm.FK[qSharedConnection] `orm:"on_delete=cascade"`
+}
+
+// qPointerB is Django's PointerB.
+type qPointerB struct {
+	ID         int64
+	Connection orm.FK[qSharedConnection] `orm:"on_delete=cascade"`
+}
+
+// qSimpleCategory is Django's SimpleCategory.
+type qSimpleCategory struct {
+	ID   int64
+	Name string `orm:"max_length=25"`
+}
+
+// qSpecialCategory is Django's SpecialCategory, a multi-table child of
+// SimpleCategory.
+type qSpecialCategory struct {
+	qSimpleCategory
+	SpecialName string `orm:"max_length=35"`
+}
+
+// qCategoryItem is Django's CategoryItem.
+type qCategoryItem struct {
+	ID       int64
+	Category orm.FK[qSimpleCategory] `orm:"on_delete=cascade"`
+}
+
+// qBaseUser is Django's BaseUser.
+type qBaseUser struct {
+	ID         int64
+	Annotation orm.FK[qAnnotation] `orm:"null;blank;on_delete=cascade"`
+}
+
+// qStaff is Django's Staff.
+type qStaff struct {
+	ID   int64
+	Name string `orm:"max_length=10"`
+}
+
+// qStaffUser is Django's StaffUser, a multi-table child of BaseUser.
+type qStaffUser struct {
+	qBaseUser
+	Staff orm.O2O[qStaff] `orm:"on_delete=cascade;related_name=user"`
+}
+
+// qPerson is Django's Person.
+type qPerson struct {
+	ID   int64
+	Name string `orm:"max_length=128"`
+}
+
+// qCompany is Django's Company.
+type qCompany struct {
+	ID        int64
+	Name      string           `orm:"max_length=128"`
+	Employees orm.M2M[qPerson] `orm:"through=qEmployment;related_name=employers"`
+}
+
+// qEmployment is Django's Employment, the through model of
+// Company.employees.
+type qEmployment struct {
+	ID       int64
+	Employer orm.FK[qCompany] `orm:"on_delete=cascade"`
+	Employee orm.FK[qPerson]  `orm:"on_delete=cascade"`
+	Title    string           `orm:"max_length=128"`
 }

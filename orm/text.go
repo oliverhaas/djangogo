@@ -166,7 +166,8 @@ func (e Expr) Index(i int) Expr {
 	return s
 }
 
-// errNegativeIndex is Django's error for a negative index of a slice.
+// errNegativeIndex is Django's error for a negative index of a slice, of a
+// text or of the rows of a query.
 var errNegativeIndex = errors.New("orm: negative indexing is not supported")
 
 // sliceOf returns the length characters of e from index start, or the rest

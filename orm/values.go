@@ -231,18 +231,14 @@ func (vs *ValuesQuerySet) Distinct(fields ...string) *ValuesQuerySet {
 	return &ValuesQuerySet{q: vs.q.withDistinct(fields)}
 }
 
-// Limit returns a clone capped to at most n rows.
+// Limit returns a clone capped to at most n rows; see QuerySet.Limit.
 func (vs *ValuesQuerySet) Limit(n int) *ValuesQuerySet {
-	cp := vs.q.clone()
-	cp.limit = n
-	return &ValuesQuerySet{q: cp}
+	return &ValuesQuerySet{q: vs.q.withLimit(n)}
 }
 
-// Offset returns a clone that skips the first n rows.
+// Offset returns a clone that skips the first n rows; see QuerySet.Offset.
 func (vs *ValuesQuerySet) Offset(n int) *ValuesQuerySet {
-	cp := vs.q.clone()
-	cp.offset = n
-	return &ValuesQuerySet{q: cp}
+	return &ValuesQuerySet{q: vs.q.withOffset(n)}
 }
 
 // All runs the query and returns one map per row.
@@ -260,6 +256,17 @@ func (vs *ValuesQuerySet) All(ctx context.Context) ([]map[string]any, error) {
 		out[i] = m
 	}
 	return out, nil
+}
+
+// Get returns the single row matching the queryset, with any arguments
+// applied as additional Filter conditions; see QuerySet.Get.
+func (vs *ValuesQuerySet) Get(ctx context.Context, args ...any) (map[string]any, error) {
+	matching, limit := vs.q.getQuery(args)
+	rows, err := (&ValuesQuerySet{q: matching}).All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return singleRow(vs.q.model, rows, limit)
 }
 
 // First returns the first row of the queryset, ordered by primary key when
@@ -357,18 +364,14 @@ func (vl *ValuesListQuerySet) Distinct(fields ...string) *ValuesListQuerySet {
 	return &ValuesListQuerySet{q: vl.q.withDistinct(fields)}
 }
 
-// Limit returns a clone capped to at most n rows.
+// Limit returns a clone capped to at most n rows; see QuerySet.Limit.
 func (vl *ValuesListQuerySet) Limit(n int) *ValuesListQuerySet {
-	cp := vl.q.clone()
-	cp.limit = n
-	return &ValuesListQuerySet{q: cp}
+	return &ValuesListQuerySet{q: vl.q.withLimit(n)}
 }
 
-// Offset returns a clone that skips the first n rows.
+// Offset returns a clone that skips the first n rows; see QuerySet.Offset.
 func (vl *ValuesListQuerySet) Offset(n int) *ValuesListQuerySet {
-	cp := vl.q.clone()
-	cp.offset = n
-	return &ValuesListQuerySet{q: cp}
+	return &ValuesListQuerySet{q: vl.q.withOffset(n)}
 }
 
 // All runs the query and returns one slice per row.
@@ -393,6 +396,17 @@ func (vl *ValuesListQuerySet) Flat(ctx context.Context) ([]any, error) {
 		out[i] = row[0]
 	}
 	return out, nil
+}
+
+// Get returns the single row matching the queryset, with any arguments
+// applied as additional Filter conditions; see QuerySet.Get.
+func (vl *ValuesListQuerySet) Get(ctx context.Context, args ...any) ([]any, error) {
+	matching, limit := vl.q.getQuery(args)
+	rows, err := (&ValuesListQuerySet{q: matching}).All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return singleRow(vl.q.model, rows, limit)
 }
 
 // First returns the first row of the queryset, with the ordering of

@@ -320,18 +320,18 @@ func (qs *QuerySet[T]) Reverse() *QuerySet[T] {
 	return &QuerySet[T]{q: qs.q.reversed()}
 }
 
-// Limit returns a clone capped to at most n rows.
+// Limit returns a clone capped to at most n rows, the end of Django's
+// slice. A later Limit replaces an earlier one. A negative n is an error
+// when the query runs, as Django refuses negative indexing.
 func (qs *QuerySet[T]) Limit(n int) *QuerySet[T] {
-	cp := qs.q.clone()
-	cp.limit = n
-	return &QuerySet[T]{q: cp}
+	return &QuerySet[T]{q: qs.q.withLimit(n)}
 }
 
-// Offset returns a clone that skips the first n rows.
+// Offset returns a clone that skips the first n rows, the start of
+// Django's slice. A later Offset replaces an earlier one. A negative n is an
+// error when the query runs, as Django refuses negative indexing.
 func (qs *QuerySet[T]) Offset(n int) *QuerySet[T] {
-	cp := qs.q.clone()
-	cp.offset = n
-	return &QuerySet[T]{q: cp}
+	return &QuerySet[T]{q: qs.q.withOffset(n)}
 }
 
 // Distinct returns a clone that removes duplicate rows (SELECT DISTINCT).

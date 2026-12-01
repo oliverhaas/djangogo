@@ -233,13 +233,12 @@ func TestQueriesTicket19672(t *testing.T) {
 
 // Ported from Django: tests/queries/tests.py::Queries1Tests.test_lookup_constraint_fielderror
 //
-// Go: the reverse relations carry the q prefix of the models, and the port
-// has no ManagedModel.
+// Go: the reverse relations carry the q prefix of the models.
 func TestQueriesLookupConstraintFieldError(t *testing.T) {
 	djangotest.EachDB(t, qModels(), func(t *testing.T, db *orm.DB) {
 		_, err := orm.Query[qTag](db).Filter("unknown_field__name", "generic").All(context.Background())
 		assertFieldError(t, err, "annot resolve keyword 'unknown_field' into field. Choices are: "+
-			"category, category_id, children, id, name, parent, parent_id, qannotation, qitem, qnote")
+			"category, category_id, children, id, name, parent, parent_id, qannotation, qitem, qmanagedmodel, qnote")
 	})
 }
 

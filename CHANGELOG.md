@@ -1962,6 +1962,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `slices.Values(ids)`, as Django takes a generator:
   `Filter("pk__in", seq)`. The values are read once, when the filter is
   built.
+- ORM: `Get(ctx, args...)` on a `ValuesQuerySet` and a `ValuesListQuerySet`
+  returns the one matching row as a map or a list, Django's `get()` after
+  `values()` and `values_list()`. No row and more than one row fail as
+  `QuerySet.Get` does.
 
 ### Changed
 
@@ -2590,6 +2594,12 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   the relation and returned a row once per matching related row. Any
   negation on the branch now turns the condition into an EXISTS subquery, as
   Django does, so each row comes back once.
+- A negative `Limit` returned every row and a negative `Offset` was ignored.
+  Both now fail with "negative indexing is not supported" when the query
+  runs, as Django refuses a negative index.
+- `Update` with an unsaved instance as the value of a foreign key failed
+  with the message of a related filter. It now fails with Django's
+  "Unsaved model instance <...> cannot be used in an ORM query."
 
 ### Security
 
