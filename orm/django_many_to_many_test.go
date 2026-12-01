@@ -3,6 +3,8 @@ package orm_test
 import (
 	"context"
 	"errors"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -34,8 +36,18 @@ type m2mArticle struct {
 	Authors      orm.M2M[m2mUser] `orm:"through=m2mUserArticle"`
 }
 
-// Meta sets default headline ordering as in Django's many_to_many.Article.
-func (m2mArticle) Meta() orm.Meta { return orm.Meta{Ordering: []string{"headline"}} }
+// Meta sets the headline ordering and the default manager of Django's
+// many_to_many.Article.
+func (m2mArticle) Meta() orm.Meta {
+	return orm.Meta{Ordering: []string{"headline"}, Managers: []orm.AnyManager{m2mNoDeletedArticles}}
+}
+
+// m2mNoDeletedArticles is Django's NoDeletedArticleManager, the default
+// manager of many_to_many.Article: it leaves out the articles with the
+// headline "deleted".
+var m2mNoDeletedArticles = orm.NewManager("objects", func(qs *orm.QuerySet[m2mArticle]) *orm.QuerySet[m2mArticle] {
+	return qs.Exclude("headline", "deleted")
+})
 
 type m2mHiddenArticleA struct {
 	ID           int64
@@ -906,5 +918,369 @@ func TestManyToManyCountAndExistsOptimization(t *testing.T) {
 		if !errors.Is(err, orm.ErrFieldError) {
 			t.Errorf("SelectRelated(publications) error = %v, want ErrFieldError", err)
 		}
+	})
+}
+
+// m2mPublicationsThrough returns the through model of Article.publications
+// and its columns of the article and the publication.
+func m2mPublicationsThrough(t *testing.T, db *orm.DB) (table, articleCol, publicationCol string) {
+	t.Helper()
+	m, _ := db.Registry().ModelOf(&m2mArticle{})
+	f, ok := m.ManyToManyField("publications")
+	if !ok {
+		t.Fatal("no field publications")
+	}
+	through := f.Rel.Through
+	article, _ := through.FieldByAttr("m2marticle")
+	publication, _ := through.FieldByAttr("m2mpublication")
+	return through.Table(), article.Column, publication.Column
+}
+
+// m2mThroughIDs returns the sorted ids of the through rows of
+// Article.publications that point at the publication pub and, when
+// articles holds ids, at one of those articles.
+func m2mThroughIDs(t *testing.T, db *orm.DB, pub int64, articles ...int64) []int64 {
+	t.Helper()
+	table, articleCol, publicationCol := m2mPublicationsThrough(t, db)
+	query := "SELECT id FROM " + table + " WHERE " + publicationCol + " = ?"
+	args := []any{pub}
+	if len(articles) > 0 {
+		query += " AND " + articleCol + " IN (?" + strings.Repeat(", ?", len(articles)-1) + ")"
+		for _, a := range articles {
+			args = append(args, a)
+		}
+	}
+	rows, err := db.QueryRows(context.Background(), query, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+// pointersTo returns pointers to the elements of rows.
+func pointersTo[T any](rows []T) []*T {
+	out := make([]*T, len(rows))
+	for i := range rows {
+		out[i] = &rows[i]
+	}
+	return out
+}
+
+// mustM2M fails the test on err, the error of a related manager call.
+func mustM2M(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// countOf returns the number of rows of the related manager mgr and fails
+// the test on an error.
+func countOf[T any](t *testing.T, mgr *orm.ManyManager[T]) int64 {
+	t.Helper()
+	n, err := mgr.Count(context.Background())
+	if err != nil {
+		t.Fatalf("Count: %v", err)
+	}
+	return n
+}
+
+// Ported from Django: tests/many_to_many/tests.py::ManyToManyTests.test_add_existing_different_type
+func TestManyToManyAddExistingDifferentType(t *testing.T) {
+	djangotest.EachDB(t, m2mModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		f := m2mSetUp(t, db)
+		pubs := orm.Many[m2mPublication](db, f.a1, "publications")
+		// One query, and no second row for the existing pair.
+		djangotest.AssertNumQueries(t, db, 1, func() {
+			mustM2M(t, pubs.AddPKs(ctx, strconv.FormatInt(f.p1.ID, 10)))
+		})
+		got, err := pubs.Get(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, got.ID, f.p1.ID)
+	})
+}
+
+// Ported from Django: tests/many_to_many/tests.py::ManyToManyTests.test_slow_add_ignore_conflicts
+//
+// Go: Django mocks the manager to take the slow path and to report a row as
+// missing that exists. The port takes the slow path with an m2m_changed
+// receiver, which inserts the row in pre_add, after the read of the missing
+// rows, as a concurrent writer would.
+func TestManyToManySlowAddIgnoreConflicts(t *testing.T) {
+	djangotest.EachDB(t, m2mModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		f := m2mSetUp(t, db)
+		table, articleCol, publicationCol := m2mPublicationsThrough(t, db)
+		calls := 0
+		cancel := orm.OnM2MChanged[m2mArticle]("publications", func(ctx context.Context, ev orm.M2MChangedEvent) error {
+			if ev.Action != orm.M2MPreAdd {
+				return nil
+			}
+			calls++
+			_, err := db.Exec(ctx, "INSERT INTO "+table+" ("+articleCol+", "+publicationCol+") VALUES (?, ?)", f.a1.ID, f.p2.ID)
+			return err
+		})
+		t.Cleanup(cancel)
+		mustM2M(t, orm.Many[m2mPublication](db, f.a1, "publications").Add(ctx, f.p2))
+		djangotest.AssertEqual(t, calls, 1)
+		djangotest.AssertEqual(t, len(m2mThroughIDs(t, db, f.p2.ID, f.a1.ID)), 1)
+	})
+}
+
+// Ported from Django: tests/many_to_many/tests.py::ManyToManyTests.test_set_existing_different_type
+func TestManyToManySetExistingDifferentType(t *testing.T) {
+	djangotest.EachDB(t, m2mModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		f := m2mSetUp(t, db)
+		// The existing rows stay for values of a different type.
+		ids := m2mThroughIDs(t, db, f.p2.ID, f.a4.ID, f.a3.ID)
+		mustM2M(t, orm.Many[m2mArticle](db, f.p2, "m2marticle_set").SetPKs(ctx, []any{
+			strconv.FormatInt(f.a4.ID, 10), strconv.FormatInt(f.a3.ID, 10),
+		}))
+		djangotest.AssertEqual(t, m2mThroughIDs(t, db, f.p2.ID), ids)
+	})
+}
+
+// No Go counterpart: tests/many_to_many/tests.py::ManyToManyTests.test_assign_forward
+// and tests/many_to_many/tests.py::ManyToManyTests.test_assign_reverse: an
+// orm.M2M field holds no rows, so there is no assignment to refuse, and a
+// reverse relation is no struct field.
+
+// Ported from Django: tests/many_to_many/tests.py::ManyToManyTests.test_assign
+func TestManyToManyAssign(t *testing.T) {
+	djangotest.EachDB(t, m2mModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		f := m2mSetUp(t, db)
+		p2Articles := orm.Many[m2mArticle](db, f.p2, "m2marticle_set")
+		a4Pubs := orm.Many[m2mPublication](db, f.a4, "publications")
+		// Relation sets can be assigned with Set.
+		mustM2M(t, p2Articles.Set(ctx, []*m2mArticle{f.a4, f.a3}))
+		djangotest.AssertSequenceEqual(t, articleHeadlines(allOf(t, p2Articles)), []string{f.a3.Headline, f.a4.Headline})
+		djangotest.AssertSequenceEqual(t, pubTitles(allOf(t, a4Pubs)), []string{f.p2.Title})
+		mustM2M(t, a4Pubs.SetPKs(ctx, []any{f.p3.ID}))
+		djangotest.AssertSequenceEqual(t, articleHeadlines(allOf(t, p2Articles)), []string{f.a3.Headline})
+		djangotest.AssertSequenceEqual(t, pubTitles(allOf(t, a4Pubs)), []string{f.p3.Title})
+
+		// An alternative to Clear is to set an empty set.
+		mustM2M(t, p2Articles.Set(ctx, nil))
+		djangotest.AssertSequenceEqual(t, articleHeadlines(allOf(t, p2Articles)), []string{})
+		mustM2M(t, a4Pubs.Set(ctx, nil))
+		djangotest.AssertSequenceEqual(t, pubTitles(allOf(t, a4Pubs)), []string{})
+	})
+}
+
+// Ported from Django: tests/many_to_many/tests.py::ManyToManyTests.test_assign_ids
+func TestManyToManyAssignIDs(t *testing.T) {
+	djangotest.EachDB(t, m2mModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		f := m2mSetUp(t, db)
+		p2Articles := orm.Many[m2mArticle](db, f.p2, "m2marticle_set")
+		a4Pubs := orm.Many[m2mPublication](db, f.a4, "publications")
+		// Relation sets can also be set with primary key values.
+		mustM2M(t, p2Articles.SetPKs(ctx, []any{f.a4.ID, f.a3.ID}))
+		djangotest.AssertSequenceEqual(t, articleHeadlines(allOf(t, p2Articles)), []string{f.a3.Headline, f.a4.Headline})
+		djangotest.AssertSequenceEqual(t, pubTitles(allOf(t, a4Pubs)), []string{f.p2.Title})
+		mustM2M(t, a4Pubs.SetPKs(ctx, []any{f.p3.ID}))
+		djangotest.AssertSequenceEqual(t, articleHeadlines(allOf(t, p2Articles)), []string{f.a3.Headline})
+		djangotest.AssertSequenceEqual(t, pubTitles(allOf(t, a4Pubs)), []string{f.p3.Title})
+	})
+}
+
+// Ported from Django: tests/many_to_many/tests.py::ManyToManyTests.test_forward_assign_with_queryset
+//
+// Go: Set takes rows, so the caller reads the queryset before Set clears
+// the relation (#19816).
+func TestManyToManyForwardAssignWithQuerySet(t *testing.T) {
+	djangotest.EachDB(t, m2mModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		f := m2mSetUp(t, db)
+		pubs := orm.Many[m2mPublication](db, f.a1, "publications")
+		mustM2M(t, pubs.Set(ctx, []*m2mPublication{f.p1, f.p2}))
+
+		qs := pubs.Filter("title", "The Python Journal")
+		mustM2M(t, pubs.Set(ctx, pointersTo(mustAll(t, qs))))
+
+		djangotest.AssertEqual(t, countOf(t, pubs), int64(1))
+		djangotest.AssertEqual(t, mustCount(t, qs), int64(1))
+	})
+}
+
+// Ported from Django: tests/many_to_many/tests.py::ManyToManyTests.test_reverse_assign_with_queryset
+//
+// Go: Set takes rows, so the caller reads the queryset before Set clears
+// the relation (#19816).
+func TestManyToManyReverseAssignWithQuerySet(t *testing.T) {
+	djangotest.EachDB(t, m2mModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		f := m2mSetUp(t, db)
+		articles := orm.Many[m2mArticle](db, f.p1, "m2marticle_set")
+		mustM2M(t, articles.Set(ctx, []*m2mArticle{f.a1, f.a2}))
+
+		qs := articles.Filter("headline", "Django lets you build web apps easily")
+		mustM2M(t, articles.Set(ctx, pointersTo(mustAll(t, qs))))
+
+		djangotest.AssertEqual(t, countOf(t, articles), int64(1))
+		djangotest.AssertEqual(t, mustCount(t, qs), int64(1))
+	})
+}
+
+// prefetchedA4 reads the article a4 of f with its publications prefetched
+// and returns the related manager of those publications.
+func prefetchedA4(t *testing.T, db *orm.DB, f m2mFixture) *orm.ManyManager[m2mPublication] {
+	t.Helper()
+	a4, err := orm.Query[m2mArticle](db).PrefetchRelated("publications").Get(context.Background(), "id", f.a4.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return orm.Many[m2mPublication](db, &a4, "publications")
+}
+
+// Ported from Django: tests/many_to_many/tests.py::ManyToManyTests.test_clear_after_prefetch
+func TestManyToManyClearAfterPrefetch(t *testing.T) {
+	djangotest.EachDB(t, m2mModels(), func(t *testing.T, db *orm.DB) {
+		f := m2mSetUp(t, db)
+		pubs := prefetchedA4(t, db, f)
+		djangotest.AssertSequenceEqual(t, pubTitles(allOf(t, pubs)), []string{f.p2.Title})
+		mustM2M(t, pubs.Clear(context.Background()))
+		djangotest.AssertSequenceEqual(t, pubTitles(allOf(t, pubs)), []string{})
+	})
+}
+
+// Ported from Django: tests/many_to_many/tests.py::ManyToManyTests.test_remove_after_prefetch
+func TestManyToManyRemoveAfterPrefetch(t *testing.T) {
+	djangotest.EachDB(t, m2mModels(), func(t *testing.T, db *orm.DB) {
+		f := m2mSetUp(t, db)
+		pubs := prefetchedA4(t, db, f)
+		djangotest.AssertSequenceEqual(t, pubTitles(allOf(t, pubs)), []string{f.p2.Title})
+		mustM2M(t, pubs.Remove(context.Background(), f.p2))
+		djangotest.AssertSequenceEqual(t, pubTitles(allOf(t, pubs)), []string{})
+	})
+}
+
+// Ported from Django: tests/many_to_many/tests.py::ManyToManyTests.test_add_after_prefetch
+func TestManyToManyAddAfterPrefetch(t *testing.T) {
+	djangotest.EachDB(t, m2mModels(), func(t *testing.T, db *orm.DB) {
+		f := m2mSetUp(t, db)
+		pubs := prefetchedA4(t, db, f)
+		djangotest.AssertEqual(t, countOf(t, pubs), int64(1))
+		mustM2M(t, pubs.Add(context.Background(), f.p1))
+		djangotest.AssertEqual(t, countOf(t, pubs), int64(2))
+	})
+}
+
+// Ported from Django: tests/many_to_many/tests.py::ManyToManyTests.test_create_after_prefetch
+func TestManyToManyCreateAfterPrefetch(t *testing.T) {
+	djangotest.EachDB(t, m2mModels(), func(t *testing.T, db *orm.DB) {
+		f := m2mSetUp(t, db)
+		pubs := prefetchedA4(t, db, f)
+		djangotest.AssertSequenceEqual(t, pubTitles(allOf(t, pubs)), []string{f.p2.Title})
+		p5 := &m2mPublication{Title: "Django beats"}
+		mustM2M(t, pubs.Create(context.Background(), p5))
+		got := pubTitles(allOf(t, pubs))
+		slices.Sort(got)
+		djangotest.AssertEqual(t, got, []string{p5.Title, f.p2.Title})
+	})
+}
+
+// Ported from Django: tests/many_to_many/tests.py::ManyToManyTests.test_set_after_prefetch
+func TestManyToManySetAfterPrefetch(t *testing.T) {
+	djangotest.EachDB(t, m2mModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		f := m2mSetUp(t, db)
+		pubs := prefetchedA4(t, db, f)
+		djangotest.AssertEqual(t, countOf(t, pubs), int64(1))
+		mustM2M(t, pubs.Set(ctx, []*m2mPublication{f.p2, f.p1}))
+		djangotest.AssertEqual(t, countOf(t, pubs), int64(2))
+		mustM2M(t, pubs.Set(ctx, []*m2mPublication{f.p1}))
+		djangotest.AssertEqual(t, countOf(t, pubs), int64(1))
+	})
+}
+
+// Ported from Django: tests/many_to_many/tests.py::ManyToManyTests.test_add_then_remove_after_prefetch
+func TestManyToManyAddThenRemoveAfterPrefetch(t *testing.T) {
+	djangotest.EachDB(t, m2mModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		f := m2mSetUp(t, db)
+		pubs := prefetchedA4(t, db, f)
+		djangotest.AssertEqual(t, countOf(t, pubs), int64(1))
+		mustM2M(t, pubs.Add(ctx, f.p1))
+		djangotest.AssertEqual(t, countOf(t, pubs), int64(2))
+		mustM2M(t, pubs.Remove(ctx, f.p1))
+		djangotest.AssertSequenceEqual(t, pubTitles(allOf(t, pubs)), []string{f.p2.Title})
+	})
+}
+
+// Ported from Django: tests/many_to_many/tests.py::ManyToManyTests.test_custom_default_manager_exists_count
+func TestManyToManyCustomDefaultManagerExistsCount(t *testing.T) {
+	djangotest.EachDB(t, m2mModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		f := m2mSetUp(t, db)
+		a5 := create(t, db, &m2mArticle{Headline: "deleted"})
+		mustM2M(t, orm.Many[m2mPublication](db, a5, "publications").Add(ctx, f.p2))
+
+		p2Articles := orm.Many[m2mArticle](db, f.p2, "m2marticle_set")
+		qc := djangotest.CaptureQueries(db)
+		n := countOf(t, p2Articles)
+		all := mustCount(t, p2Articles.QuerySet())
+		qc.Stop()
+		djangotest.AssertEqual(t, n, all)
+		djangotest.AssertEqual(t, qc.Len(), 2)
+		djangotest.AssertEqual(t, strings.Contains(qc.Queries()[0].SQL, "JOIN"), true)
+
+		p3Articles := orm.Many[m2mArticle](db, f.p3, "m2marticle_set")
+		qc = djangotest.CaptureQueries(db)
+		exists, err := p3Articles.Exists(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		allExists, err := p3Articles.QuerySet().Exists(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		qc.Stop()
+		djangotest.AssertEqual(t, exists, allExists)
+		djangotest.AssertEqual(t, qc.Len(), 2)
+		djangotest.AssertEqual(t, strings.Contains(qc.Queries()[0].SQL, "JOIN"), true)
+	})
+}
+
+// No Go counterpart: tests/many_to_many/tests.py::ManyToManyTests.test_get_prefetch_querysets_invalid_querysets_length
+// (Django's get_prefetch_querysets internals),
+// tests/many_to_many/tests.py::ManyToManyQueryTests.test_count_join_optimization_disabled
+// and tests/many_to_many/tests.py::ManyToManyQueryTests.test_exists_join_optimization_disabled
+// (both backends support foreign keys, and no feature flag turns them off).
+
+// Ported from Django: tests/many_to_many/tests.py::ManyToManyQueryTests.test_prefetch_related_no_queries_optimization_disabled
+func TestManyToManyPrefetchRelatedNoQueries(t *testing.T) {
+	djangotest.EachDB(t, m2mModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		create(t, db, &m2mArticle{Headline: "Django lets you build Web apps easily"})
+		article, err := orm.Query[m2mArticle](db).PrefetchRelated("publications").Get(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pubs := orm.Many[m2mPublication](db, &article, "publications")
+		djangotest.AssertNumQueries(t, db, 0, func() { countOf(t, pubs) })
+		djangotest.AssertNumQueries(t, db, 0, func() {
+			if _, err := pubs.Exists(ctx); err != nil {
+				t.Fatal(err)
+			}
+		})
 	})
 }
