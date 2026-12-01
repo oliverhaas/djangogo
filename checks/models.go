@@ -474,7 +474,7 @@ func checkFileField(f *orm.Field, obj Option) []Message {
 // default (fields.E321).
 func checkRelation(reg *orm.Registry, m *orm.Model, f *orm.Field, obj Option) []Message {
 	var messages []Message
-	if name, missing := missingTarget(reg, m, f); missing {
+	if name, missing := missingTarget(reg, f); missing {
 		messages = append(messages, Error(
 			fmt.Sprintf("Field defines a relation with model '%s', which is either not installed, or is abstract.", name),
 			obj,
@@ -609,34 +609,20 @@ func relatedObjects(target *orm.Model) []*orm.ReverseRelation {
 //
 // Registry.Resolve sets Rel.Target, but it stops at the first missing model, so
 // a nil Target does not prove that the target is missing: the Go type of the
-// field decides. A field whose target type cannot be read is not reported.
-func missingTarget(reg *orm.Registry, m *orm.Model, f *orm.Field) (name string, missing bool) {
+// field decides. An AnyFK, which names its target by the tag to=, is not
+// reported.
+func missingTarget(reg *orm.Registry, f *orm.Field) (name string, missing bool) {
 	if f.Rel.Target != nil {
 		return "", false
 	}
-	target, ok := relationTarget(m, f)
-	if !ok {
+	target := f.Rel.TargetType()
+	if target == nil {
 		return "", false
 	}
 	if _, registered := reg.ModelOf(reflect.New(target).Interface()); registered {
 		return "", false
 	}
 	return target.Name(), true
-}
-
-// relationTarget returns the Go type a relation field points to: the T of its
-// orm.FK[T]. The metadata keeps that type unexported, so it is read from the
-// result of the Object method of the struct field, which returns a *T.
-func relationTarget(m *orm.Model, f *orm.Field) (reflect.Type, bool) {
-	t := m.GoType()
-	if t.Kind() != reflect.Struct || f.Index == nil {
-		return nil, false
-	}
-	object, ok := t.FieldByIndex(f.Index).Type.MethodByName("Object")
-	if !ok || object.Type.NumOut() == 0 || object.Type.Out(0).Kind() != reflect.Pointer {
-		return nil, false
-	}
-	return object.Type.Out(0).Elem(), true
 }
 
 // checkM2MThroughSameRelationship reports two local many-to-many fields of m

@@ -352,6 +352,9 @@ func parseStructField(sf reflect.StructField, index []int) (*Field, bool, error)
 					}
 				}
 			}
+			if f.Rel.throughFieldsSet && f.Rel.ThroughName == "" {
+				return nil, false, fmt.Errorf("orm: field %s: Cannot specify through_fields without a through model", sf.Name) //nolint:revive,staticcheck // Django's message
+			}
 			return f, true, nil
 		}
 		f.Kind = KindInt

@@ -3,6 +3,7 @@ package orm
 import (
 	"context"
 	"database/sql/driver"
+	"errors"
 	"fmt"
 	"reflect"
 	"strconv"
@@ -68,12 +69,16 @@ func applyM2MTagOption(f *Field, fieldName, token string) error {
 		}
 		f.Rel.ThroughName = th
 	case strings.HasPrefix(token, "through_fields="):
-		raw := token[len("through_fields="):]
-		parts := strings.Split(raw, ",")
-		if len(parts) != 2 || strings.TrimSpace(parts[0]) == "" || strings.TrimSpace(parts[1]) == "" {
+		// A name left out stays "", and Resolve refuses it with Django's
+		// message (fields.E337), as Django's through_fields=(None, "b").
+		parts := strings.Split(token[len("through_fields="):], ",")
+		if len(parts) > 2 {
 			return fmt.Errorf("orm: field %s: through_fields must specify two comma-separated field names", fieldName)
 		}
-		f.Rel.ThroughFields = [2]string{strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1])}
+		for i, part := range parts {
+			f.Rel.ThroughFields[i] = strings.TrimSpace(part)
+		}
+		f.Rel.throughFieldsSet = true
 	case token == "symmetrical=true":
 		f.Rel.Symmetrical = true
 		f.Rel.symmetricalSet = true
@@ -179,62 +184,72 @@ func (r *Registry) lookupThroughModel(declaring *Model, throughName string) (*Mo
 }
 
 // resolveExplicitThrough validates and attaches an explicit through= model and
-// its source and target foreign keys to f.Rel.
+// its source and target foreign keys to f.Rel. It refuses the intermediate
+// models that Django's checks report, with Django's messages: a model that
+// is not registered (fields.E331), foreign keys that are ambiguous or
+// missing (fields.E333 to fields.E336) and through fields that are left out
+// (fields.E337), unknown (fields.E338) or no foreign keys to the expected
+// models (fields.E339). A self-referential intermediate model also needs two
+// foreign keys to the model, which Django leaves to the queries.
+//
+//nolint:revive,staticcheck // The texts are Django's messages.
 func (r *Registry) resolveExplicitThrough(src *Model, f *Field, target *Model) error {
+	prefix := fmt.Sprintf("orm: model %s field %s: ", src.name, f.Name)
 	through, ok := r.lookupThroughModel(src, f.Rel.ThroughName)
 	if !ok {
-		return fmt.Errorf("orm: model %s field %s: through model %q is not registered", src.name, f.Name, f.Rel.ThroughName)
+		return fmt.Errorf("%sField specifies a many-to-many relation through model '%s', which has not been installed.", prefix, f.Rel.ThroughName)
 	}
+	label := src.Label() + "." + f.Attr
 	var srcField, dstField *Field
 	switch {
-	case f.Rel.ThroughFields[0] != "":
-		var err error
-		srcField, err = resolveThroughFK(through, f.Rel.ThroughFields[0], src, src.name, f.Name)
-		if err != nil {
-			return err
+	case f.Rel.throughFieldsSet:
+		if f.Rel.ThroughFields[0] == "" || f.Rel.ThroughFields[1] == "" {
+			return fmt.Errorf("%sField specifies 'through_fields' but does not provide the names of the two link fields "+
+				"that should be used for the relation through model '%s'.", prefix, through.Label())
 		}
-		dstField, err = resolveThroughFK(through, f.Rel.ThroughFields[1], target, src.name, f.Name)
-		if err != nil {
-			return err
-		}
-	case src == target:
-		var matches []*Field
-		for _, tf := range through.fields {
-			if tf.Rel != nil && isForwardToOne(tf.Rel.Kind) && tf.Rel.Target == src {
-				matches = append(matches, tf)
+		var srcErr, dstErr error
+		srcField, srcErr = throughFK(through, f.Rel.ThroughFields[0], src)
+		dstField, dstErr = throughFK(through, f.Rel.ThroughFields[1], target)
+		var errs []error
+		for _, err := range []error{srcErr, dstErr} {
+			if err != nil {
+				errs = append(errs, fmt.Errorf("%s%w", prefix, err))
 			}
 		}
-		if len(matches) < 2 {
-			return fmt.Errorf("orm: model %s field %s: through model %s must have two foreign keys to %s", src.name, f.Name, through.name, src.name)
+		if len(errs) > 0 {
+			return errors.Join(errs...)
 		}
+	case src == target:
+		matches := throughFKsTo(through, src)
 		if len(matches) > 2 {
-			return fmt.Errorf("orm: model %s field %s: through model %s has more than two foreign keys to %s; set through_fields=", src.name, f.Name, through.name, src.name)
+			return fmt.Errorf("%sThe model is used as an intermediate model by '%s', but it has more than two foreign keys "+
+				"to '%s', which is ambiguous. You must specify which two foreign keys Django should use via the "+
+				"through_fields keyword argument. Use through_fields to specify which two foreign keys Django should use.",
+				prefix, label, src.name)
+		}
+		if len(matches) < 2 {
+			return fmt.Errorf("%sthrough model %s must have two foreign keys to %s", prefix, through.name, src.name)
 		}
 		srcField, dstField = matches[0], matches[1]
 	default:
-		var srcMatches, dstMatches []*Field
-		for _, tf := range through.fields {
-			if tf.Rel == nil || !isForwardToOne(tf.Rel.Kind) {
-				continue
-			}
-			if tf.Rel.Target == src {
-				srcMatches = append(srcMatches, tf)
-			}
-			if tf.Rel.Target == target {
-				dstMatches = append(dstMatches, tf)
-			}
-		}
-		if len(srcMatches) == 0 {
-			return fmt.Errorf("orm: model %s field %s: through model %s has no foreign key to %s", src.name, f.Name, through.name, src.name)
-		}
+		srcMatches, dstMatches := throughFKsTo(through, src), throughFKsTo(through, target)
+		var errs []error
 		if len(srcMatches) > 1 {
-			return fmt.Errorf("orm: model %s field %s: through model %s has multiple foreign keys to %s; set through_fields=", src.name, f.Name, through.name, src.name)
-		}
-		if len(dstMatches) == 0 {
-			return fmt.Errorf("orm: model %s field %s: through model %s has no foreign key to %s", src.name, f.Name, through.name, target.name)
+			errs = append(errs, fmt.Errorf("%sThe model is used as an intermediate model by '%s', but it has more than one "+
+				"foreign key from '%s', which is ambiguous. You must specify which foreign key Django should use via the "+
+				"through_fields keyword argument.", prefix, label, src.name))
 		}
 		if len(dstMatches) > 1 {
-			return fmt.Errorf("orm: model %s field %s: through model %s has multiple foreign keys to %s; set through_fields=", src.name, f.Name, through.name, target.name)
+			errs = append(errs, fmt.Errorf("%sThe model is used as an intermediate model by '%s', but it has more than one "+
+				"foreign key to '%s', which is ambiguous. You must specify which foreign key Django should use via the "+
+				"through_fields keyword argument.", prefix, label, target.name))
+		}
+		if len(srcMatches) == 0 || len(dstMatches) == 0 {
+			errs = append(errs, fmt.Errorf("%sThe model is used as an intermediate model by '%s', but it does not have "+
+				"a foreign key to '%s' or '%s'.", prefix, label, src.name, target.name))
+		}
+		if len(errs) > 0 {
+			return errors.Join(errs...)
 		}
 		srcField, dstField = srcMatches[0], dstMatches[0]
 	}
@@ -245,14 +260,39 @@ func (r *Registry) resolveExplicitThrough(src *Model, f *Field, target *Model) e
 	return nil
 }
 
-// resolveThroughFK finds a named FK field on through and verifies it targets wantTarget.
-func resolveThroughFK(through *Model, name string, wantTarget *Model, srcName, fieldName string) (*Field, error) {
+// throughFKsTo returns the foreign keys and one-to-one fields of through to
+// target, in field order.
+func throughFKsTo(through, target *Model) []*Field {
+	var out []*Field
+	for _, tf := range through.fields {
+		if tf.Rel != nil && isForwardToOne(tf.Rel.Kind) && tf.Rel.Target == target {
+			out = append(out, tf)
+		}
+	}
+	return out
+}
+
+// throughFK returns the field of through that the through_fields= entry
+// name names, which has to be a foreign key to want. The errors are
+// Django's messages (fields.E338, fields.E339), with the foreign keys of
+// through to want as the hint.
+//
+//nolint:revive,staticcheck // The texts are Django's messages.
+func throughFK(through *Model, name string, want *Model) (*Field, error) {
+	var hint string
+	if candidates := throughFKsTo(through, want); len(candidates) > 0 {
+		names := make([]string, len(candidates))
+		for i, c := range candidates {
+			names[i] = c.Attr
+		}
+		hint = fmt.Sprintf(" Did you mean one of the following foreign keys to '%s': %s?", want.name, strings.Join(names, ", "))
+	}
 	tf, ok := resolveMetaField(name, through.byName, through.byAttr, through.byColumn)
 	if !ok {
-		return nil, fmt.Errorf("orm: model %s field %s: through_fields names unknown field %q on %s", srcName, fieldName, name, through.name)
+		return nil, fmt.Errorf("The intermediary model '%s' has no field '%s'.%s", through.Label(), name, hint)
 	}
-	if tf.Rel == nil || !isForwardToOne(tf.Rel.Kind) || tf.Rel.Target != wantTarget {
-		return nil, fmt.Errorf("orm: model %s field %s: through_fields field %s.%s is not a foreign key to %s", srcName, fieldName, through.name, tf.Name, wantTarget.name)
+	if tf.Rel == nil || !isForwardToOne(tf.Rel.Kind) || tf.Rel.Target != want {
+		return nil, fmt.Errorf("'%s.%s' is not a foreign key to '%s'.%s", through.name, name, want.name, hint)
 	}
 	return tf, nil
 }

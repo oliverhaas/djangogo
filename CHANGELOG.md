@@ -2170,6 +2170,16 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   Django's two AutoFields, fails with Django's message "Model
   app.Model can't have more than one auto-generated field." instead of the
   message about two primary keys.
+- `Registry.Resolve` refuses a broken intermediate model of a many-to-many
+  field with Django's messages (`fields.E331`, `fields.E333` to
+  `fields.E339`), and names every problem of the field at once: a `through=`
+  model that is not registered, foreign keys that are ambiguous or missing,
+  and `through_fields=` names that are unknown or not foreign keys to the
+  expected models, with the foreign keys to choose from as a hint. A
+  `through_fields=` tag that leaves out a name, such as
+  `through_fields=,invitee`, gets Django's message for it, and
+  `through_fields=` without `through=` fails at registration with "Cannot
+  specify through_fields without a through model" instead of being ignored.
 
 ### Fixed
 
@@ -2402,6 +2412,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   as `fk_id` then found either field. Without the tag, registration failed
   with "duplicate column". Registration now refuses both with Django's
   message (`models.E006`).
+- `check` did not report a many-to-many field to a model that is not
+  registered, such as an abstract model. It now reports it as for a foreign
+  key (`fields.E300`).
 
 ### Security
 

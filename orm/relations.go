@@ -62,6 +62,10 @@ type Relation struct {
 	ThroughName string
 	// ThroughFields holds the optional through_fields= [source, target] pair.
 	ThroughFields [2]string
+	// throughFieldsSet records whether through_fields= was specified. A
+	// name it leaves out stays "" in ThroughFields, and Registry.Resolve
+	// refuses that with Django's message (fields.E337).
+	throughFieldsSet bool
 	// DBTable overrides the auto-created M2M join table name when non-empty.
 	DBTable string
 	// Symmetrical reports whether a self-referential M2M is symmetrical.
@@ -209,6 +213,13 @@ func ParseOnDelete(raw string) (OnDelete, error) {
 		return OnDeleteDoNothing, fmt.Errorf(
 			"invalid on_delete %q: must be cascade, set_null, set_default, set, set(<value>), protect, restrict, or do_nothing", raw)
 	}
+}
+
+// TargetType returns the Go struct type the relation points to: the T of
+// FK[T], O2O[T] or M2M[T]. It is nil for an AnyFK, which names its target by
+// the tag to=. Unlike Target, it is set for a target that is not registered.
+func (r *Relation) TargetType() reflect.Type {
+	return r.targetType
 }
 
 // TargetKey returns the field of Target that the column of the relation

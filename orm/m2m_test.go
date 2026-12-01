@@ -104,7 +104,7 @@ func TestM2MValidationErrors(t *testing.T) {
 	r3 := orm.NewRegistry()
 	_, _ = r3.Register(&target{})
 	_, _ = r3.Register(&missingThrough{})
-	if err := r3.Resolve(); err == nil || !strings.Contains(err.Error(), "not registered") {
+	if err := r3.Resolve(); err == nil || !strings.Contains(err.Error(), "which has not been installed") {
 		t.Errorf("Resolve missingThrough = %v, want unregistered through error", err)
 	}
 }
