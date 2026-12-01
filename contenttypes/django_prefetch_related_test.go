@@ -98,13 +98,37 @@ type PrefetchComment struct {
 // Meta orders the comments as Django's Comment.Meta does.
 func (PrefetchComment) Meta() orm.Meta { return orm.Meta{Ordering: []string{"id"}} }
 
-// prefetchModels is the registry of the ported GenericRelationTests.
+// PrefetchHouse is tests/prefetch_related/models.py::House without the
+// address, the owner and the main room, which the ported tests do not use.
+type PrefetchHouse struct {
+	ID   int64
+	Name string `orm:"max_length=50"`
+	orm.RelCache
+}
+
+// Meta orders the houses as Django's House.Meta does.
+func (PrefetchHouse) Meta() orm.Meta { return orm.Meta{Ordering: []string{"id"}} }
+
+// PrefetchRoom is tests/prefetch_related/models.py::Room without
+// main_room_of.
+type PrefetchRoom struct {
+	ID    int64
+	Name  string                `orm:"max_length=50"`
+	House orm.FK[PrefetchHouse] `orm:"on_delete=cascade;related_name=rooms"`
+	orm.RelCache
+}
+
+// Meta orders the rooms as Django's Room.Meta does.
+func (PrefetchRoom) Meta() orm.Meta { return orm.Meta{Ordering: []string{"id"}} }
+
+// prefetchModels is the registry of the ported GenericRelationTests and
+// CustomPrefetchTests.
 func prefetchModels() []any {
 	return []any{
 		contenttypes.App{},
 		djangotest.App("prefetch_related",
 			&PrefetchBook{}, &PrefetchBookWithYear{}, &PrefetchReader{}, &PrefetchTaggedItem{}, &PrefetchArticle{},
-			&PrefetchBookmark{}, &PrefetchComment{}),
+			&PrefetchBookmark{}, &PrefetchComment{}, &PrefetchHouse{}, &PrefetchRoom{}),
 	}
 }
 
@@ -485,5 +509,129 @@ func TestPrefetchGFKFKPK(t *testing.T) {
 			objs = append(objs, getObject(t, db, &comments[i], "content_object"))
 		}
 		assertSameObjects(t, objs, []any{bookWithYear})
+	})
+}
+
+// prefetchCustomAll runs qs and fails the test on an error.
+func prefetchCustomAll[T any](t *testing.T, qs *orm.QuerySet[T]) []T {
+	t.Helper()
+	rows, err := qs.All(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rows
+}
+
+// Ported from Django: tests/prefetch_related/tests.py::CustomPrefetchTests.test_generic_rel
+//
+// Go: the test reads the prefetched lists in place of Django's traverse_qs.
+func TestPrefetchCustomGenericRel(t *testing.T) {
+	djangotest.EachDB(t, prefetchModels(), func(t *testing.T, db *orm.DB) {
+		bookmark := mustCreate(t, db, &PrefetchBookmark{URL: "http://www.djangoproject.com/"})
+		createPrefetchTag(t, db, "django", "content_object", bookmark)
+		createPrefetchTag(t, db, "python", "content_object", bookmark, "favorite", bookmark)
+
+		// traverse returns, for each bookmark, the tags of tagsName with the
+		// URL of their content object, then the favorite tags.
+		traverse := func(bookmarks []PrefetchBookmark, tagsName string) [][]string {
+			out := make([][]string, 0, len(bookmarks))
+			for i := range bookmarks {
+				tags, ok := orm.Prefetched[PrefetchTaggedItem](&bookmarks[i], tagsName)
+				if !ok {
+					t.Fatalf("%s is not prefetched", tagsName)
+				}
+				favorites, ok := orm.Prefetched[PrefetchTaggedItem](&bookmarks[i], "favorite_tags")
+				if !ok {
+					t.Fatal("favorite_tags is not prefetched")
+				}
+				row := make([]string, 0, len(tags)+len(favorites))
+				for j := range tags {
+					obj := getObject(t, db, &tags[j], "content_object").(*PrefetchBookmark)
+					row = append(row, tags[j].Tag+" on "+obj.URL)
+				}
+				for _, f := range favorites {
+					row = append(row, "favorite "+f.Tag)
+				}
+				out = append(out, row)
+			}
+			return out
+		}
+
+		// Control lookups.
+		var lst1 [][]string
+		djangotest.AssertNumQueries(t, db, 4, func() {
+			lst1 = traverse(prefetchCustomAll(t, orm.Query[PrefetchBookmark](db).
+				PrefetchRelated("tags", "tags__content_object", "favorite_tags")), "tags")
+		})
+
+		// Test lookups.
+		var lst2 [][]string
+		djangotest.AssertNumQueries(t, db, 4, func() {
+			lst2 = traverse(prefetchCustomAll(t, orm.Query[PrefetchBookmark](db).PrefetchRelated(
+				orm.Prefetch{Lookup: "tags", ToAttr: "tags_lst"},
+				orm.Prefetch{Lookup: "tags_lst__content_object"},
+				orm.Prefetch{Lookup: "favorite_tags"},
+			)), "tags_lst")
+		})
+		djangotest.AssertEqual(t, lst1, lst2)
+		djangotest.AssertEqual(t, lst1, [][]string{{
+			"django on http://www.djangoproject.com/",
+			"python on http://www.djangoproject.com/",
+			"favorite python",
+		}})
+	})
+}
+
+// Ported from Django: tests/prefetch_related/tests.py::CustomPrefetchTests.test_m2m_through_gfk
+//
+// Go: the test reads the prefetched lists in place of Django's traverse_qs.
+func TestPrefetchCustomM2MThroughGFK(t *testing.T) {
+	djangotest.EachDB(t, prefetchModels(), func(t *testing.T, db *orm.DB) {
+		for _, name := range []string{"House 1", "House 2"} {
+			house := mustCreate(t, db, &PrefetchHouse{Name: name})
+			for _, room := range []string{"Dining room", "Lounge", "Kitchen"} {
+				r := &PrefetchRoom{Name: name + " " + room}
+				r.House.SetPK(house.ID)
+				mustCreate(t, db, r)
+			}
+			createPrefetchTag(t, db, "houses", "content_object", house)
+		}
+
+		// traverse returns the names of the rooms of the content object of
+		// each tag, read from roomsName.
+		traverse := func(tags []PrefetchTaggedItem, roomsName string) [][]string {
+			out := make([][]string, 0, len(tags))
+			for i := range tags {
+				house := getObject(t, db, &tags[i], "content_object").(*PrefetchHouse)
+				rooms, ok := orm.Prefetched[PrefetchRoom](house, roomsName)
+				if !ok {
+					t.Fatalf("%s is not prefetched", roomsName)
+				}
+				names := make([]string, len(rooms))
+				for j, r := range rooms {
+					names[j] = r.Name
+				}
+				out = append(out, names)
+			}
+			return out
+		}
+
+		// Control lookups.
+		var lst1 [][]string
+		djangotest.AssertNumQueries(t, db, 3, func() {
+			lst1 = traverse(prefetchCustomAll(t, orm.Query[PrefetchTaggedItem](db).Filter("tag", "houses").
+				PrefetchRelated("content_object__rooms")), "rooms")
+		})
+
+		// Test lookups.
+		var lst2 [][]string
+		djangotest.AssertNumQueries(t, db, 3, func() {
+			lst2 = traverse(prefetchCustomAll(t, orm.Query[PrefetchTaggedItem](db).PrefetchRelated(
+				orm.Prefetch{Lookup: "content_object"},
+				orm.Prefetch{Lookup: "content_object__rooms", ToAttr: "rooms_lst"},
+			)), "rooms_lst")
+		})
+		djangotest.AssertEqual(t, lst1, lst2)
+		djangotest.AssertEqual(t, len(lst1), 2)
 	})
 }

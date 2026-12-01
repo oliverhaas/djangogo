@@ -1980,6 +1980,14 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `Prefetch{Lookup: "author", QuerySet: orm.Query[AuthorWithAge](db)}` on
   books. `PrefetchRelated` of the parent link of a child, such as `"author"`
   on `AuthorWithAge`, runs no query: the child already holds its parent.
+- Prefetch: the queryset of a `Prefetch` on a reverse foreign key or a
+  many-to-many relation can be sliced, and the slice applies to the rows of
+  each parent, as in Django:
+  `Prefetch{Lookup: "authors", QuerySet: authors.Offset(1).Limit(2), ToAttr: "authors_sliced"}`.
+  Before, `PrefetchRelated` failed with "does not support sliced querysets".
+  The query numbers the rows of each parent with `ROW_NUMBER()` in the
+  ordering of the queryset. A sliced queryset on any other relation fails
+  with Django's "cannot filter a query once a slice has been taken".
 
 ### Changed
 

@@ -24,9 +24,12 @@ type query struct {
 	filters []Cond
 	// merges holds the querysets that And, Or and Xor merged into the
 	// query, in call order.
-	merges          []filterMerge
-	m2mFilter       *m2mCoreFilter
-	m2mPrefetch     *m2mPrefetchFilter
+	merges      []filterMerge
+	m2mFilter   *m2mCoreFilter
+	m2mPrefetch *m2mPrefetchFilter
+	// prefetchSlice holds the slice of a Prefetch queryset, which the
+	// statement applies to the rows of each parent.
+	prefetchSlice   *prefetchSlice
 	orders          []orderTerm
 	explicitOrder   bool
 	selectRelated   []string

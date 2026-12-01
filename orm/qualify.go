@@ -1,6 +1,7 @@
 package orm
 
 import (
+	"errors"
 	"slices"
 	"strconv"
 )
@@ -153,3 +154,43 @@ func (n refNode) vtype() valueType { return n.typ }
 
 // aggregate is false: the derived table computed the value.
 func (refNode) aggregate() bool { return false }
+
+// addPrefetchSlice adds the bounds of the prefetchSlice of the query to
+// c.qualify, as Django's _filter_prefetch_queryset filters against
+// Window(RowNumber(), partition_by=field_name, order_by=...): the rows of
+// each parent are numbered in the ordering of the query, and the numbers
+// after low, up to high, are kept.
+func (c *compiler) addPrefetchSlice() error {
+	ps := c.q.prefetchSlice
+	var parent sqlNode
+	if ps.parentKey != nil {
+		n, err := c.resolveExpr(F(ps.parentKey.Column))
+		if err != nil {
+			return err
+		}
+		parent = n
+	} else {
+		if c.m2mPrefetchJoin == nil {
+			return errors.New("orm: a sliced prefetch queryset of a many-to-many relation has no join to the through table")
+		}
+		parent = colNode{join: c.m2mPrefetchJoin, field: c.q.m2mPrefetch.sourceFK}
+	}
+	order, err := c.resolveOrder(nil)
+	if err != nil {
+		return err
+	}
+	window := windowNode{
+		source:    windowFuncNode{fn: fnRowNumber, typ: typeInt},
+		partition: []sqlNode{parent},
+		order:     order,
+	}
+	conds := []whereChild{{pred: &predicate{lookup: lookupGt, lhs: window, rhs: []sqlNode{paramNode{value: int64(ps.low)}}}}}
+	if ps.high >= 0 {
+		conds = append(conds, whereChild{pred: &predicate{lookup: lookupLte, lhs: window, rhs: []sqlNode{paramNode{value: int64(ps.high)}}}})
+	}
+	if !c.qualify.empty() {
+		conds = append([]whereChild{{node: c.qualify}}, conds...)
+	}
+	c.qualify = &whereNode{conn: connAnd, children: conds}
+	return nil
+}

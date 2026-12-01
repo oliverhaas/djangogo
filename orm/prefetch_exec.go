@@ -181,6 +181,11 @@ func prefetchOneLevel(
 	isToAttr bool,
 	nestedSpecs []Prefetch,
 ) ([]reflect.Value, error) {
+	// Only a reverse foreign key and a many-to-many relation slice the rows
+	// of each parent, as Django's _filter_prefetch_queryset.
+	if customQ != nil && customQ.sliced() && step.kind != stepReverseFK && step.kind != stepForwardM2M && step.kind != stepReverseM2M {
+		return nil, errPrefetchSliced
+	}
 	switch step.kind {
 	case stepForwardFK, stepForwardO2O:
 		return prefetchForwardToOne(ctx, db, parentModel, parents, step, customQ, cacheKey, isToAttr, nestedSpecs)
@@ -471,7 +476,7 @@ func prefetchReverseFK(
 			base = managerQuery(db, targetModel, targetModel.DefaultManager())
 		}
 		// The foreign key matches a row to its parent.
-		base = base.loading(step.rev.Field)
+		base = base.loading(step.rev.Field).withPrefetchSlice(step.rev.Field)
 		bs := prefetchBatchSize(db)
 		fkFilterKey := step.rev.Field.Column + "__in"
 		for start := 0; start < len(pks); start += bs {
@@ -534,6 +539,9 @@ type genericRelKey struct {
 // related model load with one query per chunk, as Django ORs one condition
 // per content type.
 func prefetchGeneric(ctx context.Context, db *DB, jobs []genericJob, customQ *query) error {
+	if customQ != nil && customQ.sliced() {
+		return errPrefetchSliced
+	}
 	var order []genericRelKey
 	byKey := make(map[genericRelKey][]genericJob)
 	for _, job := range jobs {
@@ -811,6 +819,9 @@ func prefetchObjects(
 	impl := reflect.Zero(pf.Type).Interface().(ObjectPrefetcher)
 	custom := make(map[*Model]*query, len(querysets))
 	for _, q := range querysets {
+		if q.sliced() {
+			return nil, errPrefetchSliced
+		}
 		if _, dup := custom[q.model]; dup {
 			return nil, errors.New("orm: only one queryset is allowed for each content type")
 		}
@@ -967,6 +978,7 @@ func prefetchM2M(
 		if base == nil {
 			base = managerQuery(db, targetModel, targetModel.DefaultManager())
 		}
+		base = base.withPrefetchSlice(nil)
 		bs := prefetchBatchSize(db)
 		targetKey := targetModel.relatedKeyOf(step.targetFK.Rel)
 		for start := 0; start < len(pks); start += bs {

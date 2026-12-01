@@ -97,6 +97,11 @@ func (q *query) compileIn(parent *compiler) (*compiler, error) {
 	if err := c.addFilters(); err != nil {
 		return nil, err
 	}
+	if q.prefetchSlice != nil && !c.empty {
+		if err := c.addPrefetchSlice(); err != nil {
+			return nil, err
+		}
+	}
 	if err := c.resolveAnnotations(len(q.filters), len(q.merges)); err != nil {
 		return nil, err
 	}

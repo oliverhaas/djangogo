@@ -57,6 +57,42 @@ type m2mPrefetchFilter struct {
 	parentPKs     []any
 }
 
+// prefetchSlice is the slice of a Prefetch queryset, applied to the rows of
+// each parent, as Django's _filter_prefetch_queryset: the statement numbers
+// the rows of each parent in the order of the queryset with ROW_NUMBER() and
+// keeps the numbers after low, up to high.
+type prefetchSlice struct {
+	low int
+	// high is the last number kept, or -1 for a slice without an end.
+	high int
+	// parentKey is the field of the related model that holds the key of the
+	// parent: the foreign key of a reverse relation. It is nil for a
+	// many-to-many relation, whose rows take the key from the join of the
+	// through table.
+	parentKey *Field
+}
+
+// withPrefetchSlice returns q with its slice moved into a prefetchSlice whose
+// parent key is parentKey, or q itself when it has no slice.
+func (q *query) withPrefetchSlice(parentKey *Field) *query {
+	if !q.sliced() {
+		return q
+	}
+	cp := q.clone()
+	ps := &prefetchSlice{low: q.offset, high: -1, parentKey: parentKey}
+	if q.limit >= 0 {
+		ps.high = q.offset + q.limit
+	}
+	cp.prefetchSlice = ps
+	cp.limit, cp.offset = -1, 0
+	return cp
+}
+
+// errPrefetchSliced refuses a sliced Prefetch queryset on a relation whose
+// prefetch filters the queryset by the keys of its parents directly, as
+// Django raises a TypeError.
+var errPrefetchSliced = errors.New("orm: cannot filter a query once a slice has been taken")
+
 // prefetchQuerier is implemented by *QuerySet[T] to expose its underlying
 // *query for Prefetch.QuerySet without matching Values or Raw querysets.
 type prefetchQuerier interface {
@@ -108,8 +144,8 @@ func parsePrefetchLookups(lookups []any) (specs []Prefetch, reset bool, err erro
 }
 
 // extractPrefetchQuery extracts a cloned *query from a Prefetch.QuerySet,
-// rejecting RawQuerySet, ValuesQuerySet, ValuesListQuerySet, and sliced
-// querysets.
+// rejecting RawQuerySet, ValuesQuerySet and ValuesListQuerySet. A sliced
+// queryset is checked by the relation that uses it.
 func extractPrefetchQuery(raw any) (*query, error) {
 	switch raw.(type) {
 	case *ValuesQuerySet, *ValuesListQuerySet, rawQuerier:
@@ -128,9 +164,6 @@ func extractPrefetchQuery(raw any) (*query, error) {
 	}
 	if q.values != nil {
 		return nil, errors.New("orm: Prefetch querysets cannot use raw(), values(), and values_list()")
-	}
-	if q.sliced() {
-		return nil, errors.New("orm: prefetch_related does not support sliced querysets (Limit/Offset)")
 	}
 	return q.clone(), nil
 }
