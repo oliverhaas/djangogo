@@ -86,6 +86,23 @@ func TestCheckJSONField(t *testing.T) {
 // No Go counterpart: tests/invalid_models_tests/test_models.py::JSONFieldTests.test_check_jsonfield_required_db_features
 // sets Meta.required_db_features, which Go does not have.
 
+// No Go counterpart: tests/invalid_models_tests/test_custom_fields.py::CustomFieldTest.test_none_column
+// declares a field whose db_type() is None, a field without a column. A Go
+// field has no db_type() to override: its kind gives its column type.
+
+// No Go counterpart: tests/invalid_models_tests/test_backend_specific.py::BackendSpecificChecksTests.test_check_field
+// mocks the field checks of a database backend, check_field(). Django's
+// SQLite and PostgreSQL backends have none; only MySQL and Oracle do.
+
+// No Go counterpart: tests/invalid_models_tests/test_deprecated_fields.py::DeprecatedFieldsTests.test_IPAddressField_deprecated
+// No Go counterpart: tests/invalid_models_tests/test_deprecated_fields.py::DeprecatedFieldsTests.test_CommaSeparatedIntegerField_deprecated
+// No Go counterpart: tests/invalid_models_tests/test_deprecated_fields.py::DeprecatedFieldsTests.test_nullbooleanfield_deprecated
+// No Go counterpart: tests/invalid_models_tests/test_deprecated_fields.py::DeprecatedFieldsTests.test_postgres_jsonfield_deprecated
+// No Go counterpart: tests/invalid_models_tests/test_deprecated_fields.py::DeprecatedFieldsTests.test_postgres_ci_fields_deprecated
+//
+// Go: djangogo never had these field types, so there are no historical
+// migrations that keep them.
+
 // No Go counterpart: tests/invalid_models_tests/test_models.py::OtherModelTests.test_lazy_reference_checks
 // checks references by name that never resolve. A Go relation names its
 // model by type, which the compiler resolves; a through= name that names
