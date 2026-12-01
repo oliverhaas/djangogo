@@ -1900,6 +1900,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `auto_now` field. An object without a primary key, a primary key field, a
   field that is not concrete and a relation field that holds an unsaved
   object are errors with Django's messages.
+- `check` reports an index name or a constraint name that several models
+  use (`models.E030`, `models.E032`), as Django does. Two models of one
+  database cannot hold indexes or constraints of the same name. A model that
+  uses one name twice is still refused when it registers, now with the text
+  of Django's `models.E029` for an index.
 
 ### Changed
 

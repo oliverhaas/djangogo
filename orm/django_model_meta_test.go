@@ -176,7 +176,7 @@ func TestModelMetaValidationErrors(t *testing.T) {
 		{"unknown unique_together field", &metaBadUniqueTogether{}, "'unique_together' refers to the nonexistent field 'Missing'."},
 		{"unknown index field", &metaBadIndexField{}, "'indexes' refers to the nonexistent field 'Missing'."},
 		{"empty index fields", &metaEmptyIndex{}, "At least one field or expression is required to define an index."},
-		{"duplicate index name", &metaDupIndex{}, "duplicate index name"},
+		{"duplicate index name", &metaDupIndex{}, "index name 'same_idx' is not unique for model"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

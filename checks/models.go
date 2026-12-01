@@ -41,6 +41,7 @@ func checkModels(ctx *Context) []Message {
 	// the order of the messages stable.
 	var tables []string
 	users := make(map[string][]string)
+	indexes, constraints := newNameUsers(), newNameUsers()
 	for _, m := range ctx.Models.Models() {
 		if len(ctx.Apps) > 0 && !slices.Contains(ctx.Apps, m.App()) {
 			continue
@@ -58,6 +59,12 @@ func checkModels(ctx *Context) []Message {
 				tables = append(tables, table)
 			}
 			users[table] = append(users[table], m.Label())
+		}
+		for _, idx := range m.Indexes() {
+			indexes.add(idx.Name, m.Label())
+		}
+		for _, c := range m.Constraints() {
+			constraints.add(c.ConstraintName(), m.Label())
 		}
 		messages = append(messages, checkModel(ctx.Models, m, dbs)...)
 	}
@@ -85,6 +92,44 @@ func checkModels(ctx *Context) []Message {
 		} else {
 			messages = append(messages, Error(msg, Obj(table), ID("models.E028")))
 		}
+	}
+	messages = append(messages, indexes.clashes("index", "models.E030")...)
+	messages = append(messages, constraints.clashes("constraint", "models.E032")...)
+	return messages
+}
+
+// nameUsers records the models that use each index or constraint name, in
+// the order of the first use of each name.
+type nameUsers struct {
+	names  []string
+	labels map[string][]string
+}
+
+// newNameUsers returns an empty nameUsers.
+func newNameUsers() *nameUsers { return &nameUsers{labels: make(map[string][]string)} }
+
+// add records that the model with label uses name.
+func (u *nameUsers) add(name, label string) {
+	if _, seen := u.labels[name]; !seen {
+		u.names = append(u.names, name)
+	}
+	u.labels[name] = append(u.labels[name], label)
+}
+
+// clashes reports each name of kind that several models use, Django's
+// models.E030 and models.E032 of check_all_models, with the sorted labels
+// of the models. The registry refuses a model that uses a name twice,
+// Django's models.E029 and models.E031.
+func (u *nameUsers) clashes(kind, id string) []Message {
+	var messages []Message
+	for _, name := range u.names {
+		labels := u.labels[name]
+		if len(labels) < 2 {
+			continue
+		}
+		slices.Sort(labels)
+		msg := fmt.Sprintf("%s name '%s' is not unique among models: %s.", kind, name, strings.Join(slices.Compact(labels), ", "))
+		messages = append(messages, Error(msg, ID(id)))
 	}
 	return messages
 }

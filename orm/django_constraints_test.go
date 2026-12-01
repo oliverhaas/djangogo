@@ -969,10 +969,8 @@ func (consDuplicateNames) Meta() orm.Meta {
 
 // Ported from Django: tests/check_framework/test_model_checks.py::ConstraintNameTests.test_collision_in_same_model
 //
-// Go reports the collision when the model registers.
-//
-// FIXME-PORT: ConstraintNameTests.test_collision_in_different_models and the
-// related tests need a check across the models of a registry.
+// Go reports the collision when the model registers. The other
+// ConstraintNameTests are ported in checks/django_model_checks_test.go.
 func TestConstraintsNameCollisionInSameModel(t *testing.T) {
 	_, err := orm.NewRegistry().RegisterApp("check_framework", &consDuplicateNames{})
 	assertErrorContains(t, err, "constraint name 'foo' is not unique for model check_framework.consDuplicateNames")

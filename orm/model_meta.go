@@ -260,7 +260,7 @@ func applyModelMeta(m *Model, meta Meta, options []fieldOptions) error {
 				return fmt.Errorf("orm: model %s: %w", m.name, err)
 			}
 			if seenNames[prepared.Name] {
-				return fmt.Errorf("orm: model %s: duplicate index name %q", m.name, prepared.Name)
+				return fmt.Errorf("orm: index name '%s' is not unique for model %s", prepared.Name, m.Label())
 			}
 			seenNames[prepared.Name] = true
 			m.indexes[i] = prepared
