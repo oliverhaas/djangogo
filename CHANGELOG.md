@@ -1771,6 +1771,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   text expression, `OuterRef` included, in `Annotate`, `Filter` and
   `Update`. A negative index, a stop below the start and a value that is not
   text are errors.
+- `orm.CountDeleted(&counts)` makes `Delete` report the number of deleted
+  rows of each model, keyed by the label of the model, such as
+  `"app.Model"`, as the dictionary that Django's `delete()` returns.
 
 ### Changed
 
@@ -2048,6 +2051,16 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - **BREAKING**: `contenttypes.GetForModels` takes the models as a slice,
   followed by options: `GetForModels(ctx, db, []*orm.Model{a, b})`. Calls
   that pass the models as separate arguments no longer compile.
+- `Delete` selected the primary keys of every cascaded row before it
+  deleted it. Rows of a model without delete handlers, generic relations
+  and incoming foreign keys other than `on_delete=do_nothing`, such as the
+  rows of a many-to-many through table, are now deleted with one `DELETE`
+  on their foreign keys, as Django's fast deletes do, which saves a query
+  per such model. The foreign keys of one model share a statement.
+- `PreDelete` handlers of the rows of one model ran in the order the
+  database returned the rows, and models ran in a depth-first order. They
+  now run in the order of the primary keys, `PostDelete` handlers in the
+  reverse order, and the models in the order of Django's collector.
 
 ### Fixed
 

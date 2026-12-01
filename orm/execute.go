@@ -521,6 +521,8 @@ func (q *query) update(ctx context.Context, assignments []any) (int64, error) {
 // with the rows of a child model, unless KeepParents is given, and the
 // deletion of a row of a parent model cascades to the rows of its child
 // models through their parent links.
+//
+// CountDeleted reports the number of deleted rows of each model.
 func (qs *QuerySet[T]) Delete(ctx context.Context, opts ...DeleteOption) (int64, error) {
 	if err := qs.q.combinedErr("delete"); err != nil {
 		return 0, err

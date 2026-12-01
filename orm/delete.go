@@ -1,6 +1,7 @@
 package orm
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -103,10 +104,21 @@ func hasModelDeleteHandlers(m *Model) bool {
 	return signals.has(m.goType, preDelete) || signals.has(m.goType, postDelete)
 }
 
-// canFastDelete reports whether Delete on m can execute as a single SQL DELETE
-// statement without running the collector.
-func canFastDelete(r *Registry, m *Model) bool {
-	if hasModelDeleteHandlers(m) || len(m.genericRels) > 0 || m.ConcreteModel().parentLink != nil {
+// canFastDelete reports whether the rows of m can be deleted with a DELETE
+// statement, without loading them first, as Django's
+// Collector.can_fast_delete: m has no delete handlers, no generic relations
+// and no incoming foreign keys other than DO_NOTHING ones, and its parent
+// link under multi-table inheritance, if any, is from. from is nil for the
+// rows of a queryset, and otherwise the CASCADE foreign key of m through
+// which their deletion reaches the rows.
+func canFastDelete(r *Registry, m *Model, from *Field) bool {
+	if from != nil && from.Rel.OnDelete != OnDeleteCascade {
+		return false
+	}
+	if hasModelDeleteHandlers(m) || len(m.genericRels) > 0 {
+		return false
+	}
+	if link := m.ConcreteModel().parentLink; link != nil && link != from {
 		return false
 	}
 	for _, inc := range incomingFKs(r, m) {
@@ -127,6 +139,41 @@ type fieldUpdate struct {
 	value    any
 	byColumn bool
 	pks      []any
+}
+
+// fastCond is one condition of a fastDelete: the rows whose column holds one
+// of vals, the keys of the deleted rows of source.
+type fastCond struct {
+	source *Model
+	column string
+	vals   []any
+}
+
+// fastDelete records rows of model that Delete removes with DELETE
+// statements on their foreign keys, without loading them, Django's
+// Collector.fast_deletes: the rows that match any of conds.
+type fastDelete struct {
+	model *Model
+	conds []fastCond
+}
+
+// fastDeleteGroup gathers the fast deletes of one collect call by model, as
+// Django's model_fast_deletes combines the foreign keys of a model into one
+// statement.
+type fastDeleteGroup struct {
+	order []*Model
+	conds map[*Model][]fastCond
+}
+
+// add records the rows of m that match cond.
+func (g *fastDeleteGroup) add(m *Model, cond fastCond) {
+	if g.conds == nil {
+		g.conds = make(map[*Model][]fastCond)
+	}
+	if _, ok := g.conds[m]; !ok {
+		g.order = append(g.order, m)
+	}
+	g.conds[m] = append(g.conds[m], cond)
 }
 
 // restrictedEntry records referencing rows discovered along an ON DELETE
@@ -151,6 +198,7 @@ type deleteCollector struct {
 	deps         map[*Model]map[*Model]bool
 	fieldUpdates []fieldUpdate
 	restricted   []restrictedEntry
+	fastDeletes  []fastDelete
 }
 
 // newDeleteCollector returns an empty collector for db.
@@ -166,6 +214,7 @@ func newDeleteCollector(db *DB) *deleteCollector {
 // deleteConfig holds the options of Delete.
 type deleteConfig struct {
 	keepParents bool
+	counts      *map[string]int64
 }
 
 // DeleteOption is an optional argument of Delete.
@@ -176,6 +225,17 @@ type DeleteOption func(*deleteConfig)
 // Django's Model.delete(keep_parents=True).
 func KeepParents() DeleteOption {
 	return func(c *deleteConfig) { c.keepParents = true }
+}
+
+// CountDeleted makes a successful Delete set *counts to the number of
+// deleted rows of each model, keyed by the label of the model, such as
+// "app.Model", like the dictionary that Django's QuerySet.delete returns. A
+// model without deleted rows has no entry:
+//
+//	var counts map[string]int64
+//	n, err := orm.Query[Author](db).Delete(ctx, orm.CountDeleted(&counts))
+func CountDeleted(counts *map[string]int64) DeleteOption {
+	return func(c *deleteConfig) { c.counts = counts }
 }
 
 // deleteWithCollector runs qs.Delete using the collector when incoming
@@ -189,8 +249,19 @@ func (qs *QuerySet[T]) deleteWithCollector(ctx context.Context, cfg deleteConfig
 		return 0, errDeleteSliced
 	}
 	db, m := qs.q.db, qs.q.model
-	if canFastDelete(db.registry, m) {
-		return qs.deleteRows(ctx)
+	counts := make(map[string]int64)
+	if canFastDelete(db.registry, m, nil) {
+		n, err := qs.deleteRows(ctx)
+		if err != nil {
+			return 0, err
+		}
+		if n > 0 {
+			counts[m.Label()] = n
+		}
+		if cfg.counts != nil {
+			*cfg.counts = counts
+		}
+		return n, nil
 	}
 
 	var total int64
@@ -206,7 +277,7 @@ func (qs *QuerySet[T]) deleteWithCollector(ctx context.Context, cfg deleteConfig
 		if err := col.collect(txCtx, m, pks, collectMode{failOnRestricted: true, keepParents: cfg.keepParents}); err != nil {
 			return err
 		}
-		n, err := col.execute(txCtx)
+		n, err := col.execute(txCtx, counts)
 		if err != nil {
 			// Django collects outside the atomic block of the deletion, so
 			// only a failed deletion marks the transaction for rollback.
@@ -220,14 +291,17 @@ func (qs *QuerySet[T]) deleteWithCollector(ctx context.Context, cfg deleteConfig
 	// Mirror Django's transaction.atomic(savepoint=False): start a transaction
 	// when outside one, otherwise reuse the active transaction without adding
 	// savepoint queries.
+	var err error
 	if db.txState(ctx) != nil {
-		if err := run(ctx); err != nil {
-			return 0, err
-		}
-		return total, nil
+		err = run(ctx)
+	} else {
+		err = db.Atomic(ctx, run)
 	}
-	if err := db.Atomic(ctx, run); err != nil {
+	if err != nil {
 		return 0, err
+	}
+	if cfg.counts != nil {
+		*cfg.counts = counts
 	}
 	return total, nil
 }
@@ -415,8 +489,9 @@ func (c *deleteCollector) collect(ctx context.Context, model *Model, pks []any, 
 		protectedByKey[key] = append(protectedByKey[key], objs...)
 	}
 
+	var fast fastDeleteGroup
 	for i, tg := range targets {
-		if err := c.collectIncoming(ctx, tg, i > 0, addProtected); err != nil {
+		if err := c.collectIncoming(ctx, tg, i > 0, addProtected, &fast); err != nil {
 			return err
 		}
 	}
@@ -433,6 +508,9 @@ func (c *deleteCollector) collect(ctx context.Context, model *Model, pks []any, 
 			),
 			ProtectedObjects: objs,
 		}
+	}
+	for _, fm := range fast.order {
+		c.fastDeletes = append(c.fastDeletes, fastDelete{model: fm, conds: fast.conds[fm]})
 	}
 
 	// The rows of a generic relation are deleted with the rows they belong
@@ -452,6 +530,9 @@ func (c *deleteCollector) collect(ctx context.Context, model *Model, pks []any, 
 	}
 
 	if mode.failOnRestricted && len(c.restricted) > 0 {
+		if err := c.collectRestrictedFastDeletes(ctx); err != nil {
+			return err
+		}
 		var restrictedKeys []string
 		restrictedByKey := make(map[string][]any)
 		for _, entry := range c.restricted {
@@ -492,13 +573,51 @@ func (c *deleteCollector) collect(ctx context.Context, model *Model, pks []any, 
 	return nil
 }
 
+// collectRestrictedFastDeletes collects the rows of the fast deletes of the
+// models with restricted rows, so that the check of the restricted rows
+// sees the rows that the deletion removes anyway, as Django's
+// clear_restricted_objects_from_queryset checks them against the fast
+// deletes.
+func (c *deleteCollector) collectRestrictedFastDeletes(ctx context.Context) error {
+	restricted := make(map[*Model]bool, len(c.restricted))
+	for _, entry := range c.restricted {
+		restricted[entry.child] = true
+	}
+	var keep, moved []fastDelete
+	for _, fd := range c.fastDeletes {
+		if restricted[fd.model] {
+			moved = append(moved, fd)
+		} else {
+			keep = append(keep, fd)
+		}
+	}
+	c.fastDeletes = keep
+	for _, fd := range moved {
+		for _, cond := range fd.conds {
+			pks, err := c.fetchPKsByColumn(ctx, fd.model, cond.column, cond.vals)
+			if err != nil {
+				return err
+			}
+			if len(pks) == 0 {
+				continue
+			}
+			c.addDep(cond.source, fd.model)
+			if err := c.collect(ctx, fd.model, pks, collectMode{}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // collectIncoming follows the incoming foreign keys of tg.model for its rows
-// tg.pks: it collects the rows that CASCADE reaches, schedules the SET_NULL
+// tg.pks: it collects the rows that CASCADE reaches, or adds them to fast
+// when they can be deleted without loading them, schedules the SET_NULL
 // updates, records the rows that RESTRICT keeps and passes the rows that
 // PROTECT keeps to addProtected. For an ancestor it leaves out the parent
 // links, as Django's Options.get_fields leaves out the parent links of the
 // parents.
-func (c *deleteCollector) collectIncoming(ctx context.Context, tg relTarget, ancestor bool, addProtected func(key string, objs []any)) error {
+func (c *deleteCollector) collectIncoming(ctx context.Context, tg relTarget, ancestor bool, addProtected func(key string, objs []any), fast *fastDeleteGroup) error {
 	keyValues := make(map[*Field][]any)
 	for _, inc := range incomingFKs(c.db.registry, tg.model) {
 		if ancestor && inc.field.Rel.ParentLink {
@@ -555,6 +674,10 @@ func (c *deleteCollector) collectIncoming(ctx context.Context, tg relTarget, anc
 				return err
 			}
 		case OnDeleteCascade:
+			if canFastDelete(c.db.registry, inc.model, inc.field) {
+				fast.add(inc.model, fastCond{source: tg.model, column: inc.field.Column, vals: vals})
+				continue
+			}
 			childPKs, err := c.fetchPKsByColumn(ctx, inc.model, inc.field.Column, vals)
 			if err != nil {
 				return err
@@ -632,41 +755,70 @@ func (c *deleteCollector) collectSet(ctx context.Context, inc incomingFK, pks []
 	return nil
 }
 
-// sortModels orders collected models so every dependent child appears before
-// its parent.
+// sortModels orders the collected models so that the rows of each model are
+// deleted after the rows that depend on them, as Django's Collector.sort
+// does: each pass takes, in collection order, the models whose dependencies
+// are taken. When a cycle stops the passes, the other models follow in
+// collection order.
 func (c *deleteCollector) sortModels() []*Model {
-	var sorted []*Model
-	visited := make(map[*Model]bool, len(c.collectedOrder))
-	inStack := make(map[*Model]bool, len(c.collectedOrder))
-
-	var visit func(m *Model)
-	visit = func(m *Model) {
-		if visited[m] || inStack[m] {
-			return
-		}
-		inStack[m] = true
-		for _, cand := range c.collectedOrder {
-			if c.deps[m][cand] {
-				visit(cand)
+	sorted := make([]*Model, 0, len(c.collectedOrder))
+	done := make(map[*Model]bool, len(c.collectedOrder))
+	ready := func(m *Model) bool {
+		for dep := range c.deps[m] {
+			if !done[dep] && c.collectedSet[dep] != nil {
+				return false
 			}
 		}
-		delete(inStack, m)
-		visited[m] = true
-		sorted = append(sorted, m)
+		return true
+	}
+	for len(sorted) < len(c.collectedOrder) {
+		found := false
+		for _, m := range c.collectedOrder {
+			if !done[m] && ready(m) {
+				sorted = append(sorted, m)
+				done[m] = true
+				found = true
+			}
+		}
+		if !found {
+			break
+		}
 	}
 	for _, m := range c.collectedOrder {
-		visit(m)
+		if !done[m] {
+			sorted = append(sorted, m)
+		}
 	}
 	return sorted
 }
 
-// execute fires PreDelete signals, applies SET_NULL updates, deletes each
-// collected model in dependency order, and fires PostDelete signals.
-func (c *deleteCollector) execute(ctx context.Context) (int64, error) {
+// comparePKs orders primary keys as Django sorts the collected rows of a
+// model: numbers by value, text by code points, other values by their text.
+func comparePKs(a, b any) int {
+	switch x := a.(type) {
+	case int64:
+		if y, ok := b.(int64); ok {
+			return cmp.Compare(x, y)
+		}
+	case string:
+		if y, ok := b.(string); ok {
+			return strings.Compare(x, y)
+		}
+	}
+	return strings.Compare(fmt.Sprint(a), fmt.Sprint(b))
+}
+
+// execute fires PreDelete signals, runs the fast deletes, applies SET_NULL
+// updates, deletes each collected model in dependency order, and fires
+// PostDelete signals, in the order of Django's Collector.delete. It adds the
+// number of deleted rows of each model to counts and returns their sum.
+func (c *deleteCollector) execute(ctx context.Context, counts map[string]int64) (int64, error) {
 	sorted := c.sortModels()
 
 	// Load full model instances for models that have PreDelete or PostDelete
-	// handlers before any row is modified or removed.
+	// handlers before any row is modified or removed. Django sends
+	// pre_delete for them in the order of their primary keys and
+	// post_delete in the reverse order.
 	loaded := make(map[*Model][]reflect.Value)
 	for _, m := range sorted {
 		if !hasModelDeleteHandlers(m) {
@@ -676,6 +828,11 @@ func (c *deleteCollector) execute(ctx context.Context) (int64, error) {
 		if err != nil {
 			return 0, err
 		}
+		pk := m.PrimaryKey()
+		slices.SortFunc(vals, func(a, b reflect.Value) int {
+			return comparePKs(normalizePK(pk, a.FieldByIndex(pk.Index).Interface()),
+				normalizePK(pk, b.FieldByIndex(pk.Index).Interface()))
+		})
 		loaded[m] = vals
 	}
 
@@ -688,13 +845,24 @@ func (c *deleteCollector) execute(ctx context.Context) (int64, error) {
 		}
 	}
 
+	var total int64
+	for _, fd := range c.fastDeletes {
+		n, err := c.execFastDelete(ctx, fd)
+		if err != nil {
+			return 0, err
+		}
+		if n > 0 {
+			total += n
+			counts[fd.model.Label()] += n
+		}
+	}
+
 	for _, upd := range c.fieldUpdates {
 		if err := c.execFieldUpdate(ctx, upd); err != nil {
 			return 0, err
 		}
 	}
 
-	var total int64
 	for _, m := range sorted {
 		pks := c.collected[m]
 		if len(pks) == 0 {
@@ -714,8 +882,12 @@ func (c *deleteCollector) execute(ctx context.Context) (int64, error) {
 		if err != nil {
 			return 0, err
 		}
-		total += n
+		if n > 0 {
+			total += n
+			counts[m.Label()] += n
+		}
 		if signals.has(m.goType, postDelete) {
+			slices.Reverse(loaded[m])
 			if err := fireModelSignal(ctx, m.goType, postDelete, loaded[m]); err != nil {
 				return 0, err
 			}
@@ -1044,6 +1216,52 @@ func (c *deleteCollector) execDeleteByPK(ctx context.Context, m *Model, pks []an
 		total += n
 	}
 	return total, nil
+}
+
+// execFastDelete runs the DELETE statements of fd and returns the number of
+// deleted rows. One statement combines the conditions of fd with OR, and
+// each statement takes at most the parameter limit of the database, as
+// Django's get_del_batches splits the rows by bulk_batch_size.
+func (c *deleteCollector) execFastDelete(ctx context.Context, fd fastDelete) (int64, error) {
+	bs := max(c.batchSize()/len(fd.conds), 1)
+	var total int64
+	for start := 0; ; start += bs {
+		w := newSQLWriter(c.db.dialect)
+		w.write("DELETE FROM ")
+		w.ident(fd.model.Table())
+		w.write(" WHERE ")
+		n := 0
+		for _, cond := range fd.conds {
+			if start >= len(cond.vals) {
+				continue
+			}
+			if n > 0 {
+				w.write(" OR ")
+			}
+			n++
+			w.ident(cond.column)
+			w.write(" IN (")
+			for i, v := range cond.vals[start:min(start+bs, len(cond.vals))] {
+				if i > 0 {
+					w.write(", ")
+				}
+				w.param(v)
+			}
+			w.write(")")
+		}
+		if n == 0 {
+			return total, nil
+		}
+		res, err := c.db.conn(ctx).ExecContext(ctx, w.String(), w.args...)
+		if err != nil {
+			return 0, fmt.Errorf("orm: delete %s: %w", fd.model.Name(), err)
+		}
+		affected, err := res.RowsAffected()
+		if err != nil {
+			return 0, fmt.Errorf("orm: delete %s: rows affected: %w", fd.model.Name(), err)
+		}
+		total += affected
+	}
 }
 
 // DeleteModelGroup holds one model and the instances (as *T pointers) that

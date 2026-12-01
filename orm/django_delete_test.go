@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/oliverhaas/djangogo/contenttypes"
 	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/orm"
 )
@@ -135,12 +136,14 @@ type Base struct {
 // RelToBase is Django's delete.RelToBase.
 type RelToBase struct {
 	ID   int64
-	Base orm.FK[Base] `orm:"on_delete=do_nothing"`
+	Base orm.FK[Base] `orm:"on_delete=do_nothing;related_name=rels"`
 }
 
 // DeleteTop is Django's delete.DeleteTop.
 type DeleteTop struct {
 	ID int64
+	B1 contenttypes.GenericRelation[GenericB1]
+	B2 contenttypes.GenericRelation[GenericB2]
 }
 
 // B1 is Django's delete.B1.
@@ -181,7 +184,7 @@ type Origin struct {
 // HiddenUser is Django's delete.HiddenUser.
 type HiddenUser struct {
 	ID int64
-	R  orm.FK[R] `orm:"on_delete=cascade"`
+	R  orm.FK[R] `orm:"on_delete=cascade;related_name=+"`
 }
 
 // HiddenUserProfile is Django's delete.HiddenUserProfile.
@@ -190,13 +193,109 @@ type HiddenUserProfile struct {
 	User orm.FK[HiddenUser] `orm:"on_delete=cascade"`
 }
 
+// M is Django's delete.M. The fields are spelled M2m so that their names
+// are Django's m2m, m2m_through and m2m_through_null.
+type M struct {
+	ID             int64
+	M2m            orm.M2M[R] `orm:"related_name=m_set"`
+	M2mThrough     orm.M2M[R] `orm:"through=MR;related_name=m_through_set"`
+	M2mThroughNull orm.M2M[R] `orm:"through=MRNull;related_name=m_through_null_set"`
+}
+
+// MR is Django's delete.MR.
+type MR struct {
+	ID int64
+	M  orm.FK[M] `orm:"on_delete=cascade"`
+	R  orm.FK[R] `orm:"on_delete=cascade"`
+}
+
+// MRNull is Django's delete.MRNull.
+type MRNull struct {
+	ID int64
+	M  orm.FK[M] `orm:"on_delete=cascade"`
+	R  orm.FK[R] `orm:"null;on_delete=set_null"`
+}
+
+// Avatar is Django's delete.Avatar.
+type Avatar struct {
+	ID   int64
+	Desc *string `orm:"type=text;null"`
+}
+
+// AvatarProxy is Django's delete.AvatarProxy.
+type AvatarProxy struct {
+	Avatar
+}
+
+// Meta makes AvatarProxy a proxy of Avatar.
+func (AvatarProxy) Meta() orm.Meta { return orm.Meta{Proxy: true} }
+
+// User is Django's delete.User.
+type User struct {
+	ID     int64
+	Avatar orm.FK[Avatar] `orm:"null;on_delete=cascade"`
+}
+
+// M2MTo is Django's delete.M2MTo.
+type M2MTo struct {
+	ID int64
+}
+
+// M2MFrom is Django's delete.M2MFrom.
+type M2MFrom struct {
+	ID  int64
+	M2m orm.M2M[M2MTo]
+}
+
+// Referrer is Django's delete.Referrer.
+type Referrer struct {
+	ID          int64
+	Origin      orm.FK[Origin] `orm:"on_delete=cascade"`
+	UniqueField int64          `orm:"type=int;unique"`
+	LargeField  string         `orm:"type=text"`
+}
+
+// SecondReferrer is Django's delete.SecondReferrer.
+type SecondReferrer struct {
+	ID            int64
+	Referrer      orm.FK[Referrer] `orm:"on_delete=cascade"`
+	OtherReferrer orm.FK[Referrer] `orm:"on_delete=cascade;to_field=unique_field;related_name=+"`
+}
+
+// GenericB1 is Django's delete.GenericB1.
+type GenericB1 struct {
+	ID               int64
+	ContentType      orm.FK[contenttypes.ContentType] `orm:"on_delete=cascade"`
+	ObjectID         int64                            `orm:"type=positive_int"`
+	GenericDeleteTop contenttypes.GenericForeignKey
+}
+
+// GenericB2 is Django's delete.GenericB2.
+type GenericB2 struct {
+	ID                  int64
+	ContentType         orm.FK[contenttypes.ContentType] `orm:"on_delete=cascade"`
+	ObjectID            int64                            `orm:"type=positive_int"`
+	GenericDeleteTop    contenttypes.GenericForeignKey
+	GenericDeleteBottom contenttypes.GenericRelation[GenericDeleteBottom]
+}
+
+// GenericDeleteBottom is Django's delete.GenericDeleteBottom.
+type GenericDeleteBottom struct {
+	ID          int64
+	GenericB1   orm.FK[GenericB1]                `orm:"on_delete=restrict"`
+	ContentType orm.FK[contenttypes.ContentType] `orm:"on_delete=cascade"`
+	ObjectID    int64                            `orm:"type=positive_int"`
+	GenericB2   contenttypes.GenericForeignKey
+}
+
 // deleteModels returns the models of Django's delete test app.
 func deleteModels() []any {
-	return []any{djangotest.App("delete",
+	return []any{contenttypes.App{}, djangotest.App("delete",
 		&P{}, &R{}, &S{}, &T{}, &U{}, &RChild{}, &RProxy{}, &RChildChild{}, &A{}, &B{}, &B3{},
-		&Parent{}, &Child{}, &Base{}, &RelToBase{}, &Origin{},
-		&DeleteTop{}, &B1{}, &B2{}, &DeleteBottom{},
-		&HiddenUser{}, &HiddenUserProfile{},
+		&M{}, &MR{}, &MRNull{}, &Avatar{}, &AvatarProxy{}, &User{}, &HiddenUser{}, &HiddenUserProfile{},
+		&M2MTo{}, &M2MFrom{}, &Parent{}, &Child{}, &Base{}, &RelToBase{}, &Origin{},
+		&Referrer{}, &SecondReferrer{}, &DeleteTop{}, &B1{}, &B2{}, &DeleteBottom{},
+		&GenericB1{}, &GenericB2{}, &GenericDeleteBottom{},
 	)}
 }
 
@@ -809,7 +908,7 @@ func TestDeleteFastDeleteInheritance(t *testing.T) {
 		djangotest.AssertEqual(t, mustExists(t, orm.Query[Parent](db)), false)
 		// 1 for self delete, 1 for fast delete of empty "child" qs.
 		c = create(t, db, &Child{})
-		djangotest.AssertNumQueries(t, db, 4, func() { mustDelete(t, orm.Query[Parent](db).Filter("pk", c.ID)) })
+		djangotest.AssertNumQueries(t, db, 3, func() { mustDelete(t, orm.Query[Parent](db).Filter("pk", c.ID)) })
 		djangotest.AssertEqual(t, mustExists(t, orm.Query[Parent](db)), false)
 		djangotest.AssertEqual(t, mustExists(t, orm.Query[Child](db)), false)
 	})
