@@ -1,9 +1,22 @@
 package orm
 
+import "fmt"
+
 // CompileSelectForTest exposes the compiled SELECT to external tests so they
 // can assert on the generated SQL, such as the joins of select_related.
 func CompileSelectForTest[T any](qs *QuerySet[T]) (string, []any, error) {
 	return qs.compileSelect()
+}
+
+// ConditionSQLForTest returns the SQL of cond as the condition of a
+// constraint on the model of v, which writes each column without its table,
+// as Django's Query.build_where does with alias_cols off.
+func ConditionSQLForTest(db *DB, v any, cond Cond) (string, error) {
+	m, ok := db.Registry().ModelOf(v)
+	if !ok {
+		return "", fmt.Errorf("orm: %T is not a registered model", v)
+	}
+	return conditionSQL(db, m, "test", cond)
 }
 
 // compileSelect returns the SELECT statement of the queryset.
