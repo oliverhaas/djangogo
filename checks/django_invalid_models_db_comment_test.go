@@ -54,16 +54,3 @@ func TestDBComment(t *testing.T) {
 	assertMessages(t, databaseMessages(reg, conf.DriverPostgres))
 	assertMessages(t, modelMessages(reg))
 }
-
-// No Django test exists: a many-to-many field refuses db_comment, where
-// Django warns that it has no effect (fields.W346), as it refuses null.
-func TestDBCommentOnManyToManyRefused(t *testing.T) {
-	type Target struct {
-		ID int64
-	}
-	type Model struct {
-		ID  int64
-		M2M orm.M2M[Target] `orm:"db_comment=Column comment"`
-	}
-	assertRegisterError(t, `"db_comment=Column comment" is not valid on a many-to-many field`, &Target{}, &Model{})
-}

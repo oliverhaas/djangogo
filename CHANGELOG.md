@@ -1854,6 +1854,12 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   with a field of the target model (`fields.E302`, `fields.E303`) or with
   the reverse accessor of another relation (`fields.E304`, `fields.E305`).
   Add or change `related_name` on one of the relations to fix it.
+- `check` reports a `related_name` that is not an identifier and does not
+  end with `+` (`fields.E306`), and a reverse query name that ends with an
+  underscore or contains `__` (`fields.E308`, `fields.E309`): a filter
+  cannot reach the relation through such a name. It also warns about a
+  `related_name` on a symmetrical many-to-many field to the model itself,
+  which has no reverse accessor (`fields.W345`).
 
 ### Changed
 
@@ -2180,6 +2186,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `through_fields=,invitee`, gets Django's message for it, and
   `through_fields=` without `through=` fails at registration with "Cannot
   specify through_fields without a through model" instead of being ignored.
+- `Meta.Validators` for a many-to-many field fails at registration with
+  Django's message "ManyToManyField does not support validators." instead
+  of "names unknown field".
 
 ### Fixed
 

@@ -210,6 +210,9 @@ func applyMetaFieldHooks(m *Model, meta Meta, under []int) error {
 		}
 	}
 	for fieldName, vs := range meta.Validators {
+		if mf, isM2M := m.ManyToManyField(fieldName); isM2M && len(vs) > 0 {
+			return fmt.Errorf("orm: model %s field %s: ManyToManyField does not support validators.", m.name, mf.Name) //nolint:revive,staticcheck // Django's message
+		}
 		f, ok, err := metaField(m, "Validators", fieldName, under)
 		if err != nil {
 			return err

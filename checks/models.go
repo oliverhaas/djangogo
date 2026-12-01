@@ -466,14 +466,16 @@ func checkFileField(f *orm.Field, obj Option) []Message {
 	return messages
 }
 
-// checkRelation reports a relation to a model that is not registered
-// (fields.E300), a relation to a swapped model (fields.E301), reverse names
-// that clash (fields.E302 to fields.E305), a to_field= target whose values
-// are not unique (fields.E311), on_delete=set_null on a field that is not
-// nullable (fields.E320) and on_delete=set_default on a field without a
-// default (fields.E321).
+// checkRelation reports an invalid related name or reverse query name
+// (fields.E306, fields.E308, fields.E309), a relation to a model that is not
+// registered (fields.E300), a relation to a swapped model (fields.E301),
+// reverse names that clash (fields.E302 to fields.E305), a to_field= target
+// whose values are not unique (fields.E311), on_delete=set_null on a field
+// that is not nullable (fields.E320), on_delete=set_default on a field
+// without a default (fields.E321) and a related_name on a symmetrical
+// many-to-many field, which has no effect (fields.W345).
 func checkRelation(reg *orm.Registry, m *orm.Model, f *orm.Field, obj Option) []Message {
-	var messages []Message
+	messages := checkRelatedNames(m, f, obj)
 	if name, missing := missingTarget(reg, f); missing {
 		messages = append(messages, Error(
 			fmt.Sprintf("Field defines a relation with model '%s', which is either not installed, or is abstract.", name),
@@ -514,6 +516,13 @@ func checkRelation(reg *orm.Registry, m *orm.Model, f *orm.Field, obj Option) []
 			Hint("Set a default value, or change the on_delete rule."),
 			obj,
 			ID("fields.E321"),
+		))
+	}
+	if f.Rel.Kind == orm.RelM2M && f.Rel.Symmetrical && f.Rel.RelatedName != "" {
+		messages = append(messages, Warning(
+			`related_name has no effect on ManyToManyField with a symmetrical relationship, e.g. to "self".`,
+			obj,
+			ID("fields.W345"),
 		))
 	}
 	return messages
@@ -602,6 +611,64 @@ func relatedObjects(target *orm.Model) []*orm.ReverseRelation {
 		}
 	}
 	return append(out, concrete.ReverseRelations()...)
+}
+
+// checkRelatedNames reports a related_name that is not an identifier and
+// does not end with "+" (fields.E306), and a reverse query name that ends
+// with an underscore (fields.E308) or contains "__" (fields.E309), as
+// Django's _check_related_name_is_valid and
+// _check_related_query_name_is_valid. A hidden relation has no reverse query
+// name to check.
+func checkRelatedNames(m *orm.Model, f *orm.Field, obj Option) []Message {
+	var messages []Message
+	if name := f.Rel.RelatedName; name != "" && !isIdentifier(name) && !strings.HasSuffix(name, "+") {
+		messages = append(messages, Error(
+			fmt.Sprintf("The name '%s' is invalid related_name for field %s.%s", name, m.Name(), f.Attr),
+			Hint("Related name must be a valid Python identifier or end with a '+'"),
+			obj,
+			ID("fields.E306"),
+		))
+	}
+	if f.Rel.Target == nil {
+		return messages
+	}
+	_, query, hidden := reverseNames(f)
+	if hidden {
+		return messages
+	}
+	hint := Hint("Add or change a related_name or related_query_name argument for this field.")
+	if strings.HasSuffix(query, "_") {
+		messages = append(messages, Error(
+			fmt.Sprintf("Reverse query name '%s' must not end with an underscore.", query),
+			hint,
+			obj,
+			ID("fields.E308"),
+		))
+	}
+	if strings.Contains(query, lookupSep) {
+		messages = append(messages, Error(
+			fmt.Sprintf("Reverse query name '%s' must not contain '%s'.", query, lookupSep),
+			hint,
+			obj,
+			ID("fields.E309"),
+		))
+	}
+	return messages
+}
+
+// isIdentifier reports whether name is an identifier as Python's
+// str.isidentifier sees it: a letter or an underscore, followed by letters,
+// digits, underscores and combining marks.
+func isIdentifier(name string) bool {
+	for i, r := range name {
+		switch {
+		case r == '_' || unicode.IsLetter(r) || unicode.Is(unicode.Nl, r):
+		case i > 0 && (unicode.IsDigit(r) || unicode.In(r, unicode.Mn, unicode.Mc, unicode.Pc)):
+		default:
+			return false
+		}
+	}
+	return name != ""
 }
 
 // missingTarget reports whether the model a relation field points to is not in
