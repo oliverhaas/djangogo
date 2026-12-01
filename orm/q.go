@@ -3,6 +3,7 @@ package orm
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 )
 
@@ -264,7 +265,8 @@ func (c *Cond) add(child Cond) {
 
 // parseConds turns the arguments of Filter, Exclude, Get, or Q into one AND
 // condition. Each argument is a Cond, a boolean Expr, or a string key
-// followed by its value.
+// followed by its value. A value that is an iterator is read here, once, as
+// Django reads a generator when the filter is built.
 func parseConds(args []any) (Cond, error) {
 	var out Cond
 	for i := 0; i < len(args); i++ {
@@ -289,7 +291,9 @@ func parseConds(args []any) (Cond, error) {
 				return Cond{}, errFilterArgs
 			}
 			i++
-			out.children = append(out.children, condChild{key: a, value: args[i]})
+			out.children = append(out.children, condChild{key: a, value: seqValues(args[i])})
+		case map[string]any:
+			return Cond{}, errors.New("orm: cannot parse keyword query as dict")
 		default:
 			return Cond{}, errFilterArgs
 		}
@@ -364,4 +368,29 @@ func isQuerySet(v any) bool {
 func isRawSQL(v any) bool {
 	e, ok := v.(Expr)
 	return ok && e.kind == exprRawSQL
+}
+
+// seqValues returns the values of v as a slice when v is an iterator, an
+// iter.Seq of any element type, such as the values of an "in" lookup. Any
+// other value is returned as it is.
+func seqValues(v any) any {
+	rv := reflect.ValueOf(v)
+	if !rv.IsValid() || rv.Kind() != reflect.Func || rv.IsNil() {
+		return v
+	}
+	ft := rv.Type()
+	if ft.NumIn() != 1 || ft.NumOut() != 0 {
+		return v
+	}
+	yield := ft.In(0)
+	if yield.Kind() != reflect.Func || yield.NumIn() != 1 || yield.NumOut() != 1 || yield.Out(0).Kind() != reflect.Bool {
+		return v
+	}
+	out := reflect.MakeSlice(reflect.SliceOf(yield.In(0)), 0, 0)
+	more := reflect.ValueOf(true)
+	rv.Call([]reflect.Value{reflect.MakeFunc(yield, func(args []reflect.Value) []reflect.Value {
+		out = reflect.Append(out, args[0])
+		return []reflect.Value{more}
+	})})
+	return out.Interface()
 }

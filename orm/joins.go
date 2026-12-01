@@ -4,6 +4,7 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+	"strings"
 )
 
 // join is one table of a query's FROM clause: the base table, or a table
@@ -83,12 +84,19 @@ func newSubqueryJoinSet(m *Model, prefix string, base int) *joinSet {
 }
 
 // nextAliasPrefix returns the alias prefix of a subquery of a query whose
-// prefix is p: the next letter, and after "Z" the prefix with an "A" added.
+// prefix is p, in the order of Django's bump_prefix: the next letter, and
+// after "Z" the prefixes of one more letter in alphabetical order, so "AA"
+// follows "Z", "BA" follows "AZ" and "AAA" follows "ZZ".
 func nextAliasPrefix(p string) string {
-	if last := p[len(p)-1]; last < 'Z' {
-		return p[:len(p)-1] + string(last+1)
+	b := []byte(p)
+	for i := len(b) - 1; i >= 0; i-- {
+		if b[i] < 'Z' {
+			b[i]++
+			return string(b)
+		}
+		b[i] = 'A'
 	}
-	return p + "A"
+	return strings.Repeat("A", len(p)+1)
 }
 
 // setup follows hops from the base table and returns the join of each hop,

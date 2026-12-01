@@ -1958,6 +1958,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   server-side cursors: there every row is read before the first one is
   returned. With `PrefetchRelated` the related objects are loaded for each
   chunk, and `chunkSize` must be given.
+- A filter value can be an iterator, an `iter.Seq` such as
+  `slices.Values(ids)`, as Django takes a generator:
+  `Filter("pk__in", seq)`. The values are read once, when the filter is
+  built.
 
 ### Changed
 
@@ -2303,6 +2307,12 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   expression in `ExpressionWrapper` to set its type. A float combined with a
   decimal now fails only where the query reads the value, as in Django, and
   no longer in `Update` and `Filter`.
+- The SQL of a query nested more than six subqueries deep names the aliases
+  after `Z0` as Django does: `AA0`, `AB0` and so on, where they were `ZA0`,
+  `ZB0`. Only code that compares the SQL text sees the change.
+- `Filter` with a map, such as `Filter(map[string]any{"note": "n1"})`, now
+  fails with Django's message "cannot parse keyword query as dict", in place
+  of the message about alternating keys and values.
 
 ### Fixed
 
