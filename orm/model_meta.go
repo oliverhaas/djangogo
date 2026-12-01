@@ -23,6 +23,74 @@ func (m *Model) Ordering() []any {
 	return orderArgs(m.ordering)
 }
 
+// InvalidOrdering returns the keys of Meta.Ordering that name no field,
+// related field or lookup, without their "-", as Django's
+// Model._check_ordering finds them (models.E015). A key without "__" names
+// a field, the attname of a relation, "pk" or a reverse relation, but no
+// many-to-many or generic relation. A key with "__" follows relations; a
+// part that names no field must be a lookup or a transform of the field
+// before it. Expressions and "?" are skipped. The registry of m must be
+// resolved.
+func (m *Model) InvalidOrdering() []string {
+	var out []string
+	for _, t := range m.ordering {
+		if t.random || t.expr != nil || validOrderingKey(m, t.key) {
+			continue
+		}
+		out = append(out, t.key)
+	}
+	return out
+}
+
+// validOrderingKey reports whether key of Meta.Ordering of m names a field,
+// related field or lookup; see InvalidOrdering.
+func validOrderingKey(m *Model, key string) bool {
+	if !strings.Contains(key, lookupSep) {
+		if _, ok := lookupField(m, key); ok {
+			return true
+		}
+		_, m2m := m.byM2MAttr[key]
+		_, generic := m.GenericRelation(key)
+		_, rel, ok := lookupName(m, key)
+		return ok && rel != nil && !m2m && !generic
+	}
+	cur := m
+	var last *Field
+	relation, started := false, false
+	for part := range strings.SplitSeq(key, lookupSep) {
+		if cur != nil {
+			if f, rel, ok := lookupName(cur, part); ok {
+				last, relation, started = f, rel != nil, true
+				cur = nil
+				if rel != nil {
+					cur = rel.target
+				}
+				continue
+			}
+		}
+		if !started || !orderingLookup(last, relation, part) {
+			return false
+		}
+	}
+	return true
+}
+
+// orderingLookup reports whether name is a lookup or a transform of the last
+// field that a key of Meta.Ordering reached: f, or a relation when relation
+// is set, which takes the lookups Django registers on a ForeignKey.
+func orderingLookup(f *Field, relation bool, name string) bool {
+	switch {
+	case relation:
+		return slices.Contains(relationLookupNames, name)
+	case f == nil:
+		return false
+	case knownLookup(name) || hasTransform(f.Kind, name):
+		return true
+	}
+	_, ok := lookupRegistry.get(f.Kind, name)
+	return ok
+}
+
 // UniqueTogether returns a deep copy of the model's unique-together field sets
 // (Meta.UniqueTogether), using canonical Go struct field names.
 func (m *Model) UniqueTogether() [][]string {

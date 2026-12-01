@@ -119,6 +119,7 @@ func checkModel(reg *orm.Registry, m *orm.Model, dbs sqliteDBs) []Message {
 		messages = append(messages, checkColumnClashes(m)...)
 	}
 	messages = append(messages, checkIndexes(m, dbs)...)
+	messages = append(messages, checkOrdering(m)...)
 	return append(messages, checkConstraints(m, dbs)...)
 }
 
@@ -197,6 +198,22 @@ func checkIndexes(m *orm.Model, dbs sqliteDBs) []Message {
 				))
 			}
 		}
+	}
+	return messages
+}
+
+// checkOrdering reports each key of Meta.Ordering that names no field,
+// related field or lookup (models.E015), as Django's Model._check_ordering
+// does.
+func checkOrdering(m *orm.Model) []Message {
+	keys := m.InvalidOrdering()
+	messages := make([]Message, 0, len(keys))
+	for _, key := range keys {
+		messages = append(messages, Error(
+			fmt.Sprintf("'ordering' refers to the nonexistent field, related field, or lookup '%s'.", key),
+			Obj(m),
+			ID("models.E015"),
+		))
 	}
 	return messages
 }

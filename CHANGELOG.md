@@ -1806,6 +1806,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - With `--database` naming a SQLite database, `check` warns about a
   `UniqueConstraint` with `NullsNotDistinct`, which SQLite does not create
   (`models.W047`).
+- A key of `Meta.Ordering` that names no field, related field or lookup,
+  such as `"parent__missing"` or a many-to-many field, failed only when a
+  query ran. `check` now reports it (`models.E015`), and
+  `Model.InvalidOrdering` returns such keys.
 
 ### Changed
 
