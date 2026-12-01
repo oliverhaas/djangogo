@@ -119,7 +119,7 @@ func checkModel(reg *orm.Registry, m *orm.Model, dbs sqliteDBs) []Message {
 		messages = append(messages, checkColumnClashes(m)...)
 	}
 	messages = append(messages, checkIndexes(m, dbs)...)
-	return append(messages, checkConstraints(m)...)
+	return append(messages, checkConstraints(m, dbs)...)
 }
 
 // sqliteDBs holds the aliases of the SQLite databases a run checks, with the
@@ -457,7 +457,10 @@ func checkColumnClashes(m *orm.Model) []Message {
 // expression, which FullClean does not check (models.W045), as Django's
 // CheckConstraint.check does. Django runs it only with databases, once for
 // each; both backends create check constraints, so it runs once, always.
-func checkConstraints(m *orm.Model) []Message {
+// For each SQLite database of dbs that takes m, it also reports a unique
+// constraint with NullsNotDistinct, which SQLite does not create
+// (models.W047), as Django's UniqueConstraint.check does.
+func checkConstraints(m *orm.Model, dbs sqliteDBs) []Message {
 	var messages []Message
 	for _, c := range m.Constraints() {
 		if cc, ok := c.(orm.CheckConstraint); ok && cc.ContainsRawSQL() {
@@ -467,6 +470,19 @@ func checkConstraints(m *orm.Model) []Message {
 				Obj(m),
 				ID("models.W045"),
 			))
+		}
+		if uc, ok := c.(orm.UniqueConstraint); !ok || !uc.NullsNotDistinct {
+			continue
+		}
+		for _, alias := range dbs.aliases {
+			if dbs.router.AllowMigrateModel(alias, m) {
+				messages = append(messages, Warning(
+					"SQLite does not support unique constraints with nulls distinct.",
+					Hint("A constraint won't be created. Silence this warning if you don't care about it."),
+					Obj(m),
+					ID("models.W047"),
+				))
+			}
 		}
 	}
 	return messages

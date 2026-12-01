@@ -750,7 +750,8 @@ func TestInvalidDBDefaultLiteralsNotTreatedAsExpressions(t *testing.T) {
 // constraints are declared with a method, which a type declared in a function
 // cannot have.
 type RawSQLChecks struct {
-	ID int64
+	ID    int64
+	Price int64
 }
 
 // Meta declares four check constraints, two of which hold a RawSQL
@@ -781,7 +782,10 @@ func (RawSQLChecks) Meta() orm.Meta {
 //
 // Go: a condition is an orm.Cond, so a RawSQL condition is wrapped in
 // orm.Q. Django runs the check only with databases, once for each; the port
-// runs it once, always, as both backends create check constraints.
+// runs it once, always, as both backends create check constraints. The
+// registry checks the fields of every condition, also inside an
+// ExpressionWrapper, so the model has the field price that one condition
+// names; Django does not check a condition that is not a Q.
 func TestConstraintsCheckConstraintRawSQLCheck(t *testing.T) {
 	reg := modelRegistry(t, invalidModelsApp, &RawSQLChecks{})
 	m := model(t, reg, &RawSQLChecks{})

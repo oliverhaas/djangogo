@@ -139,13 +139,24 @@ func violationMessage(name, message string) string {
 // and fields resolved as the model registered them.
 func (m *Model) Constraints() []Constraint { return slices.Clone(m.constraints) }
 
-// applyConstraints checks Meta.Constraints and stores them on m.
+// applyConstraints checks Meta.Constraints and stores them on m. It reports
+// the bad field references of all constraints together, as Django's checks
+// do.
 func applyConstraints(m *Model, constraints []Constraint) error {
+	if slices.Contains(constraints, nil) {
+		return fmt.Errorf("orm: model %s: Meta.Constraints holds a nil constraint", m.name)
+	}
+	var refErrs []error
+	for _, c := range constraints {
+		if err := checkConstraintRefs(m, c); err != nil {
+			refErrs = append(refErrs, err)
+		}
+	}
+	if len(refErrs) > 0 {
+		return fmt.Errorf("orm: model %s: %w", m.name, errors.Join(refErrs...))
+	}
 	seen := make(map[string]bool, len(constraints))
 	for _, c := range constraints {
-		if c == nil {
-			return fmt.Errorf("orm: model %s: Meta.Constraints holds a nil constraint", m.name)
-		}
 		name := strings.NewReplacer(
 			"%(app_label)s", strings.ToLower(m.app),
 			"%(class)s", strings.ToLower(m.name),
@@ -161,6 +172,66 @@ func applyConstraints(m *Model, constraints []Constraint) error {
 		m.constraints = append(m.constraints, prepared)
 	}
 	return nil
+}
+
+// checkConstraintRefs checks the fields that constraint c of model m refers
+// to, as Django's UniqueConstraint.check and BaseConstraint._check_references
+// do. It reports every bad reference: a field that does not exist, a
+// many-to-many field, a field of a parent model, and a key that joins over a
+// relation. "pk" names the primary key.
+//
+//nolint:revive,staticcheck // The texts are Django's messages.
+func checkConstraintRefs(m *Model, c Constraint) error {
+	var fields, keys []string
+	add := func(list *[]string, name string) {
+		if !slices.Contains(*list, name) {
+			*list = append(*list, name)
+		}
+	}
+	addKey := func(key string) error {
+		add(&keys, key)
+		return nil
+	}
+	noSubquery := func() error { return nil }
+	switch c := c.(type) {
+	case CheckConstraint:
+		if walkKeys(c.Condition, nil, addKey, noSubquery) != nil {
+			return nil //nolint:nilerr // prepare reports the error of the condition.
+		}
+	case UniqueConstraint:
+		for _, name := range c.Fields {
+			add(&fields, name)
+		}
+		if walkKeys(c.Condition, c.Expressions, addKey, noSubquery) != nil {
+			return nil //nolint:nilerr // prepare reports the error of the condition.
+		}
+	default:
+		return nil
+	}
+	var errs []error
+	for _, key := range keys {
+		parts := strings.Split(key, lookupSep)
+		if parts[0] != "pk" {
+			add(&fields, parts[0])
+		}
+		if len(parts) == 1 {
+			continue
+		}
+		f, ok := m.pk, m.pk != nil
+		if parts[0] != "pk" {
+			f, ok = resolveMetaField(parts[0], m.byName, m.byAttr, m.byColumn)
+		}
+		// A key joins when its first lookup is not one of a relation.
+		if ok && f.Rel != nil && !slices.Contains(relationLookupNames, parts[1]) {
+			errs = append(errs, fmt.Errorf("'constraints' refers to the joined field '%s'.", key))
+		}
+	}
+	for _, name := range fields {
+		if _, err := localMetaField(m, "constraints", name); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // prepare checks the condition of the constraint.

@@ -1803,6 +1803,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   (`models.E033`) or is longer than 30 characters (`models.E034`). With
   `--database` naming a SQLite database, it warns about an index with
   `Include` columns, which SQLite leaves out (`models.W040`).
+- With `--database` naming a SQLite database, `check` warns about a
+  `UniqueConstraint` with `NullsNotDistinct`, which SQLite does not create
+  (`models.W047`).
 
 ### Changed
 
@@ -2100,6 +2103,14 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   index without fields fails with "At least one field or expression is
   required to define an index.". A many-to-many field and a field of a
   parent model get Django's messages too.
+- A model whose constraint refers to a field it lacks, to a many-to-many
+  field, to a field of a parent model or to a field over a relation, such
+  as `orm.Q("parent__age__lt", 2)`, now fails registration with Django's
+  message, such as "'constraints' refers to the joined field
+  'parent__age__lt'.". Before, a check constraint with such a field
+  registered and failed when the migration ran, and a unique constraint
+  failed with "unique constraint names unknown field". The error lists the
+  bad fields of all constraints of the model.
 
 ### Fixed
 

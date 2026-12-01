@@ -766,7 +766,7 @@ func TestConstraintsUniqueInvalidOptions(t *testing.T) {
 			"UniqueConstraint.fields and expressions are mutually exclusive.",
 		},
 		{orm.UniqueConstraint{Fields: []string{"age"}}, "A unique constraint must be named."},
-		{orm.UniqueConstraint{Fields: []string{"missing"}, Name: "name"}, `unique constraint "name" names unknown field "missing"`},
+		{orm.UniqueConstraint{Fields: []string{"missing"}, Name: "name"}, "'constraints' refers to the nonexistent field 'missing'."},
 	}
 	for _, tc := range cases {
 		t.Run(tc.want, func(t *testing.T) {
