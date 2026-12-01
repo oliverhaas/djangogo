@@ -176,7 +176,7 @@ func (c *compiler) resolveFilteredJoin(j *join, reuse map[*join]bool) {
 	}
 	saved, used, noSplit, keep := c.reuse, c.used, c.noSplit, c.keepJoinTypes
 	c.reuse, c.used, c.noSplit, c.keepJoinTypes = reuse, nil, true, true
-	node, _, err := c.addQ(j.filtered.cond, false)
+	node, _, err := c.addQ(j.filtered.cond, false, false)
 	c.reuse, c.used, c.noSplit, c.keepJoinTypes = saved, used, noSplit, keep
 	if err != nil {
 		c.joinErr = err

@@ -671,7 +671,7 @@ func (c *compiler) condition(cond *Cond) (*whereNode, matchKind, error) {
 	}
 	reuse, used, noSplit, keep := c.reuse, c.used, c.noSplit, c.keepJoinTypes
 	c.reuse, c.used, c.noSplit, c.keepJoinTypes = nil, nil, true, false
-	where, inner, err := c.addQ(*cond, false)
+	where, inner, err := c.addQ(*cond, false, false)
 	c.reuse, c.used, c.noSplit, c.keepJoinTypes = reuse, used, noSplit, keep
 	if err != nil {
 		return nil, matchSome, err
@@ -1053,7 +1053,7 @@ func (c *compiler) appendOrderExpr(out []orderItem, t orderTerm, selected map[st
 // parent link of a model with a parent model, as in Django's
 // find_ordering_name.
 func relatedOrderingTarget(key string, p fieldPath) *Model {
-	if !p.relation || key == "pk" {
+	if !p.relation || key == "pk" || len(p.rest) > 0 {
 		return nil
 	}
 	if p.targetModel != nil {

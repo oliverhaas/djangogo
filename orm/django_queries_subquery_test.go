@@ -92,7 +92,7 @@ func TestQueriesWhereEmptyNodes(t *testing.T) {
 func qSetUpCategories(t *testing.T, db *orm.DB) *orm.QuerySet[qNamedCategory] {
 	t.Helper()
 	for i, name := range []string{"first", "second", "third", "fourth"} {
-		create(t, db, &qNamedCategory{ID: int64(i + 1), Name: name})
+		create(t, db, &qNamedCategory{qDumbCategory: qDumbCategory{ID: int64(i + 1)}, Name: name})
 	}
 	return orm.Query[qNamedCategory](db)
 }
@@ -160,8 +160,8 @@ func TestQueriesSlicedDelete(t *testing.T) {
 
 // Ported from Django: tests/queries/tests.py::WeirdQuerysetSlicingTests.test_tickets_7698_10202
 //
-// The assertions on a slice of a slice and on latest() are not ported: Limit
-// replaces an earlier limit, and the ORM has no latest().
+// Go: Limit replaces an earlier limit, so the slice of a slice,
+// all()[0:0][:10], has no counterpart.
 func TestQueriesTickets7698And10202(t *testing.T) {
 	djangotest.EachDB(t, qModels(), func(t *testing.T, db *orm.DB) {
 		create(t, db, &qArticle{Name: "one"})
@@ -171,6 +171,8 @@ func TestQueriesTickets7698And10202(t *testing.T) {
 			djangotest.AssertEqual(t, len(mustAll(t, articles.Limit(0))), 0)
 			djangotest.AssertEqual(t, mustCount(t, articles.Limit(0)), 0)
 		})
+		_, err := articles.Limit(0).Latest(context.Background(), "created")
+		assertErrorContains(t, err, "annot change a query once a slice has been taken")
 	})
 }
 

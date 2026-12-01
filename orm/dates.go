@@ -153,6 +153,9 @@ func (q *query) keyKind(key string) (string, Kind, bool, error) {
 		return "", 0, false, err
 	}
 	name, k := p.field.Attr, p.field.Kind
+	if len(p.rest) > 0 && p.forwardKey() {
+		k = p.valueKind()
+	}
 	for _, t := range p.rest {
 		name, k = t, outputOf(k, t)
 	}

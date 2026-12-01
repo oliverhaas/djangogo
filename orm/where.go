@@ -446,7 +446,7 @@ func (c *compiler) filterTree() (*whereNode, error) {
 		}
 		existing := c.joins.innerJoins()
 		c.reuse = make(map[*join]bool)
-		node, _, err := c.addQ(cond, false)
+		node, _, err := c.addQ(cond, false, false)
 		c.reuse = nil
 		if err != nil {
 			return nil, err
@@ -463,10 +463,12 @@ func (c *compiler) filterTree() (*whereNode, error) {
 
 // addQ resolves one condition tree. It returns the resolved node and the joins
 // the tree needs to be INNER, which the parent uses as this child's vote.
-// currentNegated tells whether the tree sits under an odd number of negations.
-// It ports Django's Query._add_q.
-func (c *compiler) addQ(cond Cond, currentNegated bool) (*whereNode, []*join, error) {
+// currentNegated tells whether the tree sits under an odd number of negations,
+// and branchNegated whether it sits under any negation. It ports Django's
+// Query._add_q.
+func (c *compiler) addQ(cond Cond, currentNegated, branchNegated bool) (*whereNode, []*join, error) {
 	currentNegated = currentNegated != cond.negated
+	branchNegated = branchNegated || cond.negated
 	node := &whereNode{conn: cond.conn, negated: cond.negated}
 	promoter := newJoinPromoter(cond.conn, len(cond.children), currentNegated)
 	for _, ch := range cond.children {
@@ -477,11 +479,11 @@ func (c *compiler) addQ(cond Cond, currentNegated bool) (*whereNode, []*join, er
 		)
 		switch {
 		case ch.sub != nil:
-			child, inner, err = c.addQ(*ch.sub, currentNegated)
+			child, inner, err = c.addQ(*ch.sub, currentNegated, branchNegated)
 		case ch.expr != nil:
 			child, err = c.buildExprFilter(*ch.expr)
 		default:
-			child, inner, err = c.buildFilter(ch.key, ch.value, currentNegated)
+			child, inner, err = c.buildFilter(ch.key, ch.value, currentNegated, branchNegated)
 		}
 		if err != nil {
 			return nil, nil, err
@@ -536,7 +538,7 @@ func annotationField(n sqlNode) *Field {
 // NULL", so that NOT turns the SQL unknown of a NULL comparison into a match,
 // as Django's exclude() does. A negated "in" whose values hold a nil gets "OR
 // col IS NULL" instead, so that the nil excludes the rows that hold NULL.
-func (c *compiler) buildFilter(key string, value any, currentNegated bool) (*whereNode, []*join, error) {
+func (c *compiler) buildFilter(key string, value any, currentNegated, branchNegated bool) (*whereNode, []*join, error) {
 	parts := strings.Split(key, lookupSep)
 	c.used = c.used[:0]
 
@@ -572,10 +574,11 @@ func (c *compiler) buildFilter(key string, value any, currentNegated bool) (*whe
 	if err != nil {
 		return nil, nil, err
 	}
-	// A negated condition across a relation that can match several rows has to
-	// be a correlated EXISTS subquery (Django's split_exclude): as a join it
-	// would only drop the related rows that match, not the parent row itself.
-	if currentNegated && !c.noSplit {
+	// A condition under a negation across a relation that can match several
+	// rows has to be a correlated EXISTS subquery (Django's split_exclude): as
+	// a join it would only drop the related rows that match, not the parent row
+	// itself, and under two negations it would repeat the parent row.
+	if branchNegated && !c.noSplit {
 		for _, h := range path.hops {
 			if h.many {
 				if slices.ContainsFunc(path.hops, func(h hop) bool { return h.filtered != nil }) {

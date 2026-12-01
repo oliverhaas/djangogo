@@ -349,6 +349,29 @@ type fieldPath struct {
 	trimmed []hop
 }
 
+// forwardKey reports whether the key ended on a forward foreign key or
+// one-to-one relation that is answered from its local column.
+func (p fieldPath) forwardKey() bool {
+	return p.relation && p.targetModel == nil && p.reverse == nil &&
+		p.field != nil && p.field.Rel != nil && p.field.Rel.Target != nil
+}
+
+// valueKind returns the kind of the value of the column of p: the kind of
+// its field, or for a forward relation the kind of the field of the target
+// that the column holds, as Django's ForeignKey.get_col reads the column
+// with the target field.
+func (p fieldPath) valueKind() Kind {
+	f := p.field
+	for f.Rel != nil && f.Rel.Target != nil && f.Rel.Kind != RelM2M {
+		key := f.Rel.Target.relatedKeyOf(f.Rel)
+		if key == nil || key == f {
+			break
+		}
+		f = key
+	}
+	return f.Kind
+}
+
 // expectedModel returns the model type expected when a model instance is passed
 // as the filter value for this path, or nil when no model check applies.
 func (p fieldPath) expectedModel() *Model {
@@ -486,6 +509,11 @@ func resolveFieldPath(m *Model, key string, names pathNames) (fieldPath, error) 
 		return p, err
 	}
 	if len(p.rest) == 0 || (!p.relation && validTransforms(p.field.Kind, p.rest)) {
+		return p, nil
+	}
+	// A transform after a forward relation reads its column, as Django trims
+	// the join and transforms the foreign key: "date__month".
+	if p.forwardKey() && validTransforms(p.valueKind(), p.rest) {
 		return p, nil
 	}
 	if p.relation {

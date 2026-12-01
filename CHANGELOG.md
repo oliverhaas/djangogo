@@ -2570,6 +2570,16 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   queryset, although each instance gets one object. The query now has no
   ORDER BY, as in Django, unless the queryset is sliced, has DISTINCT ON
   fields or locks its rows.
+- `OrderBy`, `Values` and `F` failed with "cannot resolve keyword" on a
+  transform after a foreign key, such as `"date__month"` where `date` is a
+  foreign key to a model with a datetime primary key. The transform now
+  applies to the foreign key column, read with the type of the target key,
+  as in Django.
+- A condition across a many-to-many or reverse foreign key relation under two
+  negations, such as `Exclude(orm.Not(orm.Q("tags__name", "t1")))`, joined
+  the relation and returned a row once per matching related row. Any
+  negation on the branch now turns the condition into an EXISTS subquery, as
+  Django does, so each row comes back once.
 
 ### Security
 

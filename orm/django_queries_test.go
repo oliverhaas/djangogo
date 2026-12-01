@@ -69,8 +69,6 @@ func TestQueriesTickets5321And7070(t *testing.T) {
 }
 
 // Ported from Django: tests/queries/tests.py::Queries1Tests.test_ticket7096
-//
-// The assertions on Item.tags, a many-to-many relation, are not ported.
 func TestQueriesTicket7096(t *testing.T) {
 	djangotest.EachDB(t, qModels(), func(t *testing.T, db *orm.DB) {
 		f := qSetUp(t, db)
@@ -79,6 +77,20 @@ func TestQueriesTicket7096(t *testing.T) {
 			[]string{"t3"}, qTagName)
 		djangotest.AssertQuerySetEqual(t, tags.Exclude("parent", f.t1, "name", "t3").OrderBy("name"),
 			[]string{"t1", "t2", "t4", "t5"}, qTagName)
+		items := orm.Query[qItem](db)
+		djangotest.AssertQuerySetEqual(t, items.Exclude("tags__name", "t1", "name", "one").OrderBy("name").Distinct(),
+			[]string{"four", "three", "two"}, qItemName)
+		djangotest.AssertQuerySetEqual(t,
+			items.Filter("name__in", []string{"three", "four"}).Exclude("tags__name", "t1").OrderBy("name"),
+			[]string{"four", "three"}, qItemName)
+
+		// More twisted cases, involving nested negations.
+		djangotest.AssertQuerySetEqual(t, items.Exclude(orm.Not(orm.Q("tags__name", "t1", "name", "one"))),
+			[]string{"one"}, qItemName)
+		djangotest.AssertQuerySetEqual(t, items.Filter(orm.Not(orm.Q("tags__name", "t1", "name", "one")), "name", "two"),
+			[]string{"two"}, qItemName)
+		djangotest.AssertQuerySetEqual(t, items.Exclude(orm.Not(orm.Q("tags__name", "t1", "name", "one")), "name", "two"),
+			[]string{"four", "one", "three"}, qItemName)
 	})
 }
 
@@ -220,11 +232,14 @@ func TestQueriesTicket19672(t *testing.T) {
 }
 
 // Ported from Django: tests/queries/tests.py::Queries1Tests.test_lookup_constraint_fielderror
+//
+// Go: the reverse relations carry the q prefix of the models, and the port
+// has no ManagedModel.
 func TestQueriesLookupConstraintFieldError(t *testing.T) {
 	djangotest.EachDB(t, qModels(), func(t *testing.T, db *orm.DB) {
 		_, err := orm.Query[qTag](db).Filter("unknown_field__name", "generic").All(context.Background())
 		assertFieldError(t, err, "annot resolve keyword 'unknown_field' into field. Choices are: "+
-			"category, category_id, id, name, parent, parent_id, qannotation, qnote, qtag")
+			"category, category_id, children, id, name, parent, parent_id, qannotation, qitem, qnote")
 	})
 }
 
@@ -331,19 +346,36 @@ func TestQueriesTicket9997(t *testing.T) {
 }
 
 // Ported from Django: tests/queries/tests.py::Queries1Tests.test_order_by_related_field_transform
-//
-// DateTimePK has an integer primary key here, so the month is taken from its
-// date field: "date__date__month" stands for Django's "date__month".
 func TestQueriesOrderByRelatedFieldTransform(t *testing.T) {
 	djangotest.EachDB(t, qModels(), func(t *testing.T, db *orm.DB) {
 		qSetUp(t, db)
 		d12 := create(t, db, &qDateTimePK{Date: time.Date(2021, 12, 10, 0, 0, 0, 0, time.UTC)})
-		extra12 := create(t, db, &qExtraInfo{Info: "extra 12", Date: fkTo[qDateTimePK](d12.ID)})
+		extra12 := create(t, db, &qExtraInfo{Info: "extra 12", Date: fkOf(d12)})
 		d11 := create(t, db, &qDateTimePK{Date: time.Date(2022, 11, 10, 0, 0, 0, 0, time.UTC)})
-		extra11 := create(t, db, &qExtraInfo{Info: "extra 11", Date: fkTo[qDateTimePK](d11.ID)})
+		extra11 := create(t, db, &qExtraInfo{Info: "extra 11", Date: fkOf(d11)})
 		djangotest.AssertQuerySetEqual(t,
-			orm.Query[qExtraInfo](db).Filter("date__isnull", false).OrderBy("date__date__month"),
+			orm.Query[qExtraInfo](db).Filter("date__isnull", false).OrderBy("date__month"),
 			[]int64{extra11.ID, extra12.ID}, func(e qExtraInfo) int64 { return e.ID })
+	})
+}
+
+// No Go counterpart: tests/queries/tests.py::Queries1Tests.test_filter_by_related_field_transform
+// registers ExtractYear on one foreign key field; a relation keeps its
+// lookups in Go, and RegisterTransform applies to the values of a kind.
+
+// Ported from Django: tests/queries/tests.py::Queries1Tests.test_filter_by_related_field_nested_transforms
+//
+// Go: Length is registered on all char fields, as a transform is registered
+// per kind; Django registers it on ExtraInfo.info only.
+func TestQueriesFilterByRelatedFieldNestedTransforms(t *testing.T) {
+	djangotest.EachDB(t, qModels(), func(t *testing.T, db *orm.DB) {
+		qSetUp(t, db)
+		extra := create(t, db, &qExtraInfo{Info: " extra"})
+		a5 := create(t, db, &qAuthor{Name: "a5", Num: 5005, Extra: fkOf(extra)})
+		t.Cleanup(orm.RegisterTransform(orm.KindChar, "length", orm.Length))
+		t.Cleanup(orm.RegisterTransform(orm.KindChar, "ltrim", orm.LTrim))
+		djangotest.AssertQuerySetEqual(t, orm.Query[qAuthor](db).Filter("extra__info__ltrim__length", 5),
+			[]int64{a5.ID}, func(a qAuthor) int64 { return a.ID })
 	})
 }
 

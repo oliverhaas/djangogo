@@ -68,19 +68,17 @@ func qSetUp5(t *testing.T, db *orm.DB) []*qRanking {
 }
 
 // Ported from Django: tests/queries/tests.py::Queries5Tests.test_ticket5261
-//
-// The assertion on an exclusive or of two empty Q objects is not ported: Q has
-// no XOR.
 func TestQueriesTicket5261(t *testing.T) {
 	djangotest.EachDB(t, qModels(), func(t *testing.T, db *orm.DB) {
 		qSetUp5(t, db)
-		notes := orm.Query[qNote](db).OrderBy("note")
+		notes := orm.Query[qNote](db)
 		want := []string{"n1", "n2"}
-		// An empty Q, negated or not, restricts nothing.
+		// Different empty excludes.
 		djangotest.AssertQuerySetEqual(t, notes.Exclude(orm.Q()), want, qNoteName)
 		djangotest.AssertQuerySetEqual(t, notes.Filter(orm.Not(orm.Q())), want, qNoteName)
 		djangotest.AssertQuerySetEqual(t, notes.Filter(orm.Not(orm.Q()).Or(orm.Not(orm.Q()))), want, qNoteName)
 		djangotest.AssertQuerySetEqual(t, notes.Exclude(orm.Not(orm.Q()).And(orm.Not(orm.Q()))), want, qNoteName)
+		djangotest.AssertQuerySetEqual(t, notes.Exclude(orm.Not(orm.Q()).Xor(orm.Not(orm.Q()))), want, qNoteName)
 	})
 }
 
@@ -326,7 +324,7 @@ func TestQueriesDoubleSubqueryIn(t *testing.T) {
 func TestQueriesTicket18785(t *testing.T) {
 	djangotest.EachDB(t, qModels(), func(t *testing.T, db *orm.DB) {
 		qs := orm.Query[qItem](db).Exclude("note__isnull", false).
-			Filter("name", "something", "creator__extra__isnull", true)
+			Filter("name", "something", "creator__extra__isnull", true).OrderBy()
 		// The join to ExtraInfo is trimmed, the one to Author stays INNER, and
 		// Note is not joined at all.
 		qAssertJoins(t, qs, 1, 0)

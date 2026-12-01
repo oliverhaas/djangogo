@@ -106,7 +106,7 @@ type buFood struct {
 // use.
 func buModels() []any {
 	return []any{djangotest.App("queries",
-		&qNamedCategory{}, &qTag{}, &qNote{}, &qNumber{}, &qArticle{},
+		&qDumbCategory{}, &qNamedCategory{}, &qTag{}, &qNote{}, &qNumber{}, &qArticle{},
 		&buCustomPk{}, &buSimpleCategory{}, &buSpecialCategory{}, &buIndividual{}, &buCustomDbColumn{},
 		&buJSONFieldNullable{}, &buSingleObject{}, &buRelatedObject{}, &buOrder{}, &buValid{},
 		&buDetail{}, &buMember{}, &buPage{}, &buParagraph{}, &buFood{},

@@ -257,6 +257,9 @@ func (c *compiler) keyNode(p fieldPath) (sqlNode, error) {
 	}
 	var n sqlNode = col
 	kind := p.field.Kind
+	if len(p.rest) > 0 && p.forwardKey() {
+		kind = p.valueKind()
+	}
 	for _, name := range p.rest {
 		tn, err := c.transform(n, kind, name)
 		if err != nil {

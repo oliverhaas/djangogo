@@ -1056,7 +1056,7 @@ func TestQuerySetSetOperationOrderBySameType(t *testing.T) {
 
 // Ported from Django: tests/queries/test_qs_combinators.py::QuerySetSetOperationTests.test_unsupported_operations_on_combined_qs
 //
-// The ORM has no extra() and no contains(), so their cases are left out.
+// The ORM has no extra(), so its case is left out.
 func TestQuerySetSetOperationUnsupportedOperationsOnCombinedQs(t *testing.T) {
 	qcEach(t, func(t *testing.T, db *orm.DB) {
 		ctx := context.Background()
@@ -1094,6 +1094,11 @@ func TestQuerySetSetOperationUnsupportedOperationsOnCombinedQs(t *testing.T) {
 					assertErrorContains(t, err, fmt.Sprintf("calling QuerySet.%s() after %s() is not supported", op.name, c.name))
 				})
 			}
+			t.Run(c.name+"/contains", func(t *testing.T) {
+				obj, _ := orm.Query[qNumber](db).First(ctx)
+				_, err := c.combine(qs, qs).Contains(ctx, &obj)
+				assertErrorContains(t, err, fmt.Sprintf("calling QuerySet.contains() after %s() is not supported", c.name))
+			})
 		}
 	})
 }

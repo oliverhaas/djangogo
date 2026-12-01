@@ -1,6 +1,7 @@
 package orm_test
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -9,37 +10,53 @@ import (
 	"github.com/oliverhaas/djangogo/orm"
 )
 
-// The models of Django's tests/queries/models.py that the ported tests use,
-// with these differences:
-//
-//   - A model has no default ordering here, so a port adds the OrderBy that
-//     the Meta.ordering of the Django model implies.
-//   - The many-to-many relation Item.tags is left out.
-//   - NamedCategory is a plain model; in Django it inherits DumbCategory.
-//   - DateTimePK has an integer primary key and a separate date field: a
-//     foreign key here points at an integer key, and Django's key is the
-//     datetime itself.
+// The models of Django's tests/queries/models.py that the ported tests use.
+// Each type is the Django model of the same name with a q prefix. A bool
+// field with Django's default=True has no default here, because the default
+// would replace an explicit false: the rows set it.
 
+// qDumbCategory is Django's DumbCategory.
+type qDumbCategory struct {
+	ID int64
+}
+
+// qProxyCategory is Django's ProxyCategory.
+type qProxyCategory struct{ qDumbCategory }
+
+// Meta makes qProxyCategory a proxy model.
+func (qProxyCategory) Meta() orm.Meta { return orm.Meta{Proxy: true} }
+
+// qNamedCategory is Django's NamedCategory, a multi-table child of
+// DumbCategory.
 type qNamedCategory struct {
-	ID   int64
+	qDumbCategory
 	Name string `orm:"max_length=10"`
 }
 
+// qTag is Django's Tag.
 type qTag struct {
 	ID       int64
 	Name     string                 `orm:"max_length=10"`
-	Parent   orm.FK[qTag]           `orm:"null;on_delete=set_null"`
+	Parent   orm.FK[qTag]           `orm:"null;blank;on_delete=set_null;related_name=children"`
 	Category orm.FK[qNamedCategory] `orm:"null;on_delete=set_null"`
 }
 
+// Meta orders the tags by name.
+func (qTag) Meta() orm.Meta { return orm.Meta{Ordering: []string{"name"}} }
+
+// qNote is Django's Note.
 type qNote struct {
 	ID     int64
 	Note   string       `orm:"max_length=100"`
 	Misc   string       `orm:"max_length=25"`
-	Tag    orm.FK[qTag] `orm:"null;on_delete=set_null"`
+	Tag    orm.FK[qTag] `orm:"null;blank;on_delete=set_null"`
 	Negate bool
 }
 
+// Meta orders the notes by note.
+func (qNote) Meta() orm.Meta { return orm.Meta{Ordering: []string{"note"}} }
+
+// qAnnotation is Django's Annotation.
 type qAnnotation struct {
 	ID    int64
 	Name  string `orm:"max_length=10"`
@@ -47,11 +64,21 @@ type qAnnotation struct {
 	Notes orm.M2M[qNote]
 }
 
+// qDateTimePK is Django's DateTimePK, keyed by a datetime.
 type qDateTimePK struct {
-	ID   int64
-	Date time.Time
+	Date time.Time `orm:"pk"`
 }
 
+// Meta orders the rows by date and gives the key its default, the current
+// time.
+func (qDateTimePK) Meta() orm.Meta {
+	return orm.Meta{
+		Ordering:    []string{"date"},
+		DefaultFunc: map[string]orm.ValueFunc{"date": func(context.Context) (any, error) { return time.Now(), nil }},
+	}
+}
+
+// qExtraInfo is Django's ExtraInfo.
 type qExtraInfo struct {
 	ID         int64
 	Info       string              `orm:"max_length=100"`
@@ -61,6 +88,10 @@ type qExtraInfo struct {
 	Filterable bool
 }
 
+// Meta orders the rows by info.
+func (qExtraInfo) Meta() orm.Meta { return orm.Meta{Ordering: []string{"info"}} }
+
+// qAuthor is Django's Author.
 type qAuthor struct {
 	ID    int64
 	Name  string `orm:"max_length=10"`
@@ -68,32 +99,60 @@ type qAuthor struct {
 	Extra orm.FK[qExtraInfo]
 }
 
+// Meta orders the authors by name.
+func (qAuthor) Meta() orm.Meta { return orm.Meta{Ordering: []string{"name"}} }
+
+// qItem is Django's Item.
 type qItem struct {
 	ID       int64
 	Name     string `orm:"max_length=10"`
 	Created  time.Time
-	Modified time.Time `orm:"null"`
+	Modified time.Time     `orm:"null;blank"`
+	Tags     orm.M2M[qTag] `orm:"blank"`
 	Creator  orm.FK[qAuthor]
 	Note     orm.FK[qNote]
 }
 
+// Meta orders the items by descending note, then by name.
+func (qItem) Meta() orm.Meta { return orm.Meta{Ordering: []string{"-note", "name"}} }
+
+// qReport is Django's Report.
 type qReport struct {
 	ID      int64
 	Name    string          `orm:"max_length=10"`
 	Creator orm.FK[qAuthor] `orm:"null;on_delete=set_null;to_field=num"`
 }
 
+// qReportComment is Django's ReportComment.
 type qReportComment struct {
 	ID     int64
 	Report orm.FK[qReport] `orm:"on_delete=cascade"`
 }
 
+// qRanking is Django's Ranking.
 type qRanking struct {
 	ID     int64
 	Rank   int64
 	Author orm.FK[qAuthor]
 }
 
+// Meta orders the rankings across two relations, as Django's complex
+// ordering does.
+func (qRanking) Meta() orm.Meta {
+	return orm.Meta{Ordering: []string{"author__extra__note", "author__name", "rank"}}
+}
+
+// qCover is Django's Cover.
+type qCover struct {
+	ID    int64
+	Title string `orm:"max_length=50"`
+	Item  orm.FK[qItem]
+}
+
+// Meta orders the covers by item, which follows the ordering of Item.
+func (qCover) Meta() orm.Meta { return orm.Meta{Ordering: []string{"item"}} }
+
+// qNumber is Django's Number.
 type qNumber struct {
 	ID         int64
 	Num        int64
@@ -101,39 +160,57 @@ type qNumber struct {
 	AnotherNum int64 `orm:"null"`
 }
 
+// qNullableName is Django's NullableName.
 type qNullableName struct {
 	ID   int64
 	Name string `orm:"max_length=20;null"`
 }
 
+// qArticle is Django's Article.
 type qArticle struct {
 	ID      int64
 	Name    string `orm:"max_length=20"`
 	Created time.Time
 }
 
+// qLeafA is Django's LeafA.
 type qLeafA struct {
 	ID   int64
 	Data string `orm:"max_length=10"`
 }
 
+// qLeafB is Django's LeafB.
 type qLeafB struct {
 	ID   int64
 	Data string `orm:"max_length=10"`
 }
 
+// qReservedName is Django's ReservedName.
 type qReservedName struct {
 	ID    int64
 	Name  string `orm:"max_length=20"`
 	Order int64
 }
 
-// qCelebrity leaves out the greatest_fan foreign key of Django's Celebrity.
+// qCelebrity is Django's Celebrity.
 type qCelebrity struct {
-	ID   int64
-	Name string `orm:"max_length=20"`
+	ID          int64
+	Name        string       `orm:"max_length=20;verbose_name=Name"`
+	GreatestFan orm.FK[qFan] `orm:"null;unique;on_delete=set_null"`
 }
 
+// qTvChef is Django's TvChef, a multi-table child of Celebrity.
+type qTvChef struct {
+	qCelebrity
+}
+
+// qFan is Django's Fan.
+type qFan struct {
+	ID    int64
+	FanOf orm.FK[qCelebrity] `orm:"on_delete=cascade"`
+}
+
+// qJoin is Django's Join.
 type qJoin struct {
 	ID int64
 	A  orm.FK[qLeafA]
@@ -143,10 +220,11 @@ type qJoin struct {
 // qModels returns the models of the queries app.
 func qModels() []any {
 	return []any{djangotest.App("queries",
-		&qNamedCategory{}, &qTag{}, &qNote{}, &qAnnotation{}, &qDateTimePK{}, &qExtraInfo{}, &qAuthor{}, &qItem{},
-		&qReport{}, &qReportComment{}, &qRanking{}, &qNumber{}, &qNullableName{}, &qArticle{}, &qLeafA{}, &qLeafB{}, &qJoin{},
+		&qDumbCategory{}, &qProxyCategory{}, &qNamedCategory{}, &qTag{}, &qNote{}, &qAnnotation{}, &qDateTimePK{},
+		&qExtraInfo{}, &qAuthor{}, &qItem{}, &qReport{}, &qReportComment{}, &qRanking{}, &qCover{}, &qNumber{},
+		&qNullableName{}, &qArticle{}, &qLeafA{}, &qLeafB{}, &qJoin{},
 		&qFK1{}, &qFK2{}, &qFK3{}, &qBaseA{}, &qModelA{}, &qModelB{}, &qModelC{}, &qModelD{},
-		&qNode{}, &qObjectA{}, &qObjectB{}, &qObjectC{}, &qReservedName{}, &qCelebrity{},
+		&qNode{}, &qObjectA{}, &qObjectB{}, &qObjectC{}, &qReservedName{}, &qCelebrity{}, &qTvChef{}, &qFan{},
 	)}
 }
 
@@ -155,15 +233,25 @@ type qFixture struct {
 	nc1                *qNamedCategory
 	t1, t2, t3, t4, t5 *qTag
 	n1, n2, n3         *qNote
+	ann1               *qAnnotation
 	e1, e2             *qExtraInfo
 	a1, a2, a3, a4     *qAuthor
 	i1, i2, i3, i4     *qItem
 	r1, r2, r3         *qReport
+	rank1              *qRanking
+	c1, c2             *qCover
 	time1, time2       time.Time
 }
 
-// qSetUp creates the rows of Queries1Tests.setUpTestData, without the
-// many-to-many links and the Ranking and Cover rows, which no port reads.
+// qAdd links owner to targets through its many-to-many field name.
+func qAdd[T, O any](t *testing.T, db *orm.DB, owner *O, name string, targets ...*T) {
+	t.Helper()
+	if err := orm.Many[T](db, owner, name).Add(context.Background(), targets...); err != nil {
+		t.Fatalf("%s.Add: %v", name, err)
+	}
+}
+
+// qSetUp creates the rows of Queries1Tests.setUpTestData.
 func qSetUp(t *testing.T, db *orm.DB) *qFixture {
 	t.Helper()
 	f := &qFixture{}
@@ -179,8 +267,10 @@ func qSetUp(t *testing.T, db *orm.DB) *qFixture {
 	f.n2 = create(t, db, &qNote{Note: "n2", Misc: "bar", Negate: true})
 	f.n3 = create(t, db, &qNote{Note: "n3", Misc: "foo", Negate: false})
 
-	create(t, db, &qAnnotation{Name: "a1", Tag: fkTo[qTag](f.t1.ID)})
-	create(t, db, &qAnnotation{Name: "a2", Tag: fkTo[qTag](f.t4.ID)})
+	f.ann1 = create(t, db, &qAnnotation{Name: "a1", Tag: fkTo[qTag](f.t1.ID)})
+	qAdd(t, db, f.ann1, "notes", f.n1)
+	ann2 := create(t, db, &qAnnotation{Name: "a2", Tag: fkTo[qTag](f.t4.ID)})
+	qAdd(t, db, ann2, "notes", f.n2, f.n3)
 
 	// Django creates these out of order so that sorting by id differs from
 	// sorting by info.
@@ -205,9 +295,12 @@ func qSetUp(t *testing.T, db *orm.DB) *qFixture {
 		Name: "one", Created: f.time1, Modified: f.time1,
 		Creator: fkTo[qAuthor](f.a1.ID), Note: fkTo[qNote](f.n3.ID),
 	})
+	qAdd(t, db, f.i1, "tags", f.t1, f.t2)
 	f.i2 = item("two", f.time2, f.a2, f.n2)
+	qAdd(t, db, f.i2, "tags", f.t1, f.t3)
 	f.i3 = item("three", time3, f.a2, f.n3)
 	f.i4 = item("four", time4, f.a4, f.n3)
+	qAdd(t, db, f.i4, "tags", f.t4)
 	for _, it := range []*qItem{f.i2, f.i3, f.i4} {
 		lkSetNull[qItem](t, db, it.ID, "modified")
 	}
@@ -215,6 +308,13 @@ func qSetUp(t *testing.T, db *orm.DB) *qFixture {
 	f.r1 = create(t, db, &qReport{Name: "r1", Creator: fkOf(f.a1)})
 	f.r2 = create(t, db, &qReport{Name: "r2", Creator: fkOf(f.a3)})
 	f.r3 = create(t, db, &qReport{Name: "r3"})
+
+	// Ordering by rank gives rank2, rank1, rank3; Meta.ordering gives
+	// rank3, rank2, rank1.
+	f.rank1 = create(t, db, &qRanking{Rank: 2, Author: fkTo[qAuthor](f.a2.ID)})
+
+	f.c1 = create(t, db, &qCover{Title: "first", Item: fkTo[qItem](f.i4.ID)})
+	f.c2 = create(t, db, &qCover{Title: "second", Item: fkTo[qItem](f.i2.ID)})
 	return f
 }
 
