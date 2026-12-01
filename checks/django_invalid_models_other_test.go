@@ -1,9 +1,11 @@
 package checks_test
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/oliverhaas/djangogo/checks"
+	"github.com/oliverhaas/djangogo/conf"
 	"github.com/oliverhaas/djangogo/orm"
 )
 
@@ -41,14 +43,54 @@ func TestOtherModelUniquePrimaryKey(t *testing.T) {
 
 // Ported from Django: tests/invalid_models_tests/test_models.py::OtherModelTests.test_single_primary_key
 //
-// Go: the registry refuses the model.
+// Go: the registry refuses the model. The type= tags make the fields
+// Django's IntegerField(primary_key=True); without them they are
+// AutoFields, which MultipleAutoFieldsTests covers.
 func TestOtherModelSinglePrimaryKey(t *testing.T) {
 	type Model struct {
-		Foo int64 `orm:"pk"`
-		Bar int64 `orm:"pk"`
+		Foo int64 `orm:"pk;type=int"`
+		Bar int64 `orm:"pk;type=int"`
 	}
 	assertRegisterError(t, "the model cannot have more than one field with 'primary_key=True'", &Model{})
 }
+
+// Ported from Django: tests/invalid_models_tests/test_models.py::MultipleAutoFieldsTests.test_multiple_autofields
+//
+// Go: an integer field tagged pk without type= is an AutoField. The
+// registry refuses the model.
+func TestMultipleAutofields(t *testing.T) {
+	type MultipleAutoFields struct {
+		Auto1 int64 `orm:"pk"`
+		Auto2 int64 `orm:"pk"`
+	}
+	assertRegisterError(t,
+		"Model invalid_models_tests.MultipleAutoFields can't have more than one auto-generated field.",
+		&MultipleAutoFields{})
+}
+
+// Ported from Django: tests/invalid_models_tests/test_models.py::JSONFieldTests.test_check_jsonfield
+//
+// Go: SQLite and PostgreSQL both support JSON fields, so no database
+// reports models.E180.
+func TestCheckJSONField(t *testing.T) {
+	type Model struct {
+		ID    int64
+		Field json.RawMessage
+	}
+	reg := modelRegistry(t, invalidModelsApp, &Model{})
+	for _, driver := range []string{conf.DriverSQLite, conf.DriverPostgres} {
+		assertMessages(t, databaseMessages(reg, driver))
+	}
+}
+
+// No Go counterpart: tests/invalid_models_tests/test_models.py::JSONFieldTests.test_check_jsonfield_required_db_features
+// sets Meta.required_db_features, which Go does not have.
+
+// No Go counterpart: tests/invalid_models_tests/test_models.py::OtherModelTests.test_lazy_reference_checks
+// checks references by name that never resolve. A Go relation names its
+// model by type, which the compiler resolves; a through= name that names
+// no registered model fails Resolve. Signals connect to a model type, and
+// there is no lazy_model_operation.
 
 // Ported from Django: tests/invalid_models_tests/test_models.py::OtherModelTests.test_two_m2m_through_same_relationship
 func TestOtherModelTwoM2MThroughSameRelationship(t *testing.T) {

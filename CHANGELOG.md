@@ -2149,6 +2149,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   is already used by model". An unmanaged model can share the table of
   another model, as in Django, and `check` reports two managed models on
   one table instead.
+- Registering a model with two integer fields tagged `pk` and no `type=`,
+  Django's two AutoFields, fails with Django's message "Model
+  app.Model can't have more than one auto-generated field." instead of the
+  message about two primary keys.
 
 ### Fixed
 

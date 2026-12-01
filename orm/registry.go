@@ -172,6 +172,21 @@ func (r *Registry) RegisterApp(app string, model any) (*Model, error) {
 		}
 	}
 	if pkCount > 1 {
+		// Two integer pk fields without a type= tag are two AutoFields, which
+		// Django refuses before it counts the primary keys.
+		autos := 0
+		for _, f := range declared {
+			if f.PrimaryKey && f.Kind == KindInt && f.Rel == nil && !f.explicitType {
+				autos++
+			}
+		}
+		if autos > 1 {
+			label := name
+			if app != "" {
+				label = app + "." + name
+			}
+			return nil, fmt.Errorf("orm: Model %s can't have more than one auto-generated field.", label) //nolint:revive,staticcheck // Django's message
+		}
 		return nil, fmt.Errorf("orm: model %s: the model cannot have more than one field with 'primary_key=True'", name) //nolint:revive,staticcheck // Django's message
 	}
 	if pkCount == 0 && parentLink != nil {
