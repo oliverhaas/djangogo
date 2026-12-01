@@ -883,6 +883,9 @@ func bindField(d Dialect, f *Field, v any) (any, error) {
 	if f == nil {
 		return bindUntyped(v)
 	}
+	if s, ok := v.(string); ok && isIntegerKind(f.Kind) {
+		return parseIntegerValue(f, s)
+	}
 
 	switch f.Kind {
 	case KindDateTime:
@@ -946,6 +949,17 @@ func bindField(d Dialect, f *Field, v any) (any, error) {
 		return vd.BindValue(f, v)
 	}
 	return bindUntyped(v)
+}
+
+// parseIntegerValue converts the text s, a value of the integer field f, to
+// an integer, as Django's IntegerField.get_prep_value does with int(value):
+// filter("day", "31") compares with 31.
+func parseIntegerValue(f *Field, s string) (int64, error) {
+	n, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("orm: Field '%s' expected a number but got '%s'", f.Attr, s)
+	}
+	return n, nil
 }
 
 // adaptUnknown converts an argument of a raw query, whose field is not

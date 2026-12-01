@@ -2252,6 +2252,15 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   relation, such as `F("friends__name")` after `Filter("friends__age", 29)`,
   read the join of the first `Filter`. It now reads the join of the most
   recent one, as in Django.
+- A date field lost the date 0001-01-01, Django's `date.min`: a save wrote
+  NULL on SQLite and failed on PostgreSQL with "invalid input syntax for
+  type date", and `Filter("when__year", 1)` panicked. `ParseDate`, the scan
+  of a date and `Dates` now keep that date.
+- A text value for an integer field or an integer transform, such as
+  `Filter("when__day", "31")`, matched no row on SQLite. The value is now
+  converted to an integer, as Django's `IntegerField.get_prep_value` does,
+  and text that holds no integer fails with "Field 'x' expected a number
+  but got 'abc'".
 
 ### Security
 

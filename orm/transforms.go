@@ -348,7 +348,7 @@ func yearBounds(year int, input Kind, iso bool, loc *time.Location) (start, fini
 	if input == KindDateTime {
 		return first, next.Add(-time.Microsecond)
 	}
-	return DateFromTime(first), DateFromTime(next.AddDate(0, 0, -1))
+	return calendarDate(first), calendarDate(next.AddDate(0, 0, -1))
 }
 
 // isoYearStart returns midnight in loc of the Monday of week 1 of ISO year

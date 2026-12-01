@@ -28,11 +28,19 @@ func NewDate(year int, month time.Month, day int) Date {
 	return Date{Year: year, Month: month, Day: day}
 }
 
-// DateFromTime returns the calendar date of t.
+// DateFromTime returns the calendar date of t, or the zero Date for the zero
+// time.Time.
 func DateFromTime(t time.Time) Date {
 	if t.IsZero() {
 		return Date{}
 	}
+	return calendarDate(t)
+}
+
+// calendarDate returns the calendar date of t. Unlike DateFromTime it keeps
+// 0001-01-01, the date of the zero time.Time and Django's date.min, for a
+// value read from a database or parsed from text.
+func calendarDate(t time.Time) Date {
 	y, m, d := t.Date()
 	return Date{Year: y, Month: m, Day: d}
 }
@@ -62,7 +70,7 @@ func ParseDate(s string) (Date, error) {
 	if len(s) >= 10 && s[4] == '-' && s[7] == '-' {
 		t, err := time.Parse("2006-01-02", s[:10])
 		if err == nil && (len(s) == 10 || s[10] == ' ' || s[10] == 'T') {
-			return DateFromTime(t), nil
+			return calendarDate(t), nil
 		}
 	}
 	return Date{}, fmt.Errorf("orm: invalid date %q: expected YYYY-MM-DD", s)
@@ -135,7 +143,7 @@ func (d *Date) Scan(src any) error {
 		*d = Date{}
 		return nil
 	case time.Time:
-		*d = DateFromTime(v)
+		*d = calendarDate(v)
 		return nil
 	case string:
 		parsed, err := ParseDate(v)

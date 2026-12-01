@@ -42,7 +42,7 @@ func (qs *QuerySet[T]) Dates(ctx context.Context, field, kind, order string) ([]
 	}
 	out := make([]Date, len(times))
 	for i, t := range times {
-		out[i] = DateFromTime(t)
+		out[i] = calendarDate(t)
 	}
 	return out, nil
 }
