@@ -32,9 +32,12 @@ const (
 const maxQueryParams = 999
 
 // Features reports the SQL capabilities of SQLite: OFFSET needs a LIMIT, a
-// statement takes a limited number of parameters, and there is no row locking.
+// statement takes a limited number of parameters, there is no row locking,
+// and EXPLAIN QUERY PLAN takes no format or option.
 func (Dialect) Features() orm.Features {
-	return orm.Features{NoLimitValue: "-1", MaxQueryParams: maxQueryParams}
+	return orm.Features{
+		NoLimitValue: "-1", MaxQueryParams: maxQueryParams, ExplainPrefix: "EXPLAIN QUERY PLAN", DisplayName: "SQLite",
+	}
 }
 
 // LookupSQL returns the SQL of the regex lookups, which run on the regexp

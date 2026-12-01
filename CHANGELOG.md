@@ -1937,6 +1937,27 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   combinations that Django refuses, such as `Deferrable` with a condition,
   fail with Django's message when the model registers. The migration writer
   writes the three options.
+- ORM: `QuerySet.Contains(ctx, obj)` reports whether the queryset holds a
+  saved instance, Django's `QuerySet.contains()`. It runs one EXISTS query,
+  none for an instance of another concrete model, and reads the loaded rows
+  of a relation that `PrefetchRelated` filled. A proxy and its concrete
+  model hold the same rows. An unsaved instance or a value that is not a
+  model instance fails with Django's message.
+- ORM: `Explain(ctx, format, options)` on a `QuerySet`, `ValuesQuerySet` and
+  `ValuesListQuerySet` returns the query plan of the database, Django's
+  `QuerySet.explain()`. PostgreSQL takes the formats JSON, TEXT, XML and
+  YAML and the options of its `EXPLAIN`, such as `{"analyze": true}`;
+  SQLite runs `EXPLAIN QUERY PLAN` and takes neither. An unknown format or
+  option, or an option name that is not a word, fails with Django's message.
+- ORM: `Iterator(ctx, chunkSize)` on a `QuerySet`, `ValuesQuerySet` and
+  `ValuesListQuerySet` returns the rows one at a time as an `iter.Seq2`,
+  Django's `QuerySet.iterator()`. On PostgreSQL the rows come from a
+  server-side cursor, `chunkSize` rows at a time (2000 when it is zero), so a
+  large result is never held in memory as a whole, and the loop body can run
+  queries of its own, also in the same transaction. SQLite has no
+  server-side cursors: there every row is read before the first one is
+  returned. With `PrefetchRelated` the related objects are loaded for each
+  chunk, and `chunkSize` must be given.
 
 ### Changed
 
@@ -2535,6 +2556,15 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - `Update` with a value that reads a field of a parent model now fails with
   Django's message, "Joined field references are not permitted in this
   query".
+- On PostgreSQL a distinct query ordered by an expression with a value,
+  such as `OrderBy(orm.Coalesce("first_name", orm.Value(""))).Distinct()`,
+  failed with "for SELECT DISTINCT, ORDER BY expressions must appear in
+  select list". The ordering now refers to the selected expression by its
+  position.
+- `validators.PyRepr` and the error messages that quote a name with it, such
+  as those of indexes and database functions, wrote a string with a single
+  quote as `'o\'ption'` and kept tabs and newlines unescaped. A string is now
+  written as Python's `repr()` writes it: `"o'ption"`, `'optio\tn'`.
 
 ### Security
 

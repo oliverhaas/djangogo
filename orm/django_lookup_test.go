@@ -639,8 +639,6 @@ func TestLookupExclude(t *testing.T) {
 }
 
 // Ported from Django: tests/lookup/tests.py::LookupTests.test_none
-//
-// The ORM has no iterator(); All stands in for it.
 func TestLookupNone(t *testing.T) {
 	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
 		lkSetUp(t, db)
@@ -661,9 +659,9 @@ func TestLookupNone(t *testing.T) {
 			t.Fatalf("Update: %v", err)
 		}
 		djangotest.AssertEqual(t, n, int64(0))
-		rows, err := lkArticles(db).None().All(ctx)
+		rows, err := itCollect(lkArticles(db).None().Iterator(ctx, 0))
 		if err != nil {
-			t.Fatalf("All: %v", err)
+			t.Fatalf("Iterator: %v", err)
 		}
 		djangotest.AssertEqual(t, len(rows), 0)
 	})

@@ -1250,3 +1250,37 @@ func TestPrefetchRelatedChainedPathsAndUUIDPK(t *testing.T) {
 		})
 	})
 }
+
+// Ported from Django: tests/prefetch_related/tests.py::PrefetchRelatedTests.test_m2m_prefetching_iterator_with_chunks
+func TestPrefetchRelatedM2MPrefetchingIteratorWithChunks(t *testing.T) {
+	djangotest.EachDB(t, prModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		f := prSetUp(t, db)
+		var authors []string
+		djangotest.AssertNumQueries(t, db, 3, func() {
+			for b, err := range orm.Query[prBook](db).PrefetchRelated("authors").Iterator(ctx, 2) {
+				if err != nil {
+					t.Fatalf("Iterator: %v", err)
+				}
+				a, err := orm.Many[prAuthor](db, &b, "authors").First(ctx)
+				if err != nil {
+					t.Fatalf("authors.First: %v", err)
+				}
+				authors = append(authors, a.Name)
+			}
+		})
+		djangotest.AssertEqual(t, authors, []string{f.author1.Name, f.author1.Name, f.author3.Name, f.author4.Name})
+	})
+}
+
+// Ported from Django: tests/prefetch_related/tests.py::PrefetchRelatedTests.test_m2m_prefetching_iterator_without_chunks_error
+func TestPrefetchRelatedM2MPrefetchingIteratorWithoutChunksError(t *testing.T) {
+	djangotest.EachDB(t, prModels(), func(t *testing.T, db *orm.DB) {
+		var err error
+		for _, err = range orm.Query[prBook](db).PrefetchRelated("authors").Iterator(context.Background(), 0) {
+			break
+		}
+		assertErrorContains(t, err,
+			"chunk_size must be provided when using QuerySet.iterator() after prefetch_related().")
+	})
+}

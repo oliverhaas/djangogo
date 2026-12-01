@@ -867,16 +867,17 @@ func TestOrderingOrderingSelectRelatedCollision(t *testing.T) {
 	})
 }
 
-// Django compares the queryset with its iterator(); the Go QuerySet has no
-// iterator, so the test runs the queryset twice.
-//
 // Ported from Django: tests/ordering/tests.py::OrderingTests.test_order_by_expr_query_reuse
 func TestOrderingOrderByExprQueryReuse(t *testing.T) {
 	djangotest.EachDB(t, ordModels(), func(t *testing.T, db *orm.DB) {
 		ordSetUp(t, db)
 		qs := orm.Query[ordAuthor](db).Annotate("num", orm.Count("ordarticle")).OrderBy(orm.F("num").Desc(), "pk")
 		first := mustAll(t, qs)
-		djangotest.AssertEqual(t, mustAll(t, qs), first)
+		iterated, err := itCollect(qs.Iterator(context.Background(), 0))
+		if err != nil {
+			t.Fatalf("Iterator: %v", err)
+		}
+		djangotest.AssertEqual(t, iterated, first)
 		djangotest.AssertEqual(t, len(first), 4)
 	})
 }

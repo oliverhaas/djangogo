@@ -69,6 +69,24 @@ type Features struct {
 	// requires_casted_case_in_updates): the server infers no type for a
 	// parameter that is the value of a CASE.
 	CastCaseInUpdates bool
+	// ExplainPrefix is the statement that Explain writes before a query,
+	// Django's explain_prefix: "EXPLAIN" on PostgreSQL, "EXPLAIN QUERY PLAN"
+	// on SQLite. Empty means that the database cannot explain a query.
+	ExplainPrefix string
+	// ExplainFormats are the output formats of Explain, upper-cased,
+	// Django's supported_explain_formats.
+	ExplainFormats []string
+	// ExplainOptions are the options of Explain, upper-cased, in the order
+	// in which Explain writes them, as PostgreSQL's EXPLAIN (ANALYZE true,
+	// ...). Without them Explain takes no options.
+	ExplainOptions []string
+	// DisplayName names the database in messages, Django's display_name.
+	DisplayName string
+	// ServerSideCursors reports that Iterator reads the rows of a query from
+	// a server-side cursor, chunk by chunk, as on PostgreSQL (Django's
+	// can_use_chunked_reads with server-side cursors). Without it Iterator
+	// reads every row before it returns the first.
+	ServerSideCursors bool
 }
 
 // FeatureDialect is an optional capability of a Dialect: it reports the

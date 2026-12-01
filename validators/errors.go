@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // NonFieldErrors is the key under which a validation error dictionary stores
@@ -316,13 +317,45 @@ func PyString(v any) string {
 	return fmt.Sprint(v)
 }
 
-// PyRepr renders v the way Python's repr() renders the corresponding value: a
-// string in single quotes, everything else as PyString.
+// PyRepr renders v the way Python's repr() renders the corresponding value:
+// a string in single quotes, or in double quotes when it holds a single
+// quote and no double quote, with Python's escapes for backslashes, the
+// quote, control characters and characters that are not printable;
+// everything else as PyString.
 func PyRepr(v any) string {
-	if s, ok := v.(string); ok {
-		return "'" + strings.ReplaceAll(strings.ReplaceAll(s, `\`, `\\`), "'", `\'`) + "'"
+	s, ok := v.(string)
+	if !ok {
+		return PyString(v)
 	}
-	return PyString(v)
+	quote := '\''
+	if strings.ContainsRune(s, '\'') && !strings.ContainsRune(s, '"') {
+		quote = '"'
+	}
+	var b strings.Builder
+	b.WriteRune(quote)
+	for _, r := range s {
+		switch {
+		case r == quote || r == '\\':
+			b.WriteRune('\\')
+			b.WriteRune(r)
+		case r == '\t':
+			b.WriteString(`\t`)
+		case r == '\n':
+			b.WriteString(`\n`)
+		case r == '\r':
+			b.WriteString(`\r`)
+		case unicode.IsPrint(r):
+			b.WriteRune(r)
+		case r <= 0xff:
+			fmt.Fprintf(&b, `\x%02x`, r)
+		case r <= 0xffff:
+			fmt.Fprintf(&b, `\u%04x`, r)
+		default:
+			fmt.Fprintf(&b, `\U%08x`, r)
+		}
+	}
+	b.WriteRune(quote)
+	return b.String()
 }
 
 // formatFloat renders a float as Python's str(float) does: the shortest

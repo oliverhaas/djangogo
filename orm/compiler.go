@@ -749,6 +749,7 @@ func (c *compiler) build(items []selectItem, ordered bool) (*selectStmt, error) 
 		s.order = order
 		if s.distinct && len(c.q.distinctFields) == 0 {
 			s.items = c.withOrderColumns(s.items, order)
+			s.orderByPosition()
 		}
 	}
 	if s.distinct && len(c.q.distinctFields) > 0 {
@@ -1103,6 +1104,31 @@ func (c *compiler) withOrderColumns(items []selectItem, order []orderItem) []sel
 		}
 	}
 	return items
+}
+
+// orderByPosition makes each ordering expression of a DISTINCT statement
+// that binds parameters refer to its column of the SELECT list by position.
+// PostgreSQL needs each ORDER BY expression of a SELECT DISTINCT in the
+// SELECT list and matches it by its text, and an expression written twice
+// binds its parameters twice, under different placeholders.
+func (s *selectStmt) orderByPosition() {
+	for i, o := range s.order {
+		if o.random || o.alias != "" || o.pos > 0 {
+			continue
+		}
+		w := newSQLWriter(s.c.d)
+		o.node.render(w)
+		if len(w.args) == 0 {
+			continue
+		}
+		key := nodeKey(s.c.d, o.node)
+		for j, it := range s.items {
+			if nodeKey(s.c.d, it.node) == key {
+				s.order[i].pos = j + 1
+				break
+			}
+		}
+	}
 }
 
 // groupBy returns the GROUP BY columns of a statement, or nil when the query

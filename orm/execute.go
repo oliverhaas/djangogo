@@ -472,6 +472,41 @@ func (qs *QuerySet[T]) Exists(ctx context.Context) (bool, error) {
 	return exists, nil
 }
 
+// Contains reports whether the queryset holds obj, a saved instance of a
+// model, Django's QuerySet.contains(obj). An instance of another concrete
+// model is never held, and needs no query; a proxy and its concrete model
+// hold the same rows. On a relation with loaded rows, such as one that
+// PrefetchRelated filled, Contains looks at those rows; otherwise it runs
+// one EXISTS query.
+func (qs *QuerySet[T]) Contains(ctx context.Context, obj any) (bool, error) {
+	if err := qs.q.combinedErr("contains"); err != nil {
+		return false, err
+	}
+	m, ok := qs.q.db.Registry().ModelOf(obj)
+	if !ok {
+		return false, errors.New("orm: 'obj' must be a model instance.") //nolint:revive,staticcheck // Django's message
+	}
+	if m.ConcreteModel() != qs.q.model.ConcreteModel() {
+		return false, nil
+	}
+	pk, ok := m.PKOf(obj)
+	if !ok {
+		return false, errors.New("orm: QuerySet.contains() cannot be used on unsaved objects.") //nolint:revive,staticcheck // Django's message
+	}
+	if qs.q.prefetchedList != nil {
+		if cached, ok := qs.q.prefetchedList.([]T); ok {
+			want := treeKey(m.PrimaryKey(), pk)
+			for i := range cached {
+				if key, ok := qs.q.model.PKOf(&cached[i]); ok && treeKey(qs.q.model.PrimaryKey(), key) == want {
+					return true, nil
+				}
+			}
+			return false, nil
+		}
+	}
+	return qs.Filter("pk", pk).Exists(ctx)
+}
+
 // Update sets the given fields on every row matching the queryset, in one
 // UPDATE statement, and returns the number of rows matched. The arguments are
 // alternating field keys and values:
