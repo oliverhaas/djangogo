@@ -93,6 +93,52 @@ func TestCharFieldBadMaxLengthValue(t *testing.T) {
 // Go: a tag holds text, and max_length=20 is the integer 20; Django refuses
 // the string "20".
 
+// Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::CharFieldTests.test_db_collation and TextFieldTests.test_db_collation
+//
+// Go: SQLite and PostgreSQL support a collation on char and text columns
+// (Django's supports_collation_on_charfield and
+// supports_collation_on_textfield), so the check reports nothing.
+func TestCharFieldDBCollation(t *testing.T) {
+	type Model struct {
+		ID    int64
+		Field string `orm:"max_length=100;db_collation=anything"`
+		Text  string `orm:"type=text;db_collation=anything"`
+	}
+	assertMessages(t, modelMessages(modelRegistry(t, invalidModelsApp, &Model{})))
+}
+
+// No Go counterpart: tests/invalid_models_tests/test_ordinary_fields.py::CharFieldTests.test_db_collation_required_db_features
+// No Go counterpart: tests/invalid_models_tests/test_ordinary_fields.py::TextFieldTests.test_db_collation_required_db_features
+//
+// Go: Meta has no required_db_features.
+
+// No Django test exists: a db_collation tag is refused where Django's
+// fields take no db_collation argument, which raises a TypeError there: on
+// a field that is not a char or text field and on a relation field. An empty
+// name is refused too.
+func TestDBCollationRefused(t *testing.T) {
+	type IntModel struct {
+		ID    int64
+		Field int `orm:"db_collation=nocase"`
+	}
+	assertRegisterError(t, "db_collation is only valid for char and text fields", &IntModel{})
+	type EmptyModel struct {
+		ID    int64
+		Field string `orm:"max_length=10;db_collation="`
+	}
+	assertRegisterError(t, "db_collation must name a collation", &EmptyModel{})
+	type FKModel struct {
+		ID     int64
+		Parent orm.FK[FKModel] `orm:"on_delete=cascade;db_collation=nocase"`
+	}
+	assertRegisterError(t, `"db_collation=nocase" is not valid on a relation field`, &FKModel{})
+	type M2MModel struct {
+		ID      int64
+		Friends orm.M2M[M2MModel] `orm:"db_collation=nocase"`
+	}
+	assertRegisterError(t, `"db_collation=nocase" is not valid on a many-to-many field`, &M2MModel{})
+}
+
 // No Go counterpart: tests/invalid_models_tests/test_ordinary_fields.py::CharFieldTests.test_non_iterable_choices
 // No Go counterpart: tests/invalid_models_tests/test_ordinary_fields.py::CharFieldTests.test_non_iterable_choices_two_letters
 // No Go counterpart: tests/invalid_models_tests/test_ordinary_fields.py::CharFieldTests.test_iterable_of_iterable_choices

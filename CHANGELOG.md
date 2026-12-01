@@ -1868,6 +1868,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   belongs in `Meta.DefaultFunc` (`fields.W161`); a named group of choices
   that holds another group (`fields.E005`); and an auto field that is not
   the primary key (`fields.E100`).
+- A char or text field takes a database collation with the tag
+  `db_collation=`, as Django's `db_collation` does. Migrations create the
+  column with it and alter it when it changes, and the columns of foreign
+  keys and auto-created many-to-many tables follow the collation of the key
+  they refer to. Run `makemigrations` after adding the tag.
 
 ### Changed
 
@@ -2442,6 +2447,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   key (`fields.E300`).
 - `check` did not report a choice value in a named group that does not fit
   `max_length` (`fields.E009`). It now reads the values of the groups.
+- A migration that changed the type of a primary key left the key column of
+  an auto-created many-to-many table with the old type. On PostgreSQL the
+  join table now gets the new type; on SQLite it is rebuilt with it.
 
 ### Security
 

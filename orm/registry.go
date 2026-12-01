@@ -467,7 +467,8 @@ func parseRelationKeys(m *Model, f *Field) error {
 
 // applyFKTargetKind sets the column kind and type attributes of a foreign
 // key or one-to-one field f from its target model's primary key pk, matching
-// Django's ForeignKey.db_type / Field.rel_db_type.
+// Django's ForeignKey.db_type / Field.rel_db_type, and the collation, as
+// ForeignKey.db_parameters.
 func applyFKTargetKind(f, pk *Field) {
 	if pk == nil {
 		return
@@ -476,6 +477,7 @@ func applyFKTargetKind(f, pk *Field) {
 	f.MaxLength = pk.MaxLength
 	f.MaxDigits = pk.MaxDigits
 	f.DecimalPlaces = pk.DecimalPlaces
+	f.DBCollation = pk.DBCollation
 	f.Protocol = pk.Protocol
 	f.UnpackIPv4 = pk.UnpackIPv4
 	f.AllowUnicode = pk.AllowUnicode

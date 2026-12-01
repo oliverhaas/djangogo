@@ -135,6 +135,7 @@ func toOrmField(f FieldState) *orm.Field {
 		Name: f.Name, Column: f.Column, Kind: f.Kind, PrimaryKey: f.PrimaryKey,
 		Null: f.Null, Unique: f.Unique, MaxLength: f.MaxLength,
 		MaxDigits: f.MaxDigits, DecimalPlaces: f.DecimalPlaces, DBDefault: f.DBDefault,
+		DBCollation: f.DBCollation,
 	}
 }
 
@@ -506,10 +507,16 @@ func (e *SchemaEditor) removeField(ctx context.Context, from, to *ProjectState, 
 func schemaEqual(a, b FieldState) bool {
 	return a.Kind == b.Kind && a.PrimaryKey == b.PrimaryKey && a.Null == b.Null && a.Unique == b.Unique &&
 		dbDefaultsEqual(a.DBDefault, b.DBDefault) &&
-		a.MaxLength == b.MaxLength && a.MaxDigits == b.MaxDigits && a.DecimalPlaces == b.DecimalPlaces &&
-		shouldIndex(a) == shouldIndex(b) && a.IsRelation() == b.IsRelation() &&
+		sameColumnType(a, b) && shouldIndex(a) == shouldIndex(b) && a.IsRelation() == b.IsRelation() &&
 		a.RelTo == b.RelTo && a.RelToField == b.RelToField && a.RelOnDelete == b.RelOnDelete &&
 		a.RelNoDBConstraint == b.RelNoDBConstraint
+}
+
+// sameColumnType reports whether two fields have the same column type: kind,
+// length, precision and collation.
+func sameColumnType(a, b FieldState) bool {
+	return a.Kind == b.Kind && a.MaxLength == b.MaxLength && a.MaxDigits == b.MaxDigits &&
+		a.DecimalPlaces == b.DecimalPlaces && a.DBCollation == b.DBCollation
 }
 
 // alterField changes the column of oldF into the column of newF, or updates
@@ -562,9 +569,10 @@ func (e *SchemaEditor) alterColumn(ctx context.Context, from, to *ProjectState, 
 	}
 }
 
-// remakeReferrers rebuilds the SQLite tables of the foreign keys that refer
-// to a primary key or unique field whose type changed from oldF to newF, so
-// their columns take the new type. The table of ms itself was rebuilt by the
+// remakeReferrers rebuilds the SQLite tables of the foreign keys and the
+// auto-created many-to-many tables that refer to a primary key or unique
+// field whose type changed from oldF to newF, so their columns take the new
+// type. The table of ms itself was rebuilt by the
 // caller.
 func (e *SchemaEditor) remakeReferrers(ctx context.Context, from, to *ProjectState, ms *ModelState, oldF, newF FieldState) error {
 	if (!newF.PrimaryKey && !newF.Unique) || e.bareType(oldF) == e.bareType(newF) {
@@ -573,6 +581,16 @@ func (e *SchemaEditor) remakeReferrers(ctx context.Context, from, to *ProjectSta
 	done := map[string]bool{ms.Label(): true}
 	for _, r := range referrersOf(from, to, ms.Label(), newF) {
 		label := r.model.Label()
+		if r.through != nil {
+			if done[label] {
+				continue
+			}
+			done[label] = true
+			if err := e.syncThroughTable(ctx, to, r.through, r.model); err != nil {
+				return err
+			}
+			continue
+		}
 		oldMS, ok := from.Models[label]
 		if done[label] || !ok {
 			continue

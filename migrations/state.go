@@ -44,6 +44,10 @@ type FieldState struct {
 	// DBComment is the comment of the column, Django's db_comment, or "" for
 	// none. A database with comments, PostgreSQL, stores it.
 	DBComment string
+	// DBCollation is the collation of the column, Django's db_collation, or
+	// "" for the default one. A foreign key carries the collation of the key
+	// it refers to, as it carries its kind and length.
+	DBCollation string
 	// RelKind classifies a relation field; orm.RelNone for a scalar field.
 	RelKind orm.RelKind
 	// RelTo is the label of the referenced model, "app.Model", for a relation.
@@ -148,6 +152,7 @@ func fieldStateFromField(f *orm.Field) FieldState {
 		AutoNow:       f.AutoNow,
 		AutoNowAdd:    f.AutoNowAdd,
 		DBComment:     f.DBComment,
+		DBCollation:   f.DBCollation,
 	}
 	if f.HasDefault {
 		fs.Default = f.Default
@@ -441,11 +446,12 @@ func (ps *ProjectState) retypeReferringKeys(label string, key FieldState) {
 		f := ref.field
 		kind := fkKindForPK(&key)
 		if f.Kind == kind && f.MaxLength == key.MaxLength && f.MaxDigits == key.MaxDigits &&
-			f.DecimalPlaces == key.DecimalPlaces {
+			f.DecimalPlaces == key.DecimalPlaces && f.DBCollation == key.DBCollation {
 			continue
 		}
 		f.Kind = kind
 		f.MaxLength, f.MaxDigits, f.DecimalPlaces = key.MaxLength, key.MaxDigits, key.DecimalPlaces
+		f.DBCollation = key.DBCollation
 		if f.PrimaryKey || f.Unique {
 			ps.retypeReferringKeys(ref.model.Label(), *f)
 		}

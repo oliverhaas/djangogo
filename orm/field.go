@@ -172,6 +172,11 @@ type Field struct {
 	// the tag db_comment=<text>. A database with Features.Comments, such as
 	// PostgreSQL, stores it with COMMENT ON COLUMN; SQLite has no comments.
 	DBComment string
+	// DBCollation is the collation of the column (Django's db_collation), set
+	// by the tag db_collation=<name> on a char or text field. The names
+	// depend on the database, such as "nocase" on SQLite and "sv-x-icu" on
+	// PostgreSQL. A foreign key takes the collation of the key it refers to.
+	DBCollation string
 	// UniqueForDate is the attribute name of the date field this field is
 	// unique for per day (Django's unique_for_date), or "". Model validation
 	// checks it; the database does not.
@@ -490,6 +495,12 @@ func applyTagOption(f *Field, fieldName, token string) error {
 			return fmt.Errorf("orm: field %s: invalid max_length %q: must be a positive integer", fieldName, raw)
 		}
 		f.MaxLength = n
+	case strings.HasPrefix(token, "db_collation="):
+		name := token[len("db_collation="):]
+		if name == "" {
+			return fmt.Errorf("orm: field %s: db_collation must name a collation", fieldName)
+		}
+		f.DBCollation = name
 	case token == "auto_now_add":
 		if !isTemporalAutoKind(f.Kind) {
 			return fmt.Errorf("orm: field %s: auto_now_add is only valid for date/time fields", fieldName)
@@ -629,7 +640,7 @@ func applyRelationTagOption(f *Field, fieldName, token string) error {
 		}
 		f.PrimaryKey = true
 	case token == "type=text" || strings.HasPrefix(token, "max_length="),
-		token == "auto_now", token == "auto_now_add":
+		token == "auto_now", token == "auto_now_add", strings.HasPrefix(token, "db_collation="):
 		return fmt.Errorf("orm: field %s: %q is not valid on a relation field", fieldName, token)
 	default:
 		return fmt.Errorf("orm: field %s: unknown tag option %q", fieldName, token)

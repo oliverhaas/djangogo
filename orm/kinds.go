@@ -620,10 +620,23 @@ func validateFieldOptions(f *Field, fieldName string) error {
 	if f.UnpackIPv4 && f.Protocol != "" && f.Protocol != "both" {
 		return fmt.Errorf("orm: field %s: unpack_ipv4 requires protocol=both", fieldName)
 	}
+	if f.DBCollation != "" && !isCollatableKind(f.Kind) {
+		return fmt.Errorf("orm: field %s: db_collation is only valid for char and text fields", fieldName)
+	}
 	if (f.WidthField != "" || f.HeightField != "") && f.Kind != KindImage {
 		return fmt.Errorf("orm: field %s: width_field and height_field are only valid for image fields", fieldName)
 	}
 	return nil
+}
+
+// isCollatableKind reports whether a field of kind k takes db_collation: the
+// kinds of Django's CharField and its subclasses, and of TextField.
+func isCollatableKind(k Kind) bool {
+	switch k {
+	case KindChar, KindSlug, KindEmail, KindURL, KindText:
+		return true
+	}
+	return false
 }
 
 // parseKindDefault parses default= tag values for the extended field kinds.

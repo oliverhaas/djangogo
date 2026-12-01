@@ -109,6 +109,12 @@ func (d Dialect) ColumnType(f *orm.Field) string {
 
 	b.WriteString(base)
 
+	// Django's SQLite backend writes the collation name unquoted.
+	if f.DBCollation != "" {
+		b.WriteString(" COLLATE ")
+		b.WriteString(f.DBCollation)
+	}
+
 	// An invalid database default renders nothing here; CreateTable reports
 	// its error before it writes the statement.
 	if def, err := orm.DBDefaultSQL(d, f); err == nil && def != "" {

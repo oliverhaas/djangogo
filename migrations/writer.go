@@ -443,6 +443,9 @@ func (w *writer) fieldParts(f FieldState) (string, error) {
 	if f.DBComment != "" {
 		parts = append(parts, fmt.Sprintf("DBComment: %q", f.DBComment))
 	}
+	if f.DBCollation != "" {
+		parts = append(parts, fmt.Sprintf("DBCollation: %q", f.DBCollation))
+	}
 	if f.RelKind != orm.RelNone {
 		parts = append(parts, "RelKind: "+relKindSource(f.RelKind))
 	}

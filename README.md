@@ -206,7 +206,10 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
   (`TableComment`, Django's `db_table_comment`), abstract base
   models and multi-table inheritance. A field takes a column comment with
   the tag `db_comment=`; PostgreSQL stores both comments, SQLite neither,
-  and a changed comment alone does not rebuild a SQLite table. A migration records one option of
+  and a changed comment alone does not rebuild a SQLite table. A char or
+  text field takes a collation with the tag `db_collation=` (Django's
+  `db_collation`); a foreign key and the column of an auto-created
+  many-to-many table take the collation of the key they refer to. A migration records one option of
   an unmanaged model, `Unmanaged`: where Django's `AlterModelOptions`
   carries `verbose_name`, `ordering` and the other options that change no
   table, the Go operation carries `Unmanaged` alone. Of two fields

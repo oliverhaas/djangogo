@@ -168,15 +168,7 @@ func (e *SchemaEditor) alterFieldPostgres(ctx context.Context, from, state *Proj
 		}
 	}
 	if typeChanged {
-		// Django adds USING only when the base type changes, so a new varchar
-		// length or numeric precision stays a cheap metadata change.
-		typ := e.bareType(newF)
-		stmt := alter + "ALTER COLUMN " + col + " TYPE " + typ
-		oldBase, _, _ := strings.Cut(e.bareType(oldF), "(")
-		if newBase, _, _ := strings.Cut(typ, "("); oldBase != newBase {
-			stmt += " USING " + col + "::" + typ
-		}
-		if err := e.Execute(ctx, stmt); err != nil {
+		if err := e.Execute(ctx, alter+e.alterTypeSQL(col, oldF, newF)); err != nil {
 			return err
 		}
 		for _, r := range referrers {
@@ -257,14 +249,21 @@ func (e *SchemaEditor) alterFieldPostgres(ctx context.Context, from, state *Proj
 type referrer struct {
 	model    *ModelState
 	old, new FieldState
+	// through is the old state of an auto-created many-to-many table, whose
+	// new state is model, or nil for the foreign key of a model.
+	through *ModelState
 }
 
 // referrersOf returns the foreign keys of the state to whose columns refer
 // to the field key of the model label, and in turn those that refer to such
 // a foreign key when it is a primary key or unique. The old definition of
-// each comes from the state from.
+// each comes from the state from. For a primary key it also returns the
+// changed columns of the auto-created many-to-many tables that refer to it.
 func referrersOf(from, to *ProjectState, label string, key FieldState) []referrer {
 	var out []referrer
+	if key.PrimaryKey {
+		out = throughReferrers(from, to, label)
+	}
 	for _, ref := range to.referringKeys(label, key.Name, key.PrimaryKey) {
 		r := referrer{model: ref.model, old: *ref.field, new: *ref.field}
 		if ms, ok := from.Models[ref.model.Label()]; ok {
@@ -272,13 +271,63 @@ func referrersOf(from, to *ProjectState, label string, key FieldState) []referre
 				r.old = *f
 			}
 		}
-		if r.old.Kind == r.new.Kind && r.old.MaxLength == r.new.MaxLength &&
-			r.old.MaxDigits == r.new.MaxDigits && r.old.DecimalPlaces == r.new.DecimalPlaces {
+		if sameColumnType(r.old, r.new) {
 			continue
 		}
 		out = append(out, r)
 		if r.new.PrimaryKey || r.new.Unique {
 			out = append(out, referrersOf(from, to, ref.model.Label(), r.new)...)
+		}
+	}
+	return out
+}
+
+// alterTypeSQL returns the ALTER COLUMN clause that changes the type of the
+// quoted column col from that of oldF to that of newF, with the collation of
+// newF, Django's sql_alter_column_type. Django adds USING only when the base
+// type changes, so a new varchar length or numeric precision stays a cheap
+// metadata change. The cast is to the type without its collation.
+func (e *SchemaEditor) alterTypeSQL(col string, oldF, newF FieldState) string {
+	typ := e.bareType(newF)
+	clause := "ALTER COLUMN " + col + " TYPE " + typ
+	cast, _, _ := strings.Cut(typ, " COLLATE ")
+	oldBase, _, _ := strings.Cut(e.bareType(oldF), "(")
+	oldBase, _, _ = strings.Cut(oldBase, " COLLATE ")
+	if newBase, _, _ := strings.Cut(cast, "("); oldBase != newBase {
+		clause += " USING " + col + "::" + cast
+	}
+	return clause
+}
+
+// throughReferrers returns the columns of the auto-created many-to-many
+// tables that refer to the primary key of the model label and whose type
+// differs between the states from and to.
+func throughReferrers(from, to *ProjectState, label string) []referrer {
+	var out []referrer
+	for _, l := range to.Order {
+		ms, oldMS := to.Models[l], from.Models[l]
+		if oldMS == nil {
+			continue
+		}
+		for _, f := range ms.Fields {
+			if !f.HasAutoThrough() || (l != label && f.RelTo != label) {
+				continue
+			}
+			oldF, ok := oldMS.FieldByName(f.Name)
+			if !ok || !oldF.HasAutoThrough() {
+				continue
+			}
+			oldTh, errOld := autoThroughModelState(from, oldMS, *oldF)
+			newTh, errNew := autoThroughModelState(to, ms, f)
+			if errOld != nil || errNew != nil {
+				continue
+			}
+			for i := 1; i < len(newTh.Fields); i++ {
+				o, n := oldTh.Fields[i], newTh.Fields[i]
+				if n.RelTo == label && o.Column == n.Column && !sameColumnType(o, n) {
+					out = append(out, referrer{model: newTh, old: o, new: n, through: oldTh})
+				}
+			}
 		}
 	}
 	return out
@@ -294,13 +343,7 @@ func (e *SchemaEditor) retypeColumn(ctx context.Context, table string, oldF, new
 		}
 	}
 	col := e.q(newF.Column)
-	typ := e.bareType(newF)
-	stmt := alter + "ALTER COLUMN " + col + " TYPE " + typ
-	oldBase, _, _ := strings.Cut(e.bareType(oldF), "(")
-	if newBase, _, _ := strings.Cut(typ, "("); oldBase != newBase {
-		stmt += " USING " + col + "::" + typ
-	}
-	if err := e.Execute(ctx, stmt); err != nil {
+	if err := e.Execute(ctx, alter+e.alterTypeSQL(col, oldF, newF)); err != nil {
 		return err
 	}
 	if positiveCheck(newF) && !positiveCheck(oldF) {

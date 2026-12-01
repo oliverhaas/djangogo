@@ -109,6 +109,11 @@ func (d Dialect) ColumnType(f *orm.Field) string {
 
 	b.WriteString(base)
 
+	if f.DBCollation != "" {
+		b.WriteString(" COLLATE ")
+		b.WriteString(d.Quote(f.DBCollation))
+	}
+
 	// An invalid database default renders nothing here; CreateTable reports
 	// its error before it writes the statement.
 	if def, err := orm.DBDefaultSQL(d, f); err == nil && def != "" {

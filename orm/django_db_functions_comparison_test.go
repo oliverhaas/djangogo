@@ -616,15 +616,6 @@ func TestNullIfNullArgument(t *testing.T) {
 // No Go counterpart: tests/db_functions/comparison/test_nullif.py::NullIfTests.test_null_literal
 // runs on Oracle only.
 
-// fnTestCollation returns Django's test_collations entry purpose of the
-// database, or "" when the database has none.
-func fnTestCollation(db *orm.DB, purpose string) string {
-	if db.Dialect().Name() == "sqlite" {
-		return map[string]string{"ci": "nocase", "cs": "binary", "non_default": "nocase", "virtual": "nocase"}[purpose]
-	}
-	return map[string]string{"deterministic": "C", "non_default": "sv-x-icu", "swedish_ci": "sv-x-icu", "virtual": "sv-x-icu"}[purpose]
-}
-
 // fnCollateAuthors creates the authors of Django's CollateTests.
 func fnCollateAuthors(t *testing.T, db *orm.DB) (*fnAuthor, *fnAuthor) {
 	t.Helper()
@@ -634,7 +625,7 @@ func fnCollateAuthors(t *testing.T, db *orm.DB) (*fnAuthor, *fnAuthor) {
 // Ported from Django: tests/db_functions/comparison/test_collate.py::CollateTests.test_collate_filter_ci
 func TestCollateFilterCI(t *testing.T) {
 	djangotest.EachDB(t, fnComparisonModels(), func(t *testing.T, db *orm.DB) {
-		collation := fnTestCollation(db, "ci")
+		collation := djangotest.CollationFor(db, "ci")
 		if collation == "" {
 			t.Skip("This backend does not support case-insensitive collations.")
 		}
@@ -650,7 +641,7 @@ func TestCollateFilterCI(t *testing.T) {
 // Ported from Django: tests/db_functions/comparison/test_collate.py::CollateTests.test_collate_order_by_cs
 func TestCollateOrderByCS(t *testing.T) {
 	djangotest.EachDB(t, fnComparisonModels(), func(t *testing.T, db *orm.DB) {
-		collation := fnTestCollation(db, "cs")
+		collation := djangotest.CollationFor(db, "cs")
 		if collation == "" {
 			t.Skip("This backend does not support case-sensitive collations.")
 		}
@@ -663,7 +654,7 @@ func TestCollateOrderByCS(t *testing.T) {
 // Ported from Django: tests/db_functions/comparison/test_collate.py::CollateTests.test_language_collation_order_by
 func TestCollateLanguageCollationOrderBy(t *testing.T) {
 	djangotest.EachDB(t, fnComparisonModels(), func(t *testing.T, db *orm.DB) {
-		collation := fnTestCollation(db, "swedish_ci")
+		collation := djangotest.CollationFor(db, "swedish_ci")
 		if collation == "" {
 			t.Skip("This backend does not support language collations.")
 		}

@@ -456,3 +456,121 @@ func AssertColumnComment(t TB, db *orm.DB, table, column, comment string) {
 		t.Errorf("column %s.%s has the comment %q, want %q", table, column, got, comment)
 	}
 }
+
+// CollationFor returns the collation that Django's test_collations of the
+// dialect of db names for purpose, such as "non_default", "ci", "cs" or
+// "deterministic", or "" when the dialect has none for it.
+func CollationFor(db *orm.DB, purpose string) string {
+	if isPostgres(db) {
+		return map[string]string{
+			"deterministic": "C", "non_default": "sv-x-icu", "swedish_ci": "sv-x-icu", "virtual": "sv-x-icu",
+		}[purpose]
+	}
+	return map[string]string{"ci": "nocase", "cs": "binary", "non_default": "nocase", "virtual": "nocase"}[purpose]
+}
+
+// schemaColumnCollation returns the collation of a column of the table, or
+// "" for the default one, as Django's introspection reports it: the name in
+// pg_collation on PostgreSQL and the name after COLLATE in the table
+// definition on SQLite.
+func schemaColumnCollation(t TB, db *orm.DB, table, column string) string {
+	t.Helper()
+	if isPostgres(db) {
+		query := `SELECT CASE WHEN co.collname = 'default' THEN '' ELSE co.collname END FROM pg_attribute a ` +
+			`JOIN pg_class c ON c.oid = a.attrelid ` +
+			`JOIN pg_namespace n ON n.oid = c.relnamespace ` +
+			`LEFT JOIN pg_collation co ON co.oid = a.attcollation ` +
+			`WHERE n.nspname = current_schema() AND c.relname = $1 AND a.attname = $2`
+		var collation sql.NullString
+		schemaRows(t, db, query, []any{table, column}, func(rows *sql.Rows) error { return rows.Scan(&collation) })
+		return collation.String
+	}
+	var definition string
+	schemaRows(t, db, `SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?`, []any{table},
+		func(rows *sql.Rows) error { return rows.Scan(&definition) })
+	return sqliteColumnCollation(definition, column)
+}
+
+// sqliteColumnCollation returns the collation after COLLATE in the
+// definition of column in the CREATE TABLE statement definition, or "".
+func sqliteColumnCollation(definition, column string) string {
+	open, closing := strings.IndexByte(definition, '('), strings.LastIndexByte(definition, ')')
+	if open < 0 || closing < open {
+		return ""
+	}
+	for _, def := range splitTopLevel(definition[open+1 : closing]) {
+		tokens := strings.Fields(def)
+		if len(tokens) == 0 || strings.Trim(tokens[0], "\"`[]") != column {
+			continue
+		}
+		for i, token := range tokens[:len(tokens)-1] {
+			if strings.EqualFold(token, "COLLATE") {
+				return strings.Trim(tokens[i+1], `"`)
+			}
+		}
+		return ""
+	}
+	return ""
+}
+
+// splitTopLevel splits s at the commas outside parentheses and quotes.
+func splitTopLevel(s string) []string {
+	var parts []string
+	depth, start := 0, 0
+	var quote rune
+	for i, r := range s {
+		switch {
+		case quote != 0:
+			if r == quote {
+				quote = 0
+			}
+		case r == '"' || r == '\'' || r == '`':
+			quote = r
+		case r == '(':
+			depth++
+		case r == ')':
+			depth--
+		case r == ',' && depth == 0:
+			parts = append(parts, s[start:i])
+			start = i + 1
+		}
+	}
+	return append(parts, s[start:])
+}
+
+// AssertColumnCollation asserts that column of table has the collation. An
+// empty collation asserts that the column has the default one. Django's
+// tests compare get_column_collation with the expected collation
+// (assertColumnCollation).
+func AssertColumnCollation(t TB, db *orm.DB, table, column, collation string) {
+	t.Helper()
+	if got := schemaColumnCollation(t, db, table, column); got != collation {
+		t.Errorf("column %s.%s has the collation %q, want %q", table, column, got, collation)
+	}
+}
+
+// AssertPrimaryKey asserts that column is the primary key of table, as
+// Django's schema tests compare get_primary_key with it.
+func AssertPrimaryKey(t TB, db *orm.DB, table, column string) {
+	t.Helper()
+	query := `SELECT name FROM pragma_table_info(?) WHERE pk > 0 ORDER BY pk`
+	if isPostgres(db) {
+		query = `SELECT a.attname FROM pg_index i ` +
+			`JOIN pg_class c ON c.oid = i.indrelid ` +
+			`JOIN pg_namespace n ON n.oid = c.relnamespace ` +
+			`JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = ANY(i.indkey) ` +
+			`WHERE n.nspname = current_schema() AND c.relname = $1 AND i.indisprimary`
+	}
+	var columns []string
+	schemaRows(t, db, query, []any{table}, func(rows *sql.Rows) error {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return err
+		}
+		columns = append(columns, name)
+		return nil
+	})
+	if len(columns) != 1 || columns[0] != column {
+		t.Errorf("table %q has the primary key %v, want %q", table, columns, column)
+	}
+}
