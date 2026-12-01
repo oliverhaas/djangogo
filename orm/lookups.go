@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -192,6 +193,10 @@ type predicate struct {
 	// empty reports that the predicate can match no row: an "in" lookup with
 	// no values, or a lookup against a queryset that is known to be empty.
 	empty bool
+	// full reports that the predicate matches every row: an lt or lte
+	// comparison of an integer field with a value above the range of its
+	// column, or a gt or gte one with a value below it.
+	full bool
 	// null reports that the values of an "in" lookup held a nil. The list
 	// leaves it out, because NULL equals nothing.
 	null bool
@@ -225,6 +230,10 @@ func (p *predicate) containsOver() bool {
 func (p *predicate) render(w *sqlWriter) {
 	if p.empty {
 		w.write("0 = 1")
+		return
+	}
+	if p.full {
+		w.write("1 = 1")
 		return
 	}
 	if p.op != "" {
@@ -393,6 +402,16 @@ func (c *compiler) buildPredicate(lookup string, lhs sqlNode, field *Field, valu
 			value = math.Ceil(float64(f))
 		}
 	}
+	if field != nil && isIntegerKind(field.Kind) {
+		switch integerBound(c.d, field, lookup, value) {
+		case matchNone:
+			p.empty = true
+			return p, nil
+		case matchAll:
+			p.full = true
+			return p, nil
+		}
+	}
 	rhs, err := c.prepValue(field, value, expectedModel)
 	if err != nil {
 		return nil, err
@@ -409,6 +428,80 @@ func (c *compiler) buildPredicate(lookup string, lhs sqlNode, field *Field, valu
 	p.rhs = []sqlNode{rhs}
 	p.empty = emptySubquery(rhs)
 	return p, nil
+}
+
+// integerBound tells what lookup on the integer field f matches when value
+// lies outside the range of the column of f under the dialect d, so that the
+// query does not compare with a value the column cannot hold: exact, gt and
+// gte match no row above the range and lt and lte every row; below it exact,
+// lt and lte match no row and gt and gte every row. It returns matchSome for
+// a value within the range, for a value that is not an integer or the text of
+// one, and for another lookup. It ports Django's IntegerFieldOverflow.
+func integerBound(d Dialect, f *Field, lookup string, value any) matchKind {
+	var below, above matchKind
+	switch lookup {
+	case lookupExact:
+		below, above = matchNone, matchNone
+	case lookupGt, lookupGte:
+		below, above = matchAll, matchNone
+	case lookupLt, lookupLte:
+		below, above = matchNone, matchAll
+	default:
+		return matchSome
+	}
+	minVal, maxVal, _ := IntegerFieldRange(d, f)
+	switch integerSide(value, minVal, maxVal) {
+	case -1:
+		return below
+	case 1:
+		return above
+	}
+	return matchSome
+}
+
+// integerSide returns -1 when value is an integer, or the text of one, below
+// minVal, 1 when it is one above maxVal, and 0 otherwise.
+func integerSide(value any, minVal, maxVal int64) int {
+	rv := reflect.ValueOf(value)
+	if rv.Kind() == reflect.Pointer {
+		if rv.IsNil() {
+			return 0
+		}
+		rv = rv.Elem()
+	}
+	var n int64
+	switch {
+	case rv.CanInt():
+		n = rv.Int()
+	case rv.CanUint():
+		u := rv.Uint()
+		if u > math.MaxInt64 {
+			return 1
+		}
+		n = int64(u)
+	case rv.Kind() == reflect.String:
+		text := strings.TrimSpace(rv.String())
+		var err error
+		n, err = strconv.ParseInt(text, 10, 64)
+		if errors.Is(err, strconv.ErrRange) {
+			if strings.HasPrefix(text, "-") {
+				return -1
+			}
+			return 1
+		}
+		if err != nil {
+			return 0
+		}
+	default:
+		return 0
+	}
+	switch {
+	case n < minVal:
+		return -1
+	case n > maxVal:
+		return 1
+	}
+	return 0
 }
 
 // emptySubquery reports whether n is a Subquery that matches no row, which

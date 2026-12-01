@@ -11,6 +11,17 @@ import (
 // HasNativeUUID reports false: SQLite stores UUIDs in CHAR(32) without hyphens.
 func (Dialect) HasNativeUUID() bool { return false }
 
+// IntegerFieldRange returns the range of an SQLite integer column, which
+// holds any 64-bit integer whatever its declared type, from 0 for a positive
+// kind, whose column checks that, as Django's SQLite integer_field_range.
+func (Dialect) IntegerFieldRange(k orm.Kind) (minVal, maxVal int64) {
+	switch k {
+	case orm.KindPositiveSmallInt, orm.KindPositiveInt, orm.KindPositiveBigInt:
+		return 0, math.MaxInt64
+	}
+	return math.MinInt64, math.MaxInt64
+}
+
 // BindValue adapts typed Go values to SQLite's storage conventions:
 //   - KindUUID -> 32 lowercase hex characters without hyphens
 //   - KindDuration -> signed int64 microseconds (stored in BIGINT)

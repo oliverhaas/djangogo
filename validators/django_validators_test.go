@@ -143,6 +143,11 @@ func TestSharedValidatorsCore(t *testing.T) {
 	djangotest.AssertEqual(t, validators.MinValueValidator(time.Second)(2*time.Second), nil)
 	assertInvalid(t, validators.MaxValueValidator(time.Second), 2*time.Second, "max_value",
 		"Ensure this value is less than or equal to 00:00:01.")
+	// The limit can be a function.
+	one := func() int { return 1 }
+	assertInvalid(t, validators.MinValueValidator(one), 0, "min_value",
+		"Ensure this value is greater than or equal to 1.")
+	djangotest.AssertEqual(t, validators.MinValueValidator(one)(1), nil)
 
 	// RegexValidator and InverseRegexValidator.
 	re := regexp.MustCompile(`^[a-z]+$`)

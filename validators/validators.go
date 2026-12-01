@@ -190,36 +190,51 @@ func MinLengthValidator(limit int, message ...string) Validator {
 // MaxValueValidator rejects a value greater than limit, Django's
 // MaxValueValidator. Numbers, decimals, time.Time, time.Duration, strings, and
 // types defining a Compare(T) int method (such as orm.Date and orm.Time) are
-// comparable; a value that cannot be compared with limit passes. An optional
-// message overrides Django's default template.
+// comparable; a value that cannot be compared with limit passes. limit can be
+// a function without arguments that returns the limit, such as time.Now,
+// which each validation calls, as Django calls a callable limit_value. An
+// optional message overrides Django's default template.
 func MaxValueValidator(limit any, message ...string) Validator {
 	msg := "Ensure this value is less than or equal to %(limit_value)s."
 	if len(message) > 0 && message[0] != "" {
 		msg = message[0]
 	}
 	return func(value any) error {
-		if c, ok := CompareValues(value, limit); ok && c > 0 {
+		lim := limitValue(limit)
+		if c, ok := CompareValues(value, lim); ok && c > 0 {
 			return NewValidationError(msg, "max_value",
-				map[string]any{"limit_value": limit, "show_value": value, "value": value})
+				map[string]any{"limit_value": lim, "show_value": value, "value": value})
 		}
 		return nil
 	}
 }
 
 // MinValueValidator rejects a value less than limit, Django's
-// MinValueValidator. An optional message overrides Django's default template.
+// MinValueValidator. limit can be a function, as for MaxValueValidator. An
+// optional message overrides Django's default template.
 func MinValueValidator(limit any, message ...string) Validator {
 	msg := "Ensure this value is greater than or equal to %(limit_value)s."
 	if len(message) > 0 && message[0] != "" {
 		msg = message[0]
 	}
 	return func(value any) error {
-		if c, ok := CompareValues(value, limit); ok && c < 0 {
+		lim := limitValue(limit)
+		if c, ok := CompareValues(value, lim); ok && c < 0 {
 			return NewValidationError(msg, "min_value",
-				map[string]any{"limit_value": limit, "show_value": value, "value": value})
+				map[string]any{"limit_value": lim, "show_value": value, "value": value})
 		}
 		return nil
 	}
+}
+
+// limitValue returns the result of limit when limit is a function without
+// arguments and with one result, and limit itself otherwise.
+func limitValue(limit any) any {
+	rv := reflect.ValueOf(limit)
+	if rv.Kind() != reflect.Func || rv.IsNil() || rv.Type().NumIn() != 0 || rv.Type().NumOut() != 1 {
+		return limit
+	}
+	return rv.Call(nil)[0].Interface()
 }
 
 // StepValueValidator rejects a number that is not a multiple of step, Django's

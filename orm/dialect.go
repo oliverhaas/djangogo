@@ -83,3 +83,26 @@ func dialectFeatures(d Dialect) Features {
 	}
 	return Features{}
 }
+
+// IntegerRangeDialect is an optional capability of a Dialect: it reports the
+// inclusive range of the column it creates for the integer kind k, Django's
+// connection.ops.integer_field_range. A dialect that does not implement it
+// gets the documented range of Field.IntRange.
+type IntegerRangeDialect interface {
+	IntegerFieldRange(k Kind) (minVal, maxVal int64)
+}
+
+// IntegerFieldRange returns the inclusive range of the column in which d
+// stores the integer field f. ok is false when f is not an integer field.
+// A filter on f with a value outside the range matches no row or every row
+// without a query, as Django's IntegerFieldOverflow lookups do.
+func IntegerFieldRange(d Dialect, f *Field) (minVal, maxVal int64, ok bool) {
+	if !isIntegerKind(f.Kind) {
+		return 0, 0, false
+	}
+	if rd, isRange := d.(IntegerRangeDialect); isRange {
+		minVal, maxVal = rd.IntegerFieldRange(f.Kind)
+		return minVal, maxVal, true
+	}
+	return f.IntRange()
+}

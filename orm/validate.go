@@ -179,7 +179,9 @@ func (f *Field) DefaultValidators() []Validator {
 	case KindSmallInt, KindInt, KindBigInt, KindPositiveSmallInt, KindPositiveInt, KindPositiveBigInt:
 		if f.Rel == nil {
 			if minVal, maxVal, ok := f.IntRange(); ok {
-				out = append(out, validators.MinValueValidator(minVal), validators.MaxValueValidator(maxVal))
+				out = append(out,
+					f.rangeValidator(validators.MinValueValidator(minVal), "min_value", minVal),
+					f.rangeValidator(validators.MaxValueValidator(maxVal), "max_value", maxVal))
 			}
 		}
 	case KindDecimal:
@@ -196,6 +198,37 @@ func (f *Field) DefaultValidators() []Validator {
 		}
 	}
 	return out
+}
+
+// rangeValidator returns v, the validator of the bound of the range of the
+// integer field f under code, min_value or max_value, without the error that
+// a validator of f.Validators reports as well under the same code with a
+// limit at least as strict as bound. Django adds the range validators only
+// when no such stricter MinValueValidator or MaxValueValidator is declared,
+// so that a value beyond both gives the one error of the stricter limit.
+func (f *Field) rangeValidator(v Validator, code string, bound int64) Validator {
+	return func(value any) error {
+		err := v(value)
+		if err == nil {
+			return nil
+		}
+		for _, custom := range f.Validators {
+			cerr := custom(value)
+			if cerr == nil {
+				continue
+			}
+			for _, ve := range validators.ToValidationError(cerr).ErrorList() {
+				if ve.Code != code {
+					continue
+				}
+				c, ok := validators.CompareValues(ve.Params["limit_value"], bound)
+				if ok && (code == "min_value" && c >= 0 || code == "max_value" && c <= 0) {
+					return nil
+				}
+			}
+		}
+		return err
+	}
 }
 
 // AllValidators returns f's built-in validators followed by any custom
@@ -297,6 +330,13 @@ func (f *Field) toCleanValue(value any) (any, error) {
 	unwrapped, isNull, _ := fieldValueState(f, value)
 	if isNull {
 		return value, nil
+	}
+	if f.Rel == nil && isIntegerKind(f.Kind) {
+		// Text converts to its integer, as Django's IntegerField.to_python
+		// does before the field validates the value.
+		if s, ok := unwrapped.(string); ok {
+			return toPythonInteger(f, s)
+		}
 	}
 	switch f.Kind {
 	case KindGenericIPAddress:

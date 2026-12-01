@@ -883,8 +883,16 @@ func bindField(d Dialect, f *Field, v any) (any, error) {
 	if f == nil {
 		return bindUntyped(v)
 	}
-	if s, ok := v.(string); ok && isIntegerKind(f.Kind) {
-		return parseIntegerValue(f, s)
+	if isIntegerKind(f.Kind) {
+		switch x := v.(type) {
+		case string:
+			return parseIntegerValue(f, x)
+		case []byte:
+			return parseIntegerValue(f, string(x))
+		}
+		if !isNumber(v) {
+			return nil, fmt.Errorf("orm: Field '%s' expected a number but got %#v", f.Attr, v)
+		}
 	}
 
 	switch f.Kind {
@@ -949,6 +957,17 @@ func bindField(d Dialect, f *Field, v any) (any, error) {
 		return vd.BindValue(f, v)
 	}
 	return bindUntyped(v)
+}
+
+// isNumber reports whether v is an integer, a float or a bool, which an
+// integer field takes as it is, or a driver.Valuer, whose value the driver
+// checks.
+func isNumber(v any) bool {
+	if _, ok := v.(driver.Valuer); ok {
+		return true
+	}
+	rv := reflect.ValueOf(v)
+	return rv.CanInt() || rv.CanUint() || rv.CanFloat() || rv.Kind() == reflect.Bool
 }
 
 // parseIntegerValue converts the text s, a value of the integer field f, to

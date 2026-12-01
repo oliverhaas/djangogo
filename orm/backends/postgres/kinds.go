@@ -12,6 +12,23 @@ import (
 // whose text cast includes hyphens.
 func (Dialect) HasNativeUUID() bool { return true }
 
+// IntegerFieldRange returns the range of the column ColumnType creates for
+// the integer kind k: SMALLINT, INTEGER or BIGINT, from 0 for a positive
+// kind. An int field has a BIGINT column, unlike Django's integer column.
+func (Dialect) IntegerFieldRange(k orm.Kind) (minVal, maxVal int64) {
+	switch k {
+	case orm.KindSmallInt:
+		return math.MinInt16, math.MaxInt16
+	case orm.KindPositiveSmallInt:
+		return 0, math.MaxInt16
+	case orm.KindPositiveInt:
+		return 0, math.MaxInt32
+	case orm.KindPositiveBigInt:
+		return 0, math.MaxInt64
+	}
+	return math.MinInt64, math.MaxInt64
+}
+
 // BindValue adapts typed Go values to PostgreSQL's wire expectations:
 //   - KindUUID -> canonical lowercase hyphenated string
 //   - KindDuration -> exact PostgreSQL INTERVAL text ("N microseconds")

@@ -1774,6 +1774,13 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - `orm.CountDeleted(&counts)` makes `Delete` report the number of deleted
   rows of each model, keyed by the label of the model, such as
   `"app.Model"`, as the dictionary that Django's `delete()` returns.
+- `orm.IntegerFieldRange(d, f)` returns the range of the column in which a
+  dialect stores an integer field, Django's
+  `connection.ops.integer_field_range`, through the optional
+  `IntegerRangeDialect` interface.
+- `MinValueValidator` and `MaxValueValidator` take a function without
+  arguments as the limit, such as `time.Now`, and call it on each
+  validation, as Django's callable `limit_value`.
 
 ### Changed
 
@@ -2261,6 +2268,23 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   converted to an integer, as Django's `IntegerField.get_prep_value` does,
   and text that holds no integer fails with "Field 'x' expected a number
   but got 'abc'".
+- A filter on an integer field with a value outside the range of its column
+  failed: on PostgreSQL with "unable to encode -32769 into binary format for
+  int2" for a small integer field, and on SQLite with "unsigned value
+  exceeds int64 range" for a `uint64` above the int64 range. `exact`, `gt`,
+  `gte`, `lt` and `lte` with such a value now match no row or every row
+  without a query, as Django's `IntegerFieldOverflow` lookups do.
+- A slice, map, struct or complex number as the value of an integer field
+  in `Filter` or `Update` failed in the driver with "unsupported type". It
+  now fails with "Field 'x' expected a number but got []int{}".
+- `Field.Clean` of an integer field returned text such as `"2"` unchanged
+  and let text that holds no integer, such as `"a"`, pass. It now converts
+  the text to an integer first, and such text fails with "“a” value must be
+  an integer.", as in Django.
+- An integer field with a stricter `MinValueValidator` or
+  `MaxValueValidator` in `Meta.Validators` reported two errors for a value
+  beyond both limits, one of them for the range of the field. It now
+  reports only the stricter limit, as Django does.
 
 ### Security
 

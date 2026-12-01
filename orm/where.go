@@ -70,6 +70,8 @@ func (n *whereNode) simplify() matchKind {
 			kind = ch.node.simplify()
 		case ch.pred.empty:
 			kind = matchNone
+		case ch.pred.full:
+			kind = matchAll
 		}
 		switch kind {
 		case matchNone:
@@ -103,6 +105,8 @@ func (n *whereNode) simplifyXor() matchKind {
 			kind = ch.node.simplify()
 		case ch.pred.empty:
 			kind = matchNone
+		case ch.pred.full:
+			kind = matchAll
 		}
 		switch kind {
 		case matchNone:
