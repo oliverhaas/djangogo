@@ -18,6 +18,12 @@ type m2mCoreFilter struct {
 	// targetFKCol refers to.
 	targetKey *Field
 	ownerPK   any
+	// sticky is the index of the Filter or Exclude call that follows the
+	// condition of the manager, which can reuse its join to the through
+	// table, as Django's _next_is_sticky makes the core filter and the next
+	// filter one: owner.tags.Filter("through__x", 1) reads the through rows
+	// of the owner.
+	sticky int
 }
 
 // manyConfig holds resolved options for M2M mutations.
@@ -112,6 +118,7 @@ func (c *manyCore) ownerRows() *query {
 		sourceField: c.sourceFK,
 		targetKey:   c.targetKey,
 		ownerPK:     c.ownerPK,
+		sticky:      len(q.filters),
 	}
 	return q
 }

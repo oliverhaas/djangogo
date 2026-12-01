@@ -2,6 +2,7 @@ package orm
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -374,6 +375,7 @@ func (c *compiler) addFilters() error {
 // introduced itself, as in Django's Query.add_q.
 func (c *compiler) filterTree() (*whereNode, error) {
 	root := &whereNode{conn: connAnd}
+	var coreJoin *join
 	if mf := c.q.m2mFilter; mf != nil && c.q.model != nil && mf.targetKey != nil {
 		h := hop{
 			fromColumn: mf.targetKey.Column,
@@ -385,6 +387,7 @@ func (c *compiler) filterTree() (*whereNode, error) {
 		// The join is one of its own, as that of Django's core filter of the
 		// manager: an And merge of another manager joins the table again.
 		joins := c.joins.setup([]hop{h}, map[*join]bool{})
+		coreJoin = joins[0]
 		arg, err := bindField(c.d, mf.sourceField, mf.ownerPK)
 		if err != nil {
 			return nil, err
@@ -446,6 +449,9 @@ func (c *compiler) filterTree() (*whereNode, error) {
 		}
 		existing := c.joins.innerJoins()
 		c.reuse = make(map[*join]bool)
+		if coreJoin != nil && i == c.q.m2mFilter.sticky {
+			c.reuse[coreJoin] = true
+		}
 		node, _, err := c.addQ(cond, false, false)
 		c.reuse = nil
 		if err != nil {
@@ -727,10 +733,37 @@ func (c *compiler) fieldPredicate(lookup string, transforms []string, col colNod
 	if len(transforms) > 0 {
 		return c.transformPredicate(lookup, transforms, col, field.Kind, value)
 	}
+	if path.relation {
+		if err := querySetModelError(value, path); err != nil {
+			return nil, err
+		}
+	}
 	if path.relation || field == nil || field.Rel != nil {
 		return c.buildPredicate(lookup, col, field, value, path.expectedModel())
 	}
 	return c.lookupPredicate(lookup, col, field.Kind, field, value, path.expectedModel())
+}
+
+// querySetModelError returns Django's error for a queryset value of a lookup
+// on the relation of path whose rows cannot stand for the rows of its
+// target, as Django's Query.check_related_objects refuses it, and nil for
+// any other value. A Values or ValuesList queryset selects its own columns,
+// so its model is not checked. On a primary key, such as the one-to-one
+// field that is the primary key of its model, the model of the field
+// qualifies too, as in Django's check_rel_lookup_compatibility.
+func querySetModelError(value any, path fieldPath) error {
+	sq, ok := value.(AnyQuerySet)
+	want := path.expectedModel()
+	if !ok || want == nil {
+		return nil
+	}
+	sub := sq.subquery()
+	if sub.values != nil || relLookupCompatible(sub.model, want) ||
+		path.field != nil && path.field.PrimaryKey && path.model != nil && relLookupCompatible(sub.model, path.model) {
+		return nil
+	}
+	return fmt.Errorf("orm: Cannot use QuerySet for \"%s\": Use a QuerySet for \"%s\".", //nolint:revive,staticcheck // Django's message
+		sub.model.Name(), want.Name())
 }
 
 // transformPredicate returns the predicate of lhs, a value of kind kind,

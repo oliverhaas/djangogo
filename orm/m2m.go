@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+
+	"github.com/oliverhaas/djangogo/validators"
 )
 
 // M2M declares a many-to-many relation from the enclosing model to T, the
@@ -500,11 +502,11 @@ func normalizeKeyArg(reg *Registry, targetModel *Model, key *Field, raw any) (an
 		case string:
 			n, err := strconv.ParseInt(v, 10, 64)
 			if err != nil {
-				return nil, fmt.Errorf("orm: Field '%s' expected a number but got '%s'", pkField.Attr, v)
+				return nil, fmt.Errorf("orm: Field '%s' expected a number but got %s.", pkField.Attr, validators.PyRepr(v)) //nolint:revive,staticcheck // Django's message
 			}
 			return n, nil
 		default:
-			return nil, fmt.Errorf("orm: Field '%s' expected a number but got '%v'", pkField.Attr, raw)
+			return nil, fmt.Errorf("orm: Field '%s' expected a number but got '%v'.", pkField.Attr, raw) //nolint:revive,staticcheck // Django's message
 		}
 	case KindChar, KindText, KindSlug, KindEmail, KindURL, KindFilePath:
 		switch v := raw.(type) {

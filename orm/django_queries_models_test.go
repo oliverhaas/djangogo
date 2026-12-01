@@ -2,6 +2,7 @@ package orm_test
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -228,6 +229,13 @@ func qModels() []any {
 		&qValid{}, &qX{}, &qY{}, &qManagedModel{}, &qDetail{}, &qMember{}, &qChild{}, &qSharedConnection{},
 		&qPointerA{}, &qPointerB{}, &qSimpleCategory{}, &qSpecialCategory{}, &qCategoryItem{}, &qBaseUser{}, &qStaff{},
 		&qStaffUser{}, &qPerson{}, &qCompany{}, &qEmployment{},
+		&qLoopX{}, &qLoopY{}, &qLoopZ{}, &qCustomPk{}, &qRelated{}, &qCustomPkTag{}, &qSingleObject{},
+		&qRelatedObject{}, &qPlaything{}, &qFood{}, &qEaten{}, &qProxyObjectA{}, &qChildObjectA{}, &qProxyObjectB{},
+		&qJob{}, &qJobResponsibilities{}, &qResponsibility{}, &qIdentifier{}, &qProgram{}, &qChannel{},
+		&qBook{}, &qChapter{}, &qParagraph{}, &qPage{}, &qMyObject{}, &qOrder{}, &qOrderItem{}, &qTask{},
+		&qTicket21203Parent{}, &qTicket21203Child{}, &qSchool{}, &qStudent{}, &qClassroom{},
+		&qTicket23605AParent{}, &qTicket23605A{}, &qTicket23605B{}, &qTicket23605C{},
+		&qIndividual{}, &qRelatedIndividual{},
 	)}
 }
 
@@ -455,8 +463,10 @@ type qCategoryItem struct {
 	Category orm.FK[qSimpleCategory] `orm:"on_delete=cascade"`
 }
 
-// qBaseUser is Django's BaseUser.
+// qBaseUser is Django's BaseUser. It embeds orm.RelCache, which holds the
+// StaffUser that SelectRelated loads across the reverse parent link.
 type qBaseUser struct {
+	orm.RelCache
 	ID         int64
 	Annotation orm.FK[qAnnotation] `orm:"null;blank;on_delete=cascade"`
 }
@@ -494,3 +504,304 @@ type qEmployment struct {
 	Employee orm.FK[qPerson]  `orm:"on_delete=cascade"`
 	Title    string           `orm:"max_length=128"`
 }
+
+// qLoopX is Django's LoopX, whose default ordering loops through LoopY.
+type qLoopX struct {
+	ID int64
+	Y  orm.FK[qLoopY] `orm:"on_delete=cascade"`
+}
+
+// Meta orders the rows by y, which LoopY orders by x.
+func (qLoopX) Meta() orm.Meta { return orm.Meta{Ordering: []string{"y"}} }
+
+// qLoopY is Django's LoopY.
+type qLoopY struct {
+	ID int64
+	X  orm.FK[qLoopX] `orm:"on_delete=cascade"`
+}
+
+// Meta orders the rows by x.
+func (qLoopY) Meta() orm.Meta { return orm.Meta{Ordering: []string{"x"}} }
+
+// qLoopZ is Django's LoopZ, ordered by a link to itself.
+type qLoopZ struct {
+	ID int64
+	Z  orm.FK[qLoopZ] `orm:"on_delete=cascade"`
+}
+
+// Meta orders the rows by z.
+func (qLoopZ) Meta() orm.Meta { return orm.Meta{Ordering: []string{"z"}} }
+
+// qCustomPk is Django's CustomPk, keyed by its name.
+type qCustomPk struct {
+	Name  string `orm:"pk;max_length=10"`
+	Extra string `orm:"max_length=10"`
+}
+
+// Meta orders the rows by name and extra.
+func (qCustomPk) Meta() orm.Meta { return orm.Meta{Ordering: []string{"name", "extra"}} }
+
+// qRelated is Django's Related.
+type qRelated struct {
+	ID     int64
+	Custom orm.FK[qCustomPk] `orm:"null;on_delete=cascade"`
+}
+
+// qCustomPkTag is Django's CustomPkTag.
+type qCustomPkTag struct {
+	ID       string `orm:"pk;max_length=20"`
+	CustomPk orm.M2M[qCustomPk]
+	Tag      string `orm:"max_length=20"`
+}
+
+// qSingleObject is Django's SingleObject.
+type qSingleObject struct {
+	ID   int64
+	Name string `orm:"max_length=10"`
+}
+
+// Meta orders the rows by name.
+func (qSingleObject) Meta() orm.Meta { return orm.Meta{Ordering: []string{"name"}} }
+
+// String returns the name, as Django's SingleObject.__str__ does.
+func (o qSingleObject) String() string { return o.Name }
+
+// qRelatedObject is Django's RelatedObject.
+type qRelatedObject struct {
+	ID     int64
+	Single orm.FK[qSingleObject] `orm:"null;on_delete=set_null"`
+	F      *int64                `orm:"null"`
+}
+
+// Meta orders the rows by single, which SingleObject orders by name.
+func (qRelatedObject) Meta() orm.Meta { return orm.Meta{Ordering: []string{"single"}} }
+
+// qPlaything is Django's Plaything.
+type qPlaything struct {
+	ID     int64
+	Name   string                 `orm:"max_length=10"`
+	Others orm.FK[qRelatedObject] `orm:"null;on_delete=set_null"`
+}
+
+// Meta orders the rows by others, which RelatedObject orders by single.
+func (qPlaything) Meta() orm.Meta { return orm.Meta{Ordering: []string{"others"}} }
+
+// String returns the name, as Django's Plaything.__str__ does.
+func (p qPlaything) String() string { return p.Name }
+
+// qFood is Django's Food.
+type qFood struct {
+	ID   int64
+	Name string `orm:"max_length=20;unique"`
+}
+
+// qEaten is Django's Eaten, which links to Food by its name.
+type qEaten struct {
+	ID   int64
+	Food orm.FK[qFood] `orm:"null;on_delete=set_null;to_field=name"`
+	Meal string        `orm:"max_length=20"`
+}
+
+// qProxyObjectA is Django's ProxyObjectA.
+type qProxyObjectA struct{ qObjectA }
+
+// Meta makes qProxyObjectA a proxy model.
+func (qProxyObjectA) Meta() orm.Meta { return orm.Meta{Proxy: true} }
+
+// qChildObjectA is Django's ChildObjectA, a multi-table child of ObjectA.
+type qChildObjectA struct{ qObjectA }
+
+// qProxyObjectB is Django's ProxyObjectB.
+type qProxyObjectB struct{ qObjectB }
+
+// Meta makes qProxyObjectB a proxy model.
+func (qProxyObjectB) Meta() orm.Meta { return orm.Meta{Proxy: true} }
+
+// qJob is Django's Job.
+type qJob struct {
+	ID   int64
+	Name string `orm:"max_length=20;unique"`
+}
+
+// qJobResponsibilities is Django's JobResponsibilities, the through model
+// of Responsibility.jobs, which links by name and description.
+type qJobResponsibilities struct {
+	ID             int64
+	Job            orm.FK[qJob]            `orm:"on_delete=cascade;to_field=name"`
+	Responsibility orm.FK[qResponsibility] `orm:"on_delete=cascade;to_field=description"`
+}
+
+// qResponsibility is Django's Responsibility.
+type qResponsibility struct {
+	ID          int64
+	Description string        `orm:"max_length=20;unique"`
+	Jobs        orm.M2M[qJob] `orm:"through=qJobResponsibilities;related_name=responsibilities"`
+}
+
+// qIdentifier is Django's Identifier.
+type qIdentifier struct {
+	ID   int64
+	Name string `orm:"max_length=100"`
+}
+
+// qProgram is Django's Program.
+type qProgram struct {
+	ID         int64
+	Identifier orm.O2O[qIdentifier] `orm:"on_delete=cascade"`
+}
+
+// qChannel is Django's Channel.
+type qChannel struct {
+	ID         int64
+	Programs   orm.M2M[qProgram]
+	Identifier orm.O2O[qIdentifier] `orm:"on_delete=cascade"`
+}
+
+// qBook is Django's Book.
+type qBook struct {
+	ID      int64
+	Title   string           `orm:"type=text"`
+	Chapter orm.FK[qChapter] `orm:"on_delete=cascade"`
+}
+
+// qChapter is Django's Chapter.
+type qChapter struct {
+	ID        int64
+	Title     string             `orm:"type=text"`
+	Paragraph orm.FK[qParagraph] `orm:"on_delete=cascade"`
+}
+
+// qParagraph is Django's Paragraph.
+type qParagraph struct {
+	ID   int64
+	Text string `orm:"type=text"`
+	Page orm.M2M[qPage]
+}
+
+// qPage is Django's Page.
+type qPage struct {
+	ID   int64
+	Text string `orm:"type=text"`
+}
+
+// qMyObject is Django's MyObject.
+type qMyObject struct {
+	ID        int64
+	Parent    orm.FK[qMyObject] `orm:"null;blank;on_delete=set_null;related_name=children"`
+	Data      string            `orm:"max_length=100"`
+	CreatedAt time.Time         `orm:"auto_now_add"`
+}
+
+// qOrder is Django's Order, keyed by an integer it sets itself.
+type qOrder struct {
+	ID   int64   `orm:"pk;type=int"`
+	Name *string `orm:"max_length=12;null;default="`
+}
+
+// Meta orders the rows by pk.
+func (qOrder) Meta() orm.Meta { return orm.Meta{Ordering: []string{"pk"}} }
+
+// qOrderItem is Django's OrderItem.
+type qOrderItem struct {
+	ID     int64
+	Order  orm.FK[qOrder] `orm:"on_delete=cascade;related_name=items"`
+	Status int64          `orm:"type=int"`
+}
+
+// Meta orders the rows by pk.
+func (qOrderItem) Meta() orm.Meta { return orm.Meta{Ordering: []string{"pk"}} }
+
+// qTask is Django's Task.
+type qTask struct {
+	ID      int64
+	Title   string            `orm:"max_length=10"`
+	Owner   orm.FK[qBaseUser] `orm:"on_delete=cascade;related_name=owner"`
+	Creator orm.FK[qBaseUser] `orm:"on_delete=cascade;related_name=creator"`
+	Note    orm.FK[qNote]     `orm:"null;blank;on_delete=cascade"`
+}
+
+// qTicket21203Parent is Django's Ticket21203Parent. It embeds orm.RelCache,
+// where an instance records the fields that Defer leaves out.
+type qTicket21203Parent struct {
+	orm.RelCache
+	Parentid   int64 `orm:"pk"`
+	ParentBool bool
+	Created    time.Time `orm:"auto_now"`
+}
+
+// qTicket21203Child is Django's Ticket21203Child.
+type qTicket21203Child struct {
+	Childid int64                      `orm:"pk"`
+	Parent  orm.FK[qTicket21203Parent] `orm:"on_delete=cascade"`
+}
+
+// qSchool is Django's School.
+type qSchool struct {
+	ID int64
+}
+
+// qStudent is Django's Student.
+type qStudent struct {
+	ID     int64
+	School orm.FK[qSchool] `orm:"on_delete=cascade"`
+}
+
+// qClassroom is Django's Classroom.
+type qClassroom struct {
+	ID            int64
+	Name          string            `orm:"max_length=20"`
+	HasBlackboard *bool             `orm:"null"`
+	School        orm.FK[qSchool]   `orm:"on_delete=cascade"`
+	Students      orm.M2M[qStudent] `orm:"related_name=classroom"`
+}
+
+// qTicket23605AParent is Django's Ticket23605AParent.
+type qTicket23605AParent struct {
+	ID int64
+}
+
+// qTicket23605A is Django's Ticket23605A, a multi-table child of
+// Ticket23605AParent.
+type qTicket23605A struct{ qTicket23605AParent }
+
+// qTicket23605B is Django's Ticket23605B.
+type qTicket23605B struct {
+	ID       int64
+	ModelaFk orm.FK[qTicket23605A] `orm:"on_delete=cascade"`
+	ModelcFk orm.FK[qTicket23605C] `orm:"on_delete=cascade"`
+	FieldB0  *int64                `orm:"type=int;null"`
+	FieldB1  bool                  `orm:"default=false"`
+}
+
+// qTicket23605C is Django's Ticket23605C.
+type qTicket23605C struct {
+	ID      int64
+	FieldC0 float64
+}
+
+// qIndividual is Django's Individual, whose table name has capitals.
+type qIndividual struct {
+	ID    int64
+	Alive bool
+}
+
+// Meta names the table with capitals, so every query quotes it.
+func (qIndividual) Meta() orm.Meta { return orm.Meta{Table: "Individual"} }
+
+// qRelatedIndividual is Django's RelatedIndividual.
+type qRelatedIndividual struct {
+	ID      int64
+	Related orm.FK[qIndividual] `orm:"on_delete=cascade;related_name=related_individual"`
+}
+
+// Meta names the table with capitals, so every query quotes it.
+func (qRelatedIndividual) Meta() orm.Meta { return orm.Meta{Table: "RelatedIndividual"} }
+
+// String returns the name, as Django's ObjectA.__str__ does.
+func (o qObjectA) String() string { return o.Name }
+
+// String returns the name, as Django's ObjectB.__str__ does.
+func (o qObjectB) String() string { return o.Name }
+
+// String returns the primary key, as Django's Order.__str__ does.
+func (o qOrder) String() string { return strconv.FormatInt(o.ID, 10) }

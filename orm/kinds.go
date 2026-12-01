@@ -17,6 +17,7 @@ import (
 
 	"github.com/oliverhaas/djangogo/internal/pyjson"
 	"github.com/oliverhaas/djangogo/timezone"
+	"github.com/oliverhaas/djangogo/validators"
 )
 
 /*
@@ -907,7 +908,7 @@ func bindField(d Dialect, f *Field, v any) (any, error) {
 			return parseIntegerValue(f, string(x))
 		}
 		if !isNumber(v) {
-			return nil, fmt.Errorf("orm: Field '%s' expected a number but got %#v", f.Attr, v)
+			return nil, fmt.Errorf("orm: Field '%s' expected a number but got %#v.", preparingField(f).Attr, v) //nolint:revive,staticcheck // Django's message
 		}
 	}
 
@@ -992,9 +993,25 @@ func isNumber(v any) bool {
 func parseIntegerValue(f *Field, s string) (int64, error) {
 	n, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
 	if err != nil {
-		return 0, fmt.Errorf("orm: Field '%s' expected a number but got '%s'", f.Attr, s)
+		return 0, fmt.Errorf("orm: Field '%s' expected a number but got %s.", //nolint:revive,staticcheck // Django's message
+			preparingField(f).Attr, validators.PyRepr(s))
 	}
 	return n, nil
+}
+
+// preparingField returns the field whose get_prep_value Django runs for a
+// value of f: f itself, or for a relation the field of the target that its
+// column holds, as Django's ForeignKey passes the value to that field. An
+// error about the value names this field.
+func preparingField(f *Field) *Field {
+	for f.Rel != nil && f.Rel.Target != nil && f.Rel.Kind != RelM2M {
+		key := f.Rel.Target.relatedKeyOf(f.Rel)
+		if key == nil || key == f {
+			break
+		}
+		f = key
+	}
+	return f
 }
 
 // adaptUnknown converts an argument of a raw query, whose field is not

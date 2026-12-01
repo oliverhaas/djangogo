@@ -360,17 +360,7 @@ func (p fieldPath) forwardKey() bool {
 // its field, or for a forward relation the kind of the field of the target
 // that the column holds, as Django's ForeignKey.get_col reads the column
 // with the target field.
-func (p fieldPath) valueKind() Kind {
-	f := p.field
-	for f.Rel != nil && f.Rel.Target != nil && f.Rel.Kind != RelM2M {
-		key := f.Rel.Target.relatedKeyOf(f.Rel)
-		if key == nil || key == f {
-			break
-		}
-		f = key
-	}
-	return f.Kind
-}
+func (p fieldPath) valueKind() Kind { return preparingField(p.field).Kind }
 
 // expectedModel returns the model type expected when a model instance is passed
 // as the filter value for this path, or nil when no model check applies.

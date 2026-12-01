@@ -176,9 +176,9 @@ func (c *compiler) existsNode(sub *query) (sqlNode, error) {
 
 // existsStmt builds the statement whose rows tell whether q matches any row,
 // as part of the query of parent, or on its own when parent is nil. As
-// Django's Query.exists does, it selects the constant 1, unless q is both
-// distinct and sliced, where the selected columns decide which rows there
-// are. A query that groups its rows by the keys of Values keeps that GROUP
+// Django's Query.exists does, it selects the constant 1. When q is both
+// distinct and sliced, it keeps the selected columns before the constant:
+// they decide which rows there are. A query that groups its rows by the keys of Values keeps that GROUP
 // BY. The statement has no ordering and a limit of one row, and it keeps the
 // offset of q. It reports errEmptyResultSet when q matches no row.
 func (q *query) existsStmt(parent *compiler) (*compiler, *selectStmt, error) {
@@ -201,9 +201,11 @@ func (q *query) existsStmt(parent *compiler) (*compiler, *selectStmt, error) {
 	var grouped []selectItem
 	switch {
 	case keepSelect:
-		if items, err = c.selectedItems(); err != nil {
+		kept, err := c.keptItems()
+		if err != nil {
 			return nil, nil, err
 		}
+		items = append(kept, items...)
 	case q.values != nil && q.values.groups && q.hasAggregates():
 		// The statement no longer selects what the rows are grouped by, so
 		// the GROUP BY cannot refer to it by position.
@@ -232,6 +234,17 @@ func (q *query) existsStmt(parent *compiler) (*compiler, *selectStmt, error) {
 		stmt.limit = 1
 	}
 	return c, stmt, nil
+}
+
+// keptItems returns what the query of c selects for its own rows: the items
+// of Values, or the columns of the model rows.
+func (c *compiler) keptItems() ([]selectItem, error) {
+	if c.q.values != nil {
+		items, _, err := c.valuesItems()
+		return items, err
+	}
+	items, _, err := c.rowsItems()
+	return items, err
 }
 
 // selectedItems returns what the query of c selects as a subquery: the items

@@ -95,6 +95,20 @@ func (c *compiler) splitExclude(path fieldPath, transforms []string, lookup stri
 		lhs:    inner,
 		rhs:    []sqlNode{colNode{join: outerJoin, field: &Field{Column: firstHop.fromColumn}}},
 	}
+	if reused := c.reusedJoin(outerJoin, firstHop); reused != nil {
+		// The filter reuses the join of the outer query, so the subquery
+		// reads the same rows of the relation: it matches them by their
+		// primary key, as Django's split_exclude does for an alias in
+		// can_reuse, and the conditions of the outer query on the join
+		// hold in the subquery too.
+		pk := firstHop.target.pk
+		reused.read = true
+		corrPred = &predicate{
+			lookup: lookupExact,
+			lhs:    colNode{join: subJS.base, field: pk},
+			rhs:    []sqlNode{colNode{join: reused, field: pk}},
+		}
+	}
 	children := []whereChild{{pred: pred}, {pred: corrPred}}
 	if firstHop.generic != nil && !firstHop.genericOnParent {
 		// The rows of a generic relation also need the owner's content type.
@@ -116,4 +130,17 @@ func (c *compiler) splitExclude(path fieldPath, transforms []string, lookup stri
 		limit: 1,
 	}
 	return &whereNode{conn: connAnd, children: []whereChild{{pred: &predicate{lookup: lookupExists, sub: stmt}}}}, nil
+}
+
+// reusedJoin returns the join of the outer query for the multi-valued hop h
+// from parent that the current Filter call can reuse, such as the join to
+// the through table of a many-to-many manager, or nil when it has none.
+func (c *compiler) reusedJoin(parent *join, h hop) *join {
+	if c.reuse == nil || h.target == nil || h.target.pk == nil || h.generic != nil || h.filtered != nil {
+		return nil
+	}
+	if j := c.joins.find(parent, h, c.reuse); j != nil && c.reuse[j] {
+		return j
+	}
+	return nil
 }

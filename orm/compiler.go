@@ -726,6 +726,9 @@ type selectStmt struct {
 	// clause: the statement of a combined query that matches no row, which
 	// the statement of a sliced union keeps.
 	never bool
+	// visible, when set, is the count of leading items that the statement
+	// returns: it selects them from itself as a derived table.
+	visible int
 }
 
 // build assembles the SELECT of items with the query's DISTINCT, GROUP BY,
@@ -832,7 +835,7 @@ func (c *compiler) resolveOrder(items []selectItem) ([]orderItem, error) {
 	terms := c.q.effectiveOrders()
 	out := make([]orderItem, 0, len(terms))
 	seen := make(map[string]bool, len(terms))
-	stack := map[*Model]bool{c.q.model: true}
+	stack := map[*Model]bool{}
 	for _, t := range terms {
 		var err error
 		out, err = c.appendOrderTerm(out, t, selected, seen, stack)
@@ -852,8 +855,10 @@ func selectedExprKey(d Dialect, n sqlNode) string { return "expr " + nodeKey(d, 
 // column. selected maps the alias of each selected item that has one, and the
 // selectedExprKey of its expression, to the alias: a term on a selected
 // expression is ordered by its position, as in Django. stack
-// tracks models on the active expansion chain to break cycles while allowing
-// sibling branches to reference the same model.
+// tracks the models on the active expansion chain, while sibling branches
+// can reference the same model: a default ordering that reaches a model of
+// the chain again would expand without end, and fails with Django's
+// FieldError.
 func (c *compiler) appendOrderTerm(out []orderItem, t orderTerm, selected map[string]string, seen map[string]bool, stack map[*Model]bool) ([]orderItem, error) {
 	if t.random {
 		return append(out, orderItem{random: true}), nil
@@ -881,7 +886,10 @@ func (c *compiler) appendOrderTerm(out []orderItem, t orderTerm, selected map[st
 		if err != nil {
 			return nil, err
 		}
-		if target := relatedOrderingTarget(t.key, p); target != nil && !stack[target] {
+		if target := relatedOrderingTarget(t.key, p); target != nil {
+			if stack[target] {
+				return nil, &FieldError{Model: c.q.model.Name(), Message: "Infinite loop caused by ordering."}
+			}
 			stack[target] = true
 			for _, sub := range target.ordering {
 				out, err = c.appendOrderTerm(out, relatedOrderTerm(t, sub), selected, seen, stack)
@@ -1287,6 +1295,10 @@ func columnsOf(n sqlNode) []sqlNode {
 // render writes the statement, wrapped in the statements that filter its
 // rows when the query filters against windows.
 func (s *selectStmt) render(w *sqlWriter) {
+	if s.visible > 0 {
+		s.renderVisible(w)
+		return
+	}
 	if len(s.parts) > 0 {
 		s.renderCompound(w)
 		return
@@ -1296,6 +1308,29 @@ func (s *selectStmt) render(w *sqlWriter) {
 		return
 	}
 	s.renderSelect(w)
+}
+
+// renderVisible writes the statement as a derived table and selects its
+// visible columns from it, as Django's SQLCompiler.as_sql does for a
+// subquery whose DISTINCT selects the ordering expressions as well.
+func (s *selectStmt) renderVisible(w *sqlWriter) {
+	w.write("SELECT ")
+	for i, it := range s.items[:s.visible] {
+		if i > 0 {
+			w.write(", ")
+		}
+		column := it.alias
+		if col, ok := it.node.(colNode); ok && column == "" {
+			column = col.field.Column
+		}
+		w.column(subqueryAlias, column)
+	}
+	inner := *s
+	inner.visible = 0
+	w.write(" FROM (")
+	inner.render(w)
+	w.write(") ")
+	w.ident(subqueryAlias)
 }
 
 // renderSelect writes the statement without the conditions against windows.
@@ -1547,6 +1582,16 @@ func (q *query) subselect(parent *compiler, lookup string) (*selectStmt, []outer
 	s, err := c.build(items, q.sliced() || len(q.distinctFields) > 0 || q.forUpdate)
 	if err != nil {
 		return nil, nil, err
+	}
+	if len(s.items) > len(items) {
+		// The DISTINCT selects the ordering expressions too: the derived
+		// table reads its columns by name.
+		for i := range items {
+			if _, ok := s.items[i].node.(colNode); !ok && s.items[i].alias == "" {
+				s.items[i].alias = "__col" + strconv.Itoa(i+1)
+			}
+		}
+		s.visible = len(items)
 	}
 	s.lockOf = lockOf
 	if c.empty {

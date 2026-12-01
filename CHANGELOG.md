@@ -2600,6 +2600,42 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - `Update` with an unsaved instance as the value of a foreign key failed
   with the message of a related filter. It now fails with Django's
   "Unsaved model instance <...> cannot be used in an ORM query."
+- A filter on a relation with an instance of a proxy of the related model,
+  or of a model that inherits from it or that it inherits from, failed with
+  "cannot query". The instance now matches by its primary key, as in Django.
+  An instance of an unrelated model fails with Django's message
+  `Cannot query "<object>": Must be "<Model>" instance.`
+- A filter on a relation with a QuerySet of an unrelated model, such as
+  `Filter("objecta__in", orm.Query[ObjectB](db))`, compared the primary keys
+  of the two models. It now fails with Django's message `Cannot use QuerySet
+  for "ObjectB": Use a QuerySet for "ObjectA".` A `Values` or `ValuesList`
+  queryset is not checked.
+- A Filter or Exclude across the through model on the QuerySet of a
+  many-to-many manager, such as
+  `orm.Related[Company](db, alex, "employers").Filter("employment__title", "Engineer")`,
+  read the through rows of every owner, so it returned companies where
+  another person had that title. The first Filter or Exclude after the
+  manager now reuses the join of the manager to the through table, as
+  Django's related managers do, and reads only the rows of the owner.
+- `OrderBy` on a foreign key to the model itself, such as `OrderBy("parent")`,
+  sorted by the key column, not by the default ordering of the parent. It now
+  sorts by the `Meta.Ordering` of the related model, as Django does. A
+  default ordering that loops through relations, such as a model ordered by
+  `y` whose related model is ordered by `x` back to it, no longer stops the
+  loop silently: the query fails with Django's FieldError "Infinite loop
+  caused by ordering."
+- A sliced subquery with `Distinct` and an `OrderBy` on a column it does not
+  select, such as `Filter("id__in", cats.Distinct().OrderBy("name").Limit(2))`,
+  failed with "sub-select returns 2 columns". The subquery now selects its
+  column from a derived table, as Django does.
+- `SelectRelated` of a multi-table child from its parent, such as
+  `SelectRelated("childobjecta")` on `ObjectA`, joined the table of the
+  parent a second time to read the inherited fields. It now reads them from
+  the parent row that the query already selects, as Django does.
+- The error for a value that is not a number in a filter on an integer field
+  or a foreign key, such as `Filter("author", "abc")`, now has Django's text
+  `Field 'id' expected a number but got 'abc'.` and names the key field of
+  the related model for a foreign key.
 
 ### Security
 

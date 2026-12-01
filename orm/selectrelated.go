@@ -1,6 +1,7 @@
 package orm
 
 import (
+	"slices"
 	"sort"
 	"strings"
 )
@@ -113,6 +114,24 @@ func (c *compiler) resolveSelectRelated(mask selectMask) ([]relPlan, error) {
 		}
 	}
 	return plans, nil
+}
+
+// relColumn returns the column of the field f of the model that r loads.
+// Across the reverse parent link of a multi-table child, a field that the
+// child inherits is read from the join of the parent that the relation
+// starts at, as Django's get_default_columns with from_parent reads the
+// columns of a parent that the query already selects, so the table of the
+// parent is not joined a second time. The primary key stays on the table
+// of the child, whose NULL tells that the parent has no child.
+func (c *compiler) relColumn(r relPlan, f *Field) colNode {
+	from, child := r.join.parent, r.join.model
+	if from != nil && r.rev != nil && r.rev.Field == child.parentLink && f.inheritedFrom != nil &&
+		f != child.pk && f.Column != f.inheritedFrom.pk.Column {
+		if p := from.model.ConcreteModel(); p == f.inheritedFrom || slices.Contains(p.Parents(), f.inheritedFrom) {
+			return c.fieldColumn(from, f)
+		}
+	}
+	return c.fieldColumn(r.join, f)
 }
 
 // selectRelatedStep finds the forward FK/O2O or reverse O2O relation of m
@@ -254,7 +273,7 @@ func (c *compiler) rowsItems() ([]selectItem, *rowPlan, error) {
 	}
 	for _, r := range plan.rels {
 		for _, f := range r.loaded() {
-			items = append(items, selectItem{node: c.fieldColumn(r.join, f)})
+			items = append(items, selectItem{node: c.relColumn(r, f)})
 		}
 	}
 	for _, name := range c.selectedAnnots(c.annotNames) {

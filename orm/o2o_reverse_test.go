@@ -211,7 +211,7 @@ func TestReverseQueryNameAndUncachedO2O(t *testing.T) {
 
 		// Wrong model instance passed to reverse filter fails.
 		_, err := orm.Query[revUnitAuthor](db).Filter("book_item", a1).All(ctx)
-		assertErrorContains(t, err, "must be")
+		assertErrorContains(t, err, "Must be")
 
 		// RelatedOne works on a model without RelCache (passes value or pointer).
 		bio, err := orm.RelatedOne[revUnitBio](ctx, db, *a1, "bio")

@@ -80,10 +80,11 @@ type qObjectB struct {
 }
 
 type qObjectC struct {
-	ID      int64
-	Name    string           `orm:"max_length=50"`
-	Objecta orm.FK[qObjectA] `orm:"null;on_delete=set_null"`
-	Objectb orm.FK[qObjectB] `orm:"null;on_delete=set_null"`
+	ID           int64
+	Name         string                `orm:"max_length=50"`
+	Objecta      orm.FK[qObjectA]      `orm:"null;on_delete=set_null"`
+	Objectb      orm.FK[qObjectB]      `orm:"null;on_delete=set_null"`
+	Childobjecta orm.FK[qChildObjectA] `orm:"null;on_delete=set_null;related_name=ca_pk"`
 }
 
 // qBaseAs returns the BaseA queryset, the start of every join promotion test.
@@ -249,15 +250,22 @@ func TestQueriesDisjunctionPromotionFExpression(t *testing.T) {
 	})
 }
 
+// qNullJoinFixture holds the rows of NullJoinPromotionOrTest.setUpTestData.
+type qNullJoinFixture struct {
+	d1     *qModelD
+	a1, a2 *qModelA
+}
+
 // qSetUpNullJoin creates the rows of NullJoinPromotionOrTest.setUpTestData.
-func qSetUpNullJoin(t *testing.T, db *orm.DB) {
+func qSetUpNullJoin(t *testing.T, db *orm.DB) *qNullJoinFixture {
 	t.Helper()
-	d1 := create(t, db, &qModelD{Name: "foo"})
+	f := &qNullJoinFixture{d1: create(t, db, &qModelD{Name: "foo"})}
 	d2 := create(t, db, &qModelD{Name: "bar"})
-	create(t, db, &qModelA{Name: "a1", D: fkTo[qModelD](d1.ID)})
+	f.a1 = create(t, db, &qModelA{Name: "a1", D: fkOf(f.d1)})
 	c := create(t, db, &qModelC{Name: "c"})
-	b := create(t, db, &qModelB{Name: "b", C: fkTo[qModelC](c.ID)})
-	create(t, db, &qModelA{Name: "a2", B: fkTo[qModelB](b.ID), D: fkTo[qModelD](d2.ID)})
+	b := create(t, db, &qModelB{Name: "b", C: fkOf(c)})
+	f.a2 = create(t, db, &qModelA{Name: "a2", B: fkOf(b), D: fkOf(d2)})
+	return f
 }
 
 // Ported from Django: tests/queries/tests.py::NullJoinPromotionOrTest.test_isnull_filter_promotion

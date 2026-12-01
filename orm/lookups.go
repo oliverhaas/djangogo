@@ -716,6 +716,24 @@ func plainValue(reg *Registry, field *Field, value any) (any, error) {
 	return plainValueForModel(reg, field, nil, value)
 }
 
+// relLookupCompatible reports whether an instance of m can stand for a row
+// of target in a related lookup, Django's check_rel_lookup_compatibility: m
+// and target share their concrete model, as a proxy model and its concrete
+// model do, or one is an ancestor of the other under multi-table
+// inheritance, whose rows share the primary key. The models of two
+// registries, such as those of two databases, are the same model when they
+// describe the same Go type.
+func relLookupCompatible(m, target *Model) bool {
+	mc, tc := m.ConcreteModel(), target.ConcreteModel()
+	return sameModel(mc, tc) ||
+		slices.ContainsFunc(mc.Parents(), func(p *Model) bool { return sameModel(p, tc) }) ||
+		slices.ContainsFunc(tc.Parents(), func(p *Model) bool { return sameModel(p, mc) })
+}
+
+// sameModel reports whether a and b describe the same model, in one
+// registry or in two.
+func sameModel(a, b *Model) bool { return a == b || a.goType != nil && a.goType == b.goType }
+
 // plainValueForModel is plainValue with an optional expectedModel override
 // (used for reverse relations and O2O primary-key filters).
 func plainValueForModel(reg *Registry, field *Field, expectedModel *Model, value any) (any, error) {
@@ -744,8 +762,9 @@ func plainValueForModel(reg *Registry, field *Field, expectedModel *Model, value
 	if want == nil && field != nil && field.Rel != nil && field.Rel.Target != nil {
 		want = field.Rel.Target
 	}
-	if want != nil && want != m {
-		return nil, fmt.Errorf("orm: cannot query %q: must be %q instance", m.Name(), want.Name())
+	if want != nil && !relLookupCompatible(m, want) {
+		return nil, fmt.Errorf("orm: Cannot query \"%s\": Must be \"%s\" instance.", //nolint:revive,staticcheck // Django's message
+			Label(m, value), want.Name())
 	}
 	if rv.Kind() == reflect.Pointer {
 		rv = rv.Elem()
