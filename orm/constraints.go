@@ -434,7 +434,7 @@ func (c UniqueConstraint) validate(ctx context.Context, db *DB, m *Model, rv ref
 		if err != nil || skip {
 			return err
 		}
-		against, err := instanceValues(db.Dialect(), m, rv, adding)
+		against, err := instanceValues(db, m, rv, adding)
 		if err != nil {
 			return err
 		}
@@ -623,6 +623,13 @@ func refsExcluded(m *Model, name string, exclude map[string]bool, cond Cond, exp
 		if exclude[r.name] || (r.name != "pk" && exclude[r.field.Attr]) {
 			return true, nil
 		}
+		// A generated field takes its value from the fields that its
+		// expression reads.
+		if r.field.Generated != nil {
+			if skip, err := refsExcluded(m, name, exclude, Cond{}, *r.field.Generated); err != nil || skip {
+				return skip, err
+			}
+		}
 	}
 	return false, nil
 }
@@ -666,10 +673,18 @@ func (v *instanceValue) render(w *sqlWriter) {
 
 // instanceValues returns the values of the fields of the instance rv. With
 // adding, a field of the new object that leaves its column to its database
-// default has that default, as Django's DatabaseDefault does.
-func instanceValues(d Dialect, m *Model, rv reflect.Value, adding bool) (map[*Field]*instanceValue, error) {
+// default has that default, as Django's DatabaseDefault does. A generated
+// field has its expression over the values of the other fields, as in
+// Django's _get_field_expression_map.
+func instanceValues(db *DB, m *Model, rv reflect.Value, adding bool) (map[*Field]*instanceValue, error) {
+	d := db.Dialect()
 	out := make(map[*Field]*instanceValue, len(m.fields))
+	var generated []*Field
 	for _, f := range m.fields {
+		if f.Generated != nil {
+			generated = append(generated, f)
+			continue
+		}
 		fv := rv.FieldByIndex(f.Index)
 		if adding && f.usesDBDefault(fv) {
 			n, err := resolveDBDefault(d, f)
@@ -700,6 +715,13 @@ func instanceValues(d Dialect, m *Model, rv reflect.Value, adding bool) (map[*Fi
 		}
 		out[f] = &instanceValue{field: f, value: arg}
 	}
+	for _, f := range generated {
+		n, err := resolveAgainst(db, m, out, *f.Generated)
+		if err != nil {
+			return nil, fmt.Errorf("orm: generated field %s: %w", f.Name, err)
+		}
+		out[f] = &instanceValue{field: f, node: n}
+	}
 	return out, nil
 }
 
@@ -729,7 +751,7 @@ var errOverConstraint = errors.New("orm: a constraint condition must not use a w
 // holds, as it does for a CHECK constraint (Django's Q.check). adding
 // reports that rv is a new object.
 func holdsFor(ctx context.Context, db *DB, m *Model, rv reflect.Value, adding bool, cond Cond) (bool, error) {
-	against, err := instanceValues(db.Dialect(), m, rv, adding)
+	against, err := instanceValues(db, m, rv, adding)
 	if err != nil {
 		return false, err
 	}

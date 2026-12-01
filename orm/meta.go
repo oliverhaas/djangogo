@@ -125,6 +125,13 @@ type Meta struct {
 	// reads no field; see Expr.AllowedDefault. A field with a db_default=
 	// tag cannot have one.
 	DBDefault map[string]Expr
+	// Generated declares the expressions of generated fields, keyed like
+	// Choices (Django's GeneratedField(expression=...)): the database
+	// computes the column from the other fields of the row, such as
+	// F("A").Add(F("B")). The field takes the tag generated=stored or
+	// generated=virtual, Django's db_persist, and no default. The
+	// expression reads only fields of the table of the model.
+	Generated map[string]Expr
 	// OnDeleteSet declares the value that the delete of a target row gives a
 	// foreign key tagged on_delete=set, Django's on_delete=SET(callable): a
 	// primary key of the target or a pointer to an object of it, nil for
@@ -188,7 +195,8 @@ type Meta struct {
 	// promotion, without Abstract. A model that declares one gets only the
 	// options of the fields of the base (Choices, ChoicesFunc, Validators,
 	// ErrorMessages, LimitChoicesTo, LimitChoicesToFunc, DefaultFunc,
-	// DBDefault, OnDeleteSet, UploadTo, Storage and Path); to extend the
+	// DBDefault, Generated, OnDeleteSet, UploadTo, Storage and Path); to
+	// extend the
 	// Meta of the base, start from it and clear Abstract:
 	//	m := CommonInfo{}.Meta()
 	//	m.Abstract = false

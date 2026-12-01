@@ -1366,7 +1366,7 @@ func genericCastType(d Dialect, gr *GenericRelation, onParent bool) string {
 func castType(d Dialect, f *Field) string {
 	bare := *f
 	bare.Column, bare.Null, bare.Unique, bare.PrimaryKey = "", true, false, false
-	bare.DBDefault = nil
+	bare.DBDefault, bare.Generated = nil, nil
 	if bare.Kind == KindAuto {
 		bare.Kind = KindBigInt
 	}

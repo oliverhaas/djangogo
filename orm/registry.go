@@ -300,6 +300,11 @@ func (r *Registry) RegisterApp(app string, model any) (*Model, error) {
 		privateFields: privateFields,
 		genericRels:   genericRels,
 	}
+	for _, f := range fields {
+		if f.inheritedFrom == nil {
+			f.owner = m
+		}
+	}
 	options := lay.bases
 	if !inherited {
 		options = append(options, fieldOptions{meta: meta})

@@ -147,6 +147,17 @@ type Field struct {
 	// BulkCreate read it back into the field where the database returns
 	// the inserted values. It is nil for a field without one.
 	DBDefault *Expr
+	// Generated is the expression of a generated column, Django's
+	// GeneratedField: the database computes the value of the column from
+	// the other columns of its row. A generated= tag makes the field
+	// generated and Meta.Generated gives the expression. Create and Save
+	// leave the column out and read the computed value back into the
+	// field; Update leaves it out. It is nil for an ordinary field.
+	Generated *Expr
+	// DBPersist reports whether the database stores the value of a
+	// generated column (the tag generated=stored) or computes it on each
+	// read (generated=virtual), Django's db_persist.
+	DBPersist bool
 	// AutoNowAdd stamps a KindDateTime field with the current time on Create only.
 	AutoNowAdd bool
 	// AutoNow stamps a KindDateTime field with the current time on every Create
@@ -266,6 +277,12 @@ type Field struct {
 	// hasDBDefaultRaw is set.
 	dbDefaultRaw    string
 	hasDBDefaultRaw bool
+	// generatedTag reports whether a generated= tag made the field
+	// generated, before Meta.Generated gives its expression.
+	generatedTag bool
+	// owner is the model whose table holds the column of the field, the
+	// model whose fields the expression of a generated field reads.
+	owner *Model
 }
 
 // DefaultValue returns the default of f, Django's Field.get_default: what
@@ -420,8 +437,36 @@ func parseStructField(sf reflect.StructField, index []int) (*Field, bool, error)
 		f.Editable = false
 		f.Blank = true
 	}
+	if f.generatedTag {
+		if err := checkGeneratedTag(f, sf.Name, tag); err != nil {
+			return nil, false, err
+		}
+		f.Editable = false
+		f.Blank = true
+	}
 
 	return f, true, nil
+}
+
+// checkGeneratedTag refuses the options of the tag of a generated field
+// that Django's GeneratedField refuses with a ValueError: an editable
+// field, a default and a database default. A generated field cannot be an
+// auto field either.
+func checkGeneratedTag(f *Field, fieldName, tag string) error {
+	for token := range strings.SplitSeq(tag, ";") {
+		if strings.TrimSpace(token) == "editable=true" {
+			return fmt.Errorf("orm: field %s: GeneratedField cannot be editable.", fieldName) //nolint:revive,staticcheck // Django's message
+		}
+	}
+	switch {
+	case f.HasDefault || f.AutoNow || f.AutoNowAdd:
+		return fmt.Errorf("orm: field %s: GeneratedField cannot have a default.", fieldName) //nolint:revive,staticcheck // Django's message
+	case f.DBDefault != nil:
+		return fmt.Errorf("orm: field %s: GeneratedField cannot have a database default.", fieldName) //nolint:revive,staticcheck // Django's message
+	case f.Kind == KindAuto || f.PrimaryKey:
+		return fmt.Errorf("orm: field %s: a generated field cannot be the primary key", fieldName)
+	}
+	return nil
 }
 
 // applyCommonTagOption applies a tag token that is valid on both scalar and
@@ -525,6 +570,16 @@ func applyTagOption(f *Field, fieldName, token string) error {
 		}
 		e := Value(val)
 		f.DBDefault = &e
+	case strings.HasPrefix(token, "generated="):
+		switch token[len("generated="):] {
+		case "stored":
+			f.DBPersist = true
+		case "virtual":
+			f.DBPersist = false
+		default:
+			return fmt.Errorf("orm: field %s: GeneratedField.db_persist must be True or False.", fieldName) //nolint:revive,staticcheck // Django's message
+		}
+		f.generatedTag = true
 	default:
 		return fmt.Errorf("orm: field %s: unknown tag option %q", fieldName, token)
 	}

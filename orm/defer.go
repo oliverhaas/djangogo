@@ -403,7 +403,7 @@ func markLoaded(m *Model, sv reflect.Value, fields []*Field) {
 // its deferred fields holds its zero value, Django's "Cannot retrieve deferred
 // field from an unsaved model": the value of the field is not known.
 func checkInsertDeferred(m *Model, sv reflect.Value) error {
-	for _, name := range deferredOf(m, sv) {
+	for _, name := range deferredStored(m, sv) {
 		if f, ok := lookupField(m, name); ok && sv.FieldByIndex(f.Index).IsZero() {
 			return fmt.Errorf("orm: cannot retrieve deferred field '%s' from an unsaved model", name)
 		}

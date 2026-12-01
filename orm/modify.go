@@ -136,6 +136,10 @@ func (q *query) updatePlan(pairs []any) (*updatePlan, error) {
 				Message: "cannot resolve keyword '" + key + "' into field. Choices are: " + fieldChoices(q.model, nil),
 			}
 		}
+		// Omit generated fields, as Django's add_update_fields does.
+		if f.Generated != nil {
+			continue
+		}
 		if f.inheritedFrom == nil {
 			value, err := c.assignedValue(f, pairs[i+1])
 			if err != nil {
@@ -154,7 +158,7 @@ func (q *query) updatePlan(pairs []any) (*updatePlan, error) {
 		}
 		ru.sets = append(ru.sets, updateAssignment{field: f, value: value})
 	}
-	if c.empty {
+	if c.empty || len(plan.local) == 0 && len(plan.related) == 0 {
 		return nil, errEmptyResultSet
 	}
 	return plan, nil

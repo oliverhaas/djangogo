@@ -704,7 +704,9 @@ func cleanFieldsInternal(ctx context.Context, db *DB, m *Model, instance any, ex
 	adding := instanceAdding(m, rv, cfg)
 	errs := map[string][]*ValidationError{}
 	for _, f := range m.fields {
-		if exclude[f.Attr] {
+		// Django's clean_fields skips the generated fields, whose values
+		// the database computes.
+		if exclude[f.Attr] || f.Generated != nil {
 			continue
 		}
 		fv := rv.FieldByIndex(f.Index)

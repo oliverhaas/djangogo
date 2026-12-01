@@ -22,6 +22,7 @@ func NewStateModel(app, name, table string, fields []*Field) *Model {
 	for _, f := range fields {
 		cp := *f
 		cp.Index = nil
+		cp.owner = m
 		if cp.Attr == "" {
 			cp.Attr = naming.SnakeCase(cp.Name)
 		}

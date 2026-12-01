@@ -282,6 +282,9 @@ func applyModelMeta(m *Model, meta Meta, options []fieldOptions) error {
 	if err := checkOnDeleteValues(m); err != nil {
 		return err
 	}
+	if err := checkGeneratedFields(m); err != nil {
+		return err
+	}
 
 	return applyManagers(m, meta)
 }

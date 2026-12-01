@@ -40,8 +40,9 @@ func (Dialect) SupportsReturning() bool { return true }
 //
 // Rules:
 //   - KindAuto -> "BIGSERIAL PRIMARY KEY"
-//   - Otherwise: base type + the database default of DBDefault + optional
-//     constraints (NOT NULL, PRIMARY KEY, UNIQUE)
+//   - Otherwise: base type + the database default of DBDefault + the
+//     generated clause of a generated field or NOT NULL + optional
+//     constraints (PRIMARY KEY, UNIQUE)
 func (d Dialect) ColumnType(f *orm.Field) string {
 	if f.Kind == orm.KindAuto {
 		return "BIGSERIAL PRIMARY KEY"
@@ -121,7 +122,14 @@ func (d Dialect) ColumnType(f *orm.Field) string {
 		b.WriteString(def)
 	}
 
-	if !f.Null {
+	// A generated column takes the generated clause in place of NOT NULL,
+	// as Django writes it. An invalid expression renders nothing here;
+	// CreateTable reports its error before it writes the statement.
+	switch gen, err := orm.GeneratedSQL(d, f); {
+	case gen != "" && err == nil:
+		b.WriteByte(' ')
+		b.WriteString(gen)
+	case f.Generated == nil && !f.Null:
 		b.WriteString(" NOT NULL")
 	}
 

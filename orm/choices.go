@@ -168,7 +168,7 @@ func applyWithChoices(modelName string, byName, byAttr, byColumn map[string]*Fie
 
 // applyMetaFieldHooks applies Meta.Choices, Meta.ChoicesFunc, Meta.Validators,
 // Meta.ErrorMessages, Meta.LimitChoicesTo, Meta.LimitChoicesToFunc,
-// Meta.DefaultFunc, Meta.DBDefault, Meta.OnDeleteSet, Meta.UploadTo,
+// Meta.DefaultFunc, Meta.DBDefault, Meta.Generated, Meta.OnDeleteSet, Meta.UploadTo,
 // Meta.Storage and Meta.Path to the model's fields during registration. A non-nil under limits them to the
 // fields under that index sequence, those of an embedded abstract base: a
 // key that names a field of the model that replaces a field of the base is
@@ -263,6 +263,9 @@ func applyMetaFieldHooks(m *Model, meta Meta, under []int) error {
 		if !ok || fn == nil {
 			continue
 		}
+		if f.generatedTag {
+			return fmt.Errorf("orm: model %s field %s: GeneratedField cannot have a default.", m.name, f.Name) //nolint:revive,staticcheck // Django's message
+		}
 		if f.HasDefault {
 			return fmt.Errorf("orm: model %s: field %q cannot have both a default= tag and Meta.DefaultFunc", m.name, f.Name)
 		}
@@ -280,10 +283,26 @@ func applyMetaFieldHooks(m *Model, meta Meta, under []int) error {
 		if !ok {
 			continue
 		}
+		if f.generatedTag {
+			return fmt.Errorf("orm: model %s field %s: GeneratedField cannot have a database default.", m.name, f.Name) //nolint:revive,staticcheck // Django's message
+		}
 		if f.DBDefault != nil || f.hasDBDefaultRaw {
 			return fmt.Errorf("orm: model %s: field %q cannot have both a db_default= tag and Meta.DBDefault", m.name, f.Name)
 		}
 		f.DBDefault = &e
+	}
+	for fieldName, e := range meta.Generated {
+		f, ok, err := metaField(m, "Generated", fieldName, under)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			continue
+		}
+		if !f.generatedTag {
+			return fmt.Errorf("orm: model %s: Meta.Generated names field %q, which has no tag generated=stored or generated=virtual", m.name, fieldName)
+		}
+		f.Generated = &e
 	}
 	for fieldName, fn := range meta.OnDeleteSet {
 		f, ok, err := metaField(m, "OnDeleteSet", fieldName, under)

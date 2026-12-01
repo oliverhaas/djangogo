@@ -1873,6 +1873,15 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   column with it and alter it when it changes, and the columns of foreign
   keys and auto-created many-to-many tables follow the collation of the key
   they refer to. Run `makemigrations` after adding the tag.
+- A model takes fields whose values the database computes, Django's
+  `GeneratedField`. Tag the field `generated=stored` or `generated=virtual`
+  (Django's `db_persist`) and give its expression in `orm.Meta.Generated`,
+  such as `orm.F("a").Add(orm.F("b"))`. Create, BulkCreate and Save read
+  the computed value back into the field; Save reads it only when a field
+  that the expression reads changes. Update and FullClean skip the field,
+  and constraint validation computes it from the expression. PostgreSQL
+  supports only `generated=stored`. A default, a database default or
+  `editable=true` on such a field is refused with Django's message.
 
 ### Changed
 

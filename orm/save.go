@@ -190,7 +190,7 @@ func saveObject(ctx context.Context, db *DB, m *Model, v reflect.Value, opts []S
 		return err
 	}
 	forced := len(cfg.updateFields) > 0
-	if deferred := deferredOf(m, v); !forced && len(deferred) > 0 {
+	if deferred := deferredStored(m, v); !forced && len(deferred) > 0 {
 		fields = slices.DeleteFunc(fields, func(f *Field) bool {
 			return slices.Contains(deferred, attname(f)) && v.FieldByIndex(f.Index).IsZero()
 		})
@@ -240,12 +240,14 @@ func saveObject(ctx context.Context, db *DB, m *Model, v reflect.Value, opts []S
 }
 
 // saveFields returns the fields Save writes: every field but the primary
-// keys of the tables of m, or the ones named by UpdateFields.
+// keys of the tables of m and the generated fields, or the ones named by
+// UpdateFields. An update leaves out a generated field that UpdateFields
+// names, as Django's _save_table does.
 func saveFields(m *Model, keys []string) ([]*Field, error) {
 	if len(keys) == 0 {
 		fields := make([]*Field, 0, len(m.fields))
 		for _, f := range m.fields {
-			if !f.PrimaryKey {
+			if !f.PrimaryKey && f.Generated == nil {
 				fields = append(fields, f)
 			}
 		}
@@ -270,6 +272,7 @@ func saveFields(m *Model, keys []string) ([]*Field, error) {
 // of the table of part with v's key, or checks that the row exists when
 // there are no fields. It reports whether the row exists.
 func (db *DB) updatePart(ctx context.Context, m *Model, part tablePart, v reflect.Value, fields []*Field) (bool, error) {
+	fields = slices.DeleteFunc(slices.Clone(fields), (*Field).IsGenerated)
 	if len(fields) > 0 {
 		return db.updateRow(ctx, m, part, v, fields)
 	}
@@ -303,7 +306,10 @@ func (db *DB) insertParts(ctx context.Context, m *Model, v reflect.Value, from i
 }
 
 // updateRow writes the given fields of the struct v to the row of the table
-// of part with v's key. It reports whether such a row exists.
+// of part with v's key. It reports whether such a row exists. The generated
+// fields of the table whose expressions read one of fields get the values
+// that the database computes, where it can return them, as Django's
+// _save_table returns them.
 func (db *DB) updateRow(ctx context.Context, m *Model, part tablePart, v reflect.Value, fields []*Field) (bool, error) {
 	w := newSQLWriter(db.dialect)
 	w.write("UPDATE ")
@@ -333,6 +339,13 @@ func (db *DB) updateRow(ctx context.Context, m *Model, part tablePart, v reflect
 		return false, fmt.Errorf("orm: update %s: %w", m.Name(), err)
 	}
 	w.param(pkArg)
+	returning, err := generatedReading(part, fields)
+	if err != nil {
+		return false, fmt.Errorf("orm: update %s: %w", m.Name(), err)
+	}
+	if len(returning) > 0 && db.dialect.SupportsReturning() {
+		return db.updateReturning(ctx, m, v, returning, w)
+	}
 	result, err := db.conn(ctx).ExecContext(ctx, w.String(), w.args...)
 	if err != nil {
 		return false, fmt.Errorf("orm: update %s: %w", m.Name(), err)
@@ -342,6 +355,37 @@ func (db *DB) updateRow(ctx context.Context, m *Model, part tablePart, v reflect
 		return false, fmt.Errorf("orm: update %s: rows affected: %w", m.Name(), err)
 	}
 	return affected > 0, nil
+}
+
+// updateReturning runs the UPDATE of w with a RETURNING clause of the
+// columns of returning and writes them into v. It reports whether the
+// UPDATE found the row.
+func (db *DB) updateReturning(ctx context.Context, m *Model, v reflect.Value, returning []*Field, w *sqlWriter) (bool, error) {
+	w.write(" RETURNING ")
+	targets := make([]any, len(returning))
+	for i, f := range returning {
+		if i > 0 {
+			w.write(", ")
+		}
+		w.ident(f.Column)
+		targets[i] = fieldTarget(db.dialect, v, f)
+	}
+	rows, err := db.conn(ctx).QueryContext(ctx, w.String(), w.args...)
+	if err != nil {
+		return false, fmt.Errorf("orm: update %s: %w", m.Name(), err)
+	}
+	defer func() { _ = rows.Close() }()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return false, fmt.Errorf("orm: update %s: %w", m.Name(), db.classify(err))
+		}
+		return false, nil
+	}
+	if err := rows.Scan(targets...); err != nil {
+		return false, fmt.Errorf("orm: update %s: %w", m.Name(), err)
+	}
+	markLoaded(m, v, returning)
+	return true, rows.Close()
 }
 
 // insert writes the structs in objs, instances of m, as one INSERT
@@ -382,7 +426,7 @@ func (db *DB) insert(ctx context.Context, m *Model, part tablePart, objs []refle
 			returning = append(returning, pk)
 		}
 		for _, f := range part.fields {
-			if f.DBDefault != nil {
+			if f.DBDefault != nil || f.Generated != nil {
 				returning = append(returning, f)
 			}
 		}
@@ -413,13 +457,14 @@ func (db *DB) insert(ctx context.Context, m *Model, part tablePart, objs []refle
 }
 
 // insertFields returns the fields of part whose columns an insert of objs
-// names: all but a generated key and a column that every row leaves to its
-// database default. Such a column stays when it is the last one of an
-// insert of several rows, which DEFAULT VALUES cannot write.
+// names: all but a generated key, the generated fields and a column that
+// every row leaves to its database default. Such a column stays when it is
+// the last one of an insert of several rows, which DEFAULT VALUES cannot
+// write.
 func insertFields(part tablePart, objs []reflect.Value, generated bool) []*Field {
 	all := make([]*Field, 0, len(part.fields))
 	for _, f := range part.fields {
-		if generated && f == part.pk {
+		if generated && f == part.pk || f.Generated != nil {
 			continue
 		}
 		all = append(all, f)
