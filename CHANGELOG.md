@@ -1860,6 +1860,14 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   cannot reach the relation through such a name. It also warns about a
   `related_name` on a symmetrical many-to-many field to the model itself,
   which has no reverse accessor (`fields.W345`).
+- `check` reports more field mistakes, as Django does: `max_length` on an
+  integer field, which has no effect (`fields.W122`); `blank` on an IP
+  address field that is not nullable, whose blank values the database
+  stores as NULL (`fields.E150`); a date, time or datetime default within
+  ten seconds of now, which was likely meant to be the current time and
+  belongs in `Meta.DefaultFunc` (`fields.W161`); a named group of choices
+  that holds another group (`fields.E005`); and an auto field that is not
+  the primary key (`fields.E100`).
 
 ### Changed
 
@@ -2189,6 +2197,14 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - `Meta.Validators` for a many-to-many field fails at registration with
   Django's message "ManyToManyField does not support validators." instead
   of "names unknown field".
+- A date, time or datetime field with `auto_now` or `auto_now_add` and a
+  default (a `default=` tag or `Meta.DefaultFunc`) fails at registration
+  with Django's message "The options auto_now, auto_now_add, and default
+  are mutually exclusive." Before, the default was accepted and the
+  automatic value replaced it. `auto_now` with `auto_now_add` gets the same
+  message. A `decimal_places=` tag greater than `max_digits=` fails with
+  Django's message "'max_digits' must be greater or equal to
+  'decimal_places'."
 
 ### Fixed
 
@@ -2424,6 +2440,8 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - `check` did not report a many-to-many field to a model that is not
   registered, such as an abstract model. It now reports it as for a foreign
   key (`fields.E300`).
+- `check` did not report a choice value in a named group that does not fit
+  `max_length` (`fields.E009`). It now reads the values of the groups.
 
 ### Security
 

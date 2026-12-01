@@ -51,16 +51,22 @@ func (*ValidChoices) Choices() map[string][]orm.Choice {
 }
 
 // LongChoices is the model of CharFieldTests.test_choices_in_max_length: the
-// value "ABC" does not fit max_length=2.
+// value "ABC" of Field and the value "Longer" in a group of Group do not fit
+// max_length=2.
 type LongChoices struct {
 	ID    int64
 	Field string `orm:"max_length=2"`
+	Group string `orm:"max_length=2"`
 }
 
-// Choices declares the choices of Field.
+// Choices declares the choices of Field and the named groups of Group.
 func (*LongChoices) Choices() map[string][]orm.Choice {
 	return map[string][]orm.Choice{
 		"Field": {{Value: "ABC", Label: "Value Too Long!"}, {Value: "OK", Label: "Good"}},
+		"Group": {
+			orm.ChoiceGroup("Nested", orm.Choice{Value: "OK", Label: "Good"}, orm.Choice{Value: "Longer", Label: "Longer"}),
+			orm.ChoiceGroup("Grouped", orm.Choice{Value: "Bad", Label: "Bad"}),
+		},
 	}
 }
 
@@ -114,18 +120,25 @@ func TestCharFieldNegativeMaxLength(t *testing.T) {
 }
 
 // TestCharFieldChoicesInMaxLength reports a choice value longer than
-// max_length, with the length of the longest value. Django's second field has
-// grouped choices, which the ORM does not have; the port keeps the first.
+// max_length, with the length of the longest value, the values in named
+// groups included.
 //
 // Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::CharFieldTests.test_choices_in_max_length
 func TestCharFieldChoicesInMaxLength(t *testing.T) {
 	reg := modelRegistry(t, invalidModelsApp, &LongChoices{})
 
-	assertMessages(t, modelMessages(reg), checks.Error(
-		"'max_length' is too small to fit the longest value in 'choices' (3 characters).",
-		checks.Obj("invalid_models_tests.LongChoices.field"),
-		checks.ID("fields.E009"),
-	))
+	assertMessages(t, modelMessages(reg),
+		checks.Error(
+			"'max_length' is too small to fit the longest value in 'choices' (3 characters).",
+			checks.Obj("invalid_models_tests.LongChoices.field"),
+			checks.ID("fields.E009"),
+		),
+		checks.Error(
+			"'max_length' is too small to fit the longest value in 'choices' (6 characters).",
+			checks.Obj("invalid_models_tests.LongChoices.group"),
+			checks.ID("fields.E009"),
+		),
+	)
 }
 
 // TestFileFieldValidDefaultCase accepts a file field without options.

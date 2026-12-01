@@ -404,9 +404,10 @@ func parseStructField(sf reflect.StructField, index []int) (*Field, bool, error)
 		return nil, false, err
 	}
 
-	// auto_now and auto_now_add are mutually exclusive (Django raises the same).
-	if f.AutoNow && f.AutoNowAdd {
-		return nil, false, fmt.Errorf("orm: field %s: auto_now and auto_now_add are mutually exclusive", sf.Name)
+	// auto_now, auto_now_add and a default are mutually exclusive, as
+	// Django's check reports (fields.E160).
+	if f.AutoNow && (f.AutoNowAdd || f.HasDefault) || f.AutoNowAdd && f.HasDefault {
+		return nil, false, fmt.Errorf("orm: field %s: %s", sf.Name, autoNowDefaultMessage)
 	}
 	// Django marks auto-stamped fields editable=False (and blank=True): the ORM
 	// owns their value, so a form must neither show nor require them.

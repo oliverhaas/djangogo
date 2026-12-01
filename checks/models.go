@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -340,6 +341,9 @@ func checkField(reg *orm.Registry, m *orm.Model, f *orm.Field, dbs checkDBs) []M
 			ID("fields.E007"),
 		))
 	}
+	if f.Rel == nil {
+		messages = append(messages, checkKindOptions(f, obj)...)
+	}
 	if f.Kind == orm.KindChar {
 		messages = append(messages, checkMaxLength(f, obj)...)
 	}
@@ -394,18 +398,35 @@ func checkFieldName(f *orm.Field, obj Option) []Message {
 	return nil
 }
 
-// checkChoices reports a choice value that does not fit max_length
-// (fields.E009). A field without a length (MaxLength 0, Django's None) holds
-// any value.
+// checkChoices reports a named group of choices that holds a group
+// (fields.E005) and a choice value that does not fit max_length
+// (fields.E009), the values in named groups included. A field without a
+// length (MaxLength 0, Django's None) holds any value, and only string
+// values count, as in Django.
 func checkChoices(f *orm.Field, obj Option) []Message {
-	if len(f.Choices) == 0 || f.MaxLength == 0 {
+	if len(f.Choices) == 0 {
 		return nil
 	}
 	longest := 0
 	for _, choice := range f.Choices {
-		longest = max(longest, utf8.RuneCountInString(choice.Value))
+		entries := []orm.Choice{choice}
+		if len(choice.Group) > 0 {
+			entries = choice.Group
+		}
+		for _, entry := range entries {
+			if len(entry.Group) > 0 {
+				return []Message{Error(
+					"'choices' must be a mapping of actual values to human readable names or an iterable containing (actual value, human readable name) tuples.",
+					obj,
+					ID("fields.E005"),
+				)}
+			}
+			if _, isString := entry.Raw.(string); entry.Raw == nil || isString {
+				longest = max(longest, utf8.RuneCountInString(entry.Value))
+			}
+		}
 	}
-	if longest <= f.MaxLength {
+	if f.MaxLength == 0 || longest <= f.MaxLength {
 		return nil
 	}
 	return []Message{Error(
@@ -898,3 +919,96 @@ func checkConstraints(m *orm.Model, dbs checkDBs) []Message {
 	}
 	return messages
 }
+
+// checkKindOptions reports the options that do not fit the kind of a scalar
+// field, as the checks of Django's field classes do: an auto field that is
+// not the primary key (fields.E100), a max_length on an integer field, which
+// has no effect (fields.W122), blank on an IP address field that is not
+// nullable (fields.E150) and a fixed date, time or datetime default near now
+// (fields.W161).
+func checkKindOptions(f *orm.Field, obj Option) []Message {
+	var messages []Message
+	if f.Kind == orm.KindAuto && !f.PrimaryKey {
+		messages = append(messages, Error("AutoFields must set primary_key=True.", obj, ID("fields.E100")))
+	}
+	if isIntegerKind(f.Kind) && f.MaxLength != 0 {
+		messages = append(messages, Warning(
+			fmt.Sprintf("'max_length' is ignored when used with %s.", f.Kind.FieldClassName()),
+			Hint("Remove 'max_length' from field"),
+			obj,
+			ID("fields.W122"),
+		))
+	}
+	if f.Kind == orm.KindGenericIPAddress && f.Blank && !f.Null {
+		messages = append(messages, Error(
+			"GenericIPAddressFields cannot have blank=True if null=False, as blank values are stored as nulls.",
+			obj,
+			ID("fields.E150"),
+		))
+	}
+	if isFixedDefault(f) {
+		messages = append(messages, Warning(
+			"Fixed default value provided.",
+			Hint("It seems you set a fixed date / time / datetime value as default for this field. This may not be what you want. If you want to have the current date as default, use `timezone.Now` in Meta.DefaultFunc"),
+			obj,
+			ID("fields.W161"),
+		))
+	}
+	return messages
+}
+
+// isIntegerKind reports whether k is the kind of one of Django's integer
+// fields, an auto field included.
+func isIntegerKind(k orm.Kind) bool {
+	switch k {
+	case orm.KindAuto, orm.KindInt, orm.KindSmallInt, orm.KindBigInt,
+		orm.KindPositiveSmallInt, orm.KindPositiveInt, orm.KindPositiveBigInt:
+		return true
+	}
+	return false
+}
+
+// isFixedDefault reports whether the default of a date, time or datetime
+// field is a value within ten seconds of now, as Django's
+// _check_fix_default_value: such a default was likely meant to be the
+// current time. It compares in UTC, and a date with the dates of that
+// window. A default function is not checked.
+func isFixedDefault(f *orm.Field) bool {
+	if !f.HasDefault || f.DefaultFunc != nil {
+		return false
+	}
+	now := time.Now().UTC()
+	lower, upper := now.Add(-fixedDefaultOffset), now.Add(fixedDefaultOffset)
+	inDates := func(d orm.Date) bool {
+		return d.Compare(orm.DateFromTime(lower)) >= 0 && d.Compare(orm.DateFromTime(upper)) <= 0
+	}
+	inTimes := func(t time.Time) bool { return !t.Before(lower) && !t.After(upper) }
+	switch f.Kind {
+	case orm.KindDate:
+		switch v := f.Default.(type) {
+		case time.Time:
+			return inDates(orm.DateFromTime(v.UTC()))
+		case orm.Date:
+			return inDates(v)
+		}
+	case orm.KindDateTime:
+		switch v := f.Default.(type) {
+		case time.Time:
+			return inTimes(v)
+		case orm.Date:
+			return inDates(v)
+		}
+	case orm.KindTime:
+		switch v := f.Default.(type) {
+		case time.Time:
+			return inTimes(v)
+		case orm.Time:
+			return inTimes(time.Date(now.Year(), now.Month(), now.Day(), v.Hour, v.Minute, v.Second, v.Nanosecond, time.UTC))
+		}
+	}
+	return false
+}
+
+// fixedDefaultOffset is the distance from now within which a date, time or
+// datetime default counts as fixed, Django's ten seconds.
+const fixedDefaultOffset = 10 * time.Second

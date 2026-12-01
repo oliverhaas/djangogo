@@ -273,6 +273,10 @@ func isIntegerKind(k Kind) bool {
 	}
 }
 
+// autoNowDefaultMessage is Django's message for a field with more than one
+// of auto_now, auto_now_add and a default (fields.E160).
+const autoNowDefaultMessage = "The options auto_now, auto_now_add, and default are mutually exclusive. Only one of these options may be present."
+
 // isTemporalAutoKind reports whether k supports auto_now and auto_now_add.
 func isTemporalAutoKind(k Kind) bool {
 	return k == KindDateTime || k == KindDate || k == KindTime
@@ -611,8 +615,7 @@ func applyTypeTag(f *Field, fieldName, typeName string) error {
 // parsed.
 func validateFieldOptions(f *Field, fieldName string) error {
 	if f.Kind == KindDecimal && f.MaxDigits > 0 && f.DecimalPlaces > f.MaxDigits {
-		return fmt.Errorf("orm: field %s: decimal_places (%d) must not exceed max_digits (%d)",
-			fieldName, f.DecimalPlaces, f.MaxDigits)
+		return fmt.Errorf("orm: field %s: 'max_digits' must be greater or equal to 'decimal_places'.", fieldName) //nolint:revive,staticcheck // Django's message
 	}
 	if f.UnpackIPv4 && f.Protocol != "" && f.Protocol != "both" {
 		return fmt.Errorf("orm: field %s: unpack_ipv4 requires protocol=both", fieldName)

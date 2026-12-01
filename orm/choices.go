@@ -266,6 +266,9 @@ func applyMetaFieldHooks(m *Model, meta Meta, under []int) error {
 		if f.HasDefault {
 			return fmt.Errorf("orm: model %s: field %q cannot have both a default= tag and Meta.DefaultFunc", m.name, f.Name)
 		}
+		if f.AutoNow || f.AutoNowAdd {
+			return fmt.Errorf("orm: model %s field %s: %s", m.name, f.Name, autoNowDefaultMessage)
+		}
 		f.HasDefault = true
 		f.DefaultFunc = fn
 	}
