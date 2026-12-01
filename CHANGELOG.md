@@ -1881,7 +1881,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   that the expression reads changes. Update and FullClean skip the field,
   and constraint validation computes it from the expression. PostgreSQL
   supports only `generated=stored`. A default, a database default or
-  `editable=true` on such a field is refused with Django's message.
+  `editable=true` on such a field is refused with Django's message. The
+  `check` command reports a `generated=virtual` field on a PostgreSQL
+  database (fields.E221) and the problems of its column options in one
+  error (fields.E223) and one warning (fields.W224).
 
 ### Changed
 

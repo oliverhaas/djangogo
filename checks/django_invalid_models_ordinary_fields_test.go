@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/oliverhaas/djangogo/checks"
+	"github.com/oliverhaas/djangogo/conf"
 	"github.com/oliverhaas/djangogo/orm"
 )
 
@@ -532,3 +533,156 @@ func TestJSONFieldValidDefault(t *testing.T) {
 // No Go counterpart: tests/invalid_models_tests/test_ordinary_fields.py::InvalidDBDefaultTests.test_db_default_expression_required_db_features
 //
 // Go: Meta has no required_db_features.
+
+// gfStored is the Model of GeneratedFieldTests.test_not_supported and
+// test_not_supported_stored: Field is the stored copy of Name.
+type gfStored struct {
+	ID    int64
+	Name  int32
+	Field int32  `orm:"generated=stored"`
+	A     string `orm:"type=text"`
+}
+
+// Meta gives Field its expression.
+func (gfStored) Meta() orm.Meta {
+	return orm.Meta{Generated: map[string]orm.Expr{"Field": orm.F("name")}}
+}
+
+// gfVirtual is the Model of GeneratedFieldTests.test_not_supported_virtual:
+// Field is the virtual copy of Name.
+type gfVirtual struct {
+	ID    int64
+	Name  int32
+	Field int32  `orm:"generated=virtual"`
+	A     string `orm:"type=text"`
+}
+
+// Meta gives Field its expression.
+func (gfVirtual) Meta() orm.Meta {
+	return orm.Meta{Generated: map[string]orm.Expr{"Field": orm.F("name")}}
+}
+
+// Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::GeneratedFieldTests.test_not_supported and test_not_supported_stored
+//
+// Go: both backends have stored generated columns, so neither reports
+// fields.E220 or fields.E222.
+func TestGeneratedFieldNotSupported(t *testing.T) {
+	reg := modelRegistry(t, invalidModelsApp, &gfStored{})
+	assertMessages(t, databaseMessages(reg, conf.DriverSQLite))
+	assertMessages(t, databaseMessages(reg, conf.DriverPostgres))
+}
+
+// Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::GeneratedFieldTests.test_not_supported_virtual
+//
+// Go: the check runs with a database: SQLite has virtual generated columns,
+// PostgreSQL has none.
+func TestGeneratedFieldNotSupportedVirtual(t *testing.T) {
+	reg := modelRegistry(t, invalidModelsApp, &gfVirtual{})
+	assertMessages(t, modelMessages(reg))
+	assertMessages(t, databaseMessages(reg, conf.DriverSQLite))
+	assertMessages(t, databaseMessages(reg, conf.DriverPostgres), checks.Error(
+		"PostgreSQL does not support non-persisted GeneratedFields.",
+		checks.Hint("Set db_persist=True on the field."),
+		checks.Obj("invalid_models_tests.gfVirtual.field"),
+		checks.ID("fields.E221"),
+	))
+}
+
+// No Go counterpart: tests/invalid_models_tests/test_ordinary_fields.py::GeneratedFieldTests.test_not_supported_stored_required_db_features
+// No Go counterpart: tests/invalid_models_tests/test_ordinary_fields.py::GeneratedFieldTests.test_not_supported_virtual_required_db_features
+//
+// Go: Meta has no required_db_features.
+
+// gfBadDecimal is the Model of GeneratedFieldTests.test_output_field_check_error.
+type gfBadDecimal struct {
+	ID    int64
+	Value orm.Decimal `orm:"max_digits=5;decimal_places=2"`
+	Field orm.Decimal `orm:"max_digits=-1;decimal_places=-1;generated=stored"`
+}
+
+// Meta gives Field its expression.
+func (gfBadDecimal) Meta() orm.Meta {
+	return orm.Meta{Generated: map[string]orm.Expr{"Field": orm.F("value").Mul(2)}}
+}
+
+// Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::GeneratedFieldTests.test_output_field_check_error
+//
+// Go: registration refuses the first bad option of the column, where
+// Django's check reports both in fields.E223 (fields.E131, fields.E133).
+func TestGeneratedFieldOutputFieldCheckError(t *testing.T) {
+	assertRegisterError(t, `invalid max_digits "-1": must be a positive integer`, &gfBadDecimal{})
+}
+
+// gfLPad is the Model of
+// GeneratedFieldTests.test_output_field_charfield_unlimited_error.
+type gfLPad struct {
+	ID    int64
+	Name  string `orm:"max_length=255"`
+	Field string `orm:"generated=stored"`
+}
+
+// Meta gives Field its expression.
+func (gfLPad) Meta() orm.Meta {
+	return orm.Meta{Generated: map[string]orm.Expr{"Field": orm.LPad("name", 7, orm.Value("xy"))}}
+}
+
+// Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::GeneratedFieldTests.test_output_field_charfield_unlimited_error
+//
+// Go: a string field without a max_length tag has a length of 255, so the
+// port clears the length in the metadata, as
+// TestCharFieldMissingMaxLength does. No backend has unlimited string
+// fields, so the error is the one of Django's other backends.
+func TestGeneratedFieldOutputFieldCharFieldUnlimitedError(t *testing.T) {
+	reg := modelRegistry(t, invalidModelsApp, &gfLPad{})
+	assertMessages(t, modelMessages(reg))
+	field(t, reg, &gfLPad{}, "Field").MaxLength = 0
+	assertMessages(t, modelMessages(reg), checks.Error(
+		"GeneratedField.output_field has errors:\n    CharFields must define a 'max_length' attribute. (fields.E120)",
+		checks.Obj("invalid_models_tests.gfLPad.field"),
+		checks.ID("fields.E223"),
+	))
+}
+
+// gfIntMaxLength is the Model of
+// GeneratedFieldTests.test_output_field_check_warning.
+type gfIntMaxLength struct {
+	ID    int64
+	Value int32
+	Field int32 `orm:"max_length=40;generated=stored"`
+}
+
+// Meta gives Field its expression.
+func (gfIntMaxLength) Meta() orm.Meta {
+	return orm.Meta{Generated: map[string]orm.Expr{"Field": orm.F("value").Mul(2)}}
+}
+
+// Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::GeneratedFieldTests.test_output_field_check_warning
+func TestGeneratedFieldOutputFieldCheckWarning(t *testing.T) {
+	reg := modelRegistry(t, invalidModelsApp, &gfIntMaxLength{})
+	assertMessages(t, modelMessages(reg), checks.Warning(
+		"GeneratedField.output_field has warnings:\n    'max_length' is ignored when used with IntegerField. (fields.W122)",
+		checks.Obj("invalid_models_tests.gfIntMaxLength.field"),
+		checks.ID("fields.W224"),
+	))
+}
+
+// gfIPAddress is a generated IP address field, which is blank and not
+// nullable.
+type gfIPAddress struct {
+	ID    int64
+	Addr  string `orm:"type=generic_ip"`
+	Field string `orm:"type=generic_ip;generated=stored"`
+}
+
+// Meta gives Field its expression.
+func (gfIPAddress) Meta() orm.Meta {
+	return orm.Meta{Generated: map[string]orm.Expr{"Field": orm.F("addr")}}
+}
+
+// TestGeneratedFieldIPAddressBlank checks that a generated IP address field
+// gets no fields.E150: Django's GeneratedField is blank, its output field
+// is not.
+func TestGeneratedFieldIPAddressBlank(t *testing.T) {
+	reg := modelRegistry(t, invalidModelsApp, &gfIPAddress{})
+	assertMessages(t, modelMessages(reg))
+}

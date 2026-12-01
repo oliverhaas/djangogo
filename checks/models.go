@@ -325,8 +325,8 @@ func checkOrdering(m *orm.Model) []Message {
 // checkField returns the messages of one field in the order of Django's
 // Field.check, followed by the checks of its field class: CharField for a
 // string field with a length, FileField for a file field, FilePathField
-// for a file path field, ForeignKey for a relation. dbs holds the databases
-// of the run.
+// for a file path field, ForeignKey for a relation, GeneratedField for a
+// generated field. dbs holds the databases of the run.
 func checkField(reg *orm.Registry, m *orm.Model, f *orm.Field, dbs checkDBs) []Message {
 	obj := Obj(m.Label() + "." + f.Attr)
 	messages := checkFieldName(f, obj)
@@ -341,6 +341,21 @@ func checkField(reg *orm.Registry, m *orm.Model, f *orm.Field, dbs checkDBs) []M
 			ID("fields.E007"),
 		))
 	}
+	output := checkColumnKind(f, obj)
+	if f.Generated != nil {
+		output = checkGenerated(m, f, obj, dbs, output)
+	}
+	messages = append(messages, output...)
+	if f.Rel != nil {
+		messages = append(messages, checkRelation(reg, m, f, obj)...)
+	}
+	return messages
+}
+
+// checkColumnKind returns the checks of the kind of f and its options, the
+// ones that Django's GeneratedField runs on its output_field.
+func checkColumnKind(f *orm.Field, obj Option) []Message {
+	var messages []Message
 	if f.Rel == nil {
 		messages = append(messages, checkKindOptions(f, obj)...)
 	}
@@ -357,8 +372,52 @@ func checkField(reg *orm.Registry, m *orm.Model, f *orm.Field, dbs checkDBs) []M
 			ID("fields.E140"),
 		))
 	}
-	if f.Rel != nil {
-		messages = append(messages, checkRelation(reg, m, f, obj)...)
+	return messages
+}
+
+// checkGenerated returns the messages of f, a generated field: a virtual
+// generated field on a PostgreSQL database that the routers let the model
+// migrate to (fields.E221), then the errors of output, the checks of its
+// kind, joined into one error (fields.E223) and its warnings joined into one
+// warning (fields.W224), without their hints. Both backends have stored
+// generated columns, so neither reports fields.E220 or fields.E222.
+func checkGenerated(m *orm.Model, f *orm.Field, obj Option, dbs checkDBs, output []Message) []Message {
+	var messages []Message
+	if !f.DBPersist {
+		for _, alias := range dbs.postgres {
+			if dbs.router.AllowMigrateModel(alias, m) {
+				messages = append(messages, Error(
+					"PostgreSQL does not support non-persisted GeneratedFields.",
+					Hint("Set db_persist=True on the field."),
+					obj,
+					ID("fields.E221"),
+				))
+			}
+		}
+	}
+	const separator = "\n    "
+	var errs, warnings []string
+	for _, msg := range output {
+		switch msg.Level {
+		case LevelError:
+			errs = append(errs, msg.Msg+" ("+msg.ID+")")
+		case LevelWarning:
+			warnings = append(warnings, msg.Msg+" ("+msg.ID+")")
+		}
+	}
+	if len(errs) > 0 {
+		messages = append(messages, Error(
+			"GeneratedField.output_field has errors:"+separator+strings.Join(errs, separator),
+			obj,
+			ID("fields.E223"),
+		))
+	}
+	if len(warnings) > 0 {
+		messages = append(messages, Warning(
+			"GeneratedField.output_field has warnings:"+separator+strings.Join(warnings, separator),
+			obj,
+			ID("fields.W224"),
+		))
 	}
 	return messages
 }
@@ -925,7 +984,8 @@ func checkConstraints(m *orm.Model, dbs checkDBs) []Message {
 // not the primary key (fields.E100), a max_length on an integer field, which
 // has no effect (fields.W122), blank on an IP address field that is not
 // nullable (fields.E150) and a fixed date, time or datetime default near now
-// (fields.W161).
+// (fields.W161). A generated field is always blank, and the output field of
+// Django's GeneratedField is not, so fields.E150 skips it.
 func checkKindOptions(f *orm.Field, obj Option) []Message {
 	var messages []Message
 	if f.Kind == orm.KindAuto && !f.PrimaryKey {
@@ -939,7 +999,7 @@ func checkKindOptions(f *orm.Field, obj Option) []Message {
 			ID("fields.W122"),
 		))
 	}
-	if f.Kind == orm.KindGenericIPAddress && f.Blank && !f.Null {
+	if f.Kind == orm.KindGenericIPAddress && f.Blank && !f.Null && f.Generated == nil {
 		messages = append(messages, Error(
 			"GenericIPAddressFields cannot have blank=True if null=False, as blank values are stored as nulls.",
 			obj,
