@@ -136,6 +136,11 @@ func (c *compiler) resolveAnnotations(filters, merges int) error {
 		}
 		c.annotKinds[a.name] = c.annotationKind(a.expr, n)
 		c.annots[a.name] = n
+		if !a.alias {
+			if err := c.checkOutputType(n); err != nil {
+				return err
+			}
+		}
 		if a.alias {
 			if c.aliases == nil {
 				c.aliases = map[string]bool{}
@@ -265,9 +270,6 @@ func (c *compiler) resolveExpr(e Expr) (sqlNode, error) {
 		}
 		right, err := c.resolveExpr(*e.right)
 		if err != nil {
-			return nil, err
-		}
-		if err := c.checkCombinedTypes(e.op, left.vtype(), right.vtype()); err != nil {
 			return nil, err
 		}
 		n := binaryNode{op: e.op, left: left, right: right}
@@ -406,20 +408,97 @@ func (c *compiler) setTemporalTemplate(n *binaryNode) error {
 	return nil
 }
 
-// checkCombinedTypes refuses arithmetic between a float and a decimal, whose
-// result type Django cannot infer either.
-func (c *compiler) checkCombinedTypes(op string, left, right valueType) error {
-	if !slices.Contains([]string{"+", "-", "*", "/", "%"}, op) {
-		return nil
+// combinedType returns the type of left op right by Django's table of
+// combinations (_connector_combinations): numbers of one type, an integer
+// with a float or a decimal, the bitwise operators on integers, two
+// durations, and the dates, times of day and durations of temporalResult.
+// ok is false for a combination that the table does not hold, such as text
+// and a date, or a float and a decimal.
+func combinedType(op string, left, right valueType) (valueType, bool) {
+	if t, ok := temporalResult(op, left, right); ok {
+		return t, true
 	}
-	names := map[valueType]string{typeFloat: "FloatField", typeDecimal: "DecimalField"}
-	if left == right || names[left] == "" || names[right] == "" {
-		return nil
+	numeric := func(t valueType) bool { return t == typeInt || t == typeFloat || t == typeDecimal }
+	switch op {
+	case "+", "-", "*", "/", "%":
+		switch {
+		case left == right && numeric(left):
+			return left, true
+		case left == typeDuration && right == typeDuration && (op == "+" || op == "-"):
+			return typeDuration, true
+		case left == typeInt && numeric(right):
+			return right, true
+		case right == typeInt && numeric(left):
+			return left, true
+		}
+	case opPow:
+		if left == right && numeric(left) {
+			return left, true
+		}
+	case "&", "|", opBitXor, opShiftLeft, opShiftRight:
+		if left == typeInt && right == typeInt {
+			return typeInt, true
+		}
 	}
-	return &FieldError{
-		Model: c.q.model.Name(),
-		Message: fmt.Sprintf("cannot infer type of '%s' expression involving these types: %s, %s; "+
-			"Cast one of them", op, names[left], names[right]),
+	return typeUnknown, false
+}
+
+// checkOutputType returns Django's FieldError for an arithmetic expression
+// of n whose operand types combinedType does not combine. Django resolves
+// the type of an expression where the query reads its value, a selected
+// annotation or an aggregate, and not in an update or a filter. An operand
+// of unknown type, such as Value(nil), passes. An ExpressionWrapper or a
+// Cast sets the type and ends the search.
+func (c *compiler) checkOutputType(n sqlNode) error {
+	switch n := n.(type) {
+	case binaryNode:
+		for _, side := range []sqlNode{n.left, n.right} {
+			if err := c.checkOutputType(side); err != nil {
+				return err
+			}
+		}
+		left, right := n.left.vtype(), n.right.vtype()
+		if left == typeUnknown || right == typeUnknown {
+			return nil
+		}
+		if _, ok := combinedType(n.op, left, right); ok {
+			return nil
+		}
+		return &FieldError{Model: c.q.model.Name(), Message: fmt.Sprintf(
+			"Cannot infer type of '%s' expression involving these types: %s, %s. You must set output_field.",
+			n.op, outputClass(n.left), outputClass(n.right))}
+	case aggNode:
+		// An aggregate other than Count takes the type of its argument.
+		if n.arg != nil && n.fn != "COUNT" {
+			return c.checkOutputType(n.arg)
+		}
+	}
+	return nil
+}
+
+// outputClass returns the name of the Django field class of the value of n
+// for the message of checkOutputType: the class of the field of a column or
+// of the argument of Sum, Min or Max, and otherwise the class that Django
+// gives a value of the type, such as IntegerField for an integer and
+// CharField for text.
+func outputClass(n sqlNode) string {
+	switch n := n.(type) {
+	case colNode:
+		if n.field.Rel == nil {
+			return n.field.Kind.FieldClassName()
+		}
+	case aggNode:
+		if n.arg != nil && (n.fn == "SUM" || n.fn == "MIN" || n.fn == "MAX") {
+			return outputClass(n.arg)
+		}
+	}
+	switch t := n.vtype(); t {
+	case typeInt:
+		return "IntegerField"
+	case typeString:
+		return "CharField"
+	default:
+		return valueKind(t).FieldClassName()
 	}
 }
 

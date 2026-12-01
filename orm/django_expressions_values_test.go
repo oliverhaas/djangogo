@@ -247,3 +247,12 @@ func expNumberIDs(t *testing.T, qs *orm.QuerySet[expNumber]) []int64 {
 	}
 	return ids
 }
+
+// Ported from Django: tests/expressions/tests.py::CombinedExpressionTests.test_mixed_char_date_with_annotate
+func TestCombinedExpressionMixedCharDateWithAnnotate(t *testing.T) {
+	djangotest.EachDB(t, expModels(), func(t *testing.T, db *orm.DB) {
+		qs := orm.Query[expExperiment](db).Annotate("nonsense", orm.F("name").Add(orm.F("assigned")))
+		_, err := qs.All(context.Background())
+		assertFieldError(t, err, "Cannot infer type of '+' expression involving these types: CharField, DateField. You must set output_field.")
+	})
+}

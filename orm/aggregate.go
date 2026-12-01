@@ -42,6 +42,9 @@ func (q *query) aggregateSQL(aggs []annotation) (string, []any, []valueType, err
 		items := make([]selectItem, len(aggs))
 		for i, a := range aggs {
 			n, err := c.resolveExpr(a.expr)
+			if err == nil {
+				err = c.checkOutputType(n)
+			}
 			if err != nil {
 				return "", nil, nil, err
 			}
@@ -103,6 +106,9 @@ func (q *query) aggregateSQL(aggs []annotation) (string, []any, []valueType, err
 			return "", nil, nil, err
 		}
 		n, err := c.resolveExpr(e)
+		if err == nil {
+			err = c.checkOutputType(n)
+		}
 		if err != nil {
 			return "", nil, nil, err
 		}

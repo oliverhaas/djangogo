@@ -2242,6 +2242,14 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   message. A `decimal_places=` tag greater than `max_digits=` fails with
   Django's message "'max_digits' must be greater or equal to
   'decimal_places'."
+- An annotation or an aggregate whose arithmetic combines types that
+  Django's table of combinations does not hold, such as text and a date, a
+  boolean and a number, or a duration and an integer, now fails with
+  Django's message, such as "Cannot infer type of '+' expression involving
+  these types: CharField, DateField. You must set output_field." Wrap the
+  expression in `ExpressionWrapper` to set its type. A float combined with a
+  decimal now fails only where the query reads the value, as in Django, and
+  no longer in `Update` and `Filter`.
 
 ### Fixed
 

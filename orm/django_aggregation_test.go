@@ -1138,18 +1138,32 @@ func TestAggregationOrderOfPrecedence(t *testing.T) {
 
 // Ported from Django: tests/aggregation/tests.py::AggregateTestCase.test_combine_different_types
 //
-// The second half of the Django test sets the output_field of a Sum over
-// mixed types, which has no Go counterpart: an expression has no
-// output_field, and Cast converts in SQL.
+// Go: an ExpressionWrapper of the Sum sets its output_field.
 func TestAggregationCombineDifferentTypes(t *testing.T) {
 	djangotest.EachDB(t, agModels(), func(t *testing.T, db *orm.DB) {
-		agSetUp(t, db)
-		msg := "cannot infer type of '+' expression involving these types: FloatField, DecimalField"
+		f := agSetUp(t, db)
+		msg := "Cannot infer type of '+' expression involving these types: FloatField, DecimalField. You must set output_field."
 		qs := orm.Query[agBook](db).Annotate("sums", orm.Sum("rating").Add(orm.Sum("pages")).Add(orm.Sum("price")))
 		_, err := qs.First(context.Background())
 		assertFieldError(t, err, msg)
 		_, err = qs.First(context.Background())
 		assertFieldError(t, err, msg)
+
+		sums := func(kind orm.Kind) any {
+			t.Helper()
+			sum := orm.Sum(orm.F("rating").Add(orm.F("pages")).Add(orm.F("price")))
+			qs := orm.Query[agBook](db).Annotate("sums", orm.ExpressionWrapper(sum, orm.Field{Kind: kind})).Filter("pk", f.b4.ID)
+			rows := agAnnotated(t, qs)
+			if len(rows) != 1 {
+				t.Fatalf("got %d rows, want 1", len(rows))
+			}
+			return rows[0].Annotations["sums"]
+		}
+		djangotest.AssertEqual(t, sums(orm.KindInt), any(int64(383)))
+		djangotest.AssertEqual(t, sums(orm.KindFloat), any(383.69))
+		if got := sums(orm.KindDecimal); !agMatch(got, agApproximate{383.69, 2}) {
+			t.Errorf("sums = %v, want 383.69", got)
+		}
 	})
 }
 
