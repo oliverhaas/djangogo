@@ -299,9 +299,13 @@ func (c *compiler) keyPredicate(lookup string, key jsonKeyNode, value any) (*pre
 // SQLite the value that JSON_EXTRACT reads from it, unless it is JSON null
 // or a boolean, which the key transform reads with JSON_TYPE, as Django's
 // KeyTransformExact and KeyTransformIn do. An expression is compared as it
-// is.
+// is, and the value of an ExpressionWrapper as its parameter.
 func (c *compiler) extractValue(n sqlNode) sqlNode {
-	p, ok := n.(paramNode)
+	inner := n
+	if t, ok := n.(typedNode); ok {
+		inner = t.node
+	}
+	p, ok := inner.(paramNode)
 	if !ok || c.d.Name() != "sqlite" {
 		return n
 	}

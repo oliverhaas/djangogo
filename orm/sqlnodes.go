@@ -1,6 +1,7 @@
 package orm
 
 import (
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"slices"
@@ -150,15 +151,25 @@ func (w *sqlWriter) param(v any) {
 // literal binds v, the literal of an expression, and appends its placeholder,
 // typed by a dialect that needs that.
 func (w *sqlWriter) literal(v any) {
+	arg := v
+	if !w.ddl {
+		arg = literalArg(w.d, v)
+	}
+	w.castParam(arg, v)
+}
+
+// castParam binds arg and appends its placeholder, cast by a dialect that
+// needs that to the SQL type of the Go value typed.
+func (w *sqlWriter) castParam(arg, typed any) {
 	var placeholder string
 	if w.ddl {
-		placeholder = w.quoteValue(v)
+		placeholder = w.quoteValue(arg)
 	} else {
-		w.args = append(w.args, literalArg(w.d, v))
+		w.args = append(w.args, arg)
 		placeholder = w.d.Placeholder(len(w.args))
 	}
 	if ld, ok := w.d.(LiteralDialect); ok {
-		placeholder = ld.LiteralSQL(placeholder, v)
+		placeholder = ld.LiteralSQL(placeholder, typed)
 	}
 	w.b.WriteString(placeholder)
 }
@@ -516,8 +527,24 @@ type typedNode struct {
 	whole bool
 }
 
-// render writes node.
-func (n typedNode) render(w *sqlWriter) { n.node.render(w) }
+// render writes node. A decimal is cast to NUMERIC on SQLite, as Django's
+// ExpressionWrapper does, so that it compares equal to a decimal parameter,
+// which SQLite binds as text.
+//
+// The JSON text of a value is cast to the JSON type of the dialect, as
+// Django binds a Jsonb adapter on PostgreSQL: the server infers no type for
+// a parameter that is the value of a CASE.
+func (n typedNode) render(w *sqlWriter) {
+	if p, ok := n.node.(paramNode); ok && n.typ == typeJSON && !p.literal {
+		w.castParam(p.value, json.RawMessage(nil))
+		return
+	}
+	if n.typ == typeDecimal && w.d.Name() == "sqlite" {
+		w.write("CAST(")
+		defer w.write(" AS NUMERIC)")
+	}
+	n.node.render(w)
+}
 
 // vtype is typ.
 func (n typedNode) vtype() valueType { return n.typ }

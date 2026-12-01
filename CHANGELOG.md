@@ -2482,6 +2482,19 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - A migration that changed the type of a primary key left the key column of
   an auto-created many-to-many table with the old type. On PostgreSQL the
   join table now gets the new type; on SQLite it is rebuilt with it.
+- On SQLite a filter that compared an `ExpressionWrapper` with a
+  `KindDecimal` output, such as `ExpressionWrapper(Value(1), Field{Kind:
+  KindDecimal})`, with a decimal matched no row. The wrapper is now cast to
+  NUMERIC, as in Django.
+- An `ExpressionWrapper` of a `Value` with a `KindJSON` output as the result
+  of a `Case` in `Update` failed on PostgreSQL with "column is of type jsonb
+  but expression is of type text". The value is now cast to jsonb. A
+  wrapper of `Value(nil)` is now JSON null, as Django's `Value(None,
+  JSONField())`, and no longer SQL NULL, so a key lookup with it matches a
+  key that holds null.
+- `Update` with a value that reads a field of a parent model now fails with
+  Django's message, "Joined field references are not permitted in this
+  query".
 
 ### Security
 

@@ -402,7 +402,7 @@ func (c *compiler) assignedValue(f *Field, value any) (sqlNode, error) {
 		return nil, err
 	}
 	if readsJoin(n) {
-		return nil, &FieldError{Model: c.q.model.Name(), Message: "joined field references are not permitted in this query"}
+		return nil, &FieldError{Model: c.q.model.Name(), Message: errJoinedRef.Error()}
 	}
 	if n.aggregate() {
 		return nil, &FieldError{Model: c.q.model.Name(), Message: "aggregate functions are not allowed in this query"}

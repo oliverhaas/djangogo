@@ -8,9 +8,9 @@ import (
 	"strings"
 )
 
-// errJoinedGenerated is Django's FieldError for an expression of a generated
-// field that reads a field of another table.
-var errJoinedGenerated = errors.New("Joined field references are not permitted in this query") //nolint:revive,staticcheck // Django's message
+// errJoinedRef is Django's FieldError for an expression of a generated
+// field, or a value of an update, that reads a field of another table.
+var errJoinedRef = errors.New("Joined field references are not permitted in this query") //nolint:revive,staticcheck // Django's message
 
 // IsGenerated reports whether f is a generated field, Django's
 // Field.generated: the database computes its column.
@@ -42,7 +42,7 @@ func generatedRefs(f *Field) ([]*Field, error) {
 			return err
 		}
 		if len(p.hops) > 0 {
-			return errJoinedGenerated
+			return errJoinedRef
 		}
 		refs = append(refs, p.field)
 		return nil

@@ -823,7 +823,7 @@ func TestCaseUpdateWithJoinInConditionRaiseFieldError(t *testing.T) {
 			orm.When{Cond: orm.Q("integer2", orm.F("o2o_rel__integer").Add(1)), Then: 2},
 			orm.When{Cond: orm.Q("integer2", orm.F("o2o_rel__integer")), Then: 3},
 		))
-		assertFieldError(t, err, "joined field references are not permitted in this query")
+		assertFieldError(t, err, "Joined field references are not permitted in this query")
 	})
 }
 
@@ -836,7 +836,7 @@ func TestCaseUpdateWithJoinInPredicateRaiseFieldError(t *testing.T) {
 			orm.When{Cond: orm.Q("o2o_rel__integer", 2), Then: orm.Value("two")},
 			orm.When{Cond: orm.Q("o2o_rel__integer", 3), Then: orm.Value("three")},
 		).Default(orm.Value("other")))
-		assertFieldError(t, err, "joined field references are not permitted in this query")
+		assertFieldError(t, err, "Joined field references are not permitted in this query")
 	})
 }
 

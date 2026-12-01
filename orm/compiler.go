@@ -309,9 +309,11 @@ func (c *compiler) resolveExpr(e Expr) (sqlNode, error) {
 		var arg sqlNode
 		var err error
 		if e.castTo.Kind == KindJSON && e.arg.kind == exprValue {
-			arg, err = c.prepValue(jsonField, e.arg.value, nil)
-			if err == nil && arg == nil {
-				arg = paramNode{}
+			// A nil value is JSON null, not SQL NULL, as Django's
+			// Value(None, JSONField()).
+			arg = paramNode{value: "null"}
+			if e.arg.value != nil {
+				arg, err = c.prepValue(jsonField, e.arg.value, nil)
 			}
 		} else {
 			arg, err = c.resolveExpr(*e.arg)

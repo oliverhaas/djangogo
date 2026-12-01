@@ -42,12 +42,12 @@ type expCompany struct {
 	BasedInEU      bool                `orm:"default=false"`
 }
 
-// expNumber is Django's expressions.Number without its decimal_value field,
-// which no port reads.
+// expNumber is Django's expressions.Number.
 type expNumber struct {
-	ID      int64
-	Integer int64    `orm:"column=the_integer"`
-	Float   *float64 `orm:"null;column=the_float"`
+	ID           int64
+	Integer      int64        `orm:"column=the_integer"`
+	Float        *float64     `orm:"null;column=the_float"`
+	DecimalValue *orm.Decimal `orm:"null;max_digits=20;decimal_places=17"`
 }
 
 // expExperiment is Django's expressions.Experiment.
