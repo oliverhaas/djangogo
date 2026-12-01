@@ -59,9 +59,33 @@ func TestConstraintsUniqueDeconstructionWithCondition(t *testing.T) {
 		`orm.UniqueConstraint{Name: "unique_fields", Fields: []string{"foo", "bar"}, Condition: orm.Q("foo", orm.F("bar"))}`)
 }
 
-// No Go counterpart: UniqueConstraintTests.test_deconstruction_with_deferrable,
-// test_deconstruction_with_include and test_deconstruction_with_opclasses test
-// options that orm.UniqueConstraint does not have.
+// Ported from Django: tests/constraints/tests.py::UniqueConstraintTests.test_deconstruction_with_deferrable
+func TestConstraintsUniqueDeconstructionWithDeferrable(t *testing.T) {
+	assertSource(t,
+		orm.UniqueConstraint{Fields: []string{"foo"}, Name: "unique_fields", Deferrable: orm.DeferrableDeferred},
+		`orm.UniqueConstraint{Name: "unique_fields", Fields: []string{"foo"}, Deferrable: orm.DeferrableDeferred}`)
+}
+
+// Ported from Django: tests/constraints/tests.py::UniqueConstraintTests.test_deconstruction_with_include
+func TestConstraintsUniqueDeconstructionWithInclude(t *testing.T) {
+	assertSource(t,
+		orm.UniqueConstraint{Fields: []string{"foo", "bar"}, Name: "unique_fields", Include: []string{"baz_1", "baz_2"}},
+		`orm.UniqueConstraint{Name: "unique_fields", Fields: []string{"foo", "bar"}, Include: []string{"baz_1", "baz_2"}}`)
+}
+
+// Ported from Django: tests/constraints/tests.py::UniqueConstraintTests.test_deconstruction_with_opclasses
+func TestConstraintsUniqueDeconstructionWithOpclasses(t *testing.T) {
+	assertSource(t,
+		orm.UniqueConstraint{Fields: []string{"foo", "bar"}, Name: "unique_fields", OpClasses: []string{"varchar_pattern_ops", "text_pattern_ops"}},
+		`orm.UniqueConstraint{Name: "unique_fields", Fields: []string{"foo", "bar"}, OpClasses: []string{"varchar_pattern_ops", "text_pattern_ops"}}`)
+}
+
+// The source of DeferrableImmediate names the constant.
+func TestConstraintsUniqueSourceDeferrableImmediate(t *testing.T) {
+	assertSource(t,
+		orm.UniqueConstraint{Fields: []string{"foo"}, Name: "unique_fields", Deferrable: orm.DeferrableImmediate},
+		`orm.UniqueConstraint{Name: "unique_fields", Fields: []string{"foo"}, Deferrable: orm.DeferrableImmediate}`)
+}
 
 // Ported from Django: tests/constraints/tests.py::UniqueConstraintTests.test_deconstruction_with_nulls_distinct
 //

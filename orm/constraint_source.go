@@ -107,11 +107,7 @@ func (g sourceWriter) check(c CheckConstraint) (string, error) {
 func (g sourceWriter) unique(c UniqueConstraint) (string, error) {
 	parts := []string{"Name: " + strconv.Quote(c.Name)}
 	if len(c.Fields) > 0 {
-		quoted := make([]string, len(c.Fields))
-		for i, f := range c.Fields {
-			quoted[i] = strconv.Quote(f)
-		}
-		parts = append(parts, "Fields: []string{"+strings.Join(quoted, ", ")+"}")
+		parts = append(parts, "Fields: "+stringsSource(c.Fields))
 	}
 	if len(c.Expressions) > 0 {
 		exprs := make([]string, len(c.Expressions))
@@ -131,11 +127,35 @@ func (g sourceWriter) unique(c UniqueConstraint) (string, error) {
 		}
 		parts = append(parts, "Condition: "+cond)
 	}
+	switch c.Deferrable {
+	case 0:
+	case DeferrableDeferred:
+		parts = append(parts, "Deferrable: orm.DeferrableDeferred")
+	case DeferrableImmediate:
+		parts = append(parts, "Deferrable: orm.DeferrableImmediate")
+	default:
+		return "", fmt.Errorf("orm: constraint %q: unknown Deferrable %d", c.Name, c.Deferrable)
+	}
+	if len(c.Include) > 0 {
+		parts = append(parts, "Include: "+stringsSource(c.Include))
+	}
+	if len(c.OpClasses) > 0 {
+		parts = append(parts, "OpClasses: "+stringsSource(c.OpClasses))
+	}
 	if c.NullsNotDistinct {
 		parts = append(parts, "NullsNotDistinct: true")
 	}
 	parts = appendViolation(parts, c.ViolationErrorCode, c.ViolationErrorMessage)
 	return "orm.UniqueConstraint{" + strings.Join(parts, ", ") + "}", nil
+}
+
+// stringsSource renders a []string literal of list.
+func stringsSource(list []string) string {
+	quoted := make([]string, len(list))
+	for i, s := range list {
+		quoted[i] = strconv.Quote(s)
+	}
+	return "[]string{" + strings.Join(quoted, ", ") + "}"
 }
 
 // appendViolation adds the violation code and message fields that are set.

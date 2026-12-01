@@ -54,6 +54,11 @@ type Features struct {
 	// IndexOpClasses reports that a column of an index can name its operator
 	// class, as on PostgreSQL. Without it Index.OpClasses is left out.
 	IndexOpClasses bool
+	// DeferrableUniqueConstraints reports that a unique constraint can be
+	// DEFERRABLE, as on PostgreSQL (Django's
+	// supports_deferrable_unique_constraints). Without it a UniqueConstraint
+	// with Deferrable is not created.
+	DeferrableUniqueConstraints bool
 	// Comments reports that a table and a column can carry a comment,
 	// COMMENT ON TABLE and COMMENT ON COLUMN, as on PostgreSQL (Django's
 	// supports_comments). Without it Meta.TableComment and Field.DBComment

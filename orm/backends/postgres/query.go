@@ -29,13 +29,15 @@ const maxQueryParams = 65535
 // SELECT ... FOR UPDATE, the protocol's parameter cap, parts of a compound
 // statement in parentheses with their own ORDER BY and LIMIT, SELECT
 // DISTINCT ON, DEFAULT in the rows of an INSERT, covering indexes and
-// operator classes in CREATE INDEX, comments on tables and columns, and the
+// operator classes in CREATE INDEX, deferrable unique constraints, comments
+// on tables and columns, and the
 // casts of the values of a CASE in an UPDATE.
 func (Dialect) Features() orm.Features {
 	return orm.Features{
 		MaxQueryParams: maxQueryParams, SelectForUpdate: true, UniqueNullsNotDistinct: true, CastJoinColumns: true,
 		SlicingOrderingInCompound: true, DistinctOnFields: true, DefaultKeywordInInsert: true,
-		CoveringIndexes: true, IndexOpClasses: true, Comments: true, CastCaseInUpdates: true,
+		CoveringIndexes: true, IndexOpClasses: true, DeferrableUniqueConstraints: true, Comments: true,
+		CastCaseInUpdates: true,
 	}
 }
 

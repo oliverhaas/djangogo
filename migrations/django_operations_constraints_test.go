@@ -2,6 +2,7 @@ package migrations_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -134,9 +135,117 @@ func TestCreateModelWithPartialUniqueConstraint(t *testing.T) {
 	})
 }
 
-// No Go counterpart: OperationTests.test_create_model_with_deferred_unique_constraint
-// and test_create_model_with_covering_unique_constraint test the deferrable
-// and include options, which orm.UniqueConstraint does not have.
+// assertDeferredPink checks the deferred unique constraint name on the pink
+// column of table, as Django's tests do on a database with deferrable unique
+// constraints. insert adds a row with pink 1, which the table already holds:
+// a transaction can repeat the value until it commits, and SET CONSTRAINTS
+// IMMEDIATE checks the constraint at once.
+func assertDeferredPink(t *testing.T, db *orm.DB, table, name, insert string) {
+	t.Helper()
+	ctx := context.Background()
+	// Unique constraint is deferred.
+	err := db.Atomic(ctx, func(ctx context.Context) error {
+		if _, err := db.Exec(ctx, insert); err != nil {
+			return err
+		}
+		_, err := db.Exec(ctx, "UPDATE "+table+" SET pink = 2 WHERE id = (SELECT MAX(id) FROM "+table+")")
+		return err
+	})
+	if err != nil {
+		t.Errorf("repeat pink in a transaction: %v", err)
+	}
+	// Constraint behavior can be changed with SET CONSTRAINTS.
+	err = db.Atomic(ctx, func(ctx context.Context) error {
+		if _, err := db.Exec(ctx, "SET CONSTRAINTS "+db.Dialect().Quote(name)+" IMMEDIATE"); err != nil {
+			return err
+		}
+		if _, err := db.Exec(ctx, insert); err != nil {
+			return err
+		}
+		_, err := db.Exec(ctx, "UPDATE "+table+" SET pink = 3 WHERE id = (SELECT MAX(id) FROM "+table+")")
+		return err
+	})
+	if !errors.Is(err, orm.ErrUniqueViolation) {
+		t.Errorf("repeat pink with the constraint immediate: error = %v, want a unique violation", err)
+	}
+}
+
+// assertNoStatements checks that fn runs no statement on db, as Django's
+// tests assert an empty CaptureQueriesContext.
+func assertNoStatements(t *testing.T, db *orm.DB, fn func(ctx context.Context, e *migrations.SchemaEditor) error) {
+	t.Helper()
+	stmts, err := migrations.CollectSQL(db.Dialect(), func(e *migrations.SchemaEditor) error {
+		return fn(context.Background(), e)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	djangotest.AssertEqual(t, len(stmts), 0)
+}
+
+// Ported from Django: tests/migrations/test_operations.py::OperationTests.test_create_model_with_deferred_unique_constraint
+func TestCreateModelWithDeferredUniqueConstraint(t *testing.T) {
+	djangotest.EachDB(t, nil, func(t *testing.T, db *orm.DB) {
+		deferredUniqueConstraint := orm.UniqueConstraint{
+			Fields:     []string{"pink"},
+			Name:       "deferrable_pink_constraint",
+			Deferrable: orm.DeferrableDeferred,
+		}
+		operation := migrations.CreateModel{
+			Name:        "Pony",
+			Fields:      []migrations.FieldState{idField, pinkField},
+			Constraints: []orm.Constraint{deferredUniqueConstraint},
+		}
+		projectState := migrations.NewProjectState()
+		newState := stateForwards(t, "test_crmo", projectState, operation)
+		djangotest.AssertEqual(t, constraintCount(t, newState, "test_crmo", "Pony"), 1)
+		djangotest.AssertTableNotExists(t, db, "test_crmo_pony")
+		// Create table.
+		databaseForwards(t, db, "test_crmo", operation, projectState, newState)
+		djangotest.AssertTableExists(t, db, "test_crmo_pony")
+		insert := "INSERT INTO test_crmo_pony (pink) VALUES (1)"
+		mustExec(t, db, insert)
+		if db.Dialect().Name() == "postgres" {
+			assertDeferredPink(t, db, "test_crmo_pony", deferredUniqueConstraint.Name, insert)
+		} else {
+			mustExec(t, db, insert)
+		}
+		// Reversal.
+		databaseBackwards(t, db, "test_crmo", operation, newState, projectState)
+		djangotest.AssertTableNotExists(t, db, "test_crmo_pony")
+	})
+}
+
+// Ported from Django: tests/migrations/test_operations.py::OperationTests.test_create_model_with_covering_unique_constraint
+func TestCreateModelWithCoveringUniqueConstraint(t *testing.T) {
+	djangotest.EachDB(t, nil, func(t *testing.T, db *orm.DB) {
+		if db.Dialect().Name() != "postgres" {
+			t.Skip("Database doesn't support feature(s): supports_covering_indexes")
+		}
+		coveringUniqueConstraint := orm.UniqueConstraint{
+			Fields:  []string{"pink"},
+			Include: []string{"weight"},
+			Name:    "test_constraint_pony_pink_covering_weight",
+		}
+		operation := migrations.CreateModel{
+			Name:        "Pony",
+			Fields:      []migrations.FieldState{idField, pinkField, weightField},
+			Constraints: []orm.Constraint{coveringUniqueConstraint},
+		}
+		projectState := migrations.NewProjectState()
+		newState := stateForwards(t, "test_crmo", projectState, operation)
+		djangotest.AssertEqual(t, constraintCount(t, newState, "test_crmo", "Pony"), 1)
+		djangotest.AssertTableNotExists(t, db, "test_crmo_pony")
+		// Create table.
+		databaseForwards(t, db, "test_crmo", operation, projectState, newState)
+		djangotest.AssertTableExists(t, db, "test_crmo_pony")
+		insertPony(t, db, "test_crmo", 1, 4)
+		rejectPony(t, db, "test_crmo", 1, 7)
+		// Reversal.
+		databaseBackwards(t, db, "test_crmo", operation, newState, projectState)
+		djangotest.AssertTableNotExists(t, db, "test_crmo_pony")
+	})
+}
 
 // Ported from Django: tests/migrations/test_operations.py::OperationTests.test_add_constraint
 func TestAddConstraint(t *testing.T) {
@@ -446,10 +555,141 @@ func TestRemovePartialUniqueConstraint(t *testing.T) {
 	})
 }
 
-// No Go counterpart: OperationTests.test_add_deferred_unique_constraint,
-// test_remove_deferred_unique_constraint, test_add_covering_unique_constraint
-// and test_remove_covering_unique_constraint test the deferrable and include
-// options, which orm.UniqueConstraint does not have.
+// Ported from Django: tests/migrations/test_operations.py::OperationTests.test_add_deferred_unique_constraint
+func TestAddDeferredUniqueConstraint(t *testing.T) {
+	djangotest.EachDB(t, nil, func(t *testing.T, db *orm.DB) {
+		const app = "test_adddeferred_uc"
+		projectState := setUpTestModel(t, db, app, testModelOptions{})
+		deferredUniqueConstraint := orm.UniqueConstraint{
+			Fields:     []string{"Pink"},
+			Name:       "deferred_pink_constraint_add",
+			Deferrable: orm.DeferrableDeferred,
+		}
+		operation := migrations.AddConstraint{Model: "Pony", Constraint: deferredUniqueConstraint}
+		djangotest.AssertEqual(t, operation.Describe(), "Create constraint deferred_pink_constraint_add on model pony")
+		// Add constraint.
+		newState := stateForwards(t, app, projectState, operation)
+		djangotest.AssertEqual(t, constraintCount(t, newState, app, "Pony"), 1)
+		databaseForwards(t, db, app, operation, projectState, newState)
+		insertPony(t, db, app, 1, 4)
+		if db.Dialect().Name() == "postgres" {
+			assertDeferredPink(t, db, app+"_pony", deferredUniqueConstraint.Name, "INSERT INTO "+app+"_pony (pink, weight) VALUES (1, 4)")
+		} else {
+			assertNoStatements(t, db, func(ctx context.Context, e *migrations.SchemaEditor) error {
+				return operation.DatabaseForwards(ctx, app, e, projectState, newState)
+			})
+			insertPony(t, db, app, 1, 4)
+		}
+		// Reversal.
+		databaseBackwards(t, db, app, operation, newState, projectState)
+		// Constraint doesn't work.
+		insertPony(t, db, app, 1, 4)
+	})
+}
+
+// Ported from Django: tests/migrations/test_operations.py::OperationTests.test_remove_deferred_unique_constraint
+func TestRemoveDeferredUniqueConstraint(t *testing.T) {
+	djangotest.EachDB(t, nil, func(t *testing.T, db *orm.DB) {
+		const app = "test_removedeferred_uc"
+		deferredUniqueConstraint := orm.UniqueConstraint{
+			Fields:     []string{"Pink"},
+			Name:       "deferred_pink_constraint_rm",
+			Deferrable: orm.DeferrableDeferred,
+		}
+		projectState := setUpTestModel(t, db, app, testModelOptions{constraints: []orm.Constraint{deferredUniqueConstraint}})
+		operation := migrations.RemoveConstraint{Model: "Pony", Name: deferredUniqueConstraint.Name}
+		djangotest.AssertEqual(t, operation.Describe(), "Remove constraint deferred_pink_constraint_rm from model pony")
+		// Remove constraint.
+		newState := stateForwards(t, app, projectState, operation)
+		djangotest.AssertEqual(t, constraintCount(t, newState, app, "Pony"), 0)
+		if db.Dialect().Name() != "postgres" {
+			assertNoStatements(t, db, func(ctx context.Context, e *migrations.SchemaEditor) error {
+				return operation.DatabaseForwards(ctx, app, e, projectState, newState)
+			})
+		}
+		databaseForwards(t, db, app, operation, projectState, newState)
+		// Constraint doesn't work.
+		insertPony(t, db, app, 1, 4)
+		insertPony(t, db, app, 1, 4)
+		mustExec(t, db, "DELETE FROM "+app+"_pony WHERE id = (SELECT MAX(id) FROM "+app+"_pony)")
+		// Reversal.
+		databaseBackwards(t, db, app, operation, newState, projectState)
+		if db.Dialect().Name() == "postgres" {
+			assertDeferredPink(t, db, app+"_pony", deferredUniqueConstraint.Name, "INSERT INTO "+app+"_pony (pink, weight) VALUES (1, 4)")
+		} else {
+			insertPony(t, db, app, 1, 4)
+		}
+	})
+}
+
+// Ported from Django: tests/migrations/test_operations.py::OperationTests.test_add_covering_unique_constraint
+func TestAddCoveringUniqueConstraint(t *testing.T) {
+	djangotest.EachDB(t, nil, func(t *testing.T, db *orm.DB) {
+		const app = "test_addcovering_uc"
+		projectState := setUpTestModel(t, db, app, testModelOptions{})
+		coveringUniqueConstraint := orm.UniqueConstraint{
+			Fields:  []string{"Pink"},
+			Name:    "covering_pink_constraint_add",
+			Include: []string{"Weight"},
+		}
+		operation := migrations.AddConstraint{Model: "Pony", Constraint: coveringUniqueConstraint}
+		djangotest.AssertEqual(t, operation.Describe(), "Create constraint covering_pink_constraint_add on model pony")
+		// Add constraint.
+		newState := stateForwards(t, app, projectState, operation)
+		djangotest.AssertEqual(t, constraintCount(t, newState, app, "Pony"), 1)
+		if db.Dialect().Name() != "postgres" {
+			assertNoStatements(t, db, func(ctx context.Context, e *migrations.SchemaEditor) error {
+				return operation.DatabaseForwards(ctx, app, e, projectState, newState)
+			})
+		}
+		databaseForwards(t, db, app, operation, projectState, newState)
+		insertPony(t, db, app, 1, 4)
+		if db.Dialect().Name() == "postgres" {
+			rejectPony(t, db, app, 1, 4)
+		} else {
+			insertPony(t, db, app, 1, 4)
+		}
+		// Reversal.
+		databaseBackwards(t, db, app, operation, newState, projectState)
+		// Constraint doesn't work.
+		insertPony(t, db, app, 1, 4)
+	})
+}
+
+// Ported from Django: tests/migrations/test_operations.py::OperationTests.test_remove_covering_unique_constraint
+func TestRemoveCoveringUniqueConstraint(t *testing.T) {
+	djangotest.EachDB(t, nil, func(t *testing.T, db *orm.DB) {
+		const app = "test_removecovering_uc"
+		coveringUniqueConstraint := orm.UniqueConstraint{
+			Fields:  []string{"Pink"},
+			Name:    "covering_pink_constraint_rm",
+			Include: []string{"Weight"},
+		}
+		projectState := setUpTestModel(t, db, app, testModelOptions{constraints: []orm.Constraint{coveringUniqueConstraint}})
+		operation := migrations.RemoveConstraint{Model: "Pony", Name: coveringUniqueConstraint.Name}
+		djangotest.AssertEqual(t, operation.Describe(), "Remove constraint covering_pink_constraint_rm from model pony")
+		// Remove constraint.
+		newState := stateForwards(t, app, projectState, operation)
+		djangotest.AssertEqual(t, constraintCount(t, newState, app, "Pony"), 0)
+		if db.Dialect().Name() != "postgres" {
+			assertNoStatements(t, db, func(ctx context.Context, e *migrations.SchemaEditor) error {
+				return operation.DatabaseForwards(ctx, app, e, projectState, newState)
+			})
+		}
+		databaseForwards(t, db, app, operation, projectState, newState)
+		// Constraint doesn't work.
+		insertPony(t, db, app, 1, 4)
+		insertPony(t, db, app, 1, 4)
+		mustExec(t, db, "DELETE FROM "+app+"_pony WHERE id = (SELECT MAX(id) FROM "+app+"_pony)")
+		// Reversal.
+		databaseBackwards(t, db, app, operation, newState, projectState)
+		if db.Dialect().Name() == "postgres" {
+			rejectPony(t, db, app, 1, 4)
+		} else {
+			insertPony(t, db, app, 1, 4)
+		}
+	})
+}
 
 // Ported from Django: tests/migrations/test_operations.py::OperationTests.test_alter_field_with_func_unique_constraint
 func TestAlterFieldWithFuncUniqueConstraint(t *testing.T) {

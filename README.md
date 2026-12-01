@@ -226,14 +226,13 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
   its parents unless `orm.KeepParents()` is given. The serializers write
   the fields a child declares itself, as Django's do. An inline formset
   finds a foreign key to an ancestor of its parent model.
-  A constraint has no `deferrable`, `include` or `opclasses`,
-  cannot refer to a field across a relation, and its expressions cannot be
-  ordered. SQLite does not create a unique constraint with
-  `NullsNotDistinct`, which PostgreSQL 15 needs. A migration writes the
-  condition and expressions of a constraint as Go code, which covers every
-  expression except aggregates, window expressions and the time zone of
-  `In`. A constraint cannot hold a subquery. The expressions of an index
-  cannot be ordered either. There is no `db_tablespace`, no `RenameIndex`
+  A constraint cannot refer to a field across a relation. SQLite does not
+  create a unique constraint with `NullsNotDistinct`, which PostgreSQL 15
+  needs, nor one with `Deferrable` or `Include`, as in Django. A migration
+  writes the condition and expressions of a constraint as Go code, which
+  covers every expression except aggregates, window expressions and the
+  time zone of `In`. A constraint cannot hold a subquery. There is no
+  `db_tablespace`, no `RenameIndex`
   operation, and on PostgreSQL no extra `varchar_pattern_ops` index next to
   an indexed text field.
 - **Database:** an application opens every alias of `Settings.Databases`,

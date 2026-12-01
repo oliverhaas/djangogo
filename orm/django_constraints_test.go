@@ -82,6 +82,45 @@ func (consConditionProduct) Meta() orm.Meta {
 	}
 }
 
+// consDeferrable mirrors Django's constraints.UniqueConstraintDeferrable.
+// Django creates it on databases with deferrable unique constraints only;
+// SQLite creates the table without the constraints.
+type consDeferrable struct {
+	ID    int64
+	Name  string `orm:"max_length=255"`
+	Shelf string `orm:"max_length=31"`
+}
+
+// Meta declares the deferrable unique constraints of Django's
+// UniqueConstraintDeferrable.
+func (consDeferrable) Meta() orm.Meta {
+	return orm.Meta{
+		Constraints: []orm.Constraint{
+			orm.UniqueConstraint{Fields: []string{"name"}, Name: "name_init_deferred_uniq", Deferrable: orm.DeferrableDeferred},
+			orm.UniqueConstraint{Fields: []string{"shelf"}, Name: "sheld_init_immediate_uniq", Deferrable: orm.DeferrableImmediate},
+		},
+	}
+}
+
+// consInclude mirrors Django's constraints.UniqueConstraintInclude. Django
+// creates it on databases with covering indexes only; SQLite creates the
+// table without the constraint.
+type consInclude struct {
+	ID    int64
+	Name  string  `orm:"max_length=255"`
+	Color *string `orm:"max_length=32;null"`
+}
+
+// Meta declares the covering unique constraint of Django's
+// UniqueConstraintInclude.
+func (consInclude) Meta() orm.Meta {
+	return orm.Meta{
+		Constraints: []orm.Constraint{
+			orm.UniqueConstraint{Fields: []string{"name"}, Name: "name_include_color_uniq", Include: []string{"color"}},
+		},
+	}
+}
+
 // consChildModel mirrors Django's constraints.ChildModel, which inherits the
 // check constraint of an abstract model.
 type consChildModel struct {
@@ -116,7 +155,7 @@ func consModels() []any {
 	return []any{djangotest.App("constraints",
 		&consProduct{}, &consUniqueProduct{}, &consConditionProduct{},
 		&consChildModel{}, &consJSONFieldModel{}, &consParentLink{}, &consSingleUnique{},
-		&consDatabaseDefault{},
+		&consDatabaseDefault{}, &consDeferrable{}, &consInclude{},
 	)}
 }
 
@@ -923,13 +962,171 @@ func TestConstraintsUniqueName(t *testing.T) {
 	})
 }
 
-// FIXME-PORT: UniqueConstraintTests.test_initially_deferred_database_constraint,
-// test_initially_immediate_database_constraint, test_deferrable_with_*,
-// test_invalid_defer_argument, test_include_database_constraint,
-// test_invalid_include_argument, test_invalid_opclasses_argument,
-// test_opclasses_and_fields_same_length and test_expressions_with_opclasses
-// need the deferrable, include and opclasses options, which UniqueConstraint
-// does not have. test_invalid_nulls_distinct_argument is a type error in Go.
+// consEachDeferrable runs fn on the databases with deferrable unique
+// constraints, Django's
+// skipUnlessDBFeature("supports_deferrable_unique_constraints"): PostgreSQL.
+func consEachDeferrable(t *testing.T, fn func(t *testing.T, db *orm.DB)) {
+	djangotest.EachDB(t, consModels(), func(t *testing.T, db *orm.DB) {
+		if db.Dialect().Name() != "postgres" {
+			t.Skip("Database doesn't support feature(s): supports_deferrable_unique_constraints")
+		}
+		fn(t, db)
+	})
+}
+
+// setConstraints runs SET CONSTRAINTS name mode in the transaction of ctx.
+func setConstraints(ctx context.Context, db *orm.DB, name, mode string) error {
+	_, err := db.Exec(ctx, "SET CONSTRAINTS "+db.Dialect().Quote(name)+" "+mode)
+	return err
+}
+
+// Ported from Django: tests/constraints/tests.py::UniqueConstraintTests.test_initially_deferred_database_constraint
+//
+// Go: Django's TestCase runs the test in a transaction, at whose end the
+// database checks a deferred constraint. The Go test runs each swap in a
+// transaction of its own.
+func TestConstraintsUniqueInitiallyDeferredDatabaseConstraint(t *testing.T) {
+	consEachDeferrable(t, func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		products := orm.Query[consDeferrable](db)
+		obj1 := create(t, db, &consDeferrable{Name: "p1", Shelf: "front"})
+		obj2 := create(t, db, &consDeferrable{Name: "p2", Shelf: "back"})
+		swap := func(ctx context.Context) error {
+			obj1.Name, obj2.Name = obj2.Name, obj1.Name
+			if err := products.Save(ctx, obj1); err != nil {
+				return err
+			}
+			return products.Save(ctx, obj2)
+		}
+		djangotest.AssertEqual(t, db.Atomic(ctx, swap), nil)
+		// Behavior can be changed with SET CONSTRAINTS.
+		err := db.Atomic(ctx, func(ctx context.Context) error {
+			if err := setConstraints(ctx, db, "name_init_deferred_uniq", "IMMEDIATE"); err != nil {
+				return err
+			}
+			return swap(ctx)
+		})
+		if !errors.Is(err, orm.ErrUniqueViolation) {
+			t.Errorf("swap with the constraint immediate: error = %v, want a unique violation", err)
+		}
+	})
+}
+
+// Ported from Django: tests/constraints/tests.py::UniqueConstraintTests.test_initially_immediate_database_constraint
+func TestConstraintsUniqueInitiallyImmediateDatabaseConstraint(t *testing.T) {
+	consEachDeferrable(t, func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		products := orm.Query[consDeferrable](db)
+		obj1 := create(t, db, &consDeferrable{Name: "p1", Shelf: "front"})
+		obj2 := create(t, db, &consDeferrable{Name: "p2", Shelf: "back"})
+		obj1.Shelf, obj2.Shelf = obj2.Shelf, obj1.Shelf
+		err := db.Atomic(ctx, func(ctx context.Context) error { return products.Save(ctx, obj1) })
+		if !errors.Is(err, orm.ErrUniqueViolation) {
+			t.Errorf("save: error = %v, want a unique violation", err)
+		}
+		// Behavior can be changed with SET CONSTRAINTS.
+		err = db.Atomic(ctx, func(ctx context.Context) error {
+			if err := setConstraints(ctx, db, "sheld_init_immediate_uniq", "DEFERRED"); err != nil {
+				return err
+			}
+			if err := products.Save(ctx, obj1); err != nil {
+				return err
+			}
+			return products.Save(ctx, obj2)
+		})
+		djangotest.AssertEqual(t, err, nil)
+	})
+}
+
+// Ported from Django: tests/constraints/tests.py::UniqueConstraintTests.test_deferrable_with_condition
+// Ported from Django: tests/constraints/tests.py::UniqueConstraintTests.test_deferrable_with_include
+// Ported from Django: tests/constraints/tests.py::UniqueConstraintTests.test_deferrable_with_opclasses
+// Ported from Django: tests/constraints/tests.py::UniqueConstraintTests.test_deferrable_with_expressions
+// Ported from Django: tests/constraints/tests.py::UniqueConstraintTests.test_invalid_defer_argument
+// Ported from Django: tests/constraints/tests.py::UniqueConstraintTests.test_opclasses_and_fields_same_length
+// Ported from Django: tests/constraints/tests.py::UniqueConstraintTests.test_expressions_with_opclasses
+//
+// Go checks the options when the model registers. A Deferrable outside the
+// two constants stands in for an argument of another type. The message of
+// opclasses with expressions leaves out the hint to OpClass() of
+// django.contrib.postgres, which the Go port does not have.
+func TestConstraintsUniqueInvalidDeferrableOptions(t *testing.T) {
+	cases := []struct {
+		constraint orm.UniqueConstraint
+		want       string
+	}{
+		{
+			orm.UniqueConstraint{
+				Fields: []string{"age"}, Name: "name_without_color_unique",
+				Condition: orm.Q("age__isnull", true), Deferrable: orm.DeferrableDeferred,
+			},
+			"UniqueConstraint with conditions cannot be deferred.",
+		},
+		{
+			orm.UniqueConstraint{
+				Fields: []string{"age"}, Name: "name_inc_color_color_unique",
+				Include: []string{"id"}, Deferrable: orm.DeferrableDeferred,
+			},
+			"UniqueConstraint with include fields cannot be deferred.",
+		},
+		{
+			orm.UniqueConstraint{
+				Fields: []string{"age"}, Name: "name_text_pattern_ops_unique",
+				OpClasses: []string{"text_pattern_ops"}, Deferrable: orm.DeferrableDeferred,
+			},
+			"UniqueConstraint with opclasses cannot be deferred.",
+		},
+		{
+			orm.UniqueConstraint{
+				Expressions: []orm.Expr{orm.F("age")}, Name: "deferred_expression_unique",
+				Deferrable: orm.DeferrableDeferred,
+			},
+			"UniqueConstraint with expressions cannot be deferred.",
+		},
+		{
+			orm.UniqueConstraint{Fields: []string{"age"}, Name: "name_invalid", Deferrable: orm.Deferrable(7)},
+			"UniqueConstraint.deferrable must be a Deferrable instance.",
+		},
+		{
+			orm.UniqueConstraint{Fields: []string{"age"}, Name: "uniq_opclasses", OpClasses: []string{"foo", "bar"}},
+			"UniqueConstraint.fields and UniqueConstraint.opclasses must have the same number of elements.",
+		},
+		{
+			orm.UniqueConstraint{Expressions: []orm.Expr{orm.F("age")}, Name: "test_func_opclass", OpClasses: []string{"jsonb_path_ops"}},
+			"UniqueConstraint.opclasses cannot be used with expressions.",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.want, func(t *testing.T) {
+			_, err := orm.NewRegistry().Register(&consInvalid{constraint: tc.constraint})
+			assertErrorContains(t, err, tc.want)
+		})
+	}
+}
+
+// No Go counterpart: tests/constraints/tests.py::UniqueConstraintTests.test_invalid_include_argument
+// No Go counterpart: tests/constraints/tests.py::UniqueConstraintTests.test_invalid_opclasses_argument
+// No Go counterpart: tests/constraints/tests.py::UniqueConstraintTests.test_invalid_nulls_distinct_argument
+//
+// Go: Include and OpClasses are string slices and NullsNotDistinct is a bool,
+// so another type does not compile.
+
+// Ported from Django: tests/constraints/tests.py::UniqueConstraintTests.test_include_database_constraint
+func TestConstraintsUniqueIncludeDatabaseConstraint(t *testing.T) {
+	djangotest.EachDB(t, consModels(), func(t *testing.T, db *orm.DB) {
+		if db.Dialect().Name() != "postgres" {
+			t.Skip("Database doesn't support feature(s): supports_covering_indexes")
+		}
+		ctx := context.Background()
+		create(t, db, &consInclude{Name: "p1", Color: consPtr("red")})
+		err := db.Atomic(ctx, func(ctx context.Context) error {
+			return orm.Query[consInclude](db).Create(ctx, &consInclude{Name: "p1", Color: consPtr("blue")})
+		})
+		if !errors.Is(err, orm.ErrUniqueViolation) {
+			t.Errorf("create: error = %v, want a unique violation", err)
+		}
+	})
+}
 
 // Ported from Django: tests/constraints/tests.py::UniqueConstraintTests.test_requires_field_or_expression
 // Ported from Django: tests/constraints/tests.py::UniqueConstraintTests.test_expressions_and_fields_mutually_exclusive

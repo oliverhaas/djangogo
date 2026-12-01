@@ -64,6 +64,22 @@ type CheckConstraint struct {
 	ViolationErrorMessage string
 }
 
+// Deferrable is when the database checks a deferrable unique constraint,
+// Django's models.Deferrable. The zero value makes a constraint that is not
+// deferrable, which the database checks after each statement.
+type Deferrable int
+
+const (
+	// DeferrableDeferred checks the constraint when the transaction commits,
+	// Django's Deferrable.DEFERRED, so a transaction can repeat a value
+	// until it ends, as a swap of two values does.
+	DeferrableDeferred Deferrable = iota + 1
+	// DeferrableImmediate checks the constraint after each statement,
+	// Django's Deferrable.IMMEDIATE, until SET CONSTRAINTS defers it for the
+	// rest of a transaction.
+	DeferrableImmediate
+)
+
 // UniqueConstraint requires the values of Fields, or of Expressions, to be
 // unique across the rows of the table that meet Condition (Django's
 // UniqueConstraint). Rows whose values hold a NULL never conflict, unless
@@ -82,6 +98,24 @@ type UniqueConstraint struct {
 	// Condition limits the constraint to the rows that meet it (a partial
 	// unique index).
 	Condition Cond
+	// Deferrable makes the database check the constraint when the
+	// transaction commits, or after each statement until SET CONSTRAINTS
+	// defers it, Django's deferrable. PostgreSQL creates it; on SQLite,
+	// which cannot, the constraint is validated by FullClean only and not
+	// created in the database, as Django does. It does not combine with
+	// Condition, Expressions, Include or OpClasses.
+	Deferrable Deferrable
+	// Include lists the fields that the unique index stores without making
+	// them part of the uniqueness, Django's include, so that a query that
+	// reads them can use the index alone. PostgreSQL writes them in
+	// INCLUDE; on SQLite, which has no covering indexes, the constraint is
+	// validated by FullClean only and not created in the database, as
+	// Django does.
+	Include []string
+	// OpClasses names the PostgreSQL operator class of each entry of Fields,
+	// such as "varchar_pattern_ops", Django's opclasses. Other databases
+	// leave them out. It does not combine with Expressions.
+	OpClasses []string
 	// NullsNotDistinct makes NULL values equal to each other, so that two
 	// rows with NULL in the same place conflict (Django's nulls_distinct=False).
 	// PostgreSQL 15 enforces it; on SQLite, which cannot, the constraint is
@@ -200,7 +234,7 @@ func checkConstraintRefs(m *Model, c Constraint) error {
 			return nil //nolint:nilerr // prepare reports the error of the condition.
 		}
 	case UniqueConstraint:
-		for _, name := range c.Fields {
+		for _, name := range slices.Concat(c.Fields, c.Include) {
 			add(&fields, name)
 		}
 		if walkKeys(c.Condition, c.Expressions, addKey, noSubquery) != nil {
@@ -262,18 +296,62 @@ func (c UniqueConstraint) prepare(m *Model, name string) (Constraint, error) {
 	case c.Condition.err != nil:
 		return nil, fmt.Errorf("unique constraint %q: %w", name, c.Condition.err)
 	}
-	fields := make([]string, len(c.Fields))
-	for i, ref := range c.Fields {
+	if err := c.checkOptions(); err != nil {
+		return nil, err
+	}
+	fields, err := constraintFieldNames(m, name, c.Fields)
+	if err != nil {
+		return nil, err
+	}
+	include, err := constraintFieldNames(m, name, c.Include)
+	if err != nil {
+		return nil, err
+	}
+	c.Name = name
+	c.Fields = fields
+	c.Include = include
+	c.Expressions = slices.Clone(c.Expressions)
+	c.OpClasses = slices.Clone(c.OpClasses)
+	return c, nil
+}
+
+// checkOptions checks Deferrable, Include and OpClasses against the other
+// options, as Django's UniqueConstraint.__init__ does.
+//
+//nolint:revive,staticcheck // The texts are Django's messages.
+func (c UniqueConstraint) checkOptions() error {
+	deferred := c.Deferrable != 0
+	switch {
+	case !c.Condition.empty() && deferred:
+		return errors.New("UniqueConstraint with conditions cannot be deferred.")
+	case len(c.Include) > 0 && deferred:
+		return errors.New("UniqueConstraint with include fields cannot be deferred.")
+	case len(c.OpClasses) > 0 && deferred:
+		return errors.New("UniqueConstraint with opclasses cannot be deferred.")
+	case len(c.Expressions) > 0 && deferred:
+		return errors.New("UniqueConstraint with expressions cannot be deferred.")
+	case len(c.Expressions) > 0 && len(c.OpClasses) > 0:
+		return errors.New("UniqueConstraint.opclasses cannot be used with expressions.")
+	case c.Deferrable != 0 && c.Deferrable != DeferrableDeferred && c.Deferrable != DeferrableImmediate:
+		return errors.New("UniqueConstraint.deferrable must be a Deferrable instance.")
+	case len(c.OpClasses) > 0 && len(c.OpClasses) != len(c.Fields):
+		return errors.New("UniqueConstraint.fields and UniqueConstraint.opclasses must have the same number of elements.")
+	}
+	return nil
+}
+
+// constraintFieldNames returns the Go names of the fields of m that refs
+// names, for the constraint name.
+func constraintFieldNames(m *Model, name string, refs []string) ([]string, error) {
+	out := make([]string, len(refs))
+	for i, ref := range refs {
 		f, ok := resolveMetaField(ref, m.byName, m.byAttr, m.byColumn)
 		if !ok {
 			return nil, fmt.Errorf("unique constraint %q names unknown field %q", name, ref)
 		}
-		fields[i] = f.Name
+		out[i] = f.Name
 	}
-	c.Name = name
-	c.Fields = fields
-	c.Expressions = slices.Clone(c.Expressions)
-	return c, nil
+	return out, nil
 }
 
 // validateOne runs the Validate method of a constraint that model m may not
@@ -834,30 +912,57 @@ func (c CheckConstraint) ddl(db *DB, m *Model) (string, string, error) {
 }
 
 // ddl returns the table constraint "CONSTRAINT name UNIQUE (columns)" of a
-// constraint on fields, and otherwise a CREATE UNIQUE INDEX statement, which
-// takes expressions, a condition, and NULLS NOT DISTINCT (Django's
-// SchemaEditor._unique_sql).
+// constraint on fields, with its Deferrable, and otherwise a CREATE UNIQUE
+// INDEX statement, which takes expressions, operator classes, included
+// columns, NULLS NOT DISTINCT and a condition (Django's
+// SchemaEditor._unique_sql). A deferrable constraint with NullsNotDistinct
+// stays a table constraint, which can be deferred. Both are empty when the
+// database cannot create the constraint (Django's _unique_supported).
 func (c UniqueConstraint) ddl(db *DB, m *Model) (string, string, error) {
 	d := db.Dialect()
-	if c.NullsNotDistinct && !dialectFeatures(d).UniqueNullsNotDistinct {
+	features := dialectFeatures(d)
+	if c.NullsNotDistinct && !features.UniqueNullsNotDistinct ||
+		c.Deferrable != 0 && !features.DeferrableUniqueConstraints ||
+		len(c.Include) > 0 && !features.CoveringIndexes {
 		return "", "", nil
 	}
 	cols := make([]string, 0, len(c.Fields)+len(c.Expressions))
-	for _, name := range c.Fields {
-		cols = append(cols, d.Quote(m.byName[name].Column))
+	for i, name := range c.Fields {
+		col := d.Quote(m.byName[name].Column)
+		if features.IndexOpClasses && len(c.OpClasses) > 0 {
+			col += " " + c.OpClasses[i]
+		}
+		cols = append(cols, col)
 	}
 	exprs, err := indexExpressionsSQL(db, m, c.Name, c.Expressions)
 	if err != nil {
 		return "", "", err
 	}
 	cols = append(cols, exprs...)
-	if c.Condition.empty() && len(c.Expressions) == 0 && !c.NullsNotDistinct {
-		return "CONSTRAINT " + d.Quote(c.Name) + " UNIQUE (" + strings.Join(cols, ", ") + ")", "", nil
+	nulls := ""
+	if c.NullsNotDistinct {
+		nulls = " NULLS NOT DISTINCT"
+	}
+	if c.Condition.empty() && len(c.Expressions) == 0 && len(c.Include) == 0 && len(c.OpClasses) == 0 &&
+		(!c.NullsNotDistinct || c.Deferrable != 0) {
+		def := "CONSTRAINT " + d.Quote(c.Name) + " UNIQUE" + nulls + " (" + strings.Join(cols, ", ") + ")"
+		switch c.Deferrable {
+		case DeferrableDeferred:
+			def += " DEFERRABLE INITIALLY DEFERRED"
+		case DeferrableImmediate:
+			def += " DEFERRABLE INITIALLY IMMEDIATE"
+		}
+		return def, "", nil
 	}
 	stmt := "CREATE UNIQUE INDEX " + d.Quote(c.Name) + " ON " + d.Quote(m.Table()) + " (" + strings.Join(cols, ", ") + ")"
-	if c.NullsNotDistinct {
-		stmt += " NULLS NOT DISTINCT"
+	if len(c.Include) > 0 {
+		include := make([]string, len(c.Include))
+		for i, name := range c.Include {
+			include[i] = d.Quote(m.byName[name].Column)
+		}
+		stmt += " INCLUDE (" + strings.Join(include, ", ") + ")"
 	}
+	stmt += nulls
 	if !c.Condition.empty() {
 		cond, err := conditionSQL(db, m, c.Name, c.Condition)
 		if err != nil {

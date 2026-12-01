@@ -18,8 +18,8 @@ import (
 //
 // Both backends create check constraints, partial unique constraints and
 // unique constraints on expressions, so models.W027, models.W036 and
-// models.W044 never fire. A UniqueConstraint has no Deferrable and no
-// Include, so models.W038 and models.W039 have no counterpart.
+// models.W044 never fire. SQLite creates no deferrable unique constraint
+// (models.W038) and no unique constraint with Include (models.W039).
 
 // No Go counterpart: tests/invalid_models_tests/test_models.py::ConstraintsTests.test_check_constraints_required_db_features
 // No Go counterpart: tests/invalid_models_tests/test_models.py::ConstraintsTests.test_unique_constraint_with_condition_required_db_features
@@ -36,18 +36,6 @@ import (
 // No Go counterpart: tests/invalid_models_tests/test_models.py::ConstraintsTests.test_func_unique_constraint_pointing_composite_primary_key
 //
 // Go: the ORM has no CompositePrimaryKey.
-
-// No Go counterpart: tests/invalid_models_tests/test_models.py::ConstraintsTests.test_deferrable_unique_constraint
-//
-// Go: a UniqueConstraint has no Deferrable.
-
-// No Go counterpart: tests/invalid_models_tests/test_models.py::ConstraintsTests.test_unique_constraint_with_include
-// No Go counterpart: tests/invalid_models_tests/test_models.py::ConstraintsTests.test_unique_constraint_include_pointing_to_missing_field
-// No Go counterpart: tests/invalid_models_tests/test_models.py::ConstraintsTests.test_unique_constraint_include_pointing_to_m2m_field
-// No Go counterpart: tests/invalid_models_tests/test_models.py::ConstraintsTests.test_unique_constraint_include_pointing_to_non_local_field
-// No Go counterpart: tests/invalid_models_tests/test_models.py::ConstraintsTests.test_unique_constraint_include_pointing_to_fk
-//
-// Go: a UniqueConstraint has no Include.
 
 // assertRegisterErrors checks that registering models fails with an error
 // that contains each of want.
@@ -466,6 +454,151 @@ func (ucFK) Meta() orm.Meta {
 // Go: the attribute of the Go field Fk1 is fk1.
 func TestConstraintsUniqueConstraintPointingToFK(t *testing.T) {
 	assertNoDatabaseMessages(t, modelRegistry(t, invalidModelsApp, &utFoo{}, &ucFK{}))
+}
+
+// ucDeferrable is the Model of
+// ConstraintsTests.test_deferrable_unique_constraint.
+type ucDeferrable struct {
+	ID  int64
+	Age int64
+}
+
+// Meta declares a deferred unique constraint.
+func (ucDeferrable) Meta() orm.Meta {
+	return orm.Meta{Constraints: []orm.Constraint{
+		orm.UniqueConstraint{Fields: []string{"age"}, Name: "unique_age_deferrable", Deferrable: orm.DeferrableDeferred},
+	}}
+}
+
+// Ported from Django: tests/invalid_models_tests/test_models.py::ConstraintsTests.test_deferrable_unique_constraint
+//
+// Go: Django checks the database of the test run; the port checks SQLite,
+// which has no deferrable unique constraints, and PostgreSQL, which has them.
+func TestConstraintsDeferrableUniqueConstraint(t *testing.T) {
+	reg := modelRegistry(t, invalidModelsApp, &ucDeferrable{})
+	m, _ := reg.ModelOf(&ucDeferrable{})
+	assertMessages(t, databaseMessages(reg, conf.DriverSQLite), checks.Warning(
+		"SQLite does not support deferrable unique constraints.",
+		checks.Hint("A constraint won't be created. Silence this warning if you don't care about it."),
+		checks.Obj(m),
+		checks.ID("models.W038"),
+	))
+	assertMessages(t, databaseMessages(reg, conf.DriverPostgres))
+}
+
+// ucInclude is the Model of
+// ConstraintsTests.test_unique_constraint_with_include.
+type ucInclude struct {
+	ID  int64
+	Age int64
+}
+
+// Meta declares a unique constraint that includes the primary key.
+func (ucInclude) Meta() orm.Meta {
+	return orm.Meta{Constraints: []orm.Constraint{
+		orm.UniqueConstraint{Fields: []string{"age"}, Name: "unique_age_include_id", Include: []string{"id"}},
+	}}
+}
+
+// Ported from Django: tests/invalid_models_tests/test_models.py::ConstraintsTests.test_unique_constraint_with_include
+//
+// Go: the port checks SQLite, which has no covering indexes, and PostgreSQL,
+// which has them.
+func TestConstraintsUniqueConstraintWithInclude(t *testing.T) {
+	reg := modelRegistry(t, invalidModelsApp, &ucInclude{})
+	m, _ := reg.ModelOf(&ucInclude{})
+	assertMessages(t, databaseMessages(reg, conf.DriverSQLite), checks.Warning(
+		"SQLite does not support unique constraints with non-key columns.",
+		checks.Hint("A constraint won't be created. Silence this warning if you don't care about it."),
+		checks.Obj(m),
+		checks.ID("models.W039"),
+	))
+	assertMessages(t, databaseMessages(reg, conf.DriverPostgres))
+}
+
+// ucIncludeMissing is the Model of
+// ConstraintsTests.test_unique_constraint_include_pointing_to_missing_field.
+type ucIncludeMissing struct {
+	ID int64
+}
+
+// Meta declares a unique constraint that includes a field the model lacks.
+func (ucIncludeMissing) Meta() orm.Meta {
+	return orm.Meta{Constraints: []orm.Constraint{
+		orm.UniqueConstraint{Fields: []string{"id"}, Include: []string{"missing_field"}, Name: "name"},
+	}}
+}
+
+// Ported from Django: tests/invalid_models_tests/test_models.py::ConstraintsTests.test_unique_constraint_include_pointing_to_missing_field
+func TestConstraintsUniqueConstraintIncludePointingToMissingField(t *testing.T) {
+	assertRegisterError(t, "'constraints' refers to the nonexistent field 'missing_field'.", &ucIncludeMissing{})
+}
+
+// ucIncludeM2M is the Model of
+// ConstraintsTests.test_unique_constraint_include_pointing_to_m2m_field.
+type ucIncludeM2M struct {
+	ID  int64
+	M2m orm.M2M[ucIncludeM2M]
+}
+
+// Meta declares a unique constraint that includes the many-to-many field.
+func (ucIncludeM2M) Meta() orm.Meta {
+	return orm.Meta{Constraints: []orm.Constraint{
+		orm.UniqueConstraint{Fields: []string{"id"}, Include: []string{"m2m"}, Name: "name"},
+	}}
+}
+
+// Ported from Django: tests/invalid_models_tests/test_models.py::ConstraintsTests.test_unique_constraint_include_pointing_to_m2m_field
+func TestConstraintsUniqueConstraintIncludePointingToM2MField(t *testing.T) {
+	assertRegisterError(t, "'constraints' refers to a ManyToManyField 'm2m', but "+
+		"ManyToManyFields are not permitted in 'constraints'.", &ucIncludeM2M{})
+}
+
+// ucIncludeChild is the multi-table child Child of
+// ConstraintsTests.test_unique_constraint_include_pointing_to_non_local_field.
+type ucIncludeChild struct {
+	ixFoo
+	Field2 int64
+}
+
+// Meta declares a unique constraint that includes a field of the parent.
+func (ucIncludeChild) Meta() orm.Meta {
+	return orm.Meta{Constraints: []orm.Constraint{
+		orm.UniqueConstraint{Fields: []string{"field2"}, Include: []string{"field1"}, Name: "name"},
+	}}
+}
+
+// Ported from Django: tests/invalid_models_tests/test_models.py::ConstraintsTests.test_unique_constraint_include_pointing_to_non_local_field
+//
+// Go: the message names the Go type of the model.
+func TestConstraintsUniqueConstraintIncludePointingToNonLocalField(t *testing.T) {
+	assertRegisterErrors(t, []string{"'constraints' refers to field 'field1' which is not local to model 'ucIncludeChild'."},
+		&ixFoo{}, &ucIncludeChild{})
+}
+
+// ucIncludeFK is the Model of
+// ConstraintsTests.test_unique_constraint_include_pointing_to_fk.
+type ucIncludeFK struct {
+	ID  int64
+	Fk1 orm.FK[utFoo] `orm:"on_delete=cascade;related_name=target_1"`
+	Fk2 orm.FK[utFoo] `orm:"on_delete=cascade;related_name=target_2"`
+}
+
+// Meta declares a unique constraint that includes one foreign key by its
+// column attribute and one by its name.
+func (ucIncludeFK) Meta() orm.Meta {
+	return orm.Meta{Constraints: []orm.Constraint{
+		orm.UniqueConstraint{Fields: []string{"id"}, Include: []string{"fk1_id", "fk2"}, Name: "name"},
+	}}
+}
+
+// Ported from Django: tests/invalid_models_tests/test_models.py::ConstraintsTests.test_unique_constraint_include_pointing_to_fk
+//
+// Go: the attribute of the Go field Fk1 is fk1. Django skips the test on a
+// database without covering indexes; the port checks with PostgreSQL.
+func TestConstraintsUniqueConstraintIncludePointingToFK(t *testing.T) {
+	reg := modelRegistry(t, invalidModelsApp, &utFoo{}, &ucIncludeFK{})
+	assertMessages(t, databaseMessages(reg, conf.DriverPostgres))
 }
 
 // ucFunc is the Model of ConstraintsTests.test_func_unique_constraint.

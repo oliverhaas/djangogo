@@ -1921,6 +1921,22 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `djangotest.AssertIndexOrder` and `djangotest.IndexColumns` read the order
   and the columns of an index, Django's `assertIndexOrder` and
   `get_constraints`.
+- ORM: a unique constraint can be deferred, cover extra columns and use
+  operator classes, as Django's `UniqueConstraint` options `deferrable`,
+  `include` and `opclasses`. `orm.UniqueConstraint` has the fields
+  `Deferrable` (`orm.DeferrableDeferred` or `orm.DeferrableImmediate`),
+  `Include` and `OpClasses`. On PostgreSQL a deferrable constraint is
+  created as `UNIQUE (...) DEFERRABLE INITIALLY DEFERRED` or
+  `INITIALLY IMMEDIATE`, so `SET CONSTRAINTS` controls when it is checked,
+  `Include` adds `INCLUDE (...)` to the unique index and `OpClasses` names
+  the operator class of each column. SQLite supports neither deferrable nor
+  covering unique constraints: such a constraint is not created there, as in
+  Django, and the system checks report `models.W038` and `models.W039`. An
+  `Include` entry that names a missing, many-to-many or inherited field
+  fails the checks with `models.E012`, `models.E013` or `models.E016`. Option
+  combinations that Django refuses, such as `Deferrable` with a condition,
+  fail with Django's message when the model registers. The migration writer
+  writes the three options.
 
 ### Changed
 

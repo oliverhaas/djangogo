@@ -993,9 +993,10 @@ func checkColumnClashes(m *orm.Model) []Message {
 // expression, which FullClean does not check (models.W045), as Django's
 // CheckConstraint.check does. Django runs it only with databases, once for
 // each; both backends create check constraints, so it runs once, always.
-// For each SQLite database of dbs that takes m, it also reports a unique
-// constraint with NullsNotDistinct, which SQLite does not create
-// (models.W047), as Django's UniqueConstraint.check does.
+// For each SQLite database of dbs that takes m, it also reports the unique
+// constraints that SQLite does not create, as Django's
+// UniqueConstraint.check does: one with Deferrable (models.W038), with
+// Include (models.W039) or with NullsNotDistinct (models.W047).
 func checkConstraints(m *orm.Model, dbs checkDBs) []Message {
 	var messages []Message
 	for _, c := range m.Constraints() {
@@ -1007,19 +1008,39 @@ func checkConstraints(m *orm.Model, dbs checkDBs) []Message {
 				ID("models.W045"),
 			))
 		}
-		if uc, ok := c.(orm.UniqueConstraint); !ok || !uc.NullsNotDistinct {
+		uc, ok := c.(orm.UniqueConstraint)
+		if !ok {
 			continue
 		}
 		for _, alias := range dbs.sqlite {
 			if dbs.router.AllowMigrateModel(alias, m) {
-				messages = append(messages, Warning(
-					"SQLite does not support unique constraints with nulls distinct.",
-					Hint("A constraint won't be created. Silence this warning if you don't care about it."),
-					Obj(m),
-					ID("models.W047"),
-				))
+				messages = append(messages, sqliteUniqueWarnings(m, uc)...)
 			}
 		}
+	}
+	return messages
+}
+
+// sqliteUniqueWarnings reports the options of uc, a unique constraint of m,
+// that SQLite cannot create.
+func sqliteUniqueWarnings(m *orm.Model, uc orm.UniqueConstraint) []Message {
+	var messages []Message
+	warn := func(text, id string) {
+		messages = append(messages, Warning(
+			text,
+			Hint("A constraint won't be created. Silence this warning if you don't care about it."),
+			Obj(m),
+			ID(id),
+		))
+	}
+	if uc.Deferrable != 0 {
+		warn("SQLite does not support deferrable unique constraints.", "models.W038")
+	}
+	if len(uc.Include) > 0 {
+		warn("SQLite does not support unique constraints with non-key columns.", "models.W039")
+	}
+	if uc.NullsNotDistinct {
+		warn("SQLite does not support unique constraints with nulls distinct.", "models.W047")
 	}
 	return messages
 }

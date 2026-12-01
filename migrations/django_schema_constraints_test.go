@@ -175,10 +175,36 @@ func TestSchemaFuncUniqueConstraintPartial(t *testing.T) {
 	})
 }
 
-// No Go counterpart: SchemaTests.test_func_unique_constraint_covering tests
-// the include option of a unique constraint, which the orm does not have.
-// test_func_unique_constraint_unsupported tests a database without
-// expression indexes; SQLite and PostgreSQL both have them.
+// Ported from Django: tests/schema/tests.py::SchemaTests.test_func_unique_constraint_covering
+func TestSchemaFuncUniqueConstraintCovering(t *testing.T) {
+	djangotest.EachDB(t, nil, func(t *testing.T, db *orm.DB) {
+		if !isPostgres(db) {
+			t.Skip("Database doesn't support feature(s): supports_covering_indexes")
+		}
+		state := createSchemaModel(t, db, "schema", "Author", schemaAuthorFields...)
+		constraint := orm.UniqueConstraint{
+			Expressions: []orm.Expr{orm.Upper(orm.F("name"))},
+			Name:        "func_upper_covering_uq",
+			Include:     []string{"weight", "height"},
+		}
+		// Add constraint.
+		state, sql := addSchemaConstraint(t, db, "schema", state, "Author", constraint)
+		djangotest.AssertIndexNameExists(t, db, "schema_author", "func_upper_covering_uq")
+		djangotest.AssertEqual(t, djangotest.IndexColumns(t, db, "schema_author", "func_upper_covering_uq"),
+			[]string{"", "weight", "height"})
+		mustExec(t, db, "INSERT INTO schema_author (name) VALUES (?)", "ada")
+		assertRejected(t, db, "INSERT INTO schema_author (name) VALUES (?)", "ADA")
+		d := db.Dialect()
+		assertSQLContains(t, sql, "UPPER("+d.Quote("name")+")", "INCLUDE ("+d.Quote("weight")+", "+d.Quote("height")+")")
+		// Remove constraint.
+		removeSchemaConstraint(t, db, "schema", state, "Author", "func_upper_covering_uq")
+		djangotest.AssertIndexNameNotExists(t, db, "schema_author", "func_upper_covering_uq")
+	})
+}
+
+// No Go counterpart: SchemaTests.test_func_unique_constraint_unsupported
+// tests a database without expression indexes; SQLite and PostgreSQL both
+// have them.
 
 // Ported from Django: tests/schema/tests.py::SchemaTests.test_func_unique_constraint_collate
 func TestSchemaFuncUniqueConstraintCollate(t *testing.T) {
