@@ -12,6 +12,11 @@ linters:
     - prealloc
     - revive
     - unconvert
+  settings:
+    misspell:
+      # Django's test names cited in the ports keep their spelling.
+      ignore-rules:
+        - overriden
   exclusions:
     rules:
       # Tests may ignore errors and bend a few rules for brevity.

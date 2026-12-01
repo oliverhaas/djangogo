@@ -98,8 +98,9 @@ func checkSwappable(reg *orm.Registry, m *orm.Model) []Message {
 }
 
 // checkModel returns the messages of one model in the order of Django's
-// Model.check: the fields, the long column names, the field names, the
-// model name, the columns, the indexes, the ordering, the constraints. As in Django, a clash
+// Model.check: the fields, the many-to-many relationships, the long column
+// names, the id field, the field names, the model name, the columns, the
+// indexes, the ordering, the constraints. As in Django, a clash
 // of names hides the clashes of columns that follow from it. dbs holds the
 // databases of the run.
 func checkModel(reg *orm.Registry, m *orm.Model, dbs checkDBs) []Message {
@@ -114,8 +115,10 @@ func checkModel(reg *orm.Registry, m *orm.Model, dbs checkDBs) []Message {
 			messages = append(messages, checkField(reg, m, f)...)
 		}
 	}
+	messages = append(messages, checkM2MThroughSameRelationship(m)...)
 	messages = append(messages, checkLongColumnNames(m, dbs)...)
-	clashes := append(checkFieldNameClashes(m), checkModelName(m)...)
+	clashes := append(checkIDField(m), checkFieldNameClashes(m)...)
+	clashes = append(clashes, checkModelName(m)...)
 	messages = append(messages, clashes...)
 	if len(clashes) == 0 {
 		messages = append(messages, checkColumnClashes(m)...)
@@ -486,6 +489,52 @@ func relationTarget(m *orm.Model, f *orm.Field) (reflect.Type, bool) {
 		return nil, false
 	}
 	return object.Type.Out(0).Elem(), true
+}
+
+// checkM2MThroughSameRelationship reports two local many-to-many fields of m
+// with one target, one through model and the same through fields
+// (models.E003), as Django's Model._check_m2m_through_same_relationship
+// does. An automatic through model belongs to one field, so only explicit
+// through models repeat.
+func checkM2MThroughSameRelationship(m *orm.Model) []Message {
+	type relationship struct {
+		target, through *orm.Model
+		fields          [2]string
+	}
+	seen := make(map[relationship]bool)
+	var messages []Message
+	for _, f := range m.ManyToMany() {
+		if f.InheritedFrom() != nil || f.Rel == nil || f.Rel.Target == nil || f.Rel.Through == nil {
+			continue
+		}
+		key := relationship{f.Rel.Target, f.Rel.Through, f.Rel.ThroughFields}
+		if seen[key] {
+			messages = append(messages, Error(
+				fmt.Sprintf("The model has two identical many-to-many relations through the intermediate model '%s'.", f.Rel.Through.Label()),
+				Obj(m),
+				ID("models.E003"),
+			))
+			continue
+		}
+		seen[key] = true
+	}
+	return messages
+}
+
+// checkIDField reports a local field of m named id that is not the primary
+// key (models.E004), as Django's Model._check_id_field does: a model
+// without a primary key of its own gets one named id.
+func checkIDField(m *orm.Model) []Message {
+	for _, f := range m.LocalFields() {
+		if f.Attr == "id" && f != m.PrimaryKey() {
+			return []Message{Error(
+				"'id' can only be used as a field name if the field also sets 'primary_key=True'.",
+				Obj(m),
+				ID("models.E004"),
+			)}
+		}
+	}
+	return nil
 }
 
 // checkFieldNameClashes reports a local field of m whose attribute name or

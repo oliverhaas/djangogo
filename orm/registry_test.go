@@ -149,8 +149,8 @@ func TestRegistry_MultiplePKTags(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error for model with two pk-tagged fields")
 	}
-	if !strings.Contains(err.Error(), "multiple primary keys") {
-		t.Errorf("error should mention 'multiple primary keys': %v", err)
+	if !strings.Contains(err.Error(), "more than one field with 'primary_key=True'") {
+		t.Errorf("error should mention more than one primary key: %v", err)
 	}
 }
 

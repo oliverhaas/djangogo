@@ -177,7 +177,7 @@ func (r *Registry) RegisterApp(app string, model any) (*Model, error) {
 		}
 	}
 	if pkCount > 1 {
-		return nil, fmt.Errorf("orm: model %s has multiple primary keys", name)
+		return nil, fmt.Errorf("orm: model %s: the model cannot have more than one field with 'primary_key=True'", name) //nolint:revive,staticcheck // Django's message
 	}
 	if pkCount == 0 && parentLink != nil {
 		pkField = parentLink

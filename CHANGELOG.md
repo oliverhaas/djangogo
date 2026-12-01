@@ -1821,6 +1821,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   whose parent link gives the parent the relation `child`, made lookups on
   the child ambiguous without a warning. `check` now reports it
   (`models.E006`).
+- `check` reports a field named `id` that is not the primary key
+  (`models.E004`), and two many-to-many fields of a model with one target,
+  one `through=` model and the same `through_fields=` (`models.E003`).
 
 ### Changed
 
@@ -2126,6 +2129,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   registered and failed when the migration ran, and a unique constraint
   failed with "unique constraint names unknown field". The error lists the
   bad fields of all constraints of the model.
+- Registering a model with two `pk` fields fails with Django's message,
+  "the model cannot have more than one field with 'primary_key=True'",
+  instead of "has multiple primary keys".
 
 ### Fixed
 
