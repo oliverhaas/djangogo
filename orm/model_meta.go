@@ -78,11 +78,29 @@ func camelCaseToSpaces(s string) string {
 	return strings.TrimSpace(b.String())
 }
 
-// notLocalError is Django's models.E016 for the Meta option named option of
-// m that refers to f, a field m inherits from a parent model.
-func notLocalError(m *Model, option string, f *Field) error {
-	return fmt.Errorf("orm: model %s: '%s' refers to field '%s' which is not local to model '%s'; "+
-		"the field belongs to the parent model %s", m.name, option, f.Attr, m.name, f.inheritedFrom.Name())
+// localMetaField returns the field of m that the entry name of the Meta
+// option named option refers to, with Django's message for a name that m
+// lacks (models.E012), for a many-to-many field (models.E013) and for a field
+// that m inherits from a parent model (models.E016), as Django's
+// _check_local_fields.
+//
+//nolint:revive,staticcheck // The texts are Django's messages.
+func localMetaField(m *Model, option, name string) (*Field, error) {
+	f, ok := resolveMetaField(name, m.byName, m.byAttr, m.byColumn)
+	switch {
+	case ok && f.inheritedFrom != nil:
+		return nil, fmt.Errorf("'%s' refers to field '%s' which is not local to model '%s'. "+
+			"The field belongs to the parent model %s.", option, name, m.name, f.inheritedFrom.Name())
+	case ok:
+		return f, nil
+	}
+	for _, mf := range m.m2mFields {
+		if mf.Name == name || mf.Attr == name {
+			return nil, fmt.Errorf("'%s' refers to a ManyToManyField '%s', but "+
+				"ManyToManyFields are not permitted in '%s'.", option, name, option)
+		}
+	}
+	return nil, fmt.Errorf("'%s' refers to the nonexistent field '%s'.", option, name)
 }
 
 // resolveMetaField resolves a field reference from Meta.UniqueTogether or
@@ -149,12 +167,9 @@ func applyModelMeta(m *Model, meta Meta, options []fieldOptions) error {
 			}
 			norm := make([]string, len(set))
 			for j, ref := range set {
-				f, ok := resolveMetaField(ref, m.byName, m.byAttr, m.byColumn)
-				if !ok {
-					return fmt.Errorf("orm: model %s: unique_together names unknown field %q", m.name, ref)
-				}
-				if f.inheritedFrom != nil {
-					return notLocalError(m, "unique_together", f)
+				f, err := localMetaField(m, "unique_together", ref)
+				if err != nil {
+					return fmt.Errorf("orm: model %s: %w", m.name, err)
 				}
 				norm[j] = f.Name
 			}

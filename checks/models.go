@@ -6,8 +6,10 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
+	"github.com/oliverhaas/djangogo/conf"
 	"github.com/oliverhaas/djangogo/orm"
 )
 
@@ -33,6 +35,7 @@ func checkModels(ctx *Context) []Message {
 		return nil
 	}
 	var messages []Message
+	dbs := sqliteDatabases(ctx)
 	// tables lists the tables in the order of their first model, which keeps
 	// the order of the messages stable.
 	var tables []string
@@ -52,7 +55,7 @@ func checkModels(ctx *Context) []Message {
 			tables = append(tables, table)
 		}
 		users[table] = append(users[table], m.Label())
-		messages = append(messages, checkModel(ctx.Models, m)...)
+		messages = append(messages, checkModel(ctx.Models, m, dbs)...)
 	}
 	// Django's check_all_models reads get_models, which leaves the swapped
 	// models out; the value of their setting is checked here, as their
@@ -95,10 +98,10 @@ func checkSwappable(reg *orm.Registry, m *orm.Model) []Message {
 }
 
 // checkModel returns the messages of one model in the order of Django's
-// Model.check: the fields, the model name, the columns, the constraints. As
-// in Django, a clash of names hides the clashes of columns that follow from
-// it.
-func checkModel(reg *orm.Registry, m *orm.Model) []Message {
+// Model.check: the fields, the model name, the columns, the indexes, the
+// constraints. As in Django, a clash of names hides the clashes of columns
+// that follow from it. dbs holds the SQLite databases of the run.
+func checkModel(reg *orm.Registry, m *orm.Model, dbs sqliteDBs) []Message {
 	var messages []Message
 	// Django checks the local fields and then the local many-to-many
 	// fields: the parent model checks the fields a model inherits from it.
@@ -115,7 +118,87 @@ func checkModel(reg *orm.Registry, m *orm.Model) []Message {
 	if len(clashes) == 0 {
 		messages = append(messages, checkColumnClashes(m)...)
 	}
+	messages = append(messages, checkIndexes(m, dbs)...)
 	return append(messages, checkConstraints(m)...)
+}
+
+// sqliteDBs holds the aliases of the SQLite databases a run checks, with the
+// router that decides which tables they hold.
+type sqliteDBs struct {
+	aliases []string
+	router  *orm.ConnectionRouter
+}
+
+// sqliteDatabases returns the databases of ctx.Databases whose driver in
+// ctx.Settings is SQLite. Without settings, it returns none.
+func sqliteDatabases(ctx *Context) sqliteDBs {
+	if ctx.Settings == nil || len(ctx.Databases) == 0 {
+		return sqliteDBs{}
+	}
+	var dbs sqliteDBs
+	for _, alias := range ctx.Databases {
+		db, ok := ctx.Settings.Databases[alias]
+		if alias == conf.DefaultDatabaseAlias {
+			db, ok = ctx.Settings.DefaultDatabase(), true
+		}
+		if driver, _ := conf.NormalizeDriver(db.Driver); ok && driver == conf.DriverSQLite {
+			dbs.aliases = append(dbs.aliases, alias)
+		}
+	}
+	// A router that the settings cannot build allows every table, as no
+	// router does; the database checks report the routers.
+	dbs.router, _ = orm.NewConnectionRouter(ctx.Settings.DatabaseRouters...)
+	return dbs
+}
+
+// maxIndexNameLength is the length limit of an index name, Django's
+// Index.max_name_length.
+const maxIndexNameLength = 30
+
+// checkIndexes reports, for each index of m, a name that starts with an
+// underscore or a digit (models.E033) or is longer than 30 characters
+// (models.E034), and, for each SQLite database of dbs that holds the table of
+// m, an index with non-key columns, which SQLite ignores (models.W040), as
+// Django's Index.check does.
+//
+// Django checks the indexes only with databases, once for each; the names
+// are wrong on every database, so their checks run once, always. The
+// registry refuses an index on a field that m lacks, on a many-to-many field
+// or on a field of a parent model (models.E012, E013 and E016). Both
+// backends create partial indexes and indexes on expressions, so models.W037
+// and models.W043 never fire.
+func checkIndexes(m *orm.Model, dbs sqliteDBs) []Message {
+	var messages []Message
+	for _, idx := range m.Indexes() {
+		if r, _ := utf8.DecodeRuneInString(idx.Name); r == '_' || unicode.IsDigit(r) {
+			messages = append(messages, Error(
+				fmt.Sprintf("The index name '%s' cannot start with an underscore or a number.", idx.Name),
+				Obj(m),
+				ID("models.E033"),
+			))
+		}
+		if utf8.RuneCountInString(idx.Name) > maxIndexNameLength {
+			messages = append(messages, Error(
+				fmt.Sprintf("The index name '%s' cannot be longer than %d characters.", idx.Name, maxIndexNameLength),
+				Obj(m),
+				ID("models.E034"),
+			))
+		}
+		if len(idx.Include) == 0 {
+			continue
+		}
+		for _, alias := range dbs.aliases {
+			if dbs.router.AllowMigrateModel(alias, m) {
+				messages = append(messages, Warning(
+					"SQLite does not support indexes with non-key columns.",
+					Hint("Non-key columns will be ignored. Silence this warning if you don't care about it."),
+					Obj(m),
+					ID("models.W040"),
+				))
+			}
+		}
+	}
+	return messages
 }
 
 // checkField returns the messages of one field in the order of Django's

@@ -173,7 +173,7 @@ func TestModelMetaValidationErrors(t *testing.T) {
 		model any
 		want  string
 	}{
-		{"unknown unique_together field", &metaBadUniqueTogether{}, "unknown field"},
+		{"unknown unique_together field", &metaBadUniqueTogether{}, "'unique_together' refers to the nonexistent field 'Missing'."},
 		{"unknown index field", &metaBadIndexField{}, "'indexes' refers to the nonexistent field 'Missing'."},
 		{"empty index fields", &metaEmptyIndex{}, "At least one field or expression is required to define an index."},
 		{"duplicate index name", &metaDupIndex{}, "duplicate index name"},

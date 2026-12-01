@@ -37,7 +37,7 @@ func (idx Index) prepare(m *Model) (Index, error) {
 	columns := make([]string, len(idx.Fields))
 	for i, raw := range idx.Fields {
 		bare, desc := strings.CutPrefix(raw, "-")
-		f, err := indexField(m, bare)
+		f, err := localMetaField(m, "indexes", bare)
 		if err != nil {
 			return Index{}, err
 		}
@@ -47,37 +47,26 @@ func (idx Index) prepare(m *Model) (Index, error) {
 		}
 	}
 	for i, name := range idx.Include {
-		f, err := indexField(m, name)
+		f, err := localMetaField(m, "indexes", name)
 		if err != nil {
 			return Index{}, err
 		}
 		out.Include[i] = f.Name
 	}
+	// Check the first part of every key an expression refers to, as
+	// Django's Index.check does; the rest is transforms.
+	refs := func(key string) error {
+		first, _, _ := strings.Cut(key, lookupSep)
+		_, err := localMetaField(m, "indexes", first)
+		return err
+	}
+	if err := walkKeys(Cond{}, idx.Expressions, refs, func() error { return nil }); err != nil {
+		return Index{}, err
+	}
 	if out.Name == "" {
 		out.Name = IndexName(m.table, columns)
 	}
 	return out, nil
-}
-
-// indexField returns the field of m that an entry of Index.Fields or
-// Index.Include names, with Django's message for a name that m lacks
-// (models.E012), for a many-to-many field (models.E013) and for a field of a
-// parent model (models.E016).
-func indexField(m *Model, name string) (*Field, error) {
-	f, ok := resolveMetaField(name, m.byName, m.byAttr, m.byColumn)
-	switch {
-	case ok && f.inheritedFrom != nil:
-		return nil, notLocalError(m, "indexes", f)
-	case ok:
-		return f, nil
-	}
-	for _, mf := range m.m2mFields {
-		if mf.Name == name || mf.Attr == name {
-			return nil, fmt.Errorf("'indexes' refers to a ManyToManyField '%s', but "+ //nolint:revive,staticcheck // Django's message
-				"ManyToManyFields are not permitted in 'indexes'.", mf.Attr)
-		}
-	}
-	return nil, fmt.Errorf("'indexes' refers to the nonexistent field '%s'.", name) //nolint:revive,staticcheck // Django's message
 }
 
 // clone returns a copy of idx that shares no slice with it.

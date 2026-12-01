@@ -1799,6 +1799,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   index, Django's `Index.create_sql`, and `orm.CondSource` the Go source of
   a condition. `Features.CoveringIndexes` and `Features.IndexOpClasses`
   report whether a dialect writes included columns and operator classes.
+- `check` reports an index name that starts with an underscore or a digit
+  (`models.E033`) or is longer than 30 characters (`models.E034`). With
+  `--database` naming a SQLite database, it warns about an index with
+  `Include` columns, which SQLite leaves out (`models.W040`).
 
 ### Changed
 
@@ -2089,12 +2093,13 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 
 - `migrations.Index` is now an alias of `orm.Index`. Code that builds it
   with field names compiles unchanged.
-- A field in `Meta.Indexes` that a model lacks failed registration with
-  "index names unknown field". It now fails with Django's message, such as
-  "'indexes' refers to the nonexistent field 'x'.", and an index without
-  fields fails with "At least one field or expression is required to
-  define an index.". A many-to-many field and a field of a parent model get
-  Django's messages too.
+- A field in `Meta.Indexes` or `Meta.UniqueTogether` that a model lacks
+  failed registration with "index names unknown field" or
+  "unique_together names unknown field". It now fails with Django's
+  message, such as "'indexes' refers to the nonexistent field 'x'.", and an
+  index without fields fails with "At least one field or expression is
+  required to define an index.". A many-to-many field and a field of a
+  parent model get Django's messages too.
 
 ### Fixed
 

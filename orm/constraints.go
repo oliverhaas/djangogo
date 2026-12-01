@@ -448,6 +448,18 @@ func constraintRefs(m *Model, name string, cond Cond, exprs ...Expr) ([]constrai
 		refs = append(refs, constraintRef{name: first, field: p.field})
 		return nil
 	}
+	subquery := func() error { return fmt.Errorf("orm: constraint %q uses a subquery", name) }
+	if err := walkKeys(cond, exprs, add, subquery); err != nil {
+		return nil, err
+	}
+	return refs, nil
+}
+
+// walkKeys calls visit with the key of every field reference in cond and
+// exprs, Django's _get_expr_references: the key of each lookup of a
+// condition and the name of each F expression. It calls subquery for a
+// subquery or an outer reference, and stops at the first error.
+func walkKeys(cond Cond, exprs []Expr, visit func(key string) error, subquery func() error) error {
 	var walkExpr func(e *Expr) error
 	var walkCond func(c Cond) error
 	walkExpr = func(e *Expr) error {
@@ -456,9 +468,9 @@ func constraintRefs(m *Model, name string, cond Cond, exprs ...Expr) ([]constrai
 		}
 		switch e.kind {
 		case exprField:
-			return add(e.key)
+			return visit(e.key)
 		case exprSubquery, exprOuterRef:
-			return fmt.Errorf("orm: constraint %q uses a subquery", name)
+			return subquery()
 		}
 		for _, sub := range []*Expr{e.left, e.right, e.arg, e.def} {
 			if err := walkExpr(sub); err != nil {
@@ -501,7 +513,7 @@ func constraintRefs(m *Model, name string, cond Cond, exprs ...Expr) ([]constrai
 				}
 				continue
 			}
-			if err := add(ch.key); err != nil {
+			if err := visit(ch.key); err != nil {
 				return err
 			}
 			var err error
@@ -518,14 +530,14 @@ func constraintRefs(m *Model, name string, cond Cond, exprs ...Expr) ([]constrai
 		return nil
 	}
 	if err := walkCond(cond); err != nil {
-		return nil, err
+		return err
 	}
 	for i := range exprs {
 		if err := walkExpr(&exprs[i]); err != nil {
-			return nil, err
+			return err
 		}
 	}
-	return refs, nil
+	return nil
 }
 
 // refsExcluded reports whether cond or exprs refer to a field in exclude, which
