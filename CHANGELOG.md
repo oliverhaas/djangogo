@@ -1884,7 +1884,12 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `editable=true` on such a field is refused with Django's message. The
   `check` command reports a `generated=virtual` field on a PostgreSQL
   database (fields.E221) and the problems of its column options in one
-  error (fields.E223) and one warning (fields.W224).
+  error (fields.E223) and one warning (fields.W224). Run `makemigrations`
+  after adding such a field: migrations create, add and remove generated
+  columns, remove a generated field before the fields it reads, and add it
+  after them. An AlterField that changes the expression or the persistence
+  of a generated field fails with Django's message; remove the field and
+  add it again instead.
 
 ### Changed
 

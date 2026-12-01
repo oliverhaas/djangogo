@@ -54,6 +54,24 @@ func generatedRefs(f *Field) ([]*Field, error) {
 	return refs, nil
 }
 
+// ReferencedBaseFields returns the first part of each field path that e
+// reads, in the order of first use and without repeats, Django's
+// Q(expression).referenced_base_fields: "name" for orm.F("name__lower"). The
+// names are spelled as in e. The migrations order the operations of a
+// generated field by them.
+func ReferencedBaseFields(e Expr) []string {
+	var names []string
+	add := func(key string) error {
+		name, _, _ := strings.Cut(key, lookupSep)
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+		return nil
+	}
+	_ = walkKeys(Cond{}, []Expr{e}, add, func() error { return nil })
+	return names
+}
+
 // GeneratedSQL returns the clause "GENERATED ALWAYS AS (expression) STORED"
 // or "GENERATED ALWAYS AS (expression) VIRTUAL" of the column of f on
 // dialect d, Django's _column_generated_sql, and "" for a field that is not

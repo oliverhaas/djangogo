@@ -438,6 +438,14 @@ func (w *writer) fieldParts(f FieldState) (string, error) {
 		}
 		parts = append(parts, "DBDefault: new("+src+")")
 	}
+	if f.Generated != nil {
+		src, err := w.dbDefault(*f.Generated)
+		if err != nil {
+			return "", err
+		}
+		parts = append(parts, "Generated: new("+src+")")
+		flag(f.DBPersist, "DBPersist")
+	}
 	flag(f.AutoNow, "AutoNow")
 	flag(f.AutoNowAdd, "AutoNowAdd")
 	if f.DBComment != "" {

@@ -135,7 +135,7 @@ func toOrmField(f FieldState) *orm.Field {
 		Name: f.Name, Column: f.Column, Kind: f.Kind, PrimaryKey: f.PrimaryKey,
 		Null: f.Null, Unique: f.Unique, MaxLength: f.MaxLength,
 		MaxDigits: f.MaxDigits, DecimalPlaces: f.DecimalPlaces, DBDefault: f.DBDefault,
-		DBCollation: f.DBCollation,
+		DBCollation: f.DBCollation, Generated: f.Generated, DBPersist: f.DBPersist,
 	}
 }
 
@@ -164,15 +164,62 @@ func (e *SchemaEditor) nullFill(f FieldState, oneOff any) (string, error) {
 	return quoteValue(e.dialect, def)
 }
 
-// columnDef returns the quoted column name with its full type definition.
-func (e *SchemaEditor) columnDef(f FieldState) string {
-	return e.q(f.Column) + " " + e.dialect.ColumnType(toOrmField(f))
+// columnDef returns the quoted column name of f, a field of ms, with its
+// full type definition. The expression of a generated field reads the
+// columns of ms in state, and one that does not compile is an error.
+func (e *SchemaEditor) columnDef(state *ProjectState, ms *ModelState, f FieldState) (string, error) {
+	of := toOrmField(f)
+	if f.Generated != nil {
+		of, _ = stateModel(state, ms).FieldByName(f.Name)
+		if _, err := orm.GeneratedSQL(e.dialect, of); err != nil {
+			return "", err
+		}
+	}
+	return e.q(f.Column) + " " + e.dialect.ColumnType(of), nil
+}
+
+// generatedSQL returns the GENERATED ALWAYS clause of f, a generated field
+// of ms in state.
+func (e *SchemaEditor) generatedSQL(state *ProjectState, ms *ModelState, f FieldState) (string, error) {
+	of, _ := stateModel(state, ms).FieldByName(f.Name)
+	return orm.GeneratedSQL(e.dialect, of)
+}
+
+// checkGeneratedChange refuses to alter oldF, a field of oldMS in from, into
+// newF, a field of newMS in to, when either is a generated field with
+// another definition, Django's "Modifying GeneratedFields is not
+// supported": a field that becomes or stops being generated, another
+// db_persist, or an expression with other SQL. An expression that does not
+// compile against from, because a field it reads was renamed, counts as
+// changed. The column type of a generated field can change.
+func (e *SchemaEditor) checkGeneratedChange(from, to *ProjectState, oldMS, newMS *ModelState, oldF, newF FieldState) error {
+	modifying := false
+	switch {
+	case (oldF.Generated != nil) != (newF.Generated != nil), newF.Generated != nil && oldF.DBPersist != newF.DBPersist:
+		modifying = true
+	case newF.Generated != nil:
+		oldSQL, err := e.generatedSQL(from, oldMS, oldF)
+		if err != nil {
+			modifying = true
+			break
+		}
+		newSQL, err := e.generatedSQL(to, newMS, newF)
+		if err != nil {
+			return err
+		}
+		modifying = oldSQL != newSQL
+	}
+	if !modifying {
+		return nil
+	}
+	return fmt.Errorf("Modifying GeneratedFields is not supported - the field %s.%s must be removed and re-added with the new definition.", //nolint:revive,staticcheck // Django's message
+		newMS.Label(), newF.Attr())
 }
 
 // bareType returns the column type without NULL, UNIQUE, PRIMARY KEY, or CHECK.
 func (e *SchemaEditor) bareType(f FieldState) string {
 	of := toOrmField(f)
-	of.Column, of.DBDefault = "", nil
+	of.Column, of.DBDefault, of.Generated = "", nil, nil
 	of.Null, of.Unique, of.PrimaryKey = true, false, false
 	return e.dialect.ColumnType(of)
 }
@@ -202,7 +249,11 @@ func (e *SchemaEditor) createTableSQL(state *ProjectState, ms *ModelState, table
 		if _, err := e.dbDefaultSQL(f); err != nil {
 			return "", err
 		}
-		defs = append(defs, e.columnDef(f))
+		def, err := e.columnDef(state, ms, f)
+		if err != nil {
+			return "", err
+		}
+		defs = append(defs, def)
 	}
 	for _, f := range fields {
 		if !f.hasFKConstraint() {
@@ -417,7 +468,7 @@ func (e *SchemaEditor) addField(ctx context.Context, state *ProjectState, oldMS,
 		// has a default, as in Django.
 		def = nil
 	}
-	if !f.Null && def == nil && dbDef == "" && !e.collecting {
+	if !f.Null && def == nil && dbDef == "" && f.Generated == nil && !e.collecting {
 		hasRows, err := e.tableHasRows(ctx, oldMS.Table)
 		if err != nil {
 			return err
@@ -442,22 +493,27 @@ func (e *SchemaEditor) addField(ctx context.Context, state *ProjectState, oldMS,
 		ref = " " + clause
 	}
 	table := e.q(newMS.Table)
+	column, err := e.columnDef(state, newMS, f)
+	if err != nil {
+		return err
+	}
 	if e.isSQLite() {
 		// SQLite can add a column in place only when it needs no backfill and
 		// no constraint, and with a constant default; everything else goes
-		// through a rebuild.
-		if !f.Null || def != nil || f.Unique || f.PrimaryKey || strings.HasPrefix(dbDef, "(") {
+		// through a rebuild. SQLite adds no stored generated column in place.
+		if !f.Null || def != nil || f.Unique || f.PrimaryKey || strings.HasPrefix(dbDef, "(") ||
+			f.Generated != nil && f.DBPersist {
 			exprs := map[string]string{}
 			if def != nil {
 				exprs[f.Column] = literal
 			}
 			return e.remakeTable(ctx, state, oldMS, newMS, exprs)
 		}
-		if err := e.Execute(ctx, "ALTER TABLE "+table+" ADD COLUMN "+e.columnDef(f)+ref); err != nil {
+		if err := e.Execute(ctx, "ALTER TABLE "+table+" ADD COLUMN "+column+ref); err != nil {
 			return err
 		}
 	} else {
-		stmt := "ALTER TABLE " + table + " ADD COLUMN " + e.columnDef(f)
+		stmt := "ALTER TABLE " + table + " ADD COLUMN " + column
 		if def != nil {
 			stmt += " DEFAULT " + literal
 		}
@@ -526,6 +582,9 @@ func sameColumnType(a, b FieldState) bool {
 func (e *SchemaEditor) alterField(ctx context.Context, from, to *ProjectState, oldMS, newMS *ModelState, oldF, newF FieldState, oneOff any) error {
 	if oldF.IsManyToMany() || newF.IsManyToMany() {
 		return e.alterM2MField(ctx, from, to, oldMS, newMS, oldF, newF)
+	}
+	if err := e.checkGeneratedChange(from, to, oldMS, newMS, oldF, newF); err != nil {
+		return err
 	}
 	if err := e.alterColumn(ctx, from, to, oldMS, newMS, oldF, newF, oneOff); err != nil {
 		return err

@@ -29,9 +29,12 @@ var Now any = nowDefault{}
 // effectiveDefault returns the value existing rows get for a column, or nil
 // when there is none. The order follows Django: a one-off or field default,
 // then the empty string for a blank text column, then the current time for an
-// auto_now column.
+// auto_now column. The database computes a generated column, which has
+// none.
 func effectiveDefault(f FieldState, oneOff any) any {
 	switch {
+	case f.Generated != nil:
+		return nil
 	case oneOff != nil:
 		return oneOff
 	case f.Default != nil:

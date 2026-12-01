@@ -450,21 +450,57 @@ func (a *Autodetector) generateAlteredUniqueTogether(removalOnly bool) {
 }
 
 // generateRemovedFields generates RemoveField. A field goes after the
-// unique-together sets and indexes that may cover it.
+// unique-together sets and indexes that may cover it and after the
+// generated fields that read it.
 func (a *Autodetector) generateRemovedFields() {
 	for _, key := range sortedDiff(a.oldFields, a.newFields, compareFieldKeys) {
-		a.addOperation(key.app, RemoveField{Model: key.model, Field: key.field}, []opDep{
+		deps := append([]opDep{
 			{app: key.app, model: key.model, field: key.field, kind: depAlterTogether},
 			{app: key.app, model: key.model, field: key.field, kind: depRemoveIndex},
-		}, false)
+		}, a.generatedReaderDeps(key)...)
+		a.addOperation(key.app, RemoveField{Model: key.model, Field: key.field}, deps, false)
 	}
 }
 
+// generatedReaderDeps returns the removals of the generated fields of the
+// old model of key that read the field of key, Django's
+// _get_generated_field_dependencies_for_removed_field.
+func (a *Autodetector) generatedReaderDeps(key fieldKey) []opDep {
+	old := a.oldModel(modelKey{key.app, key.model})
+	removed, ok := old.FieldByName(key.field)
+	if !ok {
+		return nil
+	}
+	var deps []opDep
+	for _, f := range old.Fields {
+		if f.Generated != nil && slices.ContainsFunc(orm.ReferencedBaseFields(*f.Generated), removed.named) {
+			deps = append(deps, opDep{app: key.app, model: key.model, field: f.Name, kind: depRemove})
+		}
+	}
+	return deps
+}
+
+// generatedFieldDeps returns the dependencies of the AddField of f, a
+// generated field, Django's _get_dependencies_for_generated_field: the
+// creation of each added field that f reads and of each added relation.
+func (a *Autodetector) generatedFieldDeps(f FieldState) []opDep {
+	refs := orm.ReferencedBaseFields(*f.Generated)
+	var deps []opDep
+	for _, key := range sortedDiff(a.newFields, a.oldFields, compareFieldKeys) {
+		added, ok := a.to.Models[ModelLabel(key.app, key.model)].FieldByName(key.field)
+		if ok && (added.IsRelation() || slices.ContainsFunc(refs, added.named)) {
+			deps = append(deps, opDep{app: key.app, model: key.model, field: key.field, kind: depCreate})
+		}
+	}
+	return deps
+}
+
 // fillsExistingRows reports whether existing rows get a value for the new
-// column f without a one-off default. Many-to-many fields add no column.
+// column f without a one-off default. Many-to-many fields add no column, and
+// the database computes a generated column.
 func fillsExistingRows(f FieldState) bool {
 	return f.IsManyToMany() || f.Null || f.PrimaryKey || f.Kind == orm.KindAuto || effectiveDefault(f, nil) != nil ||
-		f.DBDefault != nil
+		f.DBDefault != nil || f.Generated != nil
 }
 
 // generateAddedFields generates AddField. A NOT NULL field that has nothing
@@ -476,6 +512,9 @@ func (a *Autodetector) generateAddedFields() error {
 		deps := []opDep{{app: key.app, model: key.model, field: key.field, kind: depRemove}}
 		if field.IsRelation() {
 			deps = append(deps, foreignKeyDeps(*field)...)
+		}
+		if field.Generated != nil {
+			deps = append(deps, a.generatedFieldDeps(*field)...)
 		}
 		op := AddField{Model: key.model, Field: *field}
 		if !fillsExistingRows(*field) {

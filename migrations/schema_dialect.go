@@ -14,7 +14,8 @@ import (
 //
 // exprs maps a column of the new table to the SQL expression that fills it. A
 // column without an entry is copied from the old column of the same name, and
-// left to its NULL when the old table has no such column. Foreign keys are
+// left to its NULL when the old table has no such column. A generated column
+// is neither filled nor copied: the database computes it. Foreign keys are
 // written into the new table from the state, and those of other tables keep
 // pointing to the table by name.
 func (e *SchemaEditor) remakeTable(ctx context.Context, state *ProjectState, oldMS, newMS *ModelState, exprs map[string]string) error {
@@ -32,7 +33,7 @@ func (e *SchemaEditor) remakeTable(ctx context.Context, state *ProjectState, old
 	}
 	var targets, sources []string
 	for _, f := range newMS.Fields {
-		if f.IsManyToMany() {
+		if f.IsManyToMany() || f.Generated != nil {
 			continue
 		}
 		switch expr, ok := exprs[f.Column]; {
@@ -286,14 +287,15 @@ func referrersOf(from, to *ProjectState, label string, key FieldState) []referre
 // quoted column col from that of oldF to that of newF, with the collation of
 // newF, Django's sql_alter_column_type. Django adds USING only when the base
 // type changes, so a new varchar length or numeric precision stays a cheap
-// metadata change. The cast is to the type without its collation.
+// metadata change. The cast is to the type without its collation. A
+// generated column gets no USING: the database computes it again.
 func (e *SchemaEditor) alterTypeSQL(col string, oldF, newF FieldState) string {
 	typ := e.bareType(newF)
 	clause := "ALTER COLUMN " + col + " TYPE " + typ
 	cast, _, _ := strings.Cut(typ, " COLLATE ")
 	oldBase, _, _ := strings.Cut(e.bareType(oldF), "(")
 	oldBase, _, _ = strings.Cut(oldBase, " COLLATE ")
-	if newBase, _, _ := strings.Cut(cast, "("); oldBase != newBase {
+	if newBase, _, _ := strings.Cut(cast, "("); oldBase != newBase && newF.Generated == nil {
 		clause += " USING " + col + "::" + cast
 	}
 	return clause

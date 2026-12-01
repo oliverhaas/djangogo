@@ -81,7 +81,8 @@ func schemaColumns(t TB, db *orm.DB, table string) map[string]bool {
 		})
 		return cols
 	}
-	query := `SELECT name, "notnull", pk FROM pragma_table_info(?)`
+	// table_xinfo lists the generated columns too, which table_info hides.
+	query := `SELECT name, "notnull", pk FROM pragma_table_xinfo(?)`
 	schemaRows(t, db, query, []any{table}, func(rows *sql.Rows) error {
 		var name string
 		var notNull, pk int

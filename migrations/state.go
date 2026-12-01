@@ -38,6 +38,13 @@ type FieldState struct {
 	// DBDefault is the database default of the column, Django's db_default,
 	// or nil for none. Existing rows get it when the field is added.
 	DBDefault *orm.Expr
+	// Generated is the expression of a generated column, Django's
+	// GeneratedField, or nil for an ordinary field. The database computes
+	// the column from the other columns of the row.
+	Generated *orm.Expr
+	// DBPersist reports whether the database stores the generated column
+	// (STORED) or computes it on each read (VIRTUAL), Django's db_persist.
+	DBPersist bool
 	// AutoNow and AutoNowAdd mirror the DateTime options of the same name.
 	AutoNow    bool
 	AutoNowAdd bool
@@ -73,11 +80,13 @@ type FieldState struct {
 
 // Equal reports whether two field states are identical.
 func (f FieldState) Equal(other FieldState) bool {
-	if !defaultsEqual(f.Default, other.Default) || !dbDefaultsEqual(f.DBDefault, other.DBDefault) {
+	if !defaultsEqual(f.Default, other.Default) || !dbDefaultsEqual(f.DBDefault, other.DBDefault) ||
+		!dbDefaultsEqual(f.Generated, other.Generated) {
 		return false
 	}
 	f.Default, other.Default = nil, nil
 	f.DBDefault, other.DBDefault = nil, nil
+	f.Generated, other.Generated = nil, nil
 	return f == other
 }
 
@@ -85,11 +94,12 @@ func (f FieldState) Equal(other FieldState) bool {
 // column. A renamed field keeps its definition, which is what rename detection
 // looks for.
 func (f FieldState) sameDefinition(other FieldState) bool {
-	if !defaultsEqual(f.Default, other.Default) || !dbDefaultsEqual(f.DBDefault, other.DBDefault) {
+	if !defaultsEqual(f.Default, other.Default) || !dbDefaultsEqual(f.DBDefault, other.DBDefault) ||
+		!dbDefaultsEqual(f.Generated, other.Generated) {
 		return false
 	}
-	f.Name, f.Column, f.Default, f.DBDefault = "", "", nil, nil
-	other.Name, other.Column, other.Default, other.DBDefault = "", "", nil, nil
+	f.Name, f.Column, f.Default, f.DBDefault, f.Generated = "", "", nil, nil, nil
+	other.Name, other.Column, other.Default, other.DBDefault, other.Generated = "", "", nil, nil, nil
 	return f == other
 }
 
@@ -116,6 +126,10 @@ func (f FieldState) HasAutoThrough() bool { return f.RelKind == orm.RelM2M && f.
 // Attr returns the snake_case attribute name, the counterpart of Django's
 // field name: "created_at" for CreatedAt.
 func (f FieldState) Attr() string { return naming.SnakeCase(f.Name) }
+
+// named reports whether name names f in an expression: its Go name or its
+// attribute name.
+func (f FieldState) named(name string) bool { return name == f.Name || name == f.Attr() }
 
 // fieldStateFromField snapshots an orm field.
 func fieldStateFromField(f *orm.Field) FieldState {
@@ -159,6 +173,9 @@ func fieldStateFromField(f *orm.Field) FieldState {
 	}
 	if f.DBDefault != nil {
 		fs.DBDefault = new(*f.DBDefault)
+	}
+	if f.Generated != nil {
+		fs.Generated, fs.DBPersist = new(*f.Generated), f.DBPersist
 	}
 	if f.Rel != nil {
 		fs.RelKind = f.Rel.Kind

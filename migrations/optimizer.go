@@ -438,18 +438,23 @@ func referencesModel(op Operation, name, app string) bool {
 // referencesField reports whether op touches the field of the model in app. A
 // foreign key with a to_field references that field only. A foreign key to
 // the primary key counts as a reference to each field of the model, because
-// the primary key is not known here.
+// the primary key is not known here. A generated field references the
+// fields that its expression reads.
 func referencesField(op Operation, model, field, app string) bool {
 	label := ModelLabel(app, model)
 	pointsTo := func(f FieldState) bool {
 		return f.IsRelation() && (f.RelThrough == label ||
 			(f.RelTo == label && (f.RelToField == "" || f.RelToField == field)))
 	}
+	reads := func(f FieldState) bool {
+		return f.Generated != nil && slices.ContainsFunc(orm.ReferencedBaseFields(*f.Generated),
+			FieldState{Name: field}.named)
+	}
 	switch o := op.(type) {
 	case AddField:
-		return (o.Model == model && o.Field.Name == field) || pointsTo(o.Field)
+		return (o.Model == model && (o.Field.Name == field || reads(o.Field))) || pointsTo(o.Field)
 	case AlterField:
-		return (o.Model == model && o.Field.Name == field) || pointsTo(o.Field)
+		return (o.Model == model && (o.Field.Name == field || reads(o.Field))) || pointsTo(o.Field)
 	case RemoveField:
 		return o.Model == model && o.Field == field
 	case RenameField:

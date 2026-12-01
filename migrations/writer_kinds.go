@@ -120,9 +120,9 @@ func (w *writer) dbDefault(e orm.Expr) (string, error) {
 	return src, nil
 }
 
-// dbDefaultsEqual reports whether two database defaults are the same: both
-// unset, or expressions with the same Go source. An expression without
-// source is compared by value.
+// dbDefaultsEqual reports whether two database defaults or two expressions
+// of generated fields are the same: both unset, or expressions with the
+// same Go source. An expression without source is compared by value.
 func dbDefaultsEqual(a, b *orm.Expr) bool {
 	if a == nil || b == nil {
 		return a == b

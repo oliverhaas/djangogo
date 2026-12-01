@@ -190,8 +190,9 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
 - **Model fields:** a generated field (Django's `GeneratedField`) takes
   the tag `generated=stored` or `generated=virtual` and its expression from
   `orm.Meta.Generated`; PostgreSQL has no virtual generated columns, a
-  generated field cannot be the primary key, and migrations do not create
-  generated columns yet. No composite primary keys. `FieldFile.Delete` removes the file but does not
+  generated field cannot be the primary key, and a migration cannot change
+  the expression or the persistence of a generated field (remove and re-add
+  it, as in Django). No composite primary keys. `FieldFile.Delete` removes the file but does not
   save the object, where Django's `delete()` saves it. An image field sets
   its width and height fields at save, not on assignment. A `db_default`
   (`db_default=` tag or `orm.Meta.DBDefault`) applies to a field that holds
