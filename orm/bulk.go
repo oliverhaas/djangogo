@@ -7,7 +7,7 @@ import (
 	"reflect"
 )
 
-// bulkConfig collects the options of BulkCreate.
+// bulkConfig collects the options of BulkCreate and BulkUpdate.
 type bulkConfig struct {
 	// batchSize is the requested number of rows per statement, zero when
 	// BatchSize was not given.
@@ -20,11 +20,12 @@ type bulkConfig struct {
 // size must be a positive integer."
 var errBatchSize = errors.New("orm: batch size must be a positive integer")
 
-// BulkOption is an optional argument of BulkCreate.
+// BulkOption is an optional argument of BulkCreate and BulkUpdate.
 type BulkOption func(*bulkConfig)
 
 // BatchSize caps the number of rows BulkCreate writes per INSERT statement,
-// like Django's batch_size. A size below one is an error.
+// and the number of objects BulkUpdate writes per UPDATE statement, like
+// Django's batch_size. A size below one is an error.
 func BatchSize(n int) BulkOption {
 	return func(c *bulkConfig) {
 		c.batchSize = n

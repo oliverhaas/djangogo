@@ -18,7 +18,8 @@ type Features struct {
 	// OFFSET can stand alone.
 	NoLimitValue string
 	// MaxQueryParams caps the bound parameters of one statement; BulkCreate
-	// splits its INSERT to stay below it. Zero means no cap.
+	// and BulkUpdate split their statements to stay below it. Zero means no
+	// cap.
 	MaxQueryParams int
 	// SelectForUpdate reports that SELECT ... FOR UPDATE is supported. On a
 	// dialect without it SelectForUpdate is a no-op.
@@ -58,6 +59,11 @@ type Features struct {
 	// supports_comments). Without it Meta.TableComment and Field.DBComment
 	// are not stored.
 	Comments bool
+	// CastCaseInUpdates reports that BulkUpdate casts each value of its CASE
+	// to the column type, as on PostgreSQL (Django's
+	// requires_casted_case_in_updates): the server infers no type for a
+	// parameter that is the value of a CASE.
+	CastCaseInUpdates bool
 }
 
 // FeatureDialect is an optional capability of a Dialect: it reports the

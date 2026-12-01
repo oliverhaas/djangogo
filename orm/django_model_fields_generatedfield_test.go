@@ -713,6 +713,32 @@ func gfBulkCreate[T any, P interface {
 	djangotest.AssertEqual(t, P(m).total(), 7)
 }
 
+// Ported from Django: tests/model_fields/test_generatedfield.py::StoredGeneratedFieldTests.test_bulk_update and VirtualGeneratedFieldTests.test_bulk_update
+func TestGeneratedFieldBulkUpdate(t *testing.T) {
+	gfEach(t, func(t *testing.T, db *orm.DB, stored bool) {
+		if stored {
+			gfBulkUpdate[gfModel](t, db)
+		} else {
+			gfBulkUpdate[gfModelVirtual](t, db)
+		}
+	})
+}
+
+// gfBulkUpdate is test_bulk_update with the model T.
+func gfBulkUpdate[T any, P interface {
+	*T
+	gfSum
+}](t *testing.T, db *orm.DB) {
+	m := create(t, db, gfNew[T, P](1, 2))
+	a, _ := P(m).ab()
+	*a = 3
+	if _, err := orm.Query[T](db).BulkUpdate(context.Background(), []*T{m}, []string{"a"}); err != nil {
+		t.Fatalf("BulkUpdate: %v", err)
+	}
+	got := mustGet(t, orm.Query[T](db), "pk", *P(m).key())
+	djangotest.AssertEqual(t, P(&got).total(), 5)
+}
+
 // Ported from Django: tests/model_fields/test_generatedfield.py::StoredGeneratedFieldTests.test_output_field_lookups and VirtualGeneratedFieldTests.test_output_field_lookups
 //
 // Go: Django's output field is an IntegerField; the Go field is a smallint.

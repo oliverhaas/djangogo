@@ -423,7 +423,7 @@ func (db *DB) SetRollback(ctx context.Context, rollback bool) error {
 // transaction.mark_for_rollback_on_error(). It returns the error of fn.
 //
 // The ORM marks the transaction this way when a write fails: Save, Create,
-// Update, Delete, BulkCreate and the related managers. Later queries in the
+// Update, Delete, BulkCreate, BulkUpdate and the related managers. Later queries in the
 // transaction then fail with an error matched by ErrTransactionManagement
 // until the innermost enclosing Atomic block with a savepoint ends. Wrap a
 // write whose error you handle in its own Atomic block to keep using the

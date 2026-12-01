@@ -1892,6 +1892,14 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   after them. An AlterField that changes the expression or the persistence
   of a generated field fails with Django's message; remove the field and
   add it again instead.
+- ORM: `QuerySet.BulkUpdate(ctx, objs, fields, opts...)` writes the named
+  fields of many objects with one UPDATE per batch, Django's
+  `bulk_update()`, and returns the number of rows it matched. `BatchSize`
+  caps the objects of one statement, and several statements run in one
+  transaction. Like `Update`, it fires no save signal and stamps no
+  `auto_now` field. An object without a primary key, a primary key field, a
+  field that is not concrete and a relation field that holds an unsaved
+  object are errors with Django's messages.
 
 ### Changed
 

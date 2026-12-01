@@ -369,6 +369,16 @@ func nonConcreteField(m *Model, key string) (string, bool) {
 	return "<" + kind + ": " + rev.Source.LabelLower() + ">", true
 }
 
+// boundValue returns the parameter that an UPDATE binds for value, a Go
+// value of field f such as a related object or the key of one.
+func boundValue(reg *Registry, d Dialect, f *Field, value any) (any, error) {
+	v, err := plainValue(reg, f, value)
+	if err != nil {
+		return nil, err
+	}
+	return bindField(d, f, v)
+}
+
 // assignedValue resolves the value an UPDATE assigns to field f. An
 // expression may only read the row that is updated: the statement has no
 // joins, and an aggregate has no place in it.
@@ -381,11 +391,7 @@ func (c *compiler) assignedValue(f *Field, value any) (sqlNode, error) {
 		expr = e
 	}
 	if expr == nil {
-		v, err := plainValue(c.q.db.Registry(), f, value)
-		if err != nil {
-			return nil, err
-		}
-		bound, err := bindField(c.d, f, v)
+		bound, err := boundValue(c.q.db.Registry(), c.d, f, value)
 		if err != nil {
 			return nil, err
 		}

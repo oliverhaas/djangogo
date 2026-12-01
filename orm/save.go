@@ -753,8 +753,16 @@ func (db *DB) rowExists(ctx context.Context, m *Model, part tablePart, v reflect
 // object whatever its key, and takes the value of that field of the object. A private field that holds an unsaved object
 // is rejected too. operation names the operation in the error, e.g. "save".
 func syncLoadedRelations(reg *Registry, m *Model, v reflect.Value, operation string) error {
+	return syncRelationsOf(reg, m, v, operation, nil)
+}
+
+// syncRelationsOf checks the relation fields of v that only accepts as
+// syncLoadedRelations does, Django's _prepare_related_fields_for_save with
+// fields. A nil only checks every field. Otherwise the private fields are
+// skipped: only accepts concrete fields.
+func syncRelationsOf(reg *Registry, m *Model, v reflect.Value, operation string, only func(*Field) bool) error {
 	for _, f := range m.fields {
-		if f.Rel == nil || f.Rel.Target == nil {
+		if f.Rel == nil || f.Rel.Target == nil || only != nil && !only(f) {
 			continue
 		}
 		fv := v.FieldByIndex(f.Index)
@@ -797,6 +805,9 @@ func syncLoadedRelations(reg *Registry, m *Model, v reflect.Value, operation str
 		case cur != normalizeKeyValue(key):
 			setForwardKey(v, f, cur)
 		}
+	}
+	if only != nil {
+		return nil
 	}
 	for _, pf := range m.privateFields {
 		holder, ok := v.FieldByIndex(pf.Index).Interface().(ObjectHolder)
