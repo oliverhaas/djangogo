@@ -33,8 +33,10 @@ type Novel struct {
 
 // Club and Member are the models of two apps that reference each other.
 type Club struct {
-	ID      int64
-	Founder orm.FK[Member] `orm:"null;on_delete=set_null"`
+	ID int64
+	// The related name keeps the reverse query name of Founder on Member
+	// clear of the field Member.club (fields.E303).
+	Founder orm.FK[Member] `orm:"null;on_delete=set_null;related_name=founded_clubs"`
 }
 
 type Member struct {

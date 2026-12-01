@@ -361,19 +361,16 @@ func TestNameContainsDoubleUnderscores(t *testing.T) {
 	))
 }
 
-// TestValidForeignKeyWithoutAccessor accepts a foreign key to a registered
-// model. Django's related_name="+" has no counterpart: a Go model has no
-// reverse accessor that could clash with the field named model.
-//
 // Ported from Django: tests/invalid_models_tests/test_relative_fields.py::RelativeFieldTests.test_valid_foreign_key_without_accessor
 func TestValidForeignKeyWithoutAccessor(t *testing.T) {
 	type Target struct {
-		ID    int64
+		ID int64
+		// There would be a clash if Model.field installed an accessor.
 		Model int64
 	}
 	type Model struct {
 		ID    int64
-		Field orm.FK[Target] `orm:"on_delete=cascade"`
+		Field orm.FK[Target] `orm:"on_delete=cascade;related_name=+"`
 	}
 	reg := modelRegistry(t, invalidModelsApp, &Target{}, &Model{})
 

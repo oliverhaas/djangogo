@@ -1847,6 +1847,13 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   changed comment alone does not rebuild a SQLite table.
 - `djangotest.AssertTableComment`, `AssertTableCommentNotExists` and
   `AssertColumnComment` check the comments of a table and its columns.
+- Two relations to the same model with the same default reverse accessor,
+  such as two foreign keys to `Country`, used to register without a
+  complaint, and the shared reverse name then resolved to neither relation.
+  `check` now reports a reverse accessor or reverse query name that clashes
+  with a field of the target model (`fields.E302`, `fields.E303`) or with
+  the reverse accessor of another relation (`fields.E304`, `fields.E305`).
+  Add or change `related_name` on one of the relations to fix it.
 
 ### Changed
 

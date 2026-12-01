@@ -467,10 +467,11 @@ func checkFileField(f *orm.Field, obj Option) []Message {
 }
 
 // checkRelation reports a relation to a model that is not registered
-// (fields.E300), a relation to a swapped model (fields.E301), a to_field= target whose values are not unique
-// (fields.E311), on_delete=set_null on a field that is not nullable
-// (fields.E320) and on_delete=set_default on a field without a default
-// (fields.E321).
+// (fields.E300), a relation to a swapped model (fields.E301), reverse names
+// that clash (fields.E302 to fields.E305), a to_field= target whose values
+// are not unique (fields.E311), on_delete=set_null on a field that is not
+// nullable (fields.E320) and on_delete=set_default on a field without a
+// default (fields.E321).
 func checkRelation(reg *orm.Registry, m *orm.Model, f *orm.Field, obj Option) []Message {
 	var messages []Message
 	if name, missing := missingTarget(reg, m, f); missing {
@@ -488,6 +489,7 @@ func checkRelation(reg *orm.Registry, m *orm.Model, f *orm.Field, obj Option) []
 			ID("fields.E301"),
 		))
 	}
+	messages = append(messages, checkClashes(m, f, obj)...)
 	if target := f.Rel.Target; target != nil {
 		if key := f.Rel.TargetKey(); key != nil && !target.IsUniqueTarget(key) {
 			messages = append(messages, Error(
@@ -515,6 +517,91 @@ func checkRelation(reg *orm.Registry, m *orm.Model, f *orm.Field, obj Option) []
 		))
 	}
 	return messages
+}
+
+// checkClashes reports a reverse accessor or a reverse query name of the
+// relation f of m that clashes with the name of a field of the target
+// (fields.E302, fields.E303) or with the reverse accessor of another relation
+// to the target (fields.E304, fields.E305), as Django's
+// RelatedField._check_clashes does. As there, the reverse query name is
+// compared with the reverse accessors of the other relations.
+func checkClashes(m *orm.Model, f *orm.Field, obj Option) []Message {
+	target := f.Rel.Target
+	if target == nil {
+		return nil
+	}
+	accessor, query, hidden := reverseNames(f)
+	fieldName := m.Label() + "." + f.Attr
+	var messages []Message
+	for _, clash := range slices.Concat(target.Fields(), target.ManyToMany()) {
+		clashName := target.Label() + "." + clash.Attr
+		hint := Hint(fmt.Sprintf("Rename field '%s', or add/change a related_name argument to the definition for field '%s'.", clashName, fieldName))
+		if !hidden && clash.Attr == accessor {
+			messages = append(messages, Error(
+				fmt.Sprintf("Reverse accessor '%s.%s' for '%s' clashes with field name '%s'.", target.Name(), accessor, fieldName, clashName),
+				hint, obj, ID("fields.E302"),
+			))
+		}
+		if query != "" && clash.Attr == query {
+			messages = append(messages, Error(
+				fmt.Sprintf("Reverse query name for '%s' clashes with field name '%s'.", fieldName, clashName),
+				hint, obj, ID("fields.E303"),
+			))
+		}
+	}
+	for _, rev := range relatedObjects(target) {
+		if rev.Field == f {
+			continue
+		}
+		clashName := rev.Source.Label() + "." + rev.Field.Attr
+		hint := Hint(fmt.Sprintf("Add or change a related_name argument to the definition for '%s' or '%s'.", fieldName, clashName))
+		if !hidden && rev.Name == accessor {
+			messages = append(messages, Error(
+				fmt.Sprintf("Reverse accessor '%s.%s' for '%s' clashes with reverse accessor for '%s'.", target.Name(), accessor, fieldName, clashName),
+				hint, obj, ID("fields.E304"),
+			))
+		}
+		if query != "" && rev.Name == query {
+			messages = append(messages, Error(
+				fmt.Sprintf("Reverse query name for '%s' clashes with reverse query name for '%s'.", fieldName, clashName),
+				hint, obj, ID("fields.E305"),
+			))
+		}
+	}
+	return messages
+}
+
+// reverseNames returns the reverse accessor and the reverse query name that
+// the relation f gives its target, and whether f hides its reverse accessor.
+// A hidden relation (related_name ending in "+", or a symmetrical
+// many-to-many field to its own model) keeps only an explicit
+// related_query_name, which can still clash.
+func reverseNames(f *orm.Field) (accessor, query string, hidden bool) {
+	for _, rev := range f.Rel.Target.ConcreteModel().ReverseRelations() {
+		if rev.Field == f {
+			return rev.Name, rev.QueryName, false
+		}
+	}
+	return "", f.Rel.RelatedQueryName, true
+}
+
+// relatedObjects returns the reverse relations of target in the order of
+// Django's Options.related_objects: the ones of its ancestors under
+// multi-table inheritance, the farthest first and without their parent
+// links, then the ones of its concrete model. Hidden relations are left out:
+// they have no accessor that could clash.
+func relatedObjects(target *orm.Model) []*orm.ReverseRelation {
+	concrete := target.ConcreteModel()
+	parents := concrete.Parents()
+	var out []*orm.ReverseRelation
+	for i := len(parents) - 1; i >= 0; i-- {
+		for _, rev := range parents[i].ReverseRelations() {
+			if !rev.Field.Rel.ParentLink {
+				out = append(out, rev)
+			}
+		}
+	}
+	return append(out, concrete.ReverseRelations()...)
 }
 
 // missingTarget reports whether the model a relation field points to is not in

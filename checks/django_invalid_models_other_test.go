@@ -116,6 +116,10 @@ func TestOtherModelTwoM2MThroughSameRelationship(t *testing.T) {
 }
 
 // Ported from Django: tests/invalid_models_tests/test_models.py::OtherModelTests.test_two_m2m_through_same_model_with_different_through_fields
+//
+// Go: the port checks every model, where Django's test checks ShippingMethod
+// only. The two foreign keys of ShippingMethodPrice to Country get related
+// names, as their reverse accessors clash otherwise (fields.E304).
 func TestOtherModelTwoM2MThroughSameModelWithDifferentThroughFields(t *testing.T) {
 	type Country struct {
 		ID int64
@@ -128,8 +132,8 @@ func TestOtherModelTwoM2MThroughSameModelWithDifferentThroughFields(t *testing.T
 	type ShippingMethodPrice struct {
 		ID          int64
 		Method      orm.FK[ShippingMethod] `orm:"on_delete=cascade"`
-		ToCountry   orm.FK[Country]        `orm:"on_delete=cascade"`
-		FromCountry orm.FK[Country]        `orm:"on_delete=cascade"`
+		ToCountry   orm.FK[Country]        `orm:"on_delete=cascade;related_name=to_prices"`
+		FromCountry orm.FK[Country]        `orm:"on_delete=cascade;related_name=from_prices"`
 	}
 	reg := modelRegistry(t, invalidModelsApp, &Country{}, &ShippingMethod{}, &ShippingMethodPrice{})
 	assertMessages(t, modelMessages(reg))
