@@ -118,9 +118,10 @@ func (c *flushCommand) Run(_ []string) error {
 	return nil
 }
 
-// installedModelTables returns the table names of the registered models in
-// reg that the routers of db keep on it, together with their auto-created
-// many-to-many join tables.
+// installedModelTables returns the table names of the managed registered
+// models in reg that the routers of db keep on it, together with their
+// managed auto-created many-to-many join tables, as Django's
+// django_table_names does.
 func installedModelTables(reg *orm.Registry, db *orm.DB) []string {
 	if reg == nil {
 		return nil
@@ -134,12 +135,12 @@ func installedModelTables(reg *orm.Registry, db *orm.DB) []string {
 		}
 	}
 	for _, m := range reg.Models() {
-		if !db.Router().AllowMigrateModel(db.Alias(), m) {
+		if !m.Managed() || !db.Router().AllowMigrateModel(db.Alias(), m) {
 			continue
 		}
 		add(m.Table())
 		for _, f := range m.ManyToMany() {
-			if f.Rel != nil && f.Rel.Through != nil && f.Rel.AutoCreated {
+			if f.Rel != nil && f.Rel.Through != nil && f.Rel.AutoCreated && f.Rel.Through.Managed() {
 				add(f.Rel.Through.Table())
 			}
 		}

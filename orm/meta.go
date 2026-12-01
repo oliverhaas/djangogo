@@ -51,6 +51,15 @@ type ValueFunc func(ctx context.Context) (any, error)
 type Meta struct {
 	// Table overrides the default table name (Django's db_table).
 	Table string
+	// Unmanaged leaves the table of the model to the database (Django's
+	// Meta.managed=False): migrations, the creation of the test tables and
+	// flush do not create, change, drop or empty it, and the model can share
+	// its table with another model, such as a model that reads a subset of
+	// the columns of a managed one. Migrations record the model all the same,
+	// for the relations of other models to it. The join table of a
+	// many-to-many field between two unmanaged models is left alone as
+	// well; the one between a managed and an unmanaged model is not.
+	Unmanaged bool
 	// Ordering sets the default QuerySet ordering (Django's Meta.ordering).
 	Ordering []string
 	// OrderingExprs sets a default ordering with expressions, in the form

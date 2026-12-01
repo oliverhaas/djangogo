@@ -106,7 +106,6 @@ func applyM2MTagOption(f *Field, fieldName, token string) error {
 // through models are cleared first so Resolve remains idempotent.
 func (r *Registry) resolveM2MRelations() error {
 	r.autoThroughModels = nil
-	autoTables := make(map[string]*Model)
 
 	for _, m := range r.models {
 		if m.Proxy() {
@@ -153,10 +152,7 @@ func (r *Registry) resolveM2MRelations() error {
 				continue
 			}
 
-			through, srcField, dstField, err := r.synthesizeThroughModel(m, f, tm, autoTables)
-			if err != nil {
-				return err
-			}
+			through, srcField, dstField := synthesizeThroughModel(m, f, tm)
 			f.Rel.AutoCreated = true
 			f.Rel.Through = through
 			f.Rel.SourceField = srcField
@@ -270,17 +266,12 @@ func fkKindForPK(pk *Field) Kind {
 
 // synthesizeThroughModel constructs the synthetic auto-created intermediate
 // *Model for an M2M field, matching Django's naming for table, columns, and
-// unique_together constraints.
-func (r *Registry) synthesizeThroughModel(src *Model, f *Field, target *Model, autoTables map[string]*Model) (*Model, *Field, *Field, error) {
+// unique_together constraints. The join table is managed unless both models
+// are unmanaged, as in Django's create_many_to_many_intermediary_model.
+func synthesizeThroughModel(src *Model, f *Field, target *Model) (through *Model, srcField, dstField *Field) {
 	table := f.Rel.DBTable
 	if table == "" {
 		table = src.Table() + "_" + f.Attr
-	}
-	if other, exists := r.byTable[table]; exists {
-		return nil, nil, nil, fmt.Errorf("orm: model %s field %s: M2M table %q is already used by model %s", src.Label(), f.Name, table, other.Label())
-	}
-	if other, exists := autoTables[table]; exists {
-		return nil, nil, nil, fmt.Errorf("orm: model %s field %s: M2M table %q conflicts with %s", src.Label(), f.Name, table, other.Label())
 	}
 
 	srcLower := strings.ToLower(src.name)
@@ -309,7 +300,7 @@ func (r *Registry) synthesizeThroughModel(src *Model, f *Field, target *Model, a
 		PrimaryKey: true,
 	}
 	srcCol := srcAttr + "_id"
-	srcField := &Field{
+	srcField = &Field{
 		Name:   srcFieldName,
 		Attr:   srcAttr,
 		Column: srcCol,
@@ -324,7 +315,7 @@ func (r *Registry) synthesizeThroughModel(src *Model, f *Field, target *Model, a
 	}
 	applyFKTargetKind(srcField, srcPK)
 	dstCol := dstAttr + "_id"
-	dstField := &Field{
+	dstField = &Field{
 		Name:   dstFieldName,
 		Attr:   dstAttr,
 		Column: dstCol,
@@ -345,7 +336,7 @@ func (r *Registry) synthesizeThroughModel(src *Model, f *Field, target *Model, a
 	byColumn := map[string]*Field{idField.Column: idField, srcField.Column: srcField, dstField.Column: dstField}
 
 	throughName := src.name + "_" + f.Attr
-	through := &Model{
+	through = &Model{
 		app:            src.app,
 		name:           throughName,
 		table:          table,
@@ -355,12 +346,12 @@ func (r *Registry) synthesizeThroughModel(src *Model, f *Field, target *Model, a
 		byAttr:         byAttr,
 		byColumn:       byColumn,
 		autoCreated:    true,
+		unmanaged:      src.unmanaged && target.unmanaged,
 		uniqueTogether: [][]string{{srcField.Name, dstField.Name}},
 		verboseName:    src.name + "-" + target.name + " relationship",
 	}
 	through.verboseNamePlural = through.verboseName + "s"
-	autoTables[table] = through
-	return through, srcField, dstField, nil
+	return through, srcField, dstField
 }
 
 // extractModelPK reads the primary key value of struct value sv for any

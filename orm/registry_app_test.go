@@ -95,13 +95,21 @@ type appLabelClashB struct {
 
 func (appLabelClashB) Meta() Meta { return Meta{Table: "clash"} }
 
-func TestRegisterRejectsDuplicateTable(t *testing.T) {
+// TestRegisterAllowsSharedTable registers two models with one table, as
+// Django does: an unmanaged model shadows the table of a managed one, and
+// the models check reports two managed ones (models.E028).
+func TestRegisterAllowsSharedTable(t *testing.T) {
 	r := NewRegistry()
-	if _, err := r.Register(&appLabelClashA{}); err != nil {
-		t.Fatalf("Register: %v", err)
+	a, err := r.Register(&appLabelClashA{})
+	if err != nil {
+		t.Fatalf("Register A: %v", err)
 	}
-	if _, err := r.Register(&appLabelClashB{}); err == nil || !strings.Contains(err.Error(), "already used") {
-		t.Errorf("duplicate table: err = %v, want already used", err)
+	b, err := r.Register(&appLabelClashB{})
+	if err != nil {
+		t.Fatalf("Register B: %v", err)
+	}
+	if a.Table() != "clash" || b.Table() != "clash" {
+		t.Errorf("tables = %q, %q, want clash", a.Table(), b.Table())
 	}
 }
 

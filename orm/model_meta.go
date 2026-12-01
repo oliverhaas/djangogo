@@ -196,6 +196,7 @@ func resolveMetaField(name string, byName, byAttr, byColumn map[string]*Field) (
 // order, so that those of the embedded abstract bases apply as well.
 func applyModelMeta(m *Model, meta Meta, options []fieldOptions) error {
 	m.swappable = meta.Swappable
+	m.unmanaged = meta.Unmanaged
 	m.verboseName = meta.VerboseName
 	if m.verboseName == "" {
 		m.verboseName = camelCaseToSpaces(m.name)

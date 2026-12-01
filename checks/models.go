@@ -50,11 +50,13 @@ func checkModels(ctx *Context) []Message {
 			messages = append(messages, checkModelName(m)...)
 			continue
 		}
-		table := m.Table()
-		if _, seen := users[table]; !seen {
-			tables = append(tables, table)
+		if m.Managed() {
+			table := m.Table()
+			if _, seen := users[table]; !seen {
+				tables = append(tables, table)
+			}
+			users[table] = append(users[table], m.Label())
 		}
-		users[table] = append(users[table], m.Label())
 		messages = append(messages, checkModel(ctx.Models, m, dbs)...)
 	}
 	// Django's check_all_models reads get_models, which leaves the swapped
@@ -66,12 +68,20 @@ func checkModels(ctx *Context) []Message {
 		}
 	}
 	for _, table := range tables {
-		if labels := users[table]; len(labels) > 1 {
-			messages = append(messages, Error(
-				fmt.Sprintf("db_table '%s' is used by multiple models: %s.", table, strings.Join(labels, ", ")),
+		labels := users[table]
+		if len(labels) < 2 {
+			continue
+		}
+		list := strings.Join(labels, ", ")
+		msg := fmt.Sprintf("db_table '%s' is used by multiple models: %s.", table, list)
+		if dbs.routers {
+			messages = append(messages, Warning(msg,
+				Hint(fmt.Sprintf("You have configured settings.DATABASE_ROUTERS. Verify that %s are correctly routed to separate databases.", list)), //nolint:revive,staticcheck // The texts are Django's messages.
 				Obj(table),
-				ID("models.E028"),
+				ID("models.W035"),
 			))
+		} else {
+			messages = append(messages, Error(msg, Obj(table), ID("models.E028")))
 		}
 	}
 	return messages
@@ -113,6 +123,7 @@ func checkModel(reg *orm.Registry, m *orm.Model, dbs checkDBs) []Message {
 	for _, f := range m.ManyToMany() {
 		if f.InheritedFrom() == nil {
 			messages = append(messages, checkField(reg, m, f)...)
+			messages = append(messages, checkM2MTableUniqueness(reg, m, f, dbs.routers)...)
 		}
 	}
 	messages = append(messages, checkM2MThroughSameRelationship(m)...)
@@ -129,20 +140,26 @@ func checkModel(reg *orm.Registry, m *orm.Model, dbs checkDBs) []Message {
 }
 
 // checkDBs holds the aliases of the SQLite and the PostgreSQL databases a
-// run checks, with the router that decides which tables they hold.
+// run checks, with the router that decides which tables they hold. routers
+// reports whether the settings name database routers, which can keep two
+// models with one table on separate databases.
 type checkDBs struct {
 	sqlite   []string
 	postgres []string
 	router   *orm.ConnectionRouter
+	routers  bool
 }
 
 // checkDatabases returns the databases of ctx.Databases by their driver in
 // ctx.Settings. Without settings, it returns none.
 func checkDatabases(ctx *Context) checkDBs {
-	if ctx.Settings == nil || len(ctx.Databases) == 0 {
+	if ctx.Settings == nil {
 		return checkDBs{}
 	}
-	var dbs checkDBs
+	dbs := checkDBs{routers: len(ctx.Settings.DatabaseRouters) > 0}
+	if len(ctx.Databases) == 0 {
+		return dbs
+	}
 	for _, alias := range ctx.Databases {
 		db, ok := ctx.Settings.Databases[alias]
 		if alias == conf.DefaultDatabaseAlias {
@@ -519,6 +536,51 @@ func checkM2MThroughSameRelationship(m *orm.Model) []Message {
 		seen[key] = true
 	}
 	return messages
+}
+
+// checkM2MTableUniqueness reports the join table of the many-to-many field f
+// of m when another managed model or the auto-created join table of another
+// field uses it (fields.E340), as Django's
+// ManyToManyField._check_table_uniqueness does. When the settings name
+// database routers, which can keep the tables on separate databases, it
+// warns instead (fields.W344). An unmanaged through model, and one that
+// shares its table with its proxy or concrete model, is not reported.
+func checkM2MTableUniqueness(reg *orm.Registry, m *orm.Model, f *orm.Field, routers bool) []Message {
+	through := f.Rel.Through
+	if through == nil || !through.Managed() {
+		return nil
+	}
+	table := through.Table()
+	// The last user of the table wins, as in Django's dict of the tables,
+	// which lists an auto-created join table before the model of its field.
+	var clash *orm.Model
+	var clashObj string
+	for _, other := range reg.Models() {
+		if !other.Proxy() {
+			for _, of := range other.ManyToMany() {
+				t := of.Rel.Through
+				if of.InheritedFrom() == nil && of.Rel.AutoCreated && t != nil && t != through && t.Managed() && t.Table() == table {
+					clash, clashObj = t, other.Label()+"."+of.Attr
+				}
+			}
+		}
+		if other != through && other.Managed() && other.Table() == table {
+			clash, clashObj = other, other.Label()
+		}
+	}
+	if clash == nil || clash.ConcreteModel() == through.ConcreteModel() {
+		return nil
+	}
+	msg := fmt.Sprintf("The field's intermediary table '%s' clashes with the table name of '%s'.", table, clashObj)
+	obj := Obj(m.Label() + "." + f.Attr)
+	if routers {
+		return []Message{Warning(msg,
+			Hint(fmt.Sprintf("You have configured settings.DATABASE_ROUTERS. Verify that the table of '%s' is correctly routed to a separate database.", clashObj)), //nolint:revive,staticcheck // The texts are Django's messages.
+			obj,
+			ID("fields.W344"),
+		)}
+	}
+	return []Message{Error(msg, obj, ID("fields.E340"))}
 }
 
 // checkIDField reports a local field of m named id that is not the primary

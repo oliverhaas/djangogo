@@ -15,7 +15,6 @@ type Registry struct {
 	byType            map[reflect.Type]*Model
 	byLabel           map[string]*Model   // keyed by Model.Label()
 	byName            map[string][]*Model // keyed by the bare Go type name
-	byTable           map[string]*Model
 	// swaps holds the values of the settings that Meta.Swappable names, as
 	// Swap gives them.
 	swaps  map[string]string
@@ -28,7 +27,6 @@ func NewRegistry() *Registry {
 		byType:  make(map[reflect.Type]*Model),
 		byLabel: make(map[string]*Model),
 		byName:  make(map[string][]*Model),
-		byTable: make(map[string]*Model),
 	}
 }
 
@@ -161,9 +159,6 @@ func (r *Registry) RegisterApp(app string, model any) (*Model, error) {
 	}
 	if meta.Table != "" {
 		table = meta.Table
-	}
-	if other, exists := r.byTable[table]; exists {
-		return nil, fmt.Errorf("orm: model %s: table %q is already used by model %s", label, table, other.Label())
 	}
 
 	// Step 6: primary key resolution. A model with a parent has the parent
@@ -316,7 +311,6 @@ func (r *Registry) RegisterApp(app string, model any) (*Model, error) {
 	r.byType[st] = m
 	r.byLabel[label] = m
 	r.byName[name] = append(r.byName[name], m)
-	r.byTable[table] = m
 	return m, nil
 }
 

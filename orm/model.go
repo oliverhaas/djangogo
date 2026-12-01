@@ -21,6 +21,7 @@ type Model struct {
 	goType                reflect.Type
 	cacheIndex            []int
 	autoCreated           bool
+	unmanaged             bool
 	m2mFields             []*Field
 	byM2MName             map[string]*Field
 	byM2MAttr             map[string]*Field
@@ -219,6 +220,12 @@ func (m *Model) keyOf(anc *Model) *Field {
 	}
 	return m.pk
 }
+
+// Managed reports whether migrations, the creation of the test tables and
+// flush handle the table of m, Django's Options.managed: false for a model
+// whose Meta sets Unmanaged, and for the auto-created join table of a
+// many-to-many field between two such models.
+func (m *Model) Managed() bool { return !m.unmanaged }
 
 // Proxy reports whether m is a proxy model, Django's Options.proxy.
 func (m *Model) Proxy() bool { return m.proxyFor != nil }
