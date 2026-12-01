@@ -168,6 +168,10 @@ type Field struct {
 	VerboseName string
 	// HelpText is descriptive text shown beside the field's form widget.
 	HelpText string
+	// DBComment is the comment of the column (Django's db_comment), set by
+	// the tag db_comment=<text>. A database with Features.Comments, such as
+	// PostgreSQL, stores it with COMMENT ON COLUMN; SQLite has no comments.
+	DBComment string
 	// UniqueForDate is the attribute name of the date field this field is
 	// unique for per day (Django's unique_for_date), or "". Model validation
 	// checks it; the database does not.
@@ -435,6 +439,8 @@ func applyCommonTagOption(f *Field, fieldName, token string) (bool, error) {
 		f.VerboseName = token[len("verbose_name="):]
 	case strings.HasPrefix(token, "help_text="):
 		f.HelpText = token[len("help_text="):]
+	case strings.HasPrefix(token, "db_comment="):
+		f.DBComment = token[len("db_comment="):]
 	case strings.HasPrefix(token, "unique_for_date="), strings.HasPrefix(token, "unique_for_year="),
 		strings.HasPrefix(token, "unique_for_month="):
 		option, name, _ := strings.Cut(token, "=")
@@ -559,8 +565,8 @@ func parseDBDefault(kind Kind, raw string) (any, error) {
 
 // applyRelationTagOption applies a single parsed tag token to a relation field.
 // A relation field accepts the common options (null, unique, blank, index,
-// editable=, verbose_name=, help_text=, unique_for_date=, unique_for_year=,
-// unique_for_month=, column=), on_delete=, db_constraint=, to= (on an
+// editable=, verbose_name=, help_text=, db_comment=, unique_for_date=,
+// unique_for_year=, unique_for_month=, column=), on_delete=, db_constraint=, to= (on an
 // AnyFK), to_field=, default= (a key of the target, empty for NULL) and
 // db_default= (a key of the target), but rejects scalar-only options such
 // as max_length, type=text, and pk.

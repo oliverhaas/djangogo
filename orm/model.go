@@ -22,6 +22,7 @@ type Model struct {
 	cacheIndex            []int
 	autoCreated           bool
 	unmanaged             bool
+	tableComment          string
 	m2mFields             []*Field
 	byM2MName             map[string]*Field
 	byM2MAttr             map[string]*Field
@@ -226,6 +227,10 @@ func (m *Model) keyOf(anc *Model) *Field {
 // whose Meta sets Unmanaged, and for the auto-created join table of a
 // many-to-many field between two such models.
 func (m *Model) Managed() bool { return !m.unmanaged }
+
+// TableComment returns the comment of the table of m (Meta.TableComment,
+// Django's Options.db_table_comment), or "".
+func (m *Model) TableComment() string { return m.tableComment }
 
 // Proxy reports whether m is a proxy model, Django's Options.proxy.
 func (m *Model) Proxy() bool { return m.proxyFor != nil }

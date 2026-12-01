@@ -209,3 +209,41 @@ func TestAssertFKExists(t *testing.T) {
 		})
 	})
 }
+
+// TestAssertTableComment covers AssertTableComment, AssertTableCommentNotExists
+// and AssertColumnComment. SQLite stores no comments.
+func TestAssertTableComment(t *testing.T) {
+	withSchema(t, func(t *testing.T, db *orm.DB) {
+		djangotest.AssertTableCommentNotExists(t, db, "t_parent")
+		djangotest.AssertColumnComment(t, db, "t_child", "a", "")
+		if db.Dialect().Name() != "postgres" {
+			runFailing(t, db, []schemaCase{
+				{"comment", `table "t_child" has the comment "", want "Child"`, func(tb djangotest.TB, db *orm.DB) {
+					djangotest.AssertTableComment(tb, db, "t_child", "Child")
+				}},
+			})
+			return
+		}
+		for _, stmt := range []string{
+			`COMMENT ON TABLE t_child IS 'Child'`,
+			`COMMENT ON COLUMN t_child.note IS 'A note'`,
+		} {
+			if _, err := db.SQL().ExecContext(context.Background(), stmt); err != nil {
+				t.Fatalf("comment: %v", err)
+			}
+		}
+		djangotest.AssertTableComment(t, db, "t_child", "Child")
+		djangotest.AssertColumnComment(t, db, "t_child", "note", "A note")
+		runFailing(t, db, []schemaCase{
+			{"comment", `table "t_child" has the comment "Child", want "Other"`, func(tb djangotest.TB, db *orm.DB) {
+				djangotest.AssertTableComment(tb, db, "t_child", "Other")
+			}},
+			{"comment not exists", `table "t_child" has the comment "Child"`, func(tb djangotest.TB, db *orm.DB) {
+				djangotest.AssertTableCommentNotExists(tb, db, "t_child")
+			}},
+			{"column comment", `column t_child.note has the comment "A note", want ""`, func(tb djangotest.TB, db *orm.DB) {
+				djangotest.AssertColumnComment(tb, db, "t_child", "note", "")
+			}},
+		})
+	})
+}

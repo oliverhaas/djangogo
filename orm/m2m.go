@@ -93,7 +93,8 @@ func applyM2MTagOption(f *Field, fieldName, token string) error {
 	case token == "pk", token == "unique", token == "index", token == "null", token == "null=true", token == "null=false",
 		strings.HasPrefix(token, "column="), strings.HasPrefix(token, "on_delete="),
 		token == "type=text", strings.HasPrefix(token, "max_length="),
-		token == "auto_now", token == "auto_now_add", strings.HasPrefix(token, "default="):
+		token == "auto_now", token == "auto_now_add", strings.HasPrefix(token, "default="),
+		strings.HasPrefix(token, "db_comment="):
 		return fmt.Errorf("orm: field %s: %q is not valid on a many-to-many field", fieldName, token)
 	default:
 		return fmt.Errorf("orm: field %s: unknown tag option %q", fieldName, token)

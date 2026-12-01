@@ -267,6 +267,9 @@ func (w *writer) operation(op Operation) (string, error) {
 		if o.Unmanaged {
 			b.WriteString("Unmanaged: true,\n")
 		}
+		if o.TableComment != "" {
+			fmt.Fprintf(&b, "TableComment: %q,\n", o.TableComment)
+		}
 		b.WriteString("}")
 	case DeleteModel:
 		fmt.Fprintf(&b, "migrations.DeleteModel{Name: %q}", o.Name)
@@ -279,6 +282,12 @@ func (w *writer) operation(op Operation) (string, error) {
 			fmt.Fprintf(&b, "migrations.AlterModelOptions{Name: %q, Unmanaged: true}", o.Name)
 		} else {
 			fmt.Fprintf(&b, "migrations.AlterModelOptions{Name: %q}", o.Name)
+		}
+	case AlterModelTableComment:
+		if o.TableComment != "" {
+			fmt.Fprintf(&b, "migrations.AlterModelTableComment{Name: %q, TableComment: %q}", o.Name, o.TableComment)
+		} else {
+			fmt.Fprintf(&b, "migrations.AlterModelTableComment{Name: %q}", o.Name)
 		}
 	case AlterUniqueTogether:
 		fmt.Fprintf(&b, "migrations.AlterUniqueTogether{\nName: %q,\n", o.Name)
@@ -431,6 +440,9 @@ func (w *writer) fieldParts(f FieldState) (string, error) {
 	}
 	flag(f.AutoNow, "AutoNow")
 	flag(f.AutoNowAdd, "AutoNowAdd")
+	if f.DBComment != "" {
+		parts = append(parts, fmt.Sprintf("DBComment: %q", f.DBComment))
+	}
 	if f.RelKind != orm.RelNone {
 		parts = append(parts, "RelKind: "+relKindSource(f.RelKind))
 	}

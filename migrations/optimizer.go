@@ -129,6 +129,11 @@ func reduce(op, other Operation, app string) ([]Operation, int) {
 			return []Operation{other}, reduceReplaced
 		}
 		return through(!referencesModel(other, o.Name, app))
+	case AlterModelTableComment:
+		if x, ok := other.(AlterModelTableComment); (ok && x.Name == o.Name) || deletesModel(other, o.Name) {
+			return []Operation{other}, reduceReplaced
+		}
+		return through(!referencesModel(other, o.Name, app))
 	case AddField:
 		return reduceAddField(o, other, app)
 	case RemoveField:
@@ -220,6 +225,12 @@ func reduceCreateModel(o CreateModel, other Operation, app string) ([]Operation,
 		if x.Name == o.Name {
 			c := o
 			c.Unmanaged = x.Unmanaged
+			return one(c)
+		}
+	case AlterModelTableComment:
+		if x.Name == o.Name {
+			c := o
+			c.TableComment = x.TableComment
 			return one(c)
 		}
 	case AlterUniqueTogether:
@@ -407,6 +418,8 @@ func referencesModel(op Operation, name, app string) bool {
 	case AlterModelTable:
 		return o.Name == name
 	case AlterModelOptions:
+		return o.Name == name
+	case AlterModelTableComment:
 		return o.Name == name
 	case AlterUniqueTogether:
 		return o.Name == name

@@ -59,3 +59,58 @@ func (db *DB) createTableExtras(ctx context.Context, m *Model) error {
 
 	return nil
 }
+
+// TableCommentSQL returns the statement of dialect d that sets the comment of
+// table to comment, Django's sql_alter_table_comment: COMMENT ON TABLE, which
+// removes the comment when comment is empty. On a dialect without
+// Features.Comments it returns "".
+func TableCommentSQL(d Dialect, table, comment string) (string, error) {
+	if !dialectFeatures(d).Comments {
+		return "", nil
+	}
+	literal, err := quoteString(comment)
+	if err != nil {
+		return "", fmt.Errorf("orm: comment of table %s: %w", table, err)
+	}
+	return "COMMENT ON TABLE " + d.Quote(table) + " IS " + literal, nil
+}
+
+// ColumnCommentSQL returns the statement of dialect d that sets the comment
+// of column of table to comment, Django's sql_alter_column_comment: COMMENT
+// ON COLUMN, which removes the comment when comment is empty. On a dialect
+// without Features.Comments it returns "".
+func ColumnCommentSQL(d Dialect, table, column, comment string) (string, error) {
+	if !dialectFeatures(d).Comments {
+		return "", nil
+	}
+	literal, err := quoteString(comment)
+	if err != nil {
+		return "", fmt.Errorf("orm: comment of column %s.%s: %w", table, column, err)
+	}
+	return "COMMENT ON COLUMN " + d.Quote(table) + "." + d.Quote(column) + " IS " + literal, nil
+}
+
+// commentsSQL returns the statements that set the comment of the table of m
+// and the comments of its local columns, which Django's create_model runs
+// after CREATE TABLE. On a dialect without Features.Comments it returns none.
+func commentsSQL(d Dialect, m *Model) ([]string, error) {
+	var stmts []string
+	if m.tableComment != "" {
+		stmt, err := TableCommentSQL(d, m.Table(), m.tableComment)
+		if err != nil || stmt == "" {
+			return nil, err
+		}
+		stmts = append(stmts, stmt)
+	}
+	for _, f := range m.LocalFields() {
+		if f.DBComment == "" {
+			continue
+		}
+		stmt, err := ColumnCommentSQL(d, m.Table(), f.Column, f.DBComment)
+		if err != nil || stmt == "" {
+			return nil, err
+		}
+		stmts = append(stmts, stmt)
+	}
+	return stmts, nil
+}

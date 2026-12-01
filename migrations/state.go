@@ -41,6 +41,9 @@ type FieldState struct {
 	// AutoNow and AutoNowAdd mirror the DateTime options of the same name.
 	AutoNow    bool
 	AutoNowAdd bool
+	// DBComment is the comment of the column, Django's db_comment, or "" for
+	// none. A database with comments, PostgreSQL, stores it.
+	DBComment string
 	// RelKind classifies a relation field; orm.RelNone for a scalar field.
 	RelKind orm.RelKind
 	// RelTo is the label of the referenced model, "app.Model", for a relation.
@@ -144,6 +147,7 @@ func fieldStateFromField(f *orm.Field) FieldState {
 		Blank:         f.Blank,
 		AutoNow:       f.AutoNow,
 		AutoNowAdd:    f.AutoNowAdd,
+		DBComment:     f.DBComment,
 	}
 	if f.HasDefault {
 		fs.Default = f.Default
@@ -200,6 +204,10 @@ type ModelState struct {
 	// Django's managed=False): the operations on the model change the state
 	// only.
 	Unmanaged bool
+	// TableComment is the comment of the table (Meta.TableComment, Django's
+	// db_table_comment), or "" for none. A database with comments,
+	// PostgreSQL, stores it.
+	TableComment string
 }
 
 // Label returns "app.Name".
@@ -500,6 +508,7 @@ func StateFromRegistry(r *orm.Registry) *ProjectState {
 			UniqueTogether: m.UniqueTogether(),
 			Constraints:    m.Constraints(),
 			Unmanaged:      !m.Managed(),
+			TableComment:   m.TableComment(),
 		})
 	}
 	return ps

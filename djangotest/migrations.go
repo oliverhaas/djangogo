@@ -397,3 +397,62 @@ func AssertFKNotExists(t TB, db *orm.DB, table, column, toTable, toColumn string
 		t.Errorf("table %q has a foreign key %s -> %s(%s)", table, column, toTable, toColumn)
 	}
 }
+
+// schemaTableComment returns the comment of the table. SQLite stores no
+// comments, so it returns "" there.
+func schemaTableComment(t TB, db *orm.DB, table string) string {
+	t.Helper()
+	if !isPostgres(db) {
+		return ""
+	}
+	query := `SELECT obj_description(c.oid, 'pg_class') FROM pg_class c ` +
+		`JOIN pg_namespace n ON n.oid = c.relnamespace ` +
+		`WHERE n.nspname = current_schema() AND c.relname = $1`
+	var comment sql.NullString
+	schemaRows(t, db, query, []any{table}, func(rows *sql.Rows) error { return rows.Scan(&comment) })
+	return comment.String
+}
+
+// schemaColumnComment returns the comment of a column of the table. SQLite
+// stores no comments, so it returns "" there.
+func schemaColumnComment(t TB, db *orm.DB, table, column string) string {
+	t.Helper()
+	if !isPostgres(db) {
+		return ""
+	}
+	query := `SELECT col_description(c.oid, a.attnum) FROM pg_attribute a ` +
+		`JOIN pg_class c ON c.oid = a.attrelid ` +
+		`JOIN pg_namespace n ON n.oid = c.relnamespace ` +
+		`WHERE n.nspname = current_schema() AND c.relname = $1 AND a.attname = $2`
+	var comment sql.NullString
+	schemaRows(t, db, query, []any{table, column}, func(rows *sql.Rows) error { return rows.Scan(&comment) })
+	return comment.String
+}
+
+// AssertTableComment asserts that the table has the comment (Django's
+// assertTableComment).
+func AssertTableComment(t TB, db *orm.DB, table, comment string) {
+	t.Helper()
+	if got := schemaTableComment(t, db, table); got != comment {
+		t.Errorf("table %q has the comment %q, want %q", table, got, comment)
+	}
+}
+
+// AssertTableCommentNotExists asserts that the table has no comment (Django's
+// assertTableCommentNotExists).
+func AssertTableCommentNotExists(t TB, db *orm.DB, table string) {
+	t.Helper()
+	if got := schemaTableComment(t, db, table); got != "" {
+		t.Errorf("table %q has the comment %q", table, got)
+	}
+}
+
+// AssertColumnComment asserts that column of table has the comment. An empty
+// comment asserts that the column has none. Django's schema tests compare
+// get_column_comment with the expected comment.
+func AssertColumnComment(t TB, db *orm.DB, table, column, comment string) {
+	t.Helper()
+	if got := schemaColumnComment(t, db, table, column); got != comment {
+		t.Errorf("column %s.%s has the comment %q, want %q", table, column, got, comment)
+	}
+}

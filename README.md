@@ -202,8 +202,11 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
 - **Model options:** `orm.Meta` has `ordering`, `unique_together`, `indexes`,
   verbose names, `db_table`, per-field choices, validators and error
   messages, `limit_choices_to`, `constraints`, managers, proxy models,
-  unmanaged models (`Unmanaged`, Django's `managed=False`), abstract base
-  models and multi-table inheritance. A migration records one option of
+  unmanaged models (`Unmanaged`, Django's `managed=False`), table comments
+  (`TableComment`, Django's `db_table_comment`), abstract base
+  models and multi-table inheritance. A field takes a column comment with
+  the tag `db_comment=`; PostgreSQL stores both comments, SQLite neither,
+  and a changed comment alone does not rebuild a SQLite table. A migration records one option of
   an unmanaged model, `Unmanaged`: where Django's `AlterModelOptions`
   carries `verbose_name`, `ordering` and the other options that change no
   table, the Go operation carries `Unmanaged` alone. Of two fields

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/oliverhaas/djangogo/orm"
@@ -307,10 +308,14 @@ func (e *SchemaEditor) executeAll(ctx context.Context, stmts ...string) error {
 	return nil
 }
 
-// createModel creates the table of ms with its indexes and any auto-created
-// M2M join tables declared on ms.
+// createModel creates the table of ms with its comments, its indexes and any
+// auto-created M2M join tables declared on ms.
 func (e *SchemaEditor) createModel(ctx context.Context, state *ProjectState, ms *ModelState) error {
 	create, err := e.createTableSQL(state, ms, ms.Table)
+	if err != nil {
+		return err
+	}
+	comments, err := e.commentStatements(ms)
 	if err != nil {
 		return err
 	}
@@ -318,10 +323,56 @@ func (e *SchemaEditor) createModel(ctx context.Context, state *ProjectState, ms 
 	if err != nil {
 		return err
 	}
-	if err := e.executeAll(ctx, append([]string{create}, indexes...)...); err != nil {
+	if err := e.executeAll(ctx, slices.Concat([]string{create}, comments, indexes)...); err != nil {
 		return err
 	}
 	return e.createAutoThroughTables(ctx, state, ms)
+}
+
+// commentStatements returns the statements that set the comment of the table
+// of ms and the comments of its columns, which Django's create_model runs
+// after CREATE TABLE. On SQLite, which has no comments, it returns none.
+func (e *SchemaEditor) commentStatements(ms *ModelState) ([]string, error) {
+	var stmts []string
+	if ms.TableComment != "" {
+		stmt, err := orm.TableCommentSQL(e.dialect, ms.Table, ms.TableComment)
+		if err != nil || stmt == "" {
+			return nil, err
+		}
+		stmts = append(stmts, stmt)
+	}
+	for _, f := range ms.Fields {
+		if f.IsManyToMany() || f.DBComment == "" {
+			continue
+		}
+		stmt, err := orm.ColumnCommentSQL(e.dialect, ms.Table, f.Column, f.DBComment)
+		if err != nil || stmt == "" {
+			return nil, err
+		}
+		stmts = append(stmts, stmt)
+	}
+	return stmts, nil
+}
+
+// alterTableComment sets the comment of table, Django's
+// alter_db_table_comment. An empty comment removes it. On SQLite, which has
+// no comments, it does nothing.
+func (e *SchemaEditor) alterTableComment(ctx context.Context, table, comment string) error {
+	stmt, err := orm.TableCommentSQL(e.dialect, table, comment)
+	if err != nil || stmt == "" {
+		return err
+	}
+	return e.Execute(ctx, stmt)
+}
+
+// alterColumnComment sets the comment of column of table. An empty comment
+// removes it. On SQLite, which has no comments, it does nothing.
+func (e *SchemaEditor) alterColumnComment(ctx context.Context, table, column, comment string) error {
+	stmt, err := orm.ColumnCommentSQL(e.dialect, table, column, comment)
+	if err != nil || stmt == "" {
+		return err
+	}
+	return e.Execute(ctx, stmt)
 }
 
 // deleteTable drops table. PostgreSQL needs CASCADE to drop the foreign keys
@@ -419,6 +470,11 @@ func (e *SchemaEditor) addField(ctx context.Context, state *ProjectState, oldMS,
 				return err
 			}
 		}
+		if f.DBComment != "" {
+			if err := e.alterColumnComment(ctx, newMS.Table, f.Column, f.DBComment); err != nil {
+				return err
+			}
+		}
 	}
 	if shouldIndex(f) {
 		return e.Execute(ctx, e.createIndexSQL(e.fieldIndexName(newMS.Table, f.Column), newMS.Table, []string{f.Column}))
@@ -457,11 +513,25 @@ func schemaEqual(a, b FieldState) bool {
 }
 
 // alterField changes the column of oldF into the column of newF, or updates
-// the auto-created join table for a many-to-many field.
+// the auto-created join table for a many-to-many field. A changed comment
+// alone leaves the column as it is and sets the comment, also on SQLite,
+// where Django rebuilds the table for nothing.
 func (e *SchemaEditor) alterField(ctx context.Context, from, to *ProjectState, oldMS, newMS *ModelState, oldF, newF FieldState, oneOff any) error {
 	if oldF.IsManyToMany() || newF.IsManyToMany() {
 		return e.alterM2MField(ctx, from, to, oldMS, newMS, oldF, newF)
 	}
+	if err := e.alterColumn(ctx, from, to, oldMS, newMS, oldF, newF, oneOff); err != nil {
+		return err
+	}
+	if oldF.DBComment == newF.DBComment {
+		return nil
+	}
+	return e.alterColumnComment(ctx, newMS.Table, newF.Column, newF.DBComment)
+}
+
+// alterColumn changes the column of oldF into the column of newF, apart from
+// its comment.
+func (e *SchemaEditor) alterColumn(ctx context.Context, from, to *ProjectState, oldMS, newMS *ModelState, oldF, newF FieldState, oneOff any) error {
 	same := schemaEqual(oldF, newF)
 	switch {
 	case same && oldF.Column == newF.Column:

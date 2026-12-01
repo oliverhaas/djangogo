@@ -60,6 +60,10 @@ type Meta struct {
 	// many-to-many field between two unmanaged models is left alone as
 	// well; the one between a managed and an unmanaged model is not.
 	Unmanaged bool
+	// TableComment is the comment of the table (Django's
+	// Meta.db_table_comment). A database with Features.Comments, such as
+	// PostgreSQL, stores it with COMMENT ON TABLE; SQLite has no comments.
+	TableComment string
 	// Ordering sets the default QuerySet ordering (Django's Meta.ordering).
 	Ordering []string
 	// OrderingExprs sets a default ordering with expressions, in the form

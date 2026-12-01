@@ -27,6 +27,8 @@ type CreateModel struct {
 	// (Meta.Unmanaged): the operation adds it to the state and creates no
 	// table.
 	Unmanaged bool
+	// TableComment is the comment of the table (Meta.TableComment).
+	TableComment string
 }
 
 // StateForwards adds the model to the state.
@@ -53,6 +55,7 @@ func (o CreateModel) StateForwards(app string, state *ProjectState) error {
 	ms := &ModelState{
 		App: app, Name: o.Name, Table: table, Fields: o.Fields, Indexes: o.Indexes,
 		UniqueTogether: o.UniqueTogether, Constraints: o.Constraints, Unmanaged: o.Unmanaged,
+		TableComment: o.TableComment,
 	}
 	state.AddModel(ms.clone())
 	return nil
@@ -496,4 +499,52 @@ func (RemoveIndex) Category() Category { return CategoryRemoval }
 // NameFragment returns "remove_<model>_<index>".
 func (o RemoveIndex) NameFragment() string {
 	return "remove_" + lowerName(o.Model) + "_" + strings.ToLower(o.Name)
+}
+
+// AlterModelTableComment sets the comment of the table of a model (a changed
+// Meta.TableComment), Django's AlterModelTableComment. An empty TableComment
+// removes it. On SQLite, which has no comments, it changes the state only.
+type AlterModelTableComment struct {
+	// Name is the Go type name of the model.
+	Name string
+	// TableComment is the new comment of the table, or "" for none.
+	TableComment string
+}
+
+// StateForwards sets the comment of the table.
+func (o AlterModelTableComment) StateForwards(app string, state *ProjectState) error {
+	ms, err := state.mustModel(app, o.Name)
+	if err != nil {
+		return err
+	}
+	ms.TableComment = o.TableComment
+	return nil
+}
+
+// DatabaseForwards sets the comment of the table to the one of the to state.
+func (o AlterModelTableComment) DatabaseForwards(ctx context.Context, app string, e *SchemaEditor, from, to *ProjectState) error {
+	_, newMS, err := modelPair(app, o.Name, from, to)
+	if err != nil {
+		return err
+	}
+	if !e.allowMigrateModel(newMS) {
+		return nil
+	}
+	return e.alterTableComment(ctx, newMS.Table, newMS.TableComment)
+}
+
+// DatabaseBackwards sets the comment of the table back.
+func (o AlterModelTableComment) DatabaseBackwards(ctx context.Context, app string, e *SchemaEditor, from, to *ProjectState) error {
+	return o.DatabaseForwards(ctx, app, e, from, to)
+}
+
+// Describe returns Django's description.
+func (o AlterModelTableComment) Describe() string { return "Alter " + o.Name + " table comment" }
+
+// Category marks the operation as an alteration.
+func (AlterModelTableComment) Category() Category { return CategoryAlteration }
+
+// NameFragment returns "alter_<model>_table_comment".
+func (o AlterModelTableComment) NameFragment() string {
+	return "alter_" + lowerName(o.Name) + "_table_comment"
 }

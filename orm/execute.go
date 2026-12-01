@@ -9,8 +9,10 @@ import (
 )
 
 // CreateTable creates the table for m using the dialect's DDL, along with its
-// field indexes, Meta.Indexes, Meta.UniqueTogether, Meta.Constraints, and any
-// auto-created M2M join tables declared on m. The tables that m references
+// comments (Meta.TableComment and the db_comment of its fields) on a dialect
+// with Features.Comments, its field indexes, Meta.Indexes,
+// Meta.UniqueTogether, Meta.Constraints, and any auto-created M2M join tables
+// declared on m. The tables that m references
 // must exist on PostgreSQL; CreateTables creates several tables in an order
 // that works.
 func (db *DB) CreateTable(ctx context.Context, m *Model) error {
@@ -81,6 +83,15 @@ func (db *DB) createTable(ctx context.Context, m *Model, created map[*Model]bool
 	}
 	if _, err := db.conn(ctx).ExecContext(ctx, ddl); err != nil {
 		return fmt.Errorf("orm: create table %s: %w", m.Table(), err)
+	}
+	comments, err := commentsSQL(db.dialect, m)
+	if err != nil {
+		return err
+	}
+	for _, stmt := range comments {
+		if _, err := db.conn(ctx).ExecContext(ctx, stmt); err != nil {
+			return fmt.Errorf("orm: create table %s: %w", m.Table(), err)
+		}
 	}
 	if err := db.createTableExtras(ctx, m); err != nil {
 		return err

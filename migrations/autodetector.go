@@ -244,6 +244,7 @@ func (a *Autodetector) detectChanges(graph *Graph) error {
 	a.generateDeletedModels()
 	a.generateCreatedModels()
 	a.generateAlteredOptions()
+	a.generateAlteredTableComments()
 	if err := a.createRenamedFields(); err != nil {
 		return err
 	}

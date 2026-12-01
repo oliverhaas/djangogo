@@ -48,6 +48,7 @@ func checkModels(ctx *Context) []Message {
 			// A proxy model shares the table of its concrete model and has no
 			// fields of its own, Django's empty local_fields.
 			messages = append(messages, checkModelName(m)...)
+			messages = append(messages, checkTableComment(m, dbs)...)
 			continue
 		}
 		if m.Managed() {
@@ -110,7 +111,7 @@ func checkSwappable(reg *orm.Registry, m *orm.Model) []Message {
 // checkModel returns the messages of one model in the order of Django's
 // Model.check: the fields, the many-to-many relationships, the long column
 // names, the id field, the field names, the model name, the columns, the
-// indexes, the ordering, the constraints. As in Django, a clash
+// indexes, the ordering, the constraints, the table comment. As in Django, a clash
 // of names hides the clashes of columns that follow from it. dbs holds the
 // databases of the run.
 func checkModel(reg *orm.Registry, m *orm.Model, dbs checkDBs) []Message {
@@ -118,11 +119,11 @@ func checkModel(reg *orm.Registry, m *orm.Model, dbs checkDBs) []Message {
 	// Django checks the local fields and then the local many-to-many
 	// fields: the parent model checks the fields a model inherits from it.
 	for _, f := range m.LocalFields() {
-		messages = append(messages, checkField(reg, m, f)...)
+		messages = append(messages, checkField(reg, m, f, dbs)...)
 	}
 	for _, f := range m.ManyToMany() {
 		if f.InheritedFrom() == nil {
-			messages = append(messages, checkField(reg, m, f)...)
+			messages = append(messages, checkField(reg, m, f, dbs)...)
 			messages = append(messages, checkM2MTableUniqueness(reg, m, f, dbs.routers)...)
 		}
 	}
@@ -136,7 +137,28 @@ func checkModel(reg *orm.Registry, m *orm.Model, dbs checkDBs) []Message {
 	}
 	messages = append(messages, checkIndexes(m, dbs)...)
 	messages = append(messages, checkOrdering(m)...)
-	return append(messages, checkConstraints(m, dbs)...)
+	messages = append(messages, checkConstraints(m, dbs)...)
+	return append(messages, checkTableComment(m, dbs)...)
+}
+
+// checkTableComment reports a table comment (Meta.TableComment) once for
+// each SQLite database of dbs that holds the table of m, as Django's
+// Model._check_db_table_comment does (models.W046): SQLite has no comments.
+func checkTableComment(m *orm.Model, dbs checkDBs) []Message {
+	if m.TableComment() == "" {
+		return nil
+	}
+	var messages []Message
+	for _, alias := range dbs.sqlite {
+		if dbs.router.AllowMigrateModel(alias, m) {
+			messages = append(messages, Warning(
+				"SQLite does not support comments on tables (db_table_comment).",
+				Obj(m),
+				ID("models.W046"),
+			))
+		}
+	}
+	return messages
 }
 
 // checkDBs holds the aliases of the SQLite and the PostgreSQL databases a
@@ -302,12 +324,14 @@ func checkOrdering(m *orm.Model) []Message {
 // checkField returns the messages of one field in the order of Django's
 // Field.check, followed by the checks of its field class: CharField for a
 // string field with a length, FileField for a file field, FilePathField
-// for a file path field, ForeignKey for a relation.
-func checkField(reg *orm.Registry, m *orm.Model, f *orm.Field) []Message {
+// for a file path field, ForeignKey for a relation. dbs holds the databases
+// of the run.
+func checkField(reg *orm.Registry, m *orm.Model, f *orm.Field, dbs checkDBs) []Message {
 	obj := Obj(m.Label() + "." + f.Attr)
 	messages := checkFieldName(f, obj)
 	messages = append(messages, checkChoices(f, obj)...)
 	messages = append(messages, checkDBDefault(f, obj)...)
+	messages = append(messages, checkDBComment(m, f, obj, dbs)...)
 	if f.PrimaryKey && f.Null {
 		messages = append(messages, Error(
 			"Primary keys must not have null=True.",
@@ -331,6 +355,26 @@ func checkField(reg *orm.Registry, m *orm.Model, f *orm.Field) []Message {
 	}
 	if f.Rel != nil {
 		messages = append(messages, checkRelation(reg, m, f, obj)...)
+	}
+	return messages
+}
+
+// checkDBComment reports a column comment (the tag db_comment=) once for
+// each SQLite database of dbs that holds the table of m, as Django's
+// Field._check_db_comment does (fields.W163): SQLite has no comments.
+func checkDBComment(m *orm.Model, f *orm.Field, obj Option, dbs checkDBs) []Message {
+	if f.DBComment == "" {
+		return nil
+	}
+	var messages []Message
+	for _, alias := range dbs.sqlite {
+		if dbs.router.AllowMigrateModel(alias, m) {
+			messages = append(messages, Warning(
+				"SQLite does not support comments on columns (db_comment).",
+				obj,
+				ID("fields.W163"),
+			))
+		}
 	}
 	return messages
 }

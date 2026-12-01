@@ -223,7 +223,10 @@ func (a *Autodetector) generateCreatedModels() {
 			}
 		}
 		a.addOperation(key.app,
-			CreateModel{Name: key.name, Table: explicitTable(ms), Fields: plain, Unmanaged: ms.Unmanaged},
+			CreateModel{
+				Name: key.name, Table: explicitTable(ms), Fields: plain, Unmanaged: ms.Unmanaged,
+				TableComment: ms.TableComment,
+			},
 			[]opDep{{app: key.app, model: key.name, kind: depRemove}}, true)
 		if ms.Unmanaged {
 			continue
@@ -582,6 +585,20 @@ func (a *Autodetector) generateAlteredOptions() {
 	for _, key := range keys {
 		op := AlterModelOptions{Name: key.name, Unmanaged: a.to.Models[key.label()].Unmanaged}
 		a.addOperation(key.app, op, nil, false)
+	}
+}
+
+// generateAlteredTableComments generates AlterModelTableComment for the kept
+// models, managed or unmanaged, whose table comment changed, as Django's
+// generate_altered_db_table_comment does.
+func (a *Autodetector) generateAlteredTableComments() {
+	kept := slices.Concat(a.keptModels, a.keptUnmanaged)
+	slices.SortFunc(kept, compareModelKeys)
+	for _, key := range kept {
+		comment := a.to.Models[key.label()].TableComment
+		if a.oldModel(key).TableComment != comment {
+			a.addOperation(key.app, AlterModelTableComment{Name: key.name, TableComment: comment}, nil, false)
+		}
 	}
 }
 

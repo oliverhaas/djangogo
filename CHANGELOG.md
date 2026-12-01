@@ -1837,6 +1837,16 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   many-to-many join table whose name is the table of a model or of
   another join table (`fields.E340`). With `DatabaseRouters` set, both
   are warnings (`models.W035`, `fields.W344`).
+- Models and fields can carry database comments, Django's
+  `db_table_comment` and `db_comment`: `Meta.TableComment` and the field
+  tag `db_comment=`. On PostgreSQL, the table creation and the migrations
+  store them with `COMMENT ON`. `makemigrations` writes a changed table
+  comment as the new operation `migrations.AlterModelTableComment` and a
+  changed column comment as `AlterField`. SQLite has no comments, so
+  `check` warns about them there (`models.W046`, `fields.W163`), and a
+  changed comment alone does not rebuild a SQLite table.
+- `djangotest.AssertTableComment`, `AssertTableCommentNotExists` and
+  `AssertColumnComment` check the comments of a table and its columns.
 
 ### Changed
 
