@@ -128,6 +128,7 @@ func (a *Autodetector) generateRenamedModels() error {
 // old fields are filed under the new model name.
 func (a *Autodetector) prepareFieldLists() {
 	a.keptModels = sortedCommon(a.oldModels, a.newModels, compareModelKeys)
+	a.keptUnmanaged = sortedCommon(a.oldUnmanaged, a.newUnmanaged, compareModelKeys)
 	a.oldFields = map[fieldKey]bool{}
 	a.newFields = map[fieldKey]bool{}
 	for _, key := range a.keptModels {
@@ -156,9 +157,15 @@ func relationFields(ms *ModelState) []FieldState {
 // generateDeletedModels generates, for every removed model, the removal of
 // its unique-together sets, indexes and relation fields, and then DeleteModel.
 // The optimizer folds them back into one DeleteModel where nothing is in
-// between.
+// between. The managed models come first, then the unmanaged ones; a model
+// that only changes between managed and unmanaged is kept.
 func (a *Autodetector) generateDeletedModels() {
-	for _, key := range sortedDiff(a.oldModels, a.newModels, compareModelKeys) {
+	newKeys := union(a.newModels, a.newUnmanaged)
+	deleted := slices.Concat(
+		sortedDiff(a.oldModels, newKeys, compareModelKeys),
+		sortedDiff(a.oldUnmanaged, newKeys, compareModelKeys),
+	)
+	for _, key := range deleted {
 		ms := a.from.Models[key.label()]
 		related := relationFields(ms)
 		if len(ms.UniqueTogether) > 0 {
@@ -195,10 +202,18 @@ func (a *Autodetector) generateDeletedModels() {
 // of a cycle can be created first and linked afterwards. Indexes and
 // unique-together sets come last, because they may cover relation fields.
 // The optimizer folds everything back into the CreateModel where it can.
+//
+// The managed models come first, then the unmanaged ones. An unmanaged model
+// gets its CreateModel without the relation fields, indexes, constraints and
+// unique-together sets, as in Django: no operation that changes the
+// database follows for it.
 func (a *Autodetector) generateCreatedModels() {
-	added := sortedDiff(a.newModels, a.oldModels, compareModelKeys)
+	oldKeys := union(a.oldModels, a.oldUnmanaged)
+	added := sortedDiff(a.newModels, oldKeys, compareModelKeys)
 	slices.Reverse(added)
-	for _, key := range added {
+	addedUnmanaged := sortedDiff(a.newUnmanaged, oldKeys, compareModelKeys)
+	slices.Reverse(addedUnmanaged)
+	for _, key := range slices.Concat(added, addedUnmanaged) {
 		ms := a.to.Models[key.label()]
 		related := relationFields(ms)
 		var plain []FieldState
@@ -208,8 +223,11 @@ func (a *Autodetector) generateCreatedModels() {
 			}
 		}
 		a.addOperation(key.app,
-			CreateModel{Name: key.name, Table: explicitTable(ms), Fields: plain},
+			CreateModel{Name: key.name, Table: explicitTable(ms), Fields: plain, Unmanaged: ms.Unmanaged},
 			[]opDep{{app: key.app, model: key.name, kind: depRemove}}, true)
+		if ms.Unmanaged {
+			continue
+		}
 
 		created := opDep{app: key.app, model: key.name, kind: depCreate}
 		for _, f := range related {
@@ -552,10 +570,27 @@ func (a *Autodetector) generateAlteredFields() error {
 	return nil
 }
 
-// generateAlteredTables generates AlterModelTable for the kept models whose
-// explicit table name changed.
+// generateAlteredOptions generates AlterModelOptions for the models that
+// change between managed and unmanaged. Django compares more options; the Go
+// migrations record this one only.
+func (a *Autodetector) generateAlteredOptions() {
+	keys := slices.Concat(
+		sortedCommon(a.oldUnmanaged, a.newModels, compareModelKeys),
+		sortedCommon(a.oldModels, a.newUnmanaged, compareModelKeys),
+	)
+	slices.SortFunc(keys, compareModelKeys)
+	for _, key := range keys {
+		op := AlterModelOptions{Name: key.name, Unmanaged: a.to.Models[key.label()].Unmanaged}
+		a.addOperation(key.app, op, nil, false)
+	}
+}
+
+// generateAlteredTables generates AlterModelTable for the kept models, managed
+// or unmanaged, whose explicit table name changed.
 func (a *Autodetector) generateAlteredTables() {
-	for _, key := range a.keptModels {
+	kept := slices.Concat(a.keptModels, a.keptUnmanaged)
+	slices.SortFunc(kept, compareModelKeys)
+	for _, key := range kept {
 		oldTable := explicitTable(a.oldModel(key))
 		newTable := explicitTable(a.to.Models[key.label()])
 		if oldTable != newTable {

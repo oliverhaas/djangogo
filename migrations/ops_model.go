@@ -23,6 +23,10 @@ type CreateModel struct {
 	UniqueTogether [][]string
 	// Constraints holds the check and unique constraints of the model.
 	Constraints []orm.Constraint
+	// Unmanaged records a model whose table the database owns
+	// (Meta.Unmanaged): the operation adds it to the state and creates no
+	// table.
+	Unmanaged bool
 }
 
 // StateForwards adds the model to the state.
@@ -48,7 +52,7 @@ func (o CreateModel) StateForwards(app string, state *ProjectState) error {
 	}
 	ms := &ModelState{
 		App: app, Name: o.Name, Table: table, Fields: o.Fields, Indexes: o.Indexes,
-		UniqueTogether: o.UniqueTogether, Constraints: o.Constraints,
+		UniqueTogether: o.UniqueTogether, Constraints: o.Constraints, Unmanaged: o.Unmanaged,
 	}
 	state.AddModel(ms.clone())
 	return nil
@@ -262,6 +266,47 @@ func (AlterModelTable) Category() Category { return CategoryAlteration }
 
 // NameFragment returns "alter_<model>_table".
 func (o AlterModelTable) NameFragment() string { return "alter_" + lowerName(o.Name) + "_table" }
+
+// AlterModelOptions changes the model options that leave the schema alone,
+// Django's AlterModelOptions. The Go migrations record one such option:
+// whether the database owns the table (Meta.Unmanaged). The operation
+// changes the state only; a table that the database is to own, or no longer
+// owns, is the job of the developer.
+type AlterModelOptions struct {
+	// Name is the Go type name of the model.
+	Name string
+	// Unmanaged is the new Meta.Unmanaged of the model.
+	Unmanaged bool
+}
+
+// StateForwards sets the options of the model.
+func (o AlterModelOptions) StateForwards(app string, state *ProjectState) error {
+	ms, err := state.mustModel(app, o.Name)
+	if err != nil {
+		return err
+	}
+	ms.Unmanaged = o.Unmanaged
+	return nil
+}
+
+// DatabaseForwards does nothing: the options leave the schema alone.
+func (AlterModelOptions) DatabaseForwards(context.Context, string, *SchemaEditor, *ProjectState, *ProjectState) error {
+	return nil
+}
+
+// DatabaseBackwards does nothing: the options leave the schema alone.
+func (AlterModelOptions) DatabaseBackwards(context.Context, string, *SchemaEditor, *ProjectState, *ProjectState) error {
+	return nil
+}
+
+// Describe returns Django's description.
+func (o AlterModelOptions) Describe() string { return "Change Meta options on " + o.Name }
+
+// Category marks the operation as an alteration.
+func (AlterModelOptions) Category() Category { return CategoryAlteration }
+
+// NameFragment returns "alter_<model>_options".
+func (o AlterModelOptions) NameFragment() string { return "alter_" + lowerName(o.Name) + "_options" }
 
 // AlterUniqueTogether replaces the unique-together sets of a model (Django's
 // unique_together option). Each set lists Go field names. The operation was

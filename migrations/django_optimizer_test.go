@@ -269,11 +269,10 @@ func TestOptimizerRenameModelSelf(t *testing.T) {
 	})
 }
 
-// No Go counterpart: OptimizerTests.test_create_alter_model_options,
-// test_create_alter_model_managers, test_create_alter_model_table_comment
-// and test_create_model_and_remove_model_options test AlterModelOptions,
-// AlterModelManagers and AlterModelTableComment. The Go migrations record no
-// model options besides the table, no managers and no table comments.
+// No Go counterpart: OptimizerTests.test_create_alter_model_managers and
+// test_create_alter_model_table_comment test AlterModelManagers and
+// AlterModelTableComment. The Go migrations record no managers and no table
+// comments. The AlterModelOptions tests are in django_unmanaged_test.go.
 
 // Ported from Django: tests/migrations/test_optimizer.py::OptimizerTests.test_create_alter_model_table
 func TestOptimizerCreateAlterModelTable(t *testing.T) {

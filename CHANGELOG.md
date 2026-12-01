@@ -1824,6 +1824,19 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - `check` reports a field named `id` that is not the primary key
   (`models.E004`), and two many-to-many fields of a model with one target,
   one `through=` model and the same `through_fields=` (`models.E003`).
+- Models over tables that the database owns, such as views or tables of
+  another application: `orm.Meta.Unmanaged`, Django's `managed=False`,
+  keeps migrations, the test databases and `flush` away from the table of
+  the model. Migrations record the model for the relations of other
+  models, but create, change and drop no table for it. The join table of
+  a many-to-many field between two unmanaged models is left alone too.
+  When a model changes between managed and unmanaged, `makemigrations`
+  writes the new operation `migrations.AlterModelOptions`, which changes
+  no table.
+- `check` reports two managed models on one table (`models.E028`) and a
+  many-to-many join table whose name is the table of a model or of
+  another join table (`fields.E340`). With `DatabaseRouters` set, both
+  are warnings (`models.W035`, `fields.W344`).
 
 ### Changed
 
@@ -2132,6 +2145,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - Registering a model with two `pk` fields fails with Django's message,
   "the model cannot have more than one field with 'primary_key=True'",
   instead of "has multiple primary keys".
+- Registering two models with the same table no longer fails with "table
+  is already used by model". An unmanaged model can share the table of
+  another model, as in Django, and `check` reports two managed models on
+  one table instead.
 
 ### Fixed
 

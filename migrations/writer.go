@@ -264,6 +264,9 @@ func (w *writer) operation(op Operation) (string, error) {
 			}
 			b.WriteString("},\n")
 		}
+		if o.Unmanaged {
+			b.WriteString("Unmanaged: true,\n")
+		}
 		b.WriteString("}")
 	case DeleteModel:
 		fmt.Fprintf(&b, "migrations.DeleteModel{Name: %q}", o.Name)
@@ -271,6 +274,12 @@ func (w *writer) operation(op Operation) (string, error) {
 		fmt.Fprintf(&b, "migrations.RenameModel{OldName: %q, NewName: %q}", o.OldName, o.NewName)
 	case AlterModelTable:
 		fmt.Fprintf(&b, "migrations.AlterModelTable{Name: %q, Table: %q}", o.Name, o.Table)
+	case AlterModelOptions:
+		if o.Unmanaged {
+			fmt.Fprintf(&b, "migrations.AlterModelOptions{Name: %q, Unmanaged: true}", o.Name)
+		} else {
+			fmt.Fprintf(&b, "migrations.AlterModelOptions{Name: %q}", o.Name)
+		}
 	case AlterUniqueTogether:
 		fmt.Fprintf(&b, "migrations.AlterUniqueTogether{\nName: %q,\n", o.Name)
 		if len(o.UniqueTogether) > 0 {

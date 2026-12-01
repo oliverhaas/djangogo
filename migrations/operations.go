@@ -25,8 +25,9 @@ type Operation interface {
 	StateForwards(app string, state *ProjectState) error
 	// DatabaseForwards makes the change in the database. from is the state
 	// before the operation and to the state after it. The operations of this
-	// package change nothing on a database whose routers do not allow the
-	// migration of the model or of the app (Django's allow_migrate).
+	// package change nothing for an unmanaged model, or on a database whose
+	// routers do not allow the migration of the model or of the app (Django's
+	// allow_migrate).
 	DatabaseForwards(ctx context.Context, app string, e *SchemaEditor, from, to *ProjectState) error
 	// DatabaseBackwards undoes the change in the database. from is the state
 	// with the operation applied and to the state without it.

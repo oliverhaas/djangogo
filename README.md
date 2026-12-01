@@ -201,8 +201,12 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
   underscore (`Parent1` becomes `parent1`).
 - **Model options:** `orm.Meta` has `ordering`, `unique_together`, `indexes`,
   verbose names, `db_table`, per-field choices, validators and error
-  messages, `limit_choices_to`, `constraints`, managers, proxy models and
-  abstract base models and multi-table inheritance. Of two fields
+  messages, `limit_choices_to`, `constraints`, managers, proxy models,
+  unmanaged models (`Unmanaged`, Django's `managed=False`), abstract base
+  models and multi-table inheritance. A migration records one option of
+  an unmanaged model, `Unmanaged`: where Django's `AlterModelOptions`
+  carries `verbose_name`, `ordering` and the other options that change no
+  table, the Go operation carries `Unmanaged` alone. Of two fields
   of the same name in a diamond of abstract bases, the one nearest to the
   model struct wins, as Go's selector rules decide, where Django resolves
   the bases depth-first. A model has one concrete parent at most and always

@@ -53,6 +53,13 @@ func sortedDiff[K comparable](a, b map[K]bool, compare func(x, y K) int) []K {
 	return out
 }
 
+// union returns the keys that are in either set.
+func union[K comparable](a, b map[K]bool) map[K]bool {
+	out := maps.Clone(a)
+	maps.Copy(out, b)
+	return out
+}
+
 // sortedCommon returns the keys that are in both sets, sorted.
 func sortedCommon[K comparable](a, b map[K]bool, compare func(x, y K) int) []K {
 	var out []K
@@ -151,8 +158,13 @@ type Autodetector struct {
 	// migration of any other app is an initial one.
 	existingApps map[string]bool
 
-	oldModels, newModels map[modelKey]bool
-	keptModels           []modelKey
+	// oldModels and newModels hold the managed models, Django's model keys;
+	// oldUnmanaged and newUnmanaged the unmanaged ones. Only the fields,
+	// indexes and constraints of kept managed models are compared.
+	oldModels, newModels       map[modelKey]bool
+	oldUnmanaged, newUnmanaged map[modelKey]bool
+	keptModels                 []modelKey
+	keptUnmanaged              []modelKey
 	// renamedModels maps a renamed model to its old name.
 	renamedModels map[modelKey]string
 	// renamedModelsRel maps the old label of a renamed model to the new one.
@@ -207,12 +219,22 @@ func (a *Autodetector) detectChanges(graph *Graph) error {
 	a.existingApps = map[string]bool{}
 	a.oldModels = map[modelKey]bool{}
 	a.newModels = map[modelKey]bool{}
+	a.oldUnmanaged = map[modelKey]bool{}
+	a.newUnmanaged = map[modelKey]bool{}
 	for _, ms := range a.from.Models {
-		a.oldModels[modelKey{ms.App, ms.Name}] = true
+		if ms.Unmanaged {
+			a.oldUnmanaged[modelKey{ms.App, ms.Name}] = true
+		} else {
+			a.oldModels[modelKey{ms.App, ms.Name}] = true
+		}
 		a.existingApps[ms.App] = true
 	}
 	for _, ms := range a.to.Models {
-		a.newModels[modelKey{ms.App, ms.Name}] = true
+		if ms.Unmanaged {
+			a.newUnmanaged[modelKey{ms.App, ms.Name}] = true
+		} else {
+			a.newModels[modelKey{ms.App, ms.Name}] = true
+		}
 	}
 
 	if err := a.generateRenamedModels(); err != nil {
@@ -221,6 +243,7 @@ func (a *Autodetector) detectChanges(graph *Graph) error {
 	a.prepareFieldLists()
 	a.generateDeletedModels()
 	a.generateCreatedModels()
+	a.generateAlteredOptions()
 	if err := a.createRenamedFields(); err != nil {
 		return err
 	}

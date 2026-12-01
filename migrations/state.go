@@ -196,6 +196,10 @@ type ModelState struct {
 	UniqueTogether [][]string
 	// Constraints holds the check and unique constraints of Meta.Constraints.
 	Constraints []orm.Constraint
+	// Unmanaged marks a model whose table the database owns (Meta.Unmanaged,
+	// Django's managed=False): the operations on the model change the state
+	// only.
+	Unmanaged bool
 }
 
 // Label returns "app.Name".
@@ -495,6 +499,7 @@ func StateFromRegistry(r *orm.Registry) *ProjectState {
 			Indexes:        indexes,
 			UniqueTogether: m.UniqueTogether(),
 			Constraints:    m.Constraints(),
+			Unmanaged:      !m.Managed(),
 		})
 	}
 	return ps
