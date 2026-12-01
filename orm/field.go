@@ -242,6 +242,9 @@ type Field struct {
 	widthField, heightField *Field
 	// explicitType reports whether a type= tag option was explicitly specified.
 	explicitType bool
+	// dbColumn reports whether a column= tag option set Column, Django's
+	// db_column.
+	dbColumn bool
 	// inheritedFrom is the ancestor model whose table holds the column of a
 	// field that the model inherits through multi-table inheritance, or nil
 	// for a field of the table of the model itself.
@@ -297,6 +300,10 @@ func relationKey(rel *Relation, v any) any {
 // field.model of an inherited field, or nil for a field of the table of the
 // model itself.
 func (f *Field) InheritedFrom() *Model { return f.inheritedFrom }
+
+// HasDBColumn reports whether a column= tag set the column of f, Django's
+// db_column; otherwise the registry derived the column from the name.
+func (f *Field) HasDBColumn() bool { return f.dbColumn }
 
 // timeType is the reflect.Type for time.Time, used for KindDateTime inference.
 var timeType = reflect.TypeOf(time.Time{})
@@ -448,6 +455,7 @@ func applyCommonTagOption(f *Field, fieldName, token string) (bool, error) {
 			return true, fmt.Errorf("orm: field %s: column name must not be empty", fieldName)
 		}
 		f.Column = name
+		f.dbColumn = true
 	default:
 		return false, nil
 	}

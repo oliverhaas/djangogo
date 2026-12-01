@@ -1810,6 +1810,12 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   such as `"parent__missing"` or a many-to-many field, failed only when a
   query ran. `check` now reports it (`models.E015`), and
   `Model.InvalidOrdering` returns such keys.
+- A field name longer than 63 characters gave a column that PostgreSQL
+  truncates without notice. With `--database` naming a PostgreSQL database,
+  `check` now reports such a derived column of a model (`models.E018`) and
+  of the through model of a many-to-many field (`models.E019`); a
+  `column=` tag silences it. `Field.HasDBColumn` reports whether a
+  `column=` tag set the column.
 
 ### Changed
 
