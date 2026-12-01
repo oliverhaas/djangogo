@@ -1879,7 +1879,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   such as `orm.F("a").Add(orm.F("b"))`. Create, BulkCreate and Save read
   the computed value back into the field; Save reads it only when a field
   that the expression reads changes. Update and FullClean skip the field,
-  and constraint validation computes it from the expression. PostgreSQL
+  and constraint validation computes it from the expression, also for a
+  `UniqueConstraint` whose `Fields` name the field. The admin shows the
+  empty value for the field of an object that is not saved yet. PostgreSQL
   supports only `generated=stored`. A default, a database default or
   `editable=true` on such a field is refused with Django's message. The
   `check` command reports a `generated=virtual` field on a PostgreSQL

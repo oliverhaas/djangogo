@@ -398,9 +398,104 @@ func TestConstraintsCheckValidateJSONFieldExact(t *testing.T) {
 	})
 }
 
-// No Go counterpart: CheckConstraintTests.test_validate_generated_field_stored
-// and test_validate_generated_field_virtual need GeneratedField, which the
-// orm does not have.
+// consGeneratedStored is tests/constraints/models.py::GeneratedFieldStoredProduct:
+// Rebate and LowerName are stored generated fields.
+type consGeneratedStored struct {
+	ID              int64
+	Name            *string `orm:"max_length=255;null"`
+	Price           *int    `orm:"null"`
+	DiscountedPrice *int    `orm:"null"`
+	Rebate          int     `orm:"generated=stored"`
+	LowerName       *string `orm:"max_length=255;null;generated=stored"`
+}
+
+// Meta gives Rebate and LowerName their expressions.
+func (consGeneratedStored) Meta() orm.Meta {
+	return orm.Meta{VerboseName: "generated field stored product", Generated: consGeneratedExprs()}
+}
+
+// consGeneratedVirtual is tests/constraints/models.py::GeneratedFieldVirtualProduct,
+// consGeneratedStored with virtual columns.
+type consGeneratedVirtual struct {
+	ID              int64
+	Name            *string `orm:"max_length=255;null"`
+	Price           *int    `orm:"null"`
+	DiscountedPrice *int    `orm:"null"`
+	Rebate          int     `orm:"generated=virtual"`
+	LowerName       *string `orm:"max_length=255;null;generated=virtual"`
+}
+
+// Meta gives Rebate and LowerName their expressions.
+func (consGeneratedVirtual) Meta() orm.Meta {
+	return orm.Meta{VerboseName: "generated field virtual product", Generated: consGeneratedExprs()}
+}
+
+// consGeneratedExprs returns the expressions of the generated fields of
+// consGeneratedStored and consGeneratedVirtual.
+func consGeneratedExprs() map[string]orm.Expr {
+	return map[string]orm.Expr{
+		"Rebate":    orm.Coalesce("price", 0).Sub(orm.Coalesce("discounted_price", orm.Coalesce("price", 0))),
+		"LowerName": orm.Lower(orm.F("name")),
+	}
+}
+
+// consGenerated is a new consGeneratedStored or consGeneratedVirtual with
+// the given name and prices, as the ports of Django's generated field tests
+// build it for either model.
+func consGenerated(stored bool, name *string, price, discounted *int) any {
+	if stored {
+		return &consGeneratedStored{Name: name, Price: price, DiscountedPrice: discounted}
+	}
+	return &consGeneratedVirtual{Name: name, Price: price, DiscountedPrice: discounted}
+}
+
+// consGeneratedEach runs fn for the stored model on every database and for
+// the virtual model on SQLite, as Django's tests run on the backends with
+// stored or virtual generated columns. PostgreSQL has no virtual ones.
+func consGeneratedEach(t *testing.T, fn func(t *testing.T, db *orm.DB, stored bool)) {
+	t.Helper()
+	t.Run("stored", func(t *testing.T) {
+		models := []any{djangotest.App("constraints", &consGeneratedStored{})}
+		djangotest.EachDB(t, models, func(t *testing.T, db *orm.DB) { fn(t, db, true) })
+	})
+	t.Run("virtual", func(t *testing.T) {
+		t.Run("sqlite", func(t *testing.T) {
+			fn(t, djangotest.NewDB(t, djangotest.App("constraints", &consGeneratedVirtual{})), false)
+		})
+		t.Run("postgres", func(t *testing.T) {
+			t.Skip("PostgreSQL does not support virtual generated columns.")
+		})
+	})
+}
+
+// consCreateGenerated inserts obj, a consGeneratedStored or a
+// consGeneratedVirtual from consGenerated.
+func consCreateGenerated(t *testing.T, db *orm.DB, obj any) {
+	t.Helper()
+	switch o := obj.(type) {
+	case *consGeneratedStored:
+		create(t, db, o)
+	case *consGeneratedVirtual:
+		create(t, db, o)
+	default:
+		t.Fatalf("consCreateGenerated: unexpected %T", obj)
+	}
+}
+
+// Ported from Django: tests/constraints/tests.py::CheckConstraintTests.test_validate_generated_field_stored
+// Ported from Django: tests/constraints/tests.py::CheckConstraintTests.test_validate_generated_field_virtual
+func TestConstraintsCheckValidateGeneratedField(t *testing.T) {
+	consGeneratedEach(t, func(t *testing.T, db *orm.DB, stored bool) {
+		ctx := context.Background()
+		constraint := orm.CheckConstraint{Condition: orm.Q("rebate__range", []int{0, 100}), Name: "bounded_rebate"}
+		assertValid(t, constraint.Validate(ctx, db, consGenerated(stored, nil, consPtr(50), consPtr(20))))
+		invalid := consGenerated(stored, nil, consPtr(1200), consPtr(500))
+		assertViolation(t, constraint.Validate(ctx, db, invalid), "Constraint “bounded_rebate” is violated.")
+		// Excluding referenced or generated fields should skip validation.
+		assertValid(t, constraint.Validate(ctx, db, invalid, "price"))
+		assertValid(t, constraint.Validate(ctx, db, invalid, "rebate"))
+	})
+}
 
 // consDatabaseDefault is tests/constraints/models.py::ModelWithDatabaseDefault.
 type consDatabaseDefault struct {
@@ -641,9 +736,80 @@ func TestConstraintsUniqueValidateFieldTransform(t *testing.T) {
 	})
 }
 
-// No Go counterpart: UniqueConstraintTests.test_validate_case_when needs Case
-// and When, test_validate_ordered_expression needs an ordered expression, and
-// the generated field tests need GeneratedField, none of which the orm has.
+// Ported from Django: tests/constraints/tests.py::UniqueConstraintTests.test_validate_case_when
+func TestConstraintsUniqueValidateCaseWhen(t *testing.T) {
+	djangotest.EachDB(t, consModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		create(t, db, &consUniqueProduct{Name: "p1"})
+		constraint := orm.UniqueConstraint{
+			Expressions: []orm.Expr{orm.Case(orm.When{Cond: orm.Q("color__isnull", true), Then: orm.F("name")})},
+			Name:        "name_without_color_uniq",
+		}
+		assertViolation(t, constraint.Validate(ctx, db, &consUniqueProduct{Name: "p1"}),
+			"Constraint “name_without_color_uniq” is violated.")
+		assertValid(t, constraint.Validate(ctx, db, &consUniqueProduct{Name: "p1", Color: consPtr("green")}))
+	})
+}
+
+// No Go counterpart: UniqueConstraintTests.test_validate_ordered_expression
+// needs an ordered expression in a constraint, which the orm does not have.
+
+// Ported from Django: tests/constraints/tests.py::UniqueConstraintTests.test_validate_expression_generated_field_stored
+// Ported from Django: tests/constraints/tests.py::UniqueConstraintTests.test_validate_expression_generated_field_virtual
+func TestConstraintsUniqueValidateExpressionGeneratedField(t *testing.T) {
+	consGeneratedEach(t, func(t *testing.T, db *orm.DB, stored bool) {
+		ctx := context.Background()
+		constraint := orm.UniqueConstraint{Expressions: []orm.Expr{orm.Sqrt("rebate")}, Name: "unique_rebate_sqrt"}
+		consCreateGenerated(t, db, consGenerated(stored, nil, consPtr(100), consPtr(84)))
+		assertValid(t, constraint.Validate(ctx, db, consGenerated(stored, nil, consPtr(100), consPtr(75))))
+		invalid := consGenerated(stored, nil, consPtr(20), consPtr(4))
+		assertViolation(t, constraint.Validate(ctx, db, invalid), "Constraint “unique_rebate_sqrt” is violated.")
+		// Excluding referenced or generated fields should skip validation.
+		assertValid(t, constraint.Validate(ctx, db, invalid, "rebate"))
+		assertValid(t, constraint.Validate(ctx, db, invalid, "price"))
+	})
+}
+
+// consGeneratedMessage is the unique_error_message of Django's generated
+// field tests for lower_name.
+func consGeneratedMessage(stored bool) string {
+	if stored {
+		return "Generated field stored product with this Lower name already exists."
+	}
+	return "Generated field virtual product with this Lower name already exists."
+}
+
+// Ported from Django: tests/constraints/tests.py::UniqueConstraintTests.test_validate_fields_generated_field_stored
+// Ported from Django: tests/constraints/tests.py::UniqueConstraintTests.test_validate_fields_generated_field_virtual
+func TestConstraintsUniqueValidateFieldsGeneratedField(t *testing.T) {
+	consGeneratedEach(t, func(t *testing.T, db *orm.DB, stored bool) {
+		ctx := context.Background()
+		constraint := orm.UniqueConstraint{Fields: []string{"lower_name"}, Name: "lower_name_unique"}
+		consCreateGenerated(t, db, consGenerated(stored, consPtr("Box"), nil, nil))
+		assertValid(t, constraint.Validate(ctx, db, consGenerated(stored, consPtr("Case"), nil, nil)))
+		invalid := consGenerated(stored, consPtr("BOX"), nil, nil)
+		assertViolation(t, constraint.Validate(ctx, db, invalid), consGeneratedMessage(stored))
+		// Excluding referenced or generated fields should skip validation.
+		assertValid(t, constraint.Validate(ctx, db, invalid, "lower_name"))
+		assertValid(t, constraint.Validate(ctx, db, invalid, "name"))
+	})
+}
+
+// Ported from Django: tests/constraints/tests.py::UniqueConstraintTests.test_validate_fields_generated_field_stored_nulls_distinct
+// Ported from Django: tests/constraints/tests.py::UniqueConstraintTests.test_validate_fields_generated_field_virtual_nulls_distinct
+func TestConstraintsUniqueValidateFieldsGeneratedFieldNullsDistinct(t *testing.T) {
+	consGeneratedEach(t, func(t *testing.T, db *orm.DB, stored bool) {
+		ctx := context.Background()
+		constraint := orm.UniqueConstraint{
+			Fields:           []string{"lower_name"},
+			Name:             "lower_name_unique_nulls_distinct",
+			NullsNotDistinct: true,
+		}
+		consCreateGenerated(t, db, consGenerated(stored, nil, nil, nil))
+		assertValid(t, constraint.Validate(ctx, db, consGenerated(stored, consPtr("Box"), nil, nil)))
+		assertViolation(t, constraint.Validate(ctx, db, consGenerated(stored, nil, nil, nil)), consGeneratedMessage(stored))
+	})
+}
 
 // Ported from Django: tests/constraints/tests.py::UniqueConstraintTests.test_validate_expression_condition
 func TestConstraintsUniqueValidateExpressionCondition(t *testing.T) {

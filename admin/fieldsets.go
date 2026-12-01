@@ -361,8 +361,9 @@ func readonlyModelField(m *orm.Model, name string) *orm.Field {
 // the related object when its model has an admin on the site, the value of
 // a DisplayColumn or of a model method, and any other field as the
 // changelist shows it. Line breaks become <br>. A model method that fails
-// shows the empty value, as Django shows it for the AttributeError,
-// ValueError and ObjectDoesNotExist of a method.
+// and a generated field of an unsaved object show the empty value, as
+// Django shows it for the AttributeError, ValueError and ObjectDoesNotExist
+// of a method or a field.
 func (s *AdminSite) readonlyContents(ctx context.Context, e *entry, obj any, f *orm.Field, name string) string {
 	empty := e.emptyValue(s)
 	switch {
@@ -375,6 +376,11 @@ func (s *AdminSite) readonlyContents(ctx context.Context, e *entry, obj any, f *
 		return linebreaksbr(forms.Escape(s.manyLabels(ctx, obj, f)))
 	case f != nil && f.Rel != nil:
 		return s.readonlyRelated(ctx, reflect.ValueOf(obj).Elem().FieldByIndex(f.Index), f, empty)
+	case f != nil && f.IsGenerated() && !hasPK(e, obj):
+		// The database has not computed the value of an unsaved object;
+		// Django's attribute raises AttributeError, which shows the empty
+		// value.
+		return forms.Escape(empty)
 	case f != nil:
 		out, _ := formatFieldHTML(e.model, obj, f, reflect.ValueOf(obj).Elem().FieldByIndex(f.Index), empty, false, currentZone(ctx))
 		return linebreaksbr(out)

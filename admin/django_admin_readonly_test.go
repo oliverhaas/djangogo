@@ -110,6 +110,7 @@ func readonlyModels() []any {
 		&Section{}, &ROPost{}, &ROLink{}, &ROChoice{}, &ROBook{}, &ROChapter{}, &ROReadOnlyRelatedField{},
 		&Language{},
 		&LVEmptyModelVisible{}, &LVEmptyModelHidden{}, &LVEmptyModelMixin{},
+		&Square{},
 	)}
 }
 
@@ -168,6 +169,7 @@ func readonlyEnv(t *testing.T, db *orm.DB, siteName string) (*adminTestEnv, *aut
 			},
 		})
 		admin.Register[auth.User](site, admin.ModelAdmin{})
+		admin.Register[Square](site, admin.ModelAdmin{ReadonlyFields: []string{"area"}})
 		fieldsets := []admin.Fieldset{{Fields: []any{[]string{"first", "second"}}}}
 		hidden := func() forms.Field { return forms.NewCharField(forms.UseWidget(forms.HiddenInput{})) }
 		admin.Register[LVEmptyModelVisible](site, admin.ModelAdmin{
@@ -243,6 +245,28 @@ func TestReadonlyGet(t *testing.T) {
 		}
 		resp = env.client.Get(mustReverse(t, env.router, "admin:admin_views_ropost_change", p.ID))
 		djangotest.AssertContains(t, resp, fmt.Sprintf("%d amount of cool", p.ID))
+	})
+}
+
+// Square is tests/admin_views/models.py::Square: Area is the stored square
+// of Side.
+type Square struct {
+	ID   int64
+	Side int
+	Area int `orm:"generated=stored"`
+}
+
+// Meta gives Area its expression.
+func (Square) Meta() orm.Meta {
+	return orm.Meta{Generated: map[string]orm.Expr{"Area": orm.F("side").Mul(orm.F("side"))}}
+}
+
+// Ported from Django: tests/admin_views/tests.py::ReadonlyTest.test_readonly_unsaved_generated_field
+func TestReadonlyUnsavedGeneratedField(t *testing.T) {
+	djangotest.EachDB(t, readonlyModels(), func(t *testing.T, db *orm.DB) {
+		env, _ := readonlyEnv(t, db, "admin")
+		resp := env.client.Get(mustReverse(t, env.router, "admin:admin_views_square_add"))
+		djangotest.AssertContains(t, resp, `<div class="readonly">-</div>`)
 	})
 }
 

@@ -776,6 +776,115 @@ func TestRawIDCheck(t *testing.T) {
 	})
 }
 
+// GeneratedDateTimeModel is the TestModel of
+// RawIdCheckTests.assertGeneratedDateTimeFieldIsValid with db_persist=True:
+// DateCopy is the stored copy of Date.
+type GeneratedDateTimeModel struct {
+	ID       int64
+	Date     time.Time
+	DateCopy time.Time `orm:"generated=stored"`
+}
+
+// Meta gives DateCopy its expression.
+func (GeneratedDateTimeModel) Meta() orm.Meta {
+	return orm.Meta{Generated: map[string]orm.Expr{"DateCopy": orm.F("date")}}
+}
+
+// GeneratedDateTimeVirtualModel is GeneratedDateTimeModel with a virtual
+// column, the TestModel with db_persist=False.
+type GeneratedDateTimeVirtualModel struct {
+	ID       int64
+	Date     time.Time
+	DateCopy time.Time `orm:"generated=virtual"`
+}
+
+// Meta gives DateCopy its expression.
+func (GeneratedDateTimeVirtualModel) Meta() orm.Meta {
+	return orm.Meta{Generated: map[string]orm.Expr{"DateCopy": orm.F("date")}}
+}
+
+// GeneratedIntegerModel is the TestModel of
+// DateHierarchyCheckTests.assertGeneratedIntegerFieldIsInvalid with
+// db_persist=True: Generated is the stored value 1.
+type GeneratedIntegerModel struct {
+	ID        int64
+	Generated int `orm:"generated=stored"`
+}
+
+// Meta gives Generated its expression.
+func (GeneratedIntegerModel) Meta() orm.Meta {
+	return orm.Meta{Generated: map[string]orm.Expr{"Generated": orm.Value(1)}}
+}
+
+// GeneratedIntegerVirtualModel is GeneratedIntegerModel with a virtual
+// column, the TestModel with db_persist=False.
+type GeneratedIntegerVirtualModel struct {
+	ID        int64
+	Generated int `orm:"generated=virtual"`
+}
+
+// Meta gives Generated its expression.
+func (GeneratedIntegerVirtualModel) Meta() orm.Meta {
+	return orm.Meta{Generated: map[string]orm.Expr{"Generated": orm.Value(1)}}
+}
+
+// eachGeneratedCheck runs check on every database with a registry that
+// holds stored, a model with a stored generated field, and on SQLite with
+// one that holds virtual, its twin with a virtual column, as Django's
+// isolated TestModel runs on the backends that support it. PostgreSQL has
+// no virtual generated columns.
+func eachGeneratedCheck(t *testing.T, stored, virtual any, check func(t *testing.T, db *orm.DB, stored bool)) {
+	t.Helper()
+	models := func(m any) []any {
+		return []any{auth.App{}, contenttypes.App{}, admin.App{}, djangotest.App("modeladmin", m)}
+	}
+	t.Run("stored", func(t *testing.T) {
+		djangotest.EachDB(t, models(stored), func(t *testing.T, db *orm.DB) { check(t, db, true) })
+	})
+	t.Run("virtual", func(t *testing.T) {
+		t.Run("sqlite", func(t *testing.T) { check(t, djangotest.NewDB(t, models(virtual)...), false) })
+		t.Run("postgres", func(t *testing.T) {
+			t.Skip("PostgreSQL does not support virtual generated columns.")
+		})
+	})
+}
+
+// Ported from Django: tests/modeladmin/test_checks.py::RawIdCheckTests.test_valid_case_stored_generated_field
+// Ported from Django: tests/modeladmin/test_checks.py::RawIdCheckTests.test_valid_case_virtual_generated_field
+func TestRawIDCheckGeneratedDateTimeField(t *testing.T) {
+	eachGeneratedCheck(t, &GeneratedDateTimeModel{}, &GeneratedDateTimeVirtualModel{}, func(t *testing.T, db *orm.DB, stored bool) {
+		opts := admin.ModelAdmin{DateHierarchy: "date_copy"}
+		site := checkSite(t, db, func(site *admin.AdminSite) {
+			if stored {
+				admin.Register[GeneratedDateTimeModel](site, opts)
+			} else {
+				admin.Register[GeneratedDateTimeVirtualModel](site, opts)
+			}
+		})
+		assertIsValid(t, site)
+	})
+}
+
+// Ported from Django: tests/modeladmin/test_checks.py::DateHierarchyCheckTests.test_related_invalid_field_type_stored_generated_field
+// Ported from Django: tests/modeladmin/test_checks.py::DateHierarchyCheckTests.test_related_invalid_field_type_virtual_generated_field
+func TestDateHierarchyCheckGeneratedIntegerField(t *testing.T) {
+	eachGeneratedCheck(t, &GeneratedIntegerModel{}, &GeneratedIntegerVirtualModel{}, func(t *testing.T, db *orm.DB, stored bool) {
+		opts := admin.ModelAdmin{DateHierarchy: "generated"}
+		model := "modeladmin.GeneratedIntegerModel"
+		site := checkSite(t, db, func(site *admin.AdminSite) {
+			if stored {
+				admin.Register[GeneratedIntegerModel](site, opts)
+			} else {
+				admin.Register[GeneratedIntegerVirtualModel](site, opts)
+			}
+		})
+		if !stored {
+			model = "modeladmin.GeneratedIntegerVirtualModel"
+		}
+		assertIsInvalid(t, site, model, "The value of 'date_hierarchy' must be a DateField or DateTimeField.", "admin.E128")
+	})
+}
+
 // Ported from Django: tests/modeladmin/test_checks.py::DateHierarchyCheckTests.test_missing_field
 // Ported from Django: tests/modeladmin/test_checks.py::DateHierarchyCheckTests.test_invalid_field_type
 // Ported from Django: tests/modeladmin/test_checks.py::DateHierarchyCheckTests.test_valid_case
@@ -783,9 +892,6 @@ func TestRawIDCheck(t *testing.T) {
 // Ported from Django: tests/modeladmin/test_checks.py::DateHierarchyCheckTests.test_related_invalid_field_type
 func TestDateHierarchyCheck(t *testing.T) {
 	djangotest.EachDB(t, modeladminCheckModels(), func(t *testing.T, db *orm.DB) {
-		// No Go counterpart: test_related_invalid_field_type_stored_generated_field
-		// and test_related_invalid_field_type_virtual_generated_field check a
-		// GeneratedField, which the Go ORM does not have.
 		register := func(dateHierarchy string) *admin.AdminSite {
 			return checkSite(t, db, func(site *admin.AdminSite) {
 				admin.Register[ValidationTestModel](site, admin.ModelAdmin{DateHierarchy: dateHierarchy})

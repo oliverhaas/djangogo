@@ -400,10 +400,21 @@ func (c UniqueConstraint) validate(ctx context.Context, db *DB, m *Model, rv ref
 	q := newQuery(db, m)
 	if len(c.Fields) > 0 {
 		args := make([]any, 0, 2*len(c.Fields))
+		var generated []*Field
 		for _, name := range c.Fields {
 			f := m.byName[name]
 			if exclude[f.Attr] {
 				return nil
+			}
+			if f.Generated != nil {
+				// The value of a generated field is its expression over
+				// the values of the instance, compared below.
+				skip, err := refsExcluded(m, c.Name, exclude, Cond{}, *f.Generated)
+				if err != nil || skip {
+					return err
+				}
+				generated = append(generated, f)
+				continue
 			}
 			fv := rv.FieldByIndex(f.Index)
 			if adding && f.usesDBDefault(fv) {
@@ -429,6 +440,21 @@ func (c UniqueConstraint) validate(ctx context.Context, db *DB, m *Model, rv ref
 			}
 		}
 		q = q.filter(args, false)
+		if len(generated) > 0 {
+			against, err := instanceValues(db, m, rv, adding)
+			if err != nil {
+				return err
+			}
+			conds := make([]any, 0, len(generated))
+			for i, f := range generated {
+				rhs, err := resolveAgainst(db, m, against, F(f.Attr))
+				if err != nil {
+					return err
+				}
+				conds = append(conds, c.match(q, i, F(f.Attr), rhs))
+			}
+			q = q.filter(conds, false)
+		}
 	} else {
 		skip, err := refsExcluded(m, c.Name, exclude, Cond{}, c.Expressions...)
 		if err != nil || skip {
@@ -444,18 +470,7 @@ func (c UniqueConstraint) validate(ctx context.Context, db *DB, m *Model, rv ref
 			if err != nil {
 				return err
 			}
-			// The names hold no "__", which would separate a lookup.
-			lhsName := fmt.Sprintf("_constraint_%d", i)
-			rhsName := lhsName + "_value"
-			q.annotations = append(q.annotations,
-				annotation{name: lhsName, expr: e, filters: len(q.filters)},
-				annotation{name: rhsName, expr: Expr{kind: exprNode, node: rhs}, filters: len(q.filters)},
-			)
-			cond := Q(lhsName, F(rhsName))
-			if c.NullsNotDistinct {
-				cond = cond.Or(Q(lhsName+lookupSep+lookupIsNull, true, rhsName+lookupSep+lookupIsNull, true))
-			}
-			conds = append(conds, cond)
+			conds = append(conds, c.match(q, i, e, rhs))
 		}
 		q = q.filter(conds, false)
 	}
@@ -491,6 +506,25 @@ func (c UniqueConstraint) validate(ctx context.Context, db *DB, m *Model, rv ref
 		return err
 	}
 	return NewValidationError(c.ViolationMessage(), c.ViolationErrorCode)
+}
+
+// match annotates q with lhs, an expression over the columns of a row, and
+// rhs, its value for the instance, and returns the condition that a row
+// holds the same value: an equal one, or, with NullsNotDistinct, NULL on
+// both sides as well.
+func (c UniqueConstraint) match(q *query, i int, lhs Expr, rhs sqlNode) Cond {
+	// The names hold no "__", which would separate a lookup.
+	lhsName := fmt.Sprintf("_constraint_%d", i)
+	rhsName := lhsName + "_value"
+	q.annotations = append(q.annotations,
+		annotation{name: lhsName, expr: lhs, filters: len(q.filters)},
+		annotation{name: rhsName, expr: Expr{kind: exprNode, node: rhs}, filters: len(q.filters)},
+	)
+	cond := Q(lhsName, F(rhsName))
+	if c.NullsNotDistinct {
+		cond = cond.Or(Q(lhsName+lookupSep+lookupIsNull, true, rhsName+lookupSep+lookupIsNull, true))
+	}
+	return cond
 }
 
 // constraintRef is a field that a constraint refers to: the first part of
