@@ -291,6 +291,16 @@ func (q *query) orderByArgs(args []any) *query {
 	return cp
 }
 
+// clearOrdering returns a clone without ordering, Meta.Ordering included,
+// as Django's clear_ordering(force=False): a sliced query, one with DISTINCT
+// ON fields and one that locks its rows keep their ordering.
+func (q *query) clearOrdering() *query {
+	if q.limit >= 0 || q.offset > 0 || len(q.distinctFields) > 0 || q.forUpdate {
+		return q
+	}
+	return q.orderByArgs(nil)
+}
+
 // errReverseSliced refuses to reverse a sliced query, as Django raises a
 // TypeError.
 var errReverseSliced = errors.New("orm: cannot reverse a query once a slice has been taken")

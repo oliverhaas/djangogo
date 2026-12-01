@@ -143,7 +143,7 @@ func prModels() []any {
 		&prBook{}, &prAuthor{}, &prPlainAuthor{}, &prFavoriteAuthors{},
 		&prAuthorAddress{}, &prBio{}, &prBookProfile{}, &prReader{},
 		&prBookReview{}, &prEmployee{}, &prLessonEntry{}, &prWordEntry{},
-		&prAuthor2{}, &prHouse{}, &prRoom{}, &prPerson{}, &prPet{},
+		&prAuthor2{}, &prHouse{}, &prRoom{}, &prPerson{}, &prPet{}, &prFlea{},
 	)}
 }
 

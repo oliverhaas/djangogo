@@ -249,6 +249,8 @@ func prefetchForwardToOne(
 		if base == nil {
 			base = managerQuery(db, targetModel, targetModel.BaseManager())
 		}
+		// Each instance gets one object, so the order does not matter.
+		base = base.clearOrdering()
 		bs := prefetchBatchSize(db)
 		for start := 0; start < len(pks); start += bs {
 			chunk := pks[start:min(start+bs, len(pks))]
@@ -342,8 +344,9 @@ func prefetchReverseO2O(
 		if base == nil {
 			base = managerQuery(db, targetModel, targetModel.BaseManager())
 		}
-		// The foreign key matches a row to its parent.
-		base = base.loading(step.rev.Field)
+		// The foreign key matches a row to its parent. Each instance gets
+		// one object, so the order does not matter.
+		base = base.loading(step.rev.Field).clearOrdering()
 		bs := prefetchBatchSize(db)
 		fkFilterKey := step.rev.Field.Column + "__in"
 		for start := 0; start < len(pks); start += bs {

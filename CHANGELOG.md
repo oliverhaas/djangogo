@@ -2565,6 +2565,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   as those of indexes and database functions, wrote a string with a single
   quote as `'o\'ption'` and kept tabs and newlines unescaped. A string is now
   written as Python's `repr()` writes it: `"o'ption"`, `'optio\tn'`.
+- Prefetching a foreign key or a one-to-one relation sorted its query by the
+  default ordering of the related model, or by the ordering of a `Prefetch`
+  queryset, although each instance gets one object. The query now has no
+  ORDER BY, as in Django, unless the queryset is sliced, has DISTINCT ON
+  fields or locks its rows.
 
 ### Security
 
