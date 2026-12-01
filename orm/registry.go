@@ -213,7 +213,25 @@ func (r *Registry) RegisterApp(app string, model any) (*Model, error) {
 	byName := make(map[string]*Field, len(fields))
 	byAttr := make(map[string]*Field, len(fields))
 	byColumn := make(map[string]*Field, len(fields))
+	// used maps the attribute names and the attnames of the fields to them:
+	// a field whose attribute name or attname is the attname of another
+	// field clashes with it, as Django's models.E006. Two fields of one
+	// attribute name fail below.
+	used := make(map[string]*Field, 2*len(fields))
 	for _, f := range fields {
+		clash := used[f.Attr]
+		if clash == nil {
+			clash = used[attname(f)]
+		}
+		if clash != nil && clash.Attr != f.Attr {
+			from := strings.ToLower(label)
+			if clash.inheritedFrom != nil {
+				from = clash.inheritedFrom.LabelLower()
+			}
+			return nil, fmt.Errorf("orm: model %s: the field '%s' clashes with the field '%s' from model '%s'", //nolint:revive,staticcheck // Django's message
+				name, f.Attr, clash.Attr, from)
+		}
+		used[f.Attr], used[attname(f)] = f, f
 		byName[f.Name] = f
 		if other, dup := byAttr[f.Attr]; dup {
 			return nil, fmt.Errorf("orm: model %s: fields %s and %s share the attribute name %s", name, other.Name, f.Name, f.Attr)

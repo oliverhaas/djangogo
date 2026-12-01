@@ -1816,6 +1816,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   of the through model of a many-to-many field (`models.E019`); a
   `column=` tag silences it. `Field.HasDBColumn` reports whether a
   `column=` tag set the column.
+- A field of a child model whose name is the query name of a reverse
+  relation of a parent, such as a field `child` on the model `Child`
+  whose parent link gives the parent the relation `child`, made lookups on
+  the child ambiguous without a warning. `check` now reports it
+  (`models.E006`).
 
 ### Changed
 
@@ -2347,6 +2352,12 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - `forms.FromInstance` ignored `forms.WithQuerySet`: the field showed only
   the empty option until `SetChoices` filled it. The field now reads its
   rows from the queryset.
+- A field whose attribute name is the attname of another field of the
+  model or of a parent, such as `FkID` next to the foreign key `Fk`,
+  registered when a `column=` tag kept the columns apart, and lookups such
+  as `fk_id` then found either field. Without the tag, registration failed
+  with "duplicate column". Registration now refuses both with Django's
+  message (`models.E006`).
 
 ### Security
 

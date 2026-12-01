@@ -98,8 +98,8 @@ func checkSwappable(reg *orm.Registry, m *orm.Model) []Message {
 }
 
 // checkModel returns the messages of one model in the order of Django's
-// Model.check: the fields, the long column names, the model name, the
-// columns, the indexes, the ordering, the constraints. As in Django, a clash
+// Model.check: the fields, the long column names, the field names, the
+// model name, the columns, the indexes, the ordering, the constraints. As in Django, a clash
 // of names hides the clashes of columns that follow from it. dbs holds the
 // databases of the run.
 func checkModel(reg *orm.Registry, m *orm.Model, dbs checkDBs) []Message {
@@ -115,7 +115,7 @@ func checkModel(reg *orm.Registry, m *orm.Model, dbs checkDBs) []Message {
 		}
 	}
 	messages = append(messages, checkLongColumnNames(m, dbs)...)
-	clashes := checkModelName(m)
+	clashes := append(checkFieldNameClashes(m), checkModelName(m)...)
 	messages = append(messages, clashes...)
 	if len(clashes) == 0 {
 		messages = append(messages, checkColumnClashes(m)...)
@@ -486,6 +486,44 @@ func relationTarget(m *orm.Model, f *orm.Field) (reflect.Type, bool) {
 		return nil, false
 	}
 	return object.Type.Out(0).Elem(), true
+}
+
+// checkFieldNameClashes reports a local field of m whose attribute name or
+// attname is the query name of a reverse relation of an ancestor of m, such
+// as the one that the parent link of m gives its parent (models.E006), as
+// Django's Model._check_field_name_clashes does. The registry refuses a
+// clash with a field of m or of its ancestors.
+//
+//nolint:revive,staticcheck // The texts are Django's messages.
+func checkFieldNameClashes(m *orm.Model) []Message {
+	// used maps the query names to the ancestor that holds the reverse
+	// relation; a later ancestor wins, as in Django.
+	used := make(map[string]*orm.Model)
+	for _, p := range m.Parents() {
+		for _, rel := range p.ReverseRelations() {
+			used[rel.QueryName] = p
+		}
+	}
+	if len(used) == 0 {
+		return nil
+	}
+	var messages []Message
+	for _, f := range m.LocalFields() {
+		name := f.Attr
+		p, ok := used[name]
+		if !ok && f.Rel != nil {
+			name = f.Attr + "_id"
+			p, ok = used[name]
+		}
+		if ok {
+			messages = append(messages, Error(
+				fmt.Sprintf("The field '%s' clashes with the field '%s' from model '%s'.", f.Attr, name, p.LabelLower()),
+				Obj(m.Label()+"."+f.Attr),
+				ID("models.E006"),
+			))
+		}
+	}
+	return messages
 }
 
 // checkModelName reports a model name that collides with the lookup syntax:

@@ -317,7 +317,7 @@ func TestAbstractShadowedFKeyID(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := reg.RegisterApp("model_inheritance", &skDescendant{})
-	const msg = "duplicate column foo_id"
+	const msg = "the field 'foo_id' clashes with the field 'foo' from model 'model_inheritance.skdescendant'"
 	if err == nil || !strings.Contains(err.Error(), msg) {
 		t.Fatalf("Register(&skDescendant{}): %v, want an error containing %q", err, msg)
 	}
