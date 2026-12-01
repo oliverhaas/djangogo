@@ -65,6 +65,10 @@ const (
 	exprCond
 	// exprRawSQL is the SQL text key with the parameters value, RawSQL.
 	exprRawSQL
+	// exprOrderBy is arg with the direction and the NULL placement of the
+	// OrderExpr value, whose own expression is unset: OrderBy, the ordered
+	// expression of an index or a unique constraint.
+	exprOrderBy
 )
 
 // Expr is an SQL value expression: a field reference (F), a literal (Value),
@@ -165,8 +169,9 @@ func F(key string) Expr { return Expr{kind: exprField, key: key} }
 func Value(v any) Expr { return Expr{kind: exprValue, value: v} }
 
 // toExpr returns x as an expression: an Expr unchanged, a Cond as its
-// boolean value and a queryset as its Subquery, as Django resolves a Q and
-// a QuerySet, and any other value as a literal.
+// boolean value, a queryset as its Subquery and an OrderExpr as its OrderBy,
+// as Django resolves a Q, a QuerySet and an OrderBy, and any other value as a
+// literal.
 func toExpr(x any) Expr {
 	switch e := x.(type) {
 	case Expr:
@@ -179,6 +184,8 @@ func toExpr(x any) Expr {
 		return condExpr(e)
 	case AnyQuerySet:
 		return Subquery(e)
+	case OrderExpr:
+		return OrderBy(e)
 	}
 	return Value(x)
 }
@@ -414,7 +421,7 @@ func (e Expr) containsAggregate() bool {
 		return true
 	case exprBinary:
 		return e.left.containsAggregate() || e.right.containsAggregate()
-	case exprFunc, exprCast, exprNot, exprWrap:
+	case exprFunc, exprCast, exprNot, exprWrap, exprOrderBy:
 		return e.arg.containsAggregate()
 	case exprLookup:
 		return e.arg.containsAggregate() || e.right != nil && e.right.containsAggregate()

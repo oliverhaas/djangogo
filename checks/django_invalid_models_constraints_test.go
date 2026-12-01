@@ -550,14 +550,11 @@ type ucFuncMissing struct {
 // lacks.
 func (ucFuncMissing) Meta() orm.Meta {
 	return orm.Meta{Constraints: []orm.Constraint{
-		orm.UniqueConstraint{Expressions: []orm.Expr{orm.Lower("missing_field")}, Name: "name"},
+		orm.UniqueConstraint{Expressions: []orm.Expr{orm.OrderBy(orm.Lower("missing_field").Desc())}, Name: "name"},
 	}}
 }
 
 // Ported from Django: tests/invalid_models_tests/test_models.py::ConstraintsTests.test_func_unique_constraint_pointing_to_missing_field
-//
-// Go: a constraint expression has no order, so the port leaves out Django's
-// desc().
 func TestConstraintsFuncUniqueConstraintPointingToMissingField(t *testing.T) {
 	assertRegisterError(t, "'constraints' refers to the nonexistent field 'missing_field'.", &ucFuncMissing{})
 }

@@ -440,14 +440,11 @@ func TestIndexesIsNullCondition(t *testing.T) {
 }
 
 // Ported from Django: tests/indexes/tests.py::PartialIndexTests.test_partial_func_index
-//
-// Go: index expressions have no order, so the index is on LOWER("headline")
-// without Django's DESC.
 func TestIndexesPartialFuncIndex(t *testing.T) {
 	djangotest.EachDB(t, idxModels(), func(t *testing.T, db *orm.DB) {
 		stmt := idxPartialIndex(t, db, orm.Index{
 			Name:        "partial_func_idx",
-			Expressions: []orm.Expr{orm.Lower("headline")},
+			Expressions: []orm.Expr{orm.OrderBy(orm.Lower("headline").Desc())},
 			Condition:   orm.Q("pub_date__isnull", false),
 		}, `LOWER("headline")`, `WHERE "pub_date" IS NOT NULL`)
 		if strings.Index(stmt, "WHERE") < strings.Index(stmt, "LOWER") {

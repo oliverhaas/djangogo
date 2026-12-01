@@ -331,6 +331,8 @@ func exprClassName(e Expr) string {
 		return windowFuncName(e.fn)
 	case exprRawSQL:
 		return "RawSQL"
+	case exprOrderBy:
+		return "OrderBy"
 	case exprCast:
 		return "Cast"
 	case exprCase:

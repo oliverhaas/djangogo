@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/oliverhaas/djangogo/validators"
 )
 
 // prepare checks the options of idx, as Django's Index.__init__ does, and
@@ -139,8 +141,10 @@ func (idx Index) ddl(db *DB, m *Model) (string, error) {
 }
 
 // indexExpressionsSQL renders the expressions of the index or unique
-// constraint named name on the table of m. An expression other than a plain
-// column is written in parentheses, as an index on an expression needs.
+// constraint named name on the table of m, as Django's IndexExpression: an
+// expression other than a plain column is written in parentheses, as an
+// index on an expression needs, and a Collate and an OrderBy around it come
+// after, such as (LOWER("name")) COLLATE "C" DESC.
 func indexExpressionsSQL(db *DB, m *Model, name string, exprs []Expr) ([]string, error) {
 	if len(exprs) == 0 {
 		return nil, nil
@@ -151,21 +155,101 @@ func indexExpressionsSQL(db *DB, m *Model, name string, exprs []Expr) ([]string,
 	comp := &compiler{q: newQuery(db, m), d: db.Dialect(), joins: newJoinSet(m), annots: map[string]sqlNode{}}
 	out := make([]string, 0, len(exprs))
 	for _, e := range exprs {
-		n, err := comp.resolveExpr(e)
+		root, collation, order, err := unwrapIndexExpression(e)
 		if err != nil {
 			return nil, err
 		}
+		n, err := comp.resolveExpr(root)
+		if err != nil {
+			return nil, err
+		}
+		if collation != "" && !collationName.MatchString(collation) {
+			return nil, fmt.Errorf("orm: invalid collation name: %s.", validators.PyRepr(collation)) //nolint:revive,staticcheck // Django's message
+		}
 		w := newSQLWriter(db.Dialect())
 		w.ddl = true
-		n.render(w)
+		if _, isColumn := n.(colNode); isColumn {
+			n.render(w)
+		} else {
+			w.write("(")
+			n.render(w)
+			w.write(")")
+		}
+		if collation != "" {
+			w.write(" COLLATE ")
+			w.ident(collation)
+		}
+		if order != nil {
+			writeDirection(w, order.desc, order.nullsFirst, order.nullsLast)
+		}
 		if w.err != nil {
 			return nil, w.err
 		}
-		if _, isColumn := n.(colNode); isColumn {
-			out = append(out, w.String())
-		} else {
-			out = append(out, "("+w.String()+")")
-		}
+		out = append(out, w.String())
 	}
 	return out, nil
+}
+
+// errIndexWrapperTwice and errIndexWrapperNested are the errors of an index
+// expression with two OrderBy or two Collate expressions, or with one inside
+// another expression, which Django's IndexExpression raises as ValueErrors.
+var (
+	errIndexWrapperTwice  = errors.New("Multiple references to OrderBy, Collate can't be used in an indexed expression.") //nolint:revive,staticcheck // Django's message
+	errIndexWrapperNested = errors.New("OrderBy, Collate must be topmost expressions in an indexed expression.")          //nolint:revive,staticcheck // Django's message
+)
+
+// unwrapIndexExpression splits an index expression into the expression it
+// indexes and the Collate and the OrderBy around it, Django's
+// IndexExpression.resolve_expression. Each of them must be outermost, in
+// either order, and at most once.
+func unwrapIndexExpression(e Expr) (root Expr, collation string, order *OrderExpr, err error) {
+	var orders, collates int
+	countIndexWrappers(&e, &orders, &collates)
+	if orders > 1 || collates > 1 {
+		return Expr{}, "", nil, errIndexWrapperTwice
+	}
+	root = e
+	for unwrapped := 0; ; unwrapped++ {
+		if root.err != nil {
+			return Expr{}, "", nil, root.err
+		}
+		switch {
+		case root.kind == exprOrderBy:
+			o := root.orderExpr()
+			order = &o
+			root = *root.arg
+		case root.kind == exprCall && root.fn == fnCollate:
+			collation, _ = root.value.(string)
+			root = root.args[0]
+		default:
+			if unwrapped != orders+collates {
+				return Expr{}, "", nil, errIndexWrapperNested
+			}
+			return root, collation, order, nil
+		}
+	}
+}
+
+// countIndexWrappers adds the OrderBy expressions in e to orders and the
+// Collate expressions to collates.
+func countIndexWrappers(e *Expr, orders, collates *int) {
+	if e == nil {
+		return
+	}
+	switch {
+	case e.kind == exprOrderBy:
+		*orders++
+	case e.kind == exprCall && e.fn == fnCollate:
+		*collates++
+	}
+	for _, sub := range []*Expr{e.left, e.right, e.arg, e.def} {
+		countIndexWrappers(sub, orders, collates)
+	}
+	for i := range e.args {
+		countIndexWrappers(&e.args[i], orders, collates)
+	}
+	for _, w := range e.whens {
+		then := fieldOrExpr(w.Then)
+		countIndexWrappers(&then, orders, collates)
+	}
 }

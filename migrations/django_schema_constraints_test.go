@@ -79,17 +79,18 @@ func TestSchemaUniqueConstraint(t *testing.T) {
 	})
 }
 
-// Django orders the expression with desc() and checks the order through
-// introspection. A Go constraint expression has no order. The test checks
-// that the index is unique by its effect.
+// The test checks that the index is unique by its effect.
 //
 // Ported from Django: tests/schema/tests.py::SchemaTests.test_func_unique_constraint
 func TestSchemaFuncUniqueConstraint(t *testing.T) {
 	djangotest.EachDB(t, nil, func(t *testing.T, db *orm.DB) {
 		state := createSchemaModel(t, db, "schema", "Author", schemaAuthorFields...)
-		constraint := orm.UniqueConstraint{Expressions: []orm.Expr{orm.Upper(orm.F("name"))}, Name: "func_upper_uq"}
+		constraint := orm.UniqueConstraint{
+			Expressions: []orm.Expr{orm.OrderBy(orm.Upper(orm.F("name")).Desc())}, Name: "func_upper_uq",
+		}
 		// Add constraint.
 		state, sql := addSchemaConstraint(t, db, "schema", state, "Author", constraint)
+		djangotest.AssertIndexOrder(t, db, "schema_author", "func_upper_uq", "DESC")
 		djangotest.AssertIndexNameExists(t, db, "schema_author", "func_upper_uq")
 		mustExec(t, db, "INSERT INTO schema_author (name) VALUES (?)", "ada")
 		assertRejected(t, db, "INSERT INTO schema_author (name) VALUES (?)", "ADA")
@@ -174,22 +175,61 @@ func TestSchemaFuncUniqueConstraintPartial(t *testing.T) {
 	})
 }
 
-// No Go counterpart: SchemaTests.test_func_unique_constraint_covering and
-// test_func_unique_constraint_collate test the include option and Collate,
-// and test_func_unique_constraint_nondeterministic uses Random. The orm has
-// none of them. test_func_unique_constraint_unsupported tests a database
-// without expression indexes; SQLite and PostgreSQL both have them.
+// No Go counterpart: SchemaTests.test_func_unique_constraint_covering tests
+// the include option of a unique constraint, which the orm does not have.
+// test_func_unique_constraint_unsupported tests a database without
+// expression indexes; SQLite and PostgreSQL both have them.
 
-// Django registers Lower on CharField and Abs on IntegerField. The orm has no
-// Abs, so the weight is used as it is.
-//
+// Ported from Django: tests/schema/tests.py::SchemaTests.test_func_unique_constraint_collate
+func TestSchemaFuncUniqueConstraintCollate(t *testing.T) {
+	djangotest.EachDB(t, nil, func(t *testing.T, db *orm.DB) {
+		collation := schemaCollation(db)
+		fields := append(append([]migrations.FieldState{}, schemaBookFields...),
+			migrations.FieldState{Name: "Slug", Column: "slug", Kind: orm.KindChar, MaxLength: 20, Unique: true})
+		state := applyOps(t, db, "schema", migrations.NewProjectState(),
+			migrations.CreateModel{Name: "Author", Fields: schemaAuthorFields},
+			migrations.CreateModel{Name: "BookWithSlug", Fields: fields, Table: "schema_book"})
+		constraint := orm.UniqueConstraint{
+			Expressions: []orm.Expr{
+				orm.OrderBy(orm.Collate(orm.F("title"), collation).Desc()),
+				orm.Collate("slug", collation),
+			},
+			Name: "func_collate_uq",
+		}
+		// Add constraint.
+		state, sql := addSchemaConstraint(t, db, "schema", state, "BookWithSlug", constraint)
+		djangotest.AssertIndexNameExists(t, db, "schema_book", "func_collate_uq")
+		djangotest.AssertIndexOrder(t, db, "schema_book", "func_collate_uq", "DESC", "ASC")
+		// SQL contains columns and a collation.
+		d := db.Dialect()
+		assertSQLContains(t, sql, d.Quote("title"), d.Quote("slug"), "COLLATE "+d.Quote(collation))
+		// Remove constraint.
+		removeSchemaConstraint(t, db, "schema", state, "BookWithSlug", "func_collate_uq")
+		djangotest.AssertIndexNameNotExists(t, db, "schema_book", "func_collate_uq")
+	})
+}
+
+// Ported from Django: tests/schema/tests.py::SchemaTests.test_func_unique_constraint_nondeterministic
+func TestSchemaFuncUniqueConstraintNondeterministic(t *testing.T) {
+	djangotest.EachDB(t, nil, func(t *testing.T, db *orm.DB) {
+		state := createSchemaModel(t, db, "schema", "Author", schemaAuthorFields...)
+		op := migrations.AddConstraint{Model: "Author", Constraint: orm.UniqueConstraint{
+			Expressions: []orm.Expr{orm.Random()}, Name: "func_random_uq",
+		}}
+		if _, err := tryApplyOps(db, "schema", state, op); err == nil {
+			t.Error("the database accepted a unique constraint on Random()")
+		}
+	})
+}
+
 // Ported from Django: tests/schema/tests.py::SchemaTests.test_func_unique_constraint_lookups
 func TestSchemaFuncUniqueConstraintLookups(t *testing.T) {
 	djangotest.EachDB(t, nil, func(t *testing.T, db *orm.DB) {
 		state := createSchemaModel(t, db, "schema", "Author", schemaAuthorFields...)
 		t.Cleanup(orm.RegisterTransform(orm.KindChar, "lower", orm.Lower))
+		t.Cleanup(orm.RegisterTransform(orm.KindInt, "abs", orm.Abs))
 		constraint := orm.UniqueConstraint{
-			Expressions: []orm.Expr{orm.F("name__lower"), orm.F("weight")},
+			Expressions: []orm.Expr{orm.F("name__lower"), orm.F("weight__abs")},
 			Name:        "func_lower_abs_lookup_uq",
 		}
 		// Add constraint.
@@ -201,8 +241,8 @@ func TestSchemaFuncUniqueConstraintLookups(t *testing.T) {
 		if err := insertSchemaAuthor(db, "Ada", nil, 1); err != nil {
 			t.Fatal(err)
 		}
-		if err := insertSchemaAuthor(db, "ADA", nil, 1); err == nil {
-			t.Error("the database accepted a second row with the same lowercased name and weight")
+		if err := insertSchemaAuthor(db, "ADA", nil, -1); err == nil {
+			t.Error("the database accepted a second row with the same lowercased name and absolute weight")
 		}
 		// Remove constraint.
 		removeSchemaConstraint(t, db, "schema", state, "Author", "func_lower_abs_lookup_uq")

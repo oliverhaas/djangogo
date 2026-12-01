@@ -61,3 +61,24 @@ func TestModelIndexesDeconstructWithExpressions(t *testing.T) {
 	assertContains(t, src, `Index: migrations.Index{Name: "book_func_idx", `+
 		`Expressions: []orm.Expr{orm.Upper(orm.F("title"))}},`)
 }
+
+// Django's OrderBy(F("name").desc()) wraps the OrderBy of desc() in a second
+// one; orm.OrderBy takes the OrderExpr of Desc() once.
+//
+// Ported from Django: tests/migrations/test_writer.py::WriterTests.test_serialize_complex_func_index
+func TestWriterSerializeComplexFuncIndex(t *testing.T) {
+	src := renderIndex(t, migrations.Index{
+		Expressions: []orm.Expr{
+			orm.Func("ABS", "rating"),
+			orm.Case(orm.When{Cond: orm.Q("name", "special"), Then: orm.Value("X")}).Default(orm.Value("other")),
+			orm.ExpressionWrapper(orm.F("pages"), orm.Field{Kind: orm.KindInt}),
+			orm.OrderBy(orm.F("name").Desc()),
+		},
+		Name: "complex_func_index",
+	})
+	assertContains(t, src, `Index: migrations.Index{Name: "complex_func_index", Expressions: []orm.Expr{`+
+		`orm.Func("ABS", orm.F("rating")), `+
+		`orm.Case(orm.When{Cond: orm.Q("name", "special"), Then: orm.Value("X")}).Default(orm.Value("other")), `+
+		`orm.ExpressionWrapper(orm.F("pages"), orm.Field{Kind: orm.KindInt}), `+
+		`orm.OrderBy(orm.F("name").Desc())}},`)
+}

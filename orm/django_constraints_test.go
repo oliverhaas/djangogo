@@ -751,8 +751,23 @@ func TestConstraintsUniqueValidateCaseWhen(t *testing.T) {
 	})
 }
 
-// No Go counterpart: UniqueConstraintTests.test_validate_ordered_expression
-// needs an ordered expression in a constraint, which the orm does not have.
+// Ported from Django: tests/constraints/tests.py::UniqueConstraintTests.test_validate_ordered_expression
+func TestConstraintsUniqueValidateOrderedExpression(t *testing.T) {
+	djangotest.EachDB(t, consModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		p1, _ := consUniqueSetup(t, db)
+		constraint := orm.UniqueConstraint{
+			Expressions: []orm.Expr{orm.OrderBy(orm.Lower("name").Desc())}, Name: "name_lower_uniq_desc",
+		}
+		upper := &consUniqueProduct{Name: strings.ToUpper(p1.Name)}
+		assertViolation(t, constraint.Validate(ctx, db, upper), "Constraint “name_lower_uniq_desc” is violated.")
+		assertValid(t, constraint.Validate(ctx, db, &consUniqueProduct{Name: "another-name"}))
+		// Existing instances have their existing row excluded.
+		assertValid(t, constraint.Validate(ctx, db, p1))
+		// Unique field is excluded.
+		assertValid(t, constraint.Validate(ctx, db, upper, "name"))
+	})
+}
 
 // Ported from Django: tests/constraints/tests.py::UniqueConstraintTests.test_validate_expression_generated_field_stored
 // Ported from Django: tests/constraints/tests.py::UniqueConstraintTests.test_validate_expression_generated_field_virtual

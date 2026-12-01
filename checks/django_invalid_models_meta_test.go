@@ -490,13 +490,10 @@ type ixFuncMissing struct {
 
 // Meta declares an index on a function of a field the model lacks.
 func (ixFuncMissing) Meta() orm.Meta {
-	return orm.Meta{Indexes: []orm.Index{{Expressions: []orm.Expr{orm.Lower("missing_field")}, Name: "name"}}}
+	return orm.Meta{Indexes: []orm.Index{{Expressions: []orm.Expr{orm.OrderBy(orm.Lower("missing_field").Desc())}, Name: "name"}}}
 }
 
 // Ported from Django: tests/invalid_models_tests/test_models.py::IndexesTests.test_func_index_pointing_to_missing_field
-//
-// Go: an index expression has no order, so the port leaves out Django's
-// desc().
 func TestIndexesFuncIndexPointingToMissingField(t *testing.T) {
 	assertRegisterError(t, "'indexes' refers to the nonexistent field 'missing_field'.", &ixFuncMissing{})
 }

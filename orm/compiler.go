@@ -213,6 +213,9 @@ func (c *compiler) resolveExpr(e Expr) (sqlNode, error) {
 	if e.kind == exprFilteredRelation {
 		return nil, errors.New("orm: FilteredRelation is only valid in Annotate and Alias")
 	}
+	if e.kind == exprOrderBy {
+		return nil, errOrderByExpr
+	}
 	if e.distinct && e.kind != exprAggregate {
 		return nil, errors.New("orm: Distinct applies to aggregates only")
 	}
@@ -1359,17 +1362,23 @@ func (s *selectStmt) renderOrder(w *sqlWriter) {
 		default:
 			o.node.render(w)
 		}
-		if o.desc {
-			w.write(" DESC")
-		} else {
-			w.write(" ASC")
-		}
-		switch {
-		case o.nullsLast:
-			w.write(" NULLS LAST")
-		case o.nullsFirst:
-			w.write(" NULLS FIRST")
-		}
+		writeDirection(w, o.desc, o.nullsFirst, o.nullsLast)
+	}
+}
+
+// writeDirection writes the direction of an ordered expression, " ASC" or
+// " DESC", and " NULLS FIRST" or " NULLS LAST" when one is set.
+func writeDirection(w *sqlWriter, desc, nullsFirst, nullsLast bool) {
+	if desc {
+		w.write(" DESC")
+	} else {
+		w.write(" ASC")
+	}
+	switch {
+	case nullsLast:
+		w.write(" NULLS LAST")
+	case nullsFirst:
+		w.write(" NULLS FIRST")
 	}
 }
 

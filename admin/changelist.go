@@ -623,8 +623,13 @@ func columnOrderExpr(expr any, desc bool) any {
 // orderingFieldName returns the field key of an ordering term and whether it
 // is descending, Django's reading of a term in
 // ChangeList.get_ordering_field_columns: a key, an F expression or an
-// OrderExpr of one. It returns false for any other expression.
+// OrderExpr or OrderBy of one. It returns false for any other expression.
 func orderingFieldName(term any) (string, bool, bool) {
+	if e, ok := term.(orm.Expr); ok {
+		if o, ordered := e.Ordered(); ordered {
+			term = o
+		}
+	}
 	switch v := term.(type) {
 	case string:
 		bare, desc := strings.CutPrefix(v, "-")

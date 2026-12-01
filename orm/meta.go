@@ -23,8 +23,8 @@ type Index struct {
 	Fields []string
 	// Expressions lists the expressions the index covers in place of Fields,
 	// Django's Index(*expressions), such as orm.Lower("title") or
-	// orm.F("height").Mul(orm.F("weight")). They refer to fields of the
-	// model's own table only.
+	// orm.F("height").Mul(orm.F("weight")), and orm.OrderBy(e.Desc()) for a
+	// descending one. They refer to fields of the model's own table only.
 	Expressions []Expr
 	// Condition makes the index partial: it covers the rows that match the
 	// condition only, Django's condition. It refers to fields of the model's

@@ -66,6 +66,42 @@ func (o OrderExpr) Expr() Expr { return o.expr }
 // OrderBy.descending.
 func (o OrderExpr) Descending() bool { return o.desc }
 
+// OrderBy returns o as an Expr, Django's OrderBy: an expression of an index
+// or a unique constraint with its direction, or a term of QuerySet.OrderBy:
+//
+//	orm.Index{Name: "name_desc_idx", Expressions: []orm.Expr{orm.OrderBy(orm.Lower("name").Desc())}}
+//
+// A function takes an OrderExpr argument as its OrderBy, so
+// orm.Collate(orm.F("name").Desc(), "C") is the descending collated name.
+// In an index, an OrderBy and a Collate must be the outermost expressions,
+// each at most once. Elsewhere, such as in Annotate, an OrderBy fails with an
+// error.
+func OrderBy(o OrderExpr) Expr {
+	inner := o.expr
+	o.expr = Expr{}
+	return Expr{kind: exprOrderBy, arg: &inner, value: o, err: o.err}
+}
+
+// Ordered returns the OrderExpr of an OrderBy expression, and false for any
+// other expression.
+func (e Expr) Ordered() (OrderExpr, bool) {
+	if e.kind != exprOrderBy {
+		return OrderExpr{}, false
+	}
+	return e.orderExpr(), true
+}
+
+// orderExpr returns the OrderExpr of an OrderBy expression.
+func (e Expr) orderExpr() OrderExpr {
+	o, _ := e.value.(OrderExpr)
+	o.expr = *e.arg
+	return o
+}
+
+// errOrderByExpr is the error of an OrderBy expression outside OrderBy and
+// the expressions of an index or a unique constraint.
+var errOrderByExpr = errors.New("orm: an OrderBy expression applies to OrderBy and to the expressions of an index or a unique constraint only")
+
 // FieldName returns the key of an F expression, Django's F.name, and false
 // for any other expression.
 func (e Expr) FieldName() (string, bool) {
@@ -80,11 +116,14 @@ func (e Expr) FieldName() (string, bool) {
 var errOrderAggregate = errors.New("orm: using an aggregate in OrderBy without also including it in Annotate is not allowed")
 
 // parseOrderArgs turns the arguments of OrderBy into orderTerms: a key in the
-// form parseOrderTerms takes, an Expr, which is ordered ascending, or an
-// OrderExpr.
+// form parseOrderTerms takes, an Expr, which is ordered ascending unless it
+// is an OrderBy, or an OrderExpr.
 func parseOrderArgs(args []any) ([]orderTerm, error) {
 	out := make([]orderTerm, 0, len(args))
 	for _, a := range args {
+		if e, ok := a.(Expr); ok && e.kind == exprOrderBy {
+			a = e.orderExpr()
+		}
 		switch v := a.(type) {
 		case string:
 			out = append(out, parseOrderTerms([]string{v})...)

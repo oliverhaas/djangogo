@@ -358,6 +358,8 @@ func (g sourceWriter) expr(e Expr) (string, error) {
 			return "", err
 		}
 		return arg + ".Not()", nil
+	case exprOrderBy:
+		return g.orderBy(e)
 	case exprKeyTransform:
 		arg, err := g.expr(*e.arg)
 		if err != nil {
@@ -370,6 +372,30 @@ func (g sourceWriter) expr(e Expr) (string, error) {
 		return "orm." + name + "(" + strconv.Quote(e.key) + ", " + arg + ")", nil
 	}
 	return "", fmt.Errorf("orm: an aggregate or bound expression (kind %d) has no Go source", e.kind)
+}
+
+// orderBy renders an OrderBy expression, such as
+// orm.OrderBy(orm.F("name").Desc().NullsLast()).
+func (g sourceWriter) orderBy(e Expr) (string, error) {
+	if e.arg.kind == exprCond {
+		return "", errors.New("orm: an OrderBy of a condition has no Go source")
+	}
+	arg, err := g.expr(*e.arg)
+	if err != nil {
+		return "", err
+	}
+	o := e.orderExpr()
+	out := arg + ".Asc()"
+	if o.desc {
+		out = arg + ".Desc()"
+	}
+	switch {
+	case o.nullsFirst:
+		out += ".NullsFirst()"
+	case o.nullsLast:
+		out += ".NullsLast()"
+	}
+	return "orm.OrderBy(" + out + ")", nil
 }
 
 // lookupExpr renders a lookup expression, such as

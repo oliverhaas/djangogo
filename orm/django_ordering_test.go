@@ -38,7 +38,7 @@ func (ordArticle) Meta() orm.Meta {
 			"-pub_date",
 			orm.F("headline"),
 			orm.F("author__name").Asc(),
-			orm.F("second_author__name").Asc(),
+			orm.OrderBy(orm.F("second_author__name").Asc()),
 		},
 	}
 }
@@ -854,7 +854,7 @@ func TestOrderingOrderingSelectRelatedCollision(t *testing.T) {
 		ctx := context.Background()
 		qs := orm.Query[ordArticle](db).SelectRelated("author").
 			Annotate("name", orm.Upper("author__name")).Filter("pk", fx.a1.ID)
-		got, err := qs.OrderBy(orm.F("name").Asc()).First(ctx)
+		got, err := qs.OrderBy(orm.OrderBy(orm.F("name").Asc())).First(ctx)
 		if err != nil {
 			t.Fatalf("First: %v", err)
 		}

@@ -15,6 +15,7 @@ import (
 type schemaIndex struct {
 	name    string
 	columns []string
+	orders  []string
 	unique  bool
 }
 
@@ -98,14 +99,18 @@ func schemaColumns(t TB, db *orm.DB, table string) map[string]bool {
 }
 
 // schemaIndexes returns the indexes of a table, the ones that back primary-key
-// and unique constraints included.
+// and unique constraints included. A column of an expression is "", and
+// each entry of orders is "ASC" or "DESC".
 func schemaIndexes(t TB, db *orm.DB, table string) []schemaIndex {
 	t.Helper()
 	var out []schemaIndex
 	if isPostgres(db) {
 		query := `SELECT i.relname, ix.indisunique, array_to_string(ARRAY(` +
 			`SELECT a.attname FROM unnest(ix.indkey) WITH ORDINALITY AS k(attnum, ord) ` +
-			`JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum ORDER BY k.ord), ',') ` +
+			`LEFT JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum ORDER BY k.ord), ',', ''), ` +
+			`array_to_string(ARRAY(` +
+			`SELECT CASE WHEN o & 1 = 1 THEN 'DESC' ELSE 'ASC' END ` +
+			`FROM unnest(ix.indoption::int2[]) WITH ORDINALITY AS k(o, ord) ORDER BY k.ord), ',') ` +
 			`FROM pg_index ix ` +
 			`JOIN pg_class i ON i.oid = ix.indexrelid ` +
 			`JOIN pg_class t ON t.oid = ix.indrelid ` +
@@ -113,11 +118,12 @@ func schemaIndexes(t TB, db *orm.DB, table string) []schemaIndex {
 			`WHERE n.nspname = current_schema() AND t.relname = $1 ORDER BY i.relname`
 		schemaRows(t, db, query, []any{table}, func(rows *sql.Rows) error {
 			var idx schemaIndex
-			var cols string
-			if err := rows.Scan(&idx.name, &idx.unique, &cols); err != nil {
+			var cols, orders string
+			if err := rows.Scan(&idx.name, &idx.unique, &cols, &orders); err != nil {
 				return err
 			}
 			idx.columns = strings.Split(cols, ",")
+			idx.orders = strings.Split(orders, ",")
 			out = append(out, idx)
 			return nil
 		})
@@ -134,13 +140,19 @@ func schemaIndexes(t TB, db *orm.DB, table string) []schemaIndex {
 		return nil
 	})
 	for i := range out {
-		query := `SELECT name FROM pragma_index_info(?) ORDER BY seqno`
+		query := `SELECT name, "desc" FROM pragma_index_xinfo(?) WHERE key = 1 ORDER BY seqno`
 		schemaRows(t, db, query, []any{out[i].name}, func(rows *sql.Rows) error {
 			var col sql.NullString
-			if err := rows.Scan(&col); err != nil {
+			var desc int
+			if err := rows.Scan(&col, &desc); err != nil {
 				return err
 			}
+			order := "ASC"
+			if desc != 0 {
+				order = "DESC"
+			}
 			out[i].columns = append(out[i].columns, col.String)
+			out[i].orders = append(out[i].orders, order)
 			return nil
 		})
 	}
@@ -279,6 +291,44 @@ func AssertIndexNameExists(t TB, db *orm.DB, table, name string) {
 	t.Helper()
 	if !hasIndexNamed(t, db, table, name) {
 		t.Errorf("table %q has no index named %q", table, name)
+	}
+}
+
+// schemaIndexNamed returns the index of that name of the table, and false
+// when the table has none.
+func schemaIndexNamed(t TB, db *orm.DB, table, name string) (schemaIndex, bool) {
+	t.Helper()
+	for _, idx := range schemaIndexes(t, db, table) {
+		if idx.name == name {
+			return idx, true
+		}
+	}
+	return schemaIndex{}, false
+}
+
+// IndexColumns returns the columns of the index name of the table, in
+// order, with "" for an expression, as the "columns" of Django's
+// get_constraints. It fails the test when the table has no such index.
+func IndexColumns(t TB, db *orm.DB, table, name string) []string {
+	t.Helper()
+	idx, ok := schemaIndexNamed(t, db, table, name)
+	if !ok {
+		t.Errorf("table %q has no index named %q", table, name)
+	}
+	return idx.columns
+}
+
+// AssertIndexOrder asserts that the index name of the table orders its
+// columns and expressions as orders, each "ASC" or "DESC" (Django's
+// assertIndexOrder).
+func AssertIndexOrder(t TB, db *orm.DB, table, name string, orders ...string) {
+	t.Helper()
+	idx, ok := schemaIndexNamed(t, db, table, name)
+	switch {
+	case !ok:
+		t.Errorf("table %q has no index named %q", table, name)
+	case !slices.Equal(idx.orders, orders):
+		t.Errorf("index %q of table %q orders %v, want %v", name, table, idx.orders, orders)
 	}
 }
 

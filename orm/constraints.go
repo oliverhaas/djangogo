@@ -76,7 +76,8 @@ type UniqueConstraint struct {
 	// accept Go struct names, attribute names, or column names.
 	Fields []string
 	// Expressions lists expressions whose values are unique together, such
-	// as orm.Lower("name"), in place of Fields.
+	// as orm.Lower("name"), in place of Fields. orm.OrderBy(e.Desc()) orders
+	// the index of e, which the uniqueness ignores.
 	Expressions []Expr
 	// Condition limits the constraint to the rows that meet it (a partial
 	// unique index).
@@ -466,6 +467,10 @@ func (c UniqueConstraint) validate(ctx context.Context, db *DB, m *Model, rv ref
 		}
 		conds := make([]any, 0, len(c.Expressions))
 		for i, e := range c.Expressions {
+			if e.kind == exprOrderBy {
+				// The direction of an expression only orders the index.
+				e = *e.arg
+			}
 			rhs, err := resolveAgainst(db, m, against, e)
 			if err != nil {
 				return err

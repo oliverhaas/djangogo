@@ -1905,6 +1905,22 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   database cannot hold indexes or constraints of the same name. A model that
   uses one name twice is still refused when it registers, now with the text
   of Django's `models.E029` for an index.
+- ORM: an expression of an index or a unique constraint can be descending,
+  with `orm.OrderBy`, Django's `OrderBy`:
+  `Expressions: []orm.Expr{orm.OrderBy(orm.Lower("name").Desc())}` creates
+  the index on `(LOWER("name")) DESC`, and `NullsFirst` and `NullsLast` add
+  `NULLS FIRST` and `NULLS LAST`. A `Collate` around an index expression now
+  comes after its parentheses, as in Django, so `orm.Collate("title", "C")`
+  indexes the column `"title" COLLATE "C"`. An `OrderBy` or a `Collate` that
+  is not the outermost expression, or that occurs twice, fails with Django's
+  message. `UniqueConstraint.Validate` ignores the order, and the migration
+  writer writes `orm.OrderBy(...)`. `QuerySet.OrderBy`, `Meta.OrderingExprs`
+  and the admin ordering take an `OrderBy` too; elsewhere, such as in
+  `Annotate`, it fails with an error. A function takes an `OrderExpr`
+  argument as its `OrderBy`, such as `orm.Collate(orm.F("name").Desc(), "C")`.
+  `djangotest.AssertIndexOrder` and `djangotest.IndexColumns` read the order
+  and the columns of an index, Django's `assertIndexOrder` and
+  `get_constraints`.
 
 ### Changed
 
