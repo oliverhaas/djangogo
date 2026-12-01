@@ -170,7 +170,8 @@ func WithFieldOptions(field string, opts ...FieldOption) ModelFormOption {
 // to the rows of qs, the counterpart of setting the queryset of a
 // ModelChoiceField or ModelMultipleChoiceField. The cleaned value of the field
 // becomes the selected *R, or the []*R of a many-to-many field. It needs a
-// database, so it applies to NewModelForm and not to FromModel.
+// database, so it applies to NewModelForm and FromInstance and not to
+// FromModel.
 func WithQuerySet[R any](field string, qs *orm.QuerySet[R]) ModelFormOption {
 	return func(c *modelFormConfig) {
 		c.factories[field] = func(db *orm.DB, mf *orm.Field, opts []FieldOption) Field {
@@ -261,6 +262,24 @@ func newModelFormConfig(m *orm.Model, opts []ModelFormOption) *modelFormConfig {
 func ModelFormLabels(opts ...ModelFormOption) (labels, helpTexts map[string]string) {
 	c := newModelFormConfig(nil, opts)
 	return c.labels, c.helpTexts
+}
+
+// ModelFormOwnFields returns the attribute names of the fields of m whose
+// form field opts build: the fields that WithFormField declares and the
+// fields whose rows WithQuerySet sets. The admin leaves the options of these
+// fields alone, as Django's admin keeps the fields and the querysets of a
+// form class.
+func ModelFormOwnFields(m *orm.Model, opts ...ModelFormOption) map[string]bool {
+	c := newModelFormConfig(m, opts)
+	c.normalize(m)
+	out := make(map[string]bool, len(c.formFields)+len(c.factories))
+	for name := range c.formFields {
+		out[name] = true
+	}
+	for name := range c.factories {
+		out[name] = true
+	}
+	return out
 }
 
 // attrName returns the attribute name of the model field that name refers to,

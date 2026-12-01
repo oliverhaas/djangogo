@@ -154,7 +154,7 @@ func (s *AdminSite) changeForm(r *http.Request, e *entry, obj, instance any, can
 	form.SetContext(r.Context())
 	syncAutocompleteRequired(form)
 	s.wrapRelatedWidgets(r, e, form, built)
-	s.populateChoices(r, form, e)
+	s.populateChoices(r, form, e, forms.ModelFormOwnFields(e.model, adminOpts...))
 	return &adminForm{form: form, sets: sets, readonly: readonly, obj: instance, opts: adminOpts}
 }
 
@@ -212,22 +212,23 @@ func formFieldNames(form *forms.Form) map[string]bool {
 // of the form with the related model's (pk, label) rows, in the ordering of
 // the related model's admin (Django's get_field_queryset), else the related
 // model's Meta.Ordering. The raw-id and autocomplete fields are left out:
-// loadSelectedChoices loads only the rows they show.
-func (s *AdminSite) populateChoices(r *http.Request, form *forms.Form, e *entry) {
-	for name, opts := range s.relationChoices(r, e, form, "") {
+// loadSelectedChoices loads only the rows they show. So are the fields of
+// skip, whose form field the form options build with their own rows.
+func (s *AdminSite) populateChoices(r *http.Request, form *forms.Form, e *entry, skip map[string]bool) {
+	for name, opts := range s.relationChoices(r, e, form, skip) {
 		form.SetChoices(name, opts)
 	}
 }
 
 // relationChoices returns the options of the foreign-key and many-to-many
-// fields of form, without the field named skip and the fields that load only
+// fields of form, without the fields of skip and the fields that load only
 // the rows they show.
-func (s *AdminSite) relationChoices(r *http.Request, e *entry, form *forms.Form, skip string) map[string][][2]string {
+func (s *AdminSite) relationChoices(r *http.Request, e *entry, form *forms.Form, skip map[string]bool) map[string][][2]string {
 	out := map[string][][2]string{}
 	present := formFieldNames(form)
 	limited := e.limitedFields(r)
 	for _, mf := range slices.Concat(e.model.Relations(), e.model.ManyToMany()) {
-		if mf.Rel == nil || mf.Rel.Target == nil || !present[mf.Attr] || mf.Attr == skip || slices.Contains(limited, mf) {
+		if mf.Rel == nil || mf.Rel.Target == nil || !present[mf.Attr] || skip[mf.Attr] || slices.Contains(limited, mf) {
 			continue
 		}
 		opts, err := s.relatedRows(r, e, mf, nil)

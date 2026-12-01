@@ -1781,6 +1781,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - `MinValueValidator` and `MaxValueValidator` take a function without
   arguments as the limit, such as `time.Now`, and call it on each
   validation, as Django's callable `limit_value`.
+- `forms.ModelFormOwnFields(m, opts...)` returns the fields whose form field
+  the model form options build themselves: the fields of `WithFormField`
+  and `WithQuerySet`.
 
 ### Changed
 
@@ -2285,6 +2288,15 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `MaxValueValidator` in `Meta.Validators` reported two errors for a value
   beyond both limits, one of them for the range of the field. It now
   reports only the stricter limit, as Django does.
+- The admin change form and inline forms listed every row of the related
+  model in a foreign key or many-to-many field whose rows
+  `forms.WithQuerySet` in `FormOptions` restricts, and replaced the options
+  of a relation field that `forms.WithFormField` declares. They now keep
+  the rows of the queryset and the options of the declared field, as
+  Django's admin keeps the querysets and the fields of a form class.
+- `forms.FromInstance` ignored `forms.WithQuerySet`: the field showed only
+  the empty option until `SetChoices` filled it. The field now reads its
+  rows from the queryset.
 
 ### Security
 

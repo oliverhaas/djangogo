@@ -123,3 +123,27 @@ func DateHierarchyBounds(ctx context.Context, params url.Values, field string) (
 func URLParamsFromLookups(cond orm.Cond) map[string]string {
 	return urlParamsFromLookups(cond).values
 }
+
+// LookupAllowed reports whether the changelist of the model app.slug of site
+// accepts the query parameter lookup=value from r, Django's
+// ModelAdmin.lookup_allowed with the list filters of get_list_filter.
+func LookupAllowed(site *AdminSite, app, slug, lookup, value string, r *http.Request) bool {
+	e := site.byKey[entryKey{app: app, slug: slug}]
+	return lookupAllowed(e, lookup, value, e.listFilter(r))
+}
+
+// ModelPermissions returns what r may do with the model app.slug of site:
+// "add", "change", "delete" and "view" of Django's
+// ModelAdmin.get_model_perms, and "module" of has_module_permission.
+func ModelPermissions(site *AdminSite, app, slug string, r *http.Request) map[string]bool {
+	e := site.byKey[entryKey{app: app, slug: slug}]
+	perms := e.modelPerms(site, r)
+	perms["module"] = e.hasModulePermission(site, r)
+	return perms
+}
+
+// GetDeletedObjects returns what deleting objs of the model app.slug of site
+// deletes or what blocks it for r, Django's ModelAdmin.get_deleted_objects.
+func GetDeletedObjects(site *AdminSite, app, slug string, r *http.Request, objs []any) (*DeletedObjects, error) {
+	return site.getDeletedObjects(r, site.byKey[entryKey{app: app, slug: slug}], objs)
+}

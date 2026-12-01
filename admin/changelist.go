@@ -302,12 +302,7 @@ func (s *AdminSite) buildChangeList(r *http.Request, e *entry, actions []Action)
 
 	searchFields := e.searchFields(r)
 
-	var listFilter []any
-	if e.admin.GetListFilter != nil {
-		listFilter = e.admin.GetListFilter(r)
-	} else {
-		listFilter = e.admin.ListFilter
-	}
+	listFilter := e.listFilter(r)
 
 	// A popup edits nothing in place, as Django's ChangeList drops
 	// list_editable there.

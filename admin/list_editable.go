@@ -46,7 +46,7 @@ func (s *AdminSite) changelistFormSet(r *http.Request, e *entry, editable []stri
 		syncAutocompleteRequired(form)
 		s.wrapRelatedWidgets(r, e, form, built)
 		if choices == nil {
-			choices = s.relationChoices(r, e, form, "")
+			choices = s.relationChoices(r, e, form, nil)
 		}
 		for name, c := range choices {
 			form.SetChoices(name, c)

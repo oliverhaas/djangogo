@@ -24,6 +24,14 @@ func (e *entry) autocompleteFields(r *http.Request) []string {
 	return e.admin.AutocompleteFields
 }
 
+// listFilter returns the list filters for r, Django's get_list_filter.
+func (e *entry) listFilter(r *http.Request) []any {
+	if e.admin.GetListFilter != nil {
+		return e.admin.GetListFilter(r)
+	}
+	return e.admin.ListFilter
+}
+
 // searchFields returns the search fields for r, Django's get_search_fields.
 func (e *entry) searchFields(r *http.Request) []string {
 	if e.admin.GetSearchFields != nil {

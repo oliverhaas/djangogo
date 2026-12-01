@@ -188,11 +188,11 @@ func TestModelAdminFormsetOverridingGetExcludeWithFormExclude(t *testing.T) {
 	})
 }
 
-// No Go counterpart: tests/modeladmin/tests.py::ModelAdminTests.test_form_exclude_kwarg_override,
-// test_formset_exclude_kwarg_override, test_raw_id_fields_widget_override and
-// test_regression_for_ticket_15820 override get_form or get_formset to change
-// the keyword arguments of the form factory. The Go admin has no such hook;
-// GetExclude, GetFields, GetFieldsets and FormOptions configure the forms.
+// No Go counterpart: tests/modeladmin/tests.py::ModelAdminTests.test_form_exclude_kwarg_override
+//
+// It overrides get_form to change the keyword arguments of the form factory.
+// The Go admin has no such hook; GetExclude, GetFields, GetFieldsets and
+// FormOptions configure the form.
 
 // Ported from Django: tests/modeladmin/tests.py::ModelAdminPermissionTests.test_inline_has_add_permission_uses_obj
 //

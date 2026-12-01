@@ -734,12 +734,16 @@ func (s *AdminSite) buildInlineFormSet(r *http.Request, ifs *inlineFormSet, pare
 	}
 	fs.Prefix = prefix
 
+	// The foreign key to the parent and the fields that the form options
+	// build keep their options.
+	skip := forms.ModelFormOwnFields(ie.model, in.cfg.FormOptions...)
+	skip[in.fkAttr()] = true
 	var choices map[string][][2]string
 	fs.ConfigureForm = func(form *forms.Form, i int) {
 		syncAutocompleteRequired(form)
 		s.wrapRelatedWidgets(r, ie, form, built)
 		if choices == nil {
-			choices = s.relationChoices(r, ie, form, in.fkAttr())
+			choices = s.relationChoices(r, ie, form, skip)
 		}
 		for name, c := range choices {
 			form.SetChoices(name, c)

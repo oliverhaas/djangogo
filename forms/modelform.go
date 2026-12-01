@@ -177,7 +177,8 @@ func structValue(obj any) (reflect.Value, bool) {
 // orm.Model.FullClean and orm.ValidateUnique with db. Unlike FromStruct, it
 // leaves the initial values to the caller, and unlike NewModelForm, the
 // foreign key fields get their options from the caller, through
-// Form.SetChoices. It accepts the options of FromModel.
+// Form.SetChoices; only the fields of WithQuerySet read their rows from db.
+// It accepts the options of FromModel and WithQuerySet.
 //
 //	form := forms.FromInstance(db, model, post, forms.WithFields("title")).Bind(r.PostForm)
 //	if form.IsValid() {
@@ -185,6 +186,9 @@ func structValue(obj any) (reflect.Value, bool) {
 //	}
 func FromInstance(db *orm.DB, m *orm.Model, obj any, opts ...ModelFormOption) *Form {
 	cfg := newModelFormConfig(m, opts)
+	for name, factory := range cfg.factories {
+		cfg.factories[name] = func(_ *orm.DB, mf *orm.Field, opts []FieldOption) Field { return factory(db, mf, opts) }
+	}
 	form, included := buildModelForm(nil, m, cfg)
 	side := newModelSide(db, m, cfg, included)
 	adding := !hasPK(m, obj)
