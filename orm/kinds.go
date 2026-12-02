@@ -1088,16 +1088,19 @@ func bindIPAddress(f *Field, v any) (any, error) {
 	}
 }
 
-// toUUID converts a UUID or string into a UUID.
+// toUUID converts a UUID, a string or an integer (see uuidFromInt) into a
+// UUID.
 func toUUID(v any) (UUID, error) {
 	switch x := v.(type) {
 	case UUID:
 		return x, nil
 	case string:
 		return ParseUUID(x)
-	default:
-		return UUID{}, fmt.Errorf("orm: %v is not a valid UUID", v)
 	}
+	if u, ok, err := uuidFromInt(v); ok {
+		return u, err
+	}
+	return UUID{}, fmt.Errorf("orm: %v is not a valid UUID", v)
 }
 
 // toDecimal converts a Decimal, string, integer, or float into a Decimal.

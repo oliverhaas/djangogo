@@ -5,6 +5,8 @@ import (
 	"database/sql/driver"
 	"encoding/hex"
 	"fmt"
+	"math/big"
+	"reflect"
 	"strings"
 )
 
@@ -58,6 +60,30 @@ func ParseUUID(s string) (UUID, error) {
 	return u, nil
 }
 
+// uuidFromInt returns the UUID with the 128-bit value v, an integer of a Go
+// integer type or a *big.Int, as Python's uuid.UUID(int=v). ok reports
+// whether v is an integer; err is set when v is outside 0 to 2**128-1.
+func uuidFromInt(v any) (u UUID, ok bool, err error) {
+	var n *big.Int
+	if b, isBig := v.(*big.Int); isBig && b != nil {
+		n = b
+	} else {
+		switch rv := reflect.ValueOf(v); rv.Kind() {
+		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+			n = big.NewInt(rv.Int())
+		case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+			n = new(big.Int).SetUint64(rv.Uint())
+		default:
+			return UUID{}, false, nil
+		}
+	}
+	if n.Sign() < 0 || n.BitLen() > 128 {
+		return UUID{}, true, fmt.Errorf("orm: %v is not a valid UUID", v)
+	}
+	n.FillBytes(u[:])
+	return u, true, nil
+}
+
 // MustUUID parses s with ParseUUID and panics on error.
 func MustUUID(s string) UUID {
 	u, err := ParseUUID(s)
@@ -96,12 +122,15 @@ func (u UUID) Value() (driver.Value, error) {
 	return u.String(), nil
 }
 
-// Scan implements sql.Scanner, accepting 16 raw bytes, 32-char hex, or
-// canonical 36-char strings.
+// Scan implements sql.Scanner, accepting a UUID, 16 raw bytes, 32-char hex,
+// or canonical 36-char strings.
 func (u *UUID) Scan(src any) error {
 	switch v := src.(type) {
 	case nil:
 		*u = UUID{}
+		return nil
+	case UUID:
+		*u = v
 		return nil
 	case string:
 		parsed, err := ParseUUID(v)

@@ -378,14 +378,20 @@ func (c *compiler) buildPredicate(lookup string, lhs sqlNode, field *Field, valu
 		if (lookup == lookupRegex || lookup == lookupIRegex) && !supportsRegex(c.d) {
 			return nil, fmt.Errorf("orm: the %s dialect does not support the %s lookup", c.d.Name(), lookup)
 		}
+		// A UUID stored without hyphens matches a pattern without them, as
+		// Django's UUIDTextMixin strips them from the value.
+		stripHyphens := field != nil && field.Kind == KindUUID && !hasNativeUUID(c.d) && lookup != lookupRegex && lookup != lookupIRegex
 		param, ok := rhs.(paramNode)
 		if !ok {
-			p.rhs = []sqlNode{exprPattern(lookup, rhs)}
 			p.empty = emptySubquery(rhs)
+			if stripHyphens {
+				rhs = callNode{fn: fnReplace, args: []sqlNode{rhs, paramNode{value: "-"}, paramNode{value: ""}}, typ: typeString}
+			}
+			p.rhs = []sqlNode{exprPattern(lookup, rhs)}
 			return p, nil
 		}
 		text := fmt.Sprint(param.value)
-		if field != nil && field.Kind == KindUUID && !hasNativeUUID(c.d) && lookup != lookupRegex && lookup != lookupIRegex {
+		if stripHyphens {
 			text = strings.ReplaceAll(text, "-", "")
 		}
 		p.rhs = []sqlNode{paramNode{value: likePattern(lookup, text)}}

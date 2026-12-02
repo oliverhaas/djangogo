@@ -590,6 +590,12 @@ func toPythonUUID(f *Field, value any) (any, error) {
 	if u, ok := value.(UUID); ok {
 		return u, nil
 	}
+	if u, ok, err := uuidFromInt(value); ok {
+		if err != nil {
+			return nil, fieldInvalidError(f, "invalid", "“%(value)s” is not a valid UUID.", value)
+		}
+		return u, nil
+	}
 	if s, ok := value.(string); ok {
 		u, err := ParseUUID(s)
 		if err != nil {

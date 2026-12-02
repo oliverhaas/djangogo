@@ -2072,6 +2072,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - `orm.SavedFields(ctx)` returns, inside a `PreSave` or `PostSave` handler,
   the fields that the save is restricted to, Django's `update_fields`
   argument of `pre_save` and `post_save`.
+- A UUID field takes an integer from 0 to 2**128-1, of a Go integer type or
+  a `*big.Int`, in filters and in `Field.ToPython`, as Django's
+  `uuid.UUID(int=...)`.
 
 ### Changed
 
@@ -2861,6 +2864,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   multi-table inheritance, with a foreign key that it inherits from its
   parent, failed with a "no such column" error. The manager, filters across
   the relation and `PrefetchRelated` now join the table of the parent.
+- Reading a child model under multi-table inheritance whose parent has a
+  UUID primary key failed with "cannot scan orm.UUID into UUID".
+- On SQLite, a pattern lookup on a UUID field with an expression as its
+  value, such as `Filter("field__contains", orm.F("value"))`, missed rows
+  when the value had hyphens. It now strips them.
 
 ### Security
 
