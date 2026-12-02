@@ -77,3 +77,19 @@ func TestIntrospectionTableNames(t *testing.T) {
 		djangotest.AssertEqual(t, slices.Contains(tl, "introspection_ixarticle"), true)
 	})
 }
+
+// Ported from Django: tests/introspection/tests.py::IntrospectionTests.test_get_table_description_names
+func TestIntrospectionGetTableDescriptionNames(t *testing.T) {
+	djangotest.EachDB(t, ixModels(), func(t *testing.T, db *orm.DB) {
+		m, _ := db.Registry().ModelOf(&ixReporter{})
+		desc, err := db.ColumnNames(context.Background(), m.Table())
+		if err != nil {
+			t.Fatal(err)
+		}
+		columns := make([]string, 0, len(m.Fields()))
+		for _, f := range m.Fields() {
+			columns = append(columns, f.Column)
+		}
+		djangotest.AssertEqual(t, desc, columns)
+	})
+}

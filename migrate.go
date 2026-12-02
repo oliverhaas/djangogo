@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/oliverhaas/djangogo/conf"
+	"github.com/oliverhaas/djangogo/manage"
 	"github.com/oliverhaas/djangogo/migrations"
 	"github.com/oliverhaas/djangogo/orm"
 )
@@ -133,39 +134,61 @@ func (a *Application) pendingModelChanges(loader *migrations.Loader) ([]string, 
 // migrateCommand brings the database to the latest migrations, or forwards
 // or backwards to a named one (Django's migrate).
 type migrateCommand struct {
-	app *Application
+	app            *Application
+	database       string
+	fake           bool
+	fakeInitial    bool
+	showPlan       bool
+	runSyncdb      bool
+	checkUnapplied bool
+	prune          bool
+	noInput        bool
 }
 
+// Name returns the command name.
 func (*migrateCommand) Name() string { return "migrate" }
-func (*migrateCommand) Help() string { return "Apply or unapply database migrations" }
 
-func (c *migrateCommand) Run(args []string) error {
+// Help returns the help text.
+func (*migrateCommand) Help() string {
+	return "Updates database schema. Manages both apps with migrations and those without."
+}
+
+// Usage names the positional arguments.
+func (*migrateCommand) Usage() string { return "[app_label] [migration_name]" }
+
+// Flags declares Django's options of migrate. It resets the values of an
+// earlier run first.
+func (c *migrateCommand) Flags(fs *flag.FlagSet) {
+	*c = migrateCommand{app: c.app}
+	const noInputHelp = "Tells Django to NOT prompt the user for input of any kind."
+	fs.BoolVar(&c.noInput, "noinput", false, noInputHelp)
+	fs.BoolVar(&c.noInput, "no-input", false, noInputHelp)
+	fs.StringVar(&c.database, "database", conf.DefaultDatabaseAlias,
+		`Nominates a database to synchronize. Defaults to the "default" database.`)
+	fs.BoolVar(&c.fake, "fake", false, "Mark migrations as run without actually running them.")
+	fs.BoolVar(&c.fakeInitial, "fake-initial", false,
+		"Detect if tables already exist and fake-apply initial migrations if so. Make sure that the current "+
+			"database schema matches your initial migration before using this flag. Django will only check for "+
+			"an existing table name.")
+	fs.BoolVar(&c.showPlan, "plan", false, "Shows a list of the migration actions that will be performed.")
+	fs.BoolVar(&c.runSyncdb, "run-syncdb", false, "Creates tables for apps without migrations.")
+	fs.BoolVar(&c.checkUnapplied, "check", false,
+		"Exits with a non-zero status if unapplied migrations exist and does not actually apply migrations.")
+	fs.BoolVar(&c.prune, "prune", false, "Delete nonexistent migrations from the django_migrations table.")
+}
+
+// CheckDatabases returns the database that the system checks before migrate
+// use: the one it migrates (Django's get_check_kwargs).
+func (c *migrateCommand) CheckDatabases() []string { return []string{c.database} }
+
+// Run brings the database to the targets that the app label and the
+// migration name of pos give.
+func (c *migrateCommand) Run(pos []string) error {
 	app := c.app
-	fs := flag.NewFlagSet("migrate", flag.ContinueOnError)
-	fs.SetOutput(app.Out)
-	fs.Usage = func() {
-		_, _ = fmt.Fprintln(app.Out, "usage: migrate [app_label] [migration_name] [--fake] [--plan] [--prune] [--run-syncdb] [--noinput]")
-		fs.PrintDefaults()
-	}
-	fake := fs.Bool("fake", false, "mark migrations as run without actually running them")
-	showPlan := fs.Bool("plan", false, "show the operations that would be performed, without running them")
-	prune := fs.Bool("prune", false, "delete the rows of the tracking table that name migrations that no longer exist")
-	runSyncdb := fs.Bool("run-syncdb", false, "Creates tables for apps without migrations.")
-	noInput := fs.Bool("noinput", false, "never prompt for input")
-	fs.BoolVar(noInput, "no-input", false, "never prompt for input")
-	database := fs.String("database", conf.DefaultDatabaseAlias,
-		"Nominates a database to synchronize. Defaults to the \"default\" database.")
-	pos, err := parseInterleaved(fs, args)
-	if err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
-		return err
-	}
 	if len(pos) > 2 {
-		return commandError(2, "migrate takes at most an app label and a migration name, got: %s", strings.Join(pos, " "))
+		return &manage.UsageError{Msg: "unrecognized arguments: " + strings.Join(pos[2:], " ")}
 	}
-	db, err := app.commandDB(*database)
+	db, err := app.commandDB(c.database)
 	if err != nil {
 		return err
 	}
@@ -183,15 +206,15 @@ func (c *migrateCommand) Run(args []string) error {
 		return err
 	}
 
-	targets, err := c.targets(loader, pos, *runSyncdb)
+	targets, err := c.targets(loader, pos, c.runSyncdb)
 	if err != nil {
 		return err
 	}
-	if *prune {
+	if c.prune {
 		if len(pos) == 0 {
 			return commandError(1, "Migrations can be pruned only when an app is specified.")
 		}
-		if err := c.prune(ctx, executor, pos[0]); err != nil {
+		if err := c.pruneMigrations(ctx, executor, pos[0]); err != nil {
 			return err
 		}
 	}
@@ -199,18 +222,29 @@ func (c *migrateCommand) Run(args []string) error {
 	if err != nil {
 		return err
 	}
-	if *showPlan {
+	// Django exits with status 1 and no message when --check finds
+	// unapplied migrations; the error here names the reason.
+	if c.showPlan {
 		c.printPlan(plan)
+		if c.checkUnapplied && len(plan) > 0 {
+			return commandError(1, "There are unapplied migrations.")
+		}
 		return nil
 	}
-	if *prune {
+	if c.checkUnapplied {
+		if len(plan) > 0 {
+			return commandError(1, "There are unapplied migrations.")
+		}
+		return nil
+	}
+	if c.prune {
 		return nil
 	}
 
 	// Ignore --run-syncdb when every app has migrations.
 	var syncLabels []string
 	syncLine := ""
-	if unmigrated := loader.UnmigratedApps(); *runSyncdb && len(unmigrated) > 0 {
+	if unmigrated := loader.UnmigratedApps(); c.runSyncdb && len(unmigrated) > 0 {
 		syncLabels = unmigrated
 		syncLine = "  Synchronize unmigrated apps: " + strings.Join(unmigrated, ", ")
 		if len(pos) > 0 {
@@ -267,7 +301,8 @@ func (c *migrateCommand) Run(args []string) error {
 	}
 	// Migrate also runs without a plan: it records the squashed migrations
 	// whose replaced migrations are all applied.
-	if _, err := executor.Migrate(ctx, targets, plan, *fake && len(plan) > 0); err != nil {
+	executor.FakeInitial = c.fakeInitial
+	if _, err := executor.Migrate(ctx, targets, plan, c.fake && len(plan) > 0); err != nil {
 		if open {
 			// End the "Applying ..." line the failed step left open.
 			c.println("")
@@ -326,11 +361,11 @@ func (c *migrateCommand) targets(loader *migrations.Loader, pos []string, syncdb
 	return []migrations.Key{m.Key()}, nil
 }
 
-// prune deletes the rows of the tracking table that name migrations of app
-// that no longer exist, such as the migrations a squashed migration replaced.
-// It refuses while a squashed migration still lists one of them in Replaces,
-// since that one could then not be recorded as applied.
-func (c *migrateCommand) prune(ctx context.Context, executor *migrations.Executor, app string) error {
+// pruneMigrations deletes the rows of the tracking table that name migrations
+// of app that no longer exist, such as the migrations a squashed migration
+// replaced. It refuses while a squashed migration still lists one of them in
+// Replaces, since that one could then not be recorded as applied.
+func (c *migrateCommand) pruneMigrations(ctx context.Context, executor *migrations.Executor, app string) error {
 	loader := executor.Loader
 	c.println("Pruning migrations:")
 	var gone []migrations.Key

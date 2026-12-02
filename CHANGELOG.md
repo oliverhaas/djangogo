@@ -2142,6 +2142,8 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   Django's does. `DB.TableNames` lists the tables of a database.
   `DB.CreateTables` creates only the tables of the models it is given; the
   tables they refer to must exist.
+- `migrate --check` and `migrate --fake-initial` work as in Django.
+  `Migration.NotInitial` is Django's `initial = False`.
 
 ### Changed
 

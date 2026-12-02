@@ -1,12 +1,17 @@
 package djangogo_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"flag"
 	"strings"
 	"testing"
 
+	"github.com/oliverhaas/djangogo/apps"
+	"github.com/oliverhaas/djangogo/checks"
 	"github.com/oliverhaas/djangogo/djangotest"
+	"github.com/oliverhaas/djangogo/manage"
 	"github.com/oliverhaas/djangogo/migrations"
 	"github.com/oliverhaas/djangogo/orm"
 )
@@ -561,4 +566,296 @@ func TestMigrateSyncdbExistingTables(t *testing.T) {
 		assertIn(t, stdout, "Creating tables...")
 		assertNotIn(t, stdout, "have changes")
 	})
+}
+
+// Go: a check counts its runs where Django mocks BaseCommand.check, and it
+// sees the database that migrate migrates, as Django's get_check_kwargs
+// passes it. The test installs migrated_app alone; the line it checks does
+// not depend on the other apps.
+//
+// Ported from Django: tests/migrations/test_commands.py::MigrateTests.test_migrate_with_system_checks
+func TestMigrateWithSystemChecks(t *testing.T) {
+	c := newCommand(t, djangotest.NewDB(t), migratedAppsMigrations()[:1], djangotest.App("migrated_app"))
+	calls := 0
+	var databases []string
+	c.app.Checks.Register(func(ctx *checks.Context) []checks.Message {
+		calls++
+		databases = ctx.Databases
+		return nil
+	})
+	assertIn(t, c.call("migrate"), "Apply all migrations: migrated_app")
+	djangotest.AssertEqual(t, calls, 1)
+	djangotest.AssertEqual(t, databases, []string{"default"})
+}
+
+// customMigrateCommand stands for a subclass of Django's migrate command
+// that sets requires_system_checks: it runs the migrate command of the
+// application under its own name and runs only the checks with its tags
+// first.
+type customMigrateCommand struct {
+	manage.Command
+	name string
+	tags []string
+}
+
+// Name returns the name of the command.
+func (c *customMigrateCommand) Name() string { return c.name }
+
+// Flags declares the flags of migrate.
+func (c *customMigrateCommand) Flags(fs *flag.FlagSet) { c.Command.(manage.Flagger).Flags(fs) }
+
+// Usage names the positional arguments of migrate.
+func (c *customMigrateCommand) Usage() string { return c.Command.(manage.Usager).Usage() }
+
+// CheckTags returns the tags of the checks that run first.
+func (c *customMigrateCommand) CheckTags() []string { return c.tags }
+
+// Ported from Django: tests/migrations/test_commands.py::MigrateTests.test_migrate_with_custom_system_checks
+func TestMigrateWithCustomSystemChecks(t *testing.T) {
+	c := newCommand(t, djangotest.NewDB(t), nil, djangotest.App("migrations"))
+	c.app.Checks.Register(func(*checks.Context) []checks.Message {
+		return []checks.Message{checks.Error("my error")}
+	}, checks.TagSignals)
+	migrate, _ := c.app.Commands.Get("migrate")
+	for name, tag := range map[string]string{
+		"migrate_signals":  checks.TagSignals,
+		"migrate_security": checks.TagSecurity,
+	} {
+		if err := c.app.Commands.Register(&customMigrateCommand{Command: migrate, name: name, tags: []string{tag}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	_, err := c.fail("migrate_signals")
+	var checkErr *checks.SystemCheckError
+	if !errors.As(err, &checkErr) {
+		t.Fatalf("error = %v (%T), want a SystemCheckError", err, err)
+	}
+
+	c.call("migrate_security")
+}
+
+// Ported from Django: tests/migrations/test_commands.py::MigrateTests.test_migrate_initial_false
+//
+// Migration.NotInitial (Django's initial = False) skips fake-initial
+// detection.
+func TestMigrateInitialFalse(t *testing.T) {
+	djangotest.EachDB(t, nil, func(t *testing.T, db *orm.DB) {
+		c := newCommand(t, db, initialFalseMigrations(), djangotest.App("migrations"))
+		// Make sure no tables are created.
+		djangotest.AssertTableNotExists(t, db, "migrations_author")
+		djangotest.AssertTableNotExists(t, db, "migrations_tribble")
+		// Run the migrations to 0001 only.
+		c.call("migrate", "migrations", "0001")
+		// Fake rollback.
+		c.call("migrate", "migrations", "zero", "--fake")
+		// Make sure fake-initial detection does not run.
+		c.fail("migrate", "migrations", "0001", "--fake-initial")
+
+		c.call("migrate", "migrations", "0001", "--fake")
+		// Real rollback.
+		c.call("migrate", "migrations", "zero")
+		// Make sure it's all gone.
+		djangotest.AssertTableNotExists(t, db, "migrations_author")
+		djangotest.AssertTableNotExists(t, db, "migrations_tribble")
+		djangotest.AssertTableNotExists(t, db, "migrations_book")
+	})
+}
+
+// newTwoDBCommand returns the command of an application with the databases
+// default and other of twoDBSettings, the routers and the migrations migs.
+func newTwoDBCommand(t *testing.T, migs []migrations.Migration, routers []any, configs ...apps.Config) *command {
+	t.Helper()
+	app := newTwoDBApp(t, twoDBSettings(t, routers...), configs...)
+	app.Commands.Prog = "manage.py"
+	app.In = strings.NewReader("")
+	app.MigrationsDir = t.TempDir()
+	app.Migrations = migrations.NewRegistry()
+	for _, m := range migs {
+		app.Migrations.Add(m)
+	}
+	out, _ := app.Out.(*bytes.Buffer)
+	return &command{t: t, app: app, out: out}
+}
+
+// Go: the two databases are SQLite.
+//
+// Ported from Django: tests/migrations/test_commands.py::MigrateTests.test_migrate_fake_initial
+//
+// --fake-initial only works if all tables created in the initial migration
+// of an app exists. Database routers must be obeyed when doing that check.
+func TestMigrateFakeInitial(t *testing.T) {
+	c := newTwoDBCommand(t, testMigrations(), []any{migrationsTestRouter{}}, djangotest.App("migrations"))
+	dflt, other := c.app.Database("default"), c.app.Database("other")
+	// Make sure no tables are created.
+	for _, db := range []*orm.DB{dflt, other} {
+		djangotest.AssertTableNotExists(t, db, "migrations_author")
+		djangotest.AssertTableNotExists(t, db, "migrations_tribble")
+	}
+
+	// Run the migrations to 0001 only.
+	c.call("migrate", "migrations", "0001")
+	c.call("migrate", "migrations", "0001", "--database", "other")
+	// Make sure the right tables exist.
+	djangotest.AssertTableExists(t, dflt, "migrations_author")
+	djangotest.AssertTableNotExists(t, dflt, "migrations_tribble")
+	// Also check the "other" database.
+	djangotest.AssertTableNotExists(t, other, "migrations_author")
+	djangotest.AssertTableExists(t, other, "migrations_tribble")
+	// Fake a roll-back.
+	c.call("migrate", "migrations", "zero", "--fake")
+	c.call("migrate", "migrations", "zero", "--fake", "--database", "other")
+	// Make sure the tables still exist.
+	djangotest.AssertTableExists(t, dflt, "migrations_author")
+	djangotest.AssertTableExists(t, other, "migrations_tribble")
+	// Try to run initial migration.
+	c.fail("migrate", "migrations", "0001")
+	// Run initial migration with an explicit --fake-initial.
+	out := c.call("migrate", "migrations", "0001", "--fake-initial")
+	c.call("migrate", "migrations", "0001", "--fake-initial", "--database", "other")
+	assertIn(t, strings.ToLower(out), "migrations.0001_initial... faked")
+
+	// Run migrations all the way.
+	c.call("migrate")
+	c.call("migrate", "--database", "other")
+	djangotest.AssertTableExists(t, dflt, "migrations_author")
+	djangotest.AssertTableNotExists(t, dflt, "migrations_tribble")
+	djangotest.AssertTableExists(t, dflt, "migrations_book")
+	djangotest.AssertTableNotExists(t, other, "migrations_author")
+	djangotest.AssertTableNotExists(t, other, "migrations_tribble")
+	djangotest.AssertTableNotExists(t, other, "migrations_book")
+	// Fake a roll-back.
+	c.call("migrate", "migrations", "zero", "--fake")
+	c.call("migrate", "migrations", "zero", "--fake", "--database", "other")
+	djangotest.AssertTableExists(t, dflt, "migrations_author")
+	djangotest.AssertTableNotExists(t, dflt, "migrations_tribble")
+	djangotest.AssertTableExists(t, dflt, "migrations_book")
+	// Run initial migration.
+	c.fail("migrate", "migrations")
+	// Run initial migration with an explicit --fake-initial. It fails
+	// because "migrations_tribble" does not exist but needs to in order to
+	// make --fake-initial work.
+	c.fail("migrate", "migrations", "--fake-initial")
+	// Fake an apply.
+	c.call("migrate", "migrations", "--fake")
+	c.call("migrate", "migrations", "--fake", "--database", "other")
+
+	// Unmigrate everything.
+	c.call("migrate", "migrations", "zero")
+	c.call("migrate", "migrations", "zero", "--database", "other")
+	// Make sure it's all gone.
+	for _, db := range []*orm.DB{dflt, other} {
+		djangotest.AssertTableNotExists(t, db, "migrations_author")
+		djangotest.AssertTableNotExists(t, db, "migrations_tribble")
+		djangotest.AssertTableNotExists(t, db, "migrations_book")
+	}
+}
+
+// Ported from Django: tests/migrations/test_commands.py::MigrateTests.test_migrate_fake_initial_case_insensitive
+func TestMigrateFakeInitialCaseInsensitive(t *testing.T) {
+	djangotest.EachDB(t, nil, func(t *testing.T, db *orm.DB) {
+		if !db.Features().IgnoresTableNameCase {
+			t.Skip("Database doesn't support feature(s): ignores_table_name_case")
+		}
+		c := newCommand(t, db, caseInsensitiveInitialMigrations(), djangotest.App("migrations"))
+		c.call("migrate", "migrations", "0001")
+		c.call("migrate", "migrations", "zero", "--fake")
+
+		c = newCommand(t, db, caseInsensitiveFakeInitialMigrations(), djangotest.App("migrations"))
+		out := c.call("migrate", "migrations", "0001", "--fake-initial")
+		assertIn(t, strings.ToLower(out), "migrations.0001_initial... faked")
+	})
+}
+
+// Ported from Django: tests/migrations/test_commands.py::MigrateTests.test_migrate_fake_split_initial
+//
+// Split initial migrations can be faked with --fake-initial.
+func TestMigrateFakeSplitInitial(t *testing.T) {
+	djangotest.EachDB(t, nil, func(t *testing.T, db *orm.DB) {
+		c := newCommand(t, db, fakeSplitInitialMigrations(), djangotest.App("migrations"))
+		c.call("migrate", "migrations", "0002")
+		c.call("migrate", "migrations", "zero", "--fake")
+		value := strings.ToLower(c.call("migrate", "migrations", "0002", "--fake-initial"))
+		assertIn(t, value, "migrations.0001_initial... faked")
+		assertIn(t, value, "migrations.0002_second... faked")
+		// Fake an apply.
+		c.call("migrate", "migrations", "--fake")
+		// Unmigrate everything.
+		c.call("migrate", "migrations", "zero")
+	})
+}
+
+// Go: migrate --check fails with a CommandError of exit status 1, where
+// Django exits with status 1 and no message.
+//
+// Ported from Django: tests/migrations/test_commands.py::MigrateTests.test_migrate_check
+func TestMigrateCheck(t *testing.T) {
+	db := djangotest.NewDB(t)
+	c := newCommand(t, db, testMigrations(), djangotest.App("migrations"))
+	_, err := c.fail("migrate", "migrations", "0001", "--check")
+	assertCommandError(t, err, "There are unapplied migrations.", 1)
+	djangotest.AssertTableNotExists(t, db, "migrations_author")
+	djangotest.AssertTableNotExists(t, db, "migrations_tribble")
+	djangotest.AssertTableNotExists(t, db, "migrations_book")
+}
+
+// Ported from Django: tests/migrations/test_commands.py::MigrateTests.test_migrate_check_migrated_app
+func TestMigrateCheckMigratedApp(t *testing.T) {
+	c := newCommand(t, djangotest.NewDB(t), migratedAppsMigrations()[:1], djangotest.App("migrated_app"))
+	c.call("migrate", "migrated_app")
+	djangotest.AssertEqual(t, c.call("migrate", "migrated_app", "--check"), "")
+	// Unmigrate everything.
+	c.call("migrate", "migrated_app", "zero")
+}
+
+// Go: a RunGo operation shows no description, as in TestMigratePlan, and
+// migrate --check fails as in TestMigrateCheck.
+//
+// Ported from Django: tests/migrations/test_commands.py::MigrateTests.test_migrate_check_plan
+func TestMigrateCheckPlan(t *testing.T) {
+	c := newCommand(t, djangotest.NewDB(t), planMigrations(), djangotest.App("migrations"))
+	out, err := c.fail("migrate", "migrations", "0001", "--check", "--plan")
+	assertCommandError(t, err, "There are unapplied migrations.", 1)
+	djangotest.AssertEqual(t, out,
+		"Planned operations:\n"+
+			"migrations.0001_initial\n"+
+			"    Create model Salamander\n"+
+			"    Raw Go operation\n")
+}
+
+// No Go counterpart: MigrateTests.test_showmigrations_no_migrations. An app
+// has migrations once the registry holds one; a migrations package without
+// migrations registers nothing, so the app counts as unmigrated.
+
+// regressionTribble stands for the Tribble that SillyModel of Django's
+// unmigrated_app refers to.
+type regressionTribble struct{ ID int64 }
+
+// regressionSillyModel is the SillyModel of Django's unmigrated_app.
+type regressionSillyModel struct {
+	ID           int64
+	SillyField   bool
+	SillyTribble orm.FK[regressionTribble] `orm:"on_delete=cascade"`
+	IsTrouble    bool                      `orm:"default=true"`
+}
+
+// Go: a foreign key names a Go type that the registry knows, so SillyModel
+// refers to a model of migrated_app where Django's refers to the Tribble that
+// only a migration of the migrations app defines.
+//
+// Ported from Django: tests/migrations/test_commands.py::MigrateTests.test_regression_22823_unmigrated_fk_to_migrated_model
+//
+// Assuming you have 3 apps, A, B, and C, such that:
+//   - A has migrations
+//   - B has a migration we want to apply
+//   - C has no migrations, but has an FK to A
+//
+// When we try to migrate "B", an exception occurs because the "B" was not
+// included in the ProjectState that is used to detect soft-applied
+// migrations (#22823).
+func TestRegression22823UnmigratedFKToMigratedModel(t *testing.T) {
+	c := newCommand(t, djangotest.NewDB(t), migratedAppsMigrations(),
+		djangotest.App("migrated_app", &regressionTribble{}), djangotest.App("migrated_unapplied_app"),
+		djangotest.App("unmigrated_app", &regressionSillyModel{}))
+	c.call("migrate", "migrated_unapplied_app")
 }

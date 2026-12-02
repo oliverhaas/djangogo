@@ -94,6 +94,10 @@ type Features struct {
 	// The tables of unmanaged models, which are often views, keep their
 	// columns.
 	GroupBySelectedPKs bool
+	// IgnoresTableNameCase reports that the database takes table names that
+	// differ only in case for the same table, as SQLite does (Django's
+	// ignores_table_name_case).
+	IgnoresTableNameCase bool
 }
 
 // FeatureDialect is an optional capability of a Dialect: it reports the

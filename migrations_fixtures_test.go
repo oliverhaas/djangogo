@@ -457,3 +457,98 @@ func assertNotIn(t *testing.T, text, part string) {
 		t.Errorf("output contains %q:\n%s", part, text)
 	}
 }
+
+// initialFalseMigrations mirrors Django's
+// migrations.test_migrations_initial_false, whose only migration says that it
+// is not initial.
+func initialFalseMigrations() []migrations.Migration {
+	return []migrations.Migration{{
+		App: "migrations", Name: "0001_not_initial", NotInitial: true,
+		Operations: []migrations.Operation{
+			migrations.CreateModel{Name: "Author", Fields: authorFields()},
+			tribble(),
+			migrations.AlterUniqueTogether{Name: "Author", UniqueTogether: [][]string{{"Name", "Slug"}}},
+		},
+	}}
+}
+
+// fakeSplitInitialMigrations mirrors Django's
+// migrations.test_migrations_fake_split_initial, whose second migration is
+// initial too.
+func fakeSplitInitialMigrations() []migrations.Migration {
+	return []migrations.Migration{
+		{
+			App: "migrations", Name: "0001_initial", Initial: true,
+			Operations: []migrations.Operation{
+				migrations.CreateModel{Name: "Author", Fields: authorFields()},
+				tribble(),
+				migrations.AlterUniqueTogether{Name: "Author", UniqueTogether: [][]string{{"Name", "Slug"}}},
+			},
+		},
+		{
+			App: "migrations", Name: "0002_second", Initial: true,
+			Dependencies: []migrations.Key{key("migrations", "0001_initial")},
+			Operations: []migrations.Operation{
+				migrations.AddField{Model: "Author", Field: migrations.FieldState{
+					Name: "Rating", Column: "rating", Kind: orm.KindInt, Default: int64(0),
+				}},
+				migrations.CreateModel{Name: "Book", Fields: []migrations.FieldState{
+					idField,
+					{
+						Name: "Author", Column: "author_id", Kind: orm.KindInt, Null: true,
+						RelKind: orm.RelFK, RelTo: "migrations.Author", RelOnDelete: orm.OnDeleteSetNull,
+					},
+				}},
+			},
+		},
+	}
+}
+
+// caseInsensitiveInitialMigrations mirrors Django's
+// migrations.test_fake_initial_case_insensitive.initial: a table, a column
+// and a many-to-many table whose names mix the case.
+func caseInsensitiveInitialMigrations() []migrations.Migration {
+	return []migrations.Migration{{
+		App: "migrations", Name: "0001_initial", Initial: true,
+		Operations: []migrations.Operation{
+			migrations.CreateModel{
+				Name: "FakeInitialModel", Table: "migrations_MiXeD_CaSe_MoDel",
+				Fields: []migrations.FieldState{
+					idField,
+					{Name: "Field", Column: "field", Kind: orm.KindChar, MaxLength: 20},
+					{Name: "FieldMixedCase", Column: "FiEld_MiXeD_CaSe", Kind: orm.KindChar, MaxLength: 20},
+					{
+						Name: "FakeInitialMode", RelKind: orm.RelM2M, RelTo: "migrations.FakeInitialModel",
+						RelDBTable: "m2m_MiXeD_CaSe",
+					},
+				},
+			},
+		},
+	}}
+}
+
+// caseInsensitiveFakeInitialMigrations mirrors Django's
+// migrations.test_fake_initial_case_insensitive.fake_initial: the names of
+// caseInsensitiveInitialMigrations in another case, and the column and the
+// many-to-many table added by AddField.
+func caseInsensitiveFakeInitialMigrations() []migrations.Migration {
+	return []migrations.Migration{{
+		App: "migrations", Name: "0001_initial", Initial: true,
+		Operations: []migrations.Operation{
+			migrations.CreateModel{
+				Name: "FakeInitialModel", Table: "migrations_mIxEd_cAsE_mOdEl",
+				Fields: []migrations.FieldState{
+					idField,
+					{Name: "Field", Column: "field", Kind: orm.KindChar, MaxLength: 20},
+				},
+			},
+			migrations.AddField{Model: "FakeInitialModel", Field: migrations.FieldState{
+				Name: "FieldMixedCase", Column: "fIeLd_mIxEd_cAsE", Kind: orm.KindChar, MaxLength: 20,
+			}},
+			migrations.AddField{Model: "FakeInitialModel", Field: migrations.FieldState{
+				Name: "FakeInitialModel", RelKind: orm.RelM2M, RelTo: "migrations.FakeInitialModel",
+				RelDBTable: "m2m_mIxEd_cAsE",
+			}},
+		},
+	}}
+}

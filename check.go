@@ -44,12 +44,21 @@ type checkTagger interface{ CheckTags() []string }
 // Django's BaseCommand.execute runs before handle. Errors stop the command
 // with a *checks.SystemCheckError; warnings are printed and the command runs.
 func (a *Application) systemChecks(c manage.Command) error {
-	var tags []string
+	var o checkOptions
 	if t, ok := c.(checkTagger); ok {
-		tags = t.CheckTags()
+		o.tags = t.CheckTags()
 	}
-	return a.runChecks(checkOptions{tags: tags})
+	if d, ok := c.(checkDatabaser); ok {
+		o.databases = d.CheckDatabases()
+	}
+	return a.runChecks(o)
 }
+
+// checkDatabaser is implemented by a command whose system checks use the
+// databases it names, such as the database migrate migrates (Django's
+// get_check_kwargs with "databases"). A command without it runs no database
+// checks first.
+type checkDatabaser interface{ CheckDatabases() []string }
 
 // checkOptions are the arguments of Django's BaseCommand.check.
 type checkOptions struct {

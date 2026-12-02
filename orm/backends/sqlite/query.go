@@ -33,10 +33,11 @@ const maxQueryParams = 999
 
 // Features reports the SQL capabilities of SQLite: OFFSET needs a LIMIT, a
 // statement takes a limited number of parameters, there is no row locking,
-// and EXPLAIN QUERY PLAN takes no format or option.
+// EXPLAIN QUERY PLAN takes no format or option, and table names ignore case.
 func (Dialect) Features() orm.Features {
 	return orm.Features{
 		NoLimitValue: "-1", MaxQueryParams: maxQueryParams, ExplainPrefix: "EXPLAIN QUERY PLAN", DisplayName: "SQLite",
+		IgnoresTableNameCase: true,
 	}
 }
 

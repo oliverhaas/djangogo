@@ -147,6 +147,10 @@ func (db *DB) Router() *ConnectionRouter { return db.router }
 // Dialect returns the DB's SQL dialect.
 func (db *DB) Dialect() Dialect { return db.dialect }
 
+// Features returns the features of the DB's dialect (Django's
+// connection.features).
+func (db *DB) Features() Features { return dialectFeatures(db.dialect) }
+
 // Registry returns the DB's model registry.
 func (db *DB) Registry() *Registry { return db.registry }
 

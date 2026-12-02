@@ -34,6 +34,11 @@ type Migration struct {
 	Replaces []Key
 	// Initial marks the first migration of an app.
 	Initial bool
+	// NotInitial marks a migration that is never initial (Django's
+	// initial = False), so migrate --fake-initial does not fake it. A
+	// migration without Initial and NotInitial counts as initial when it
+	// depends on no migration of its own app.
+	NotInitial bool
 	// Operations are applied in order, and unapplied in reverse order.
 	Operations []Operation
 }

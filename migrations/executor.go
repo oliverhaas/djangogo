@@ -2,6 +2,9 @@ package migrations
 
 import (
 	"context"
+	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/oliverhaas/djangogo/orm"
 )
@@ -34,6 +37,9 @@ type Executor struct {
 	// Progress, when set, is called at the start and end of every step with
 	// one of the progress events.
 	Progress func(event string, m *Migration, fake bool)
+	// FakeInitial records an initial migration whose tables and columns
+	// exist already as applied without running it (Django's fake_initial).
+	FakeInitial bool
 
 	db *orm.DB
 }
@@ -320,9 +326,17 @@ func (x *Executor) report(event string, m *Migration, fake bool) {
 }
 
 // applyMigration runs one migration forwards and records it, in one
-// transaction. state is advanced in place.
+// transaction. state is advanced in place. With FakeInitial, an initial
+// migration whose tables exist is faked.
 func (x *Executor) applyMigration(ctx context.Context, state *ProjectState, m *Migration, fake bool) error {
 	x.report(ApplyStart, m, fake)
+	if !fake && x.FakeInitial {
+		applied, err := x.detectSoftApplied(ctx, state, m)
+		if err != nil {
+			return err
+		}
+		fake = applied
+	}
 	if fake {
 		if err := m.MutateState(state); err != nil {
 			return err
@@ -348,6 +362,106 @@ func (x *Executor) applyMigration(ctx context.Context, state *ProjectState, m *M
 	x.noteRecordedAll(m.Key(), true)
 	x.report(ApplySuccess, m, fake)
 	return nil
+}
+
+// detectSoftApplied reports whether the tables and columns that m creates
+// exist already (Django's MigrationExecutor.detect_soft_applied). It is meant
+// for initial migrations, so it looks only at CreateModel and AddField, and
+// it reports false for a migration that is not initial and for one without
+// such an operation. state is the project state before m.
+func (x *Executor) detectSoftApplied(ctx context.Context, state *ProjectState, m *Migration) (bool, error) {
+	// Bail if the migration is not initial, or, when it does not say, if
+	// it is not the first one in its app.
+	if m.NotInitial || !m.Initial && slices.ContainsFunc(m.Dependencies, func(k Key) bool { return k.App == m.App }) {
+		return false, nil
+	}
+	after := state.Clone()
+	if err := m.MutateState(after); err != nil {
+		return false, err
+	}
+	fold := func(name string) string { return name }
+	if x.db.Features().IgnoresTableNameCase {
+		fold = strings.ToLower
+	}
+	names, err := x.db.TableNames(ctx)
+	if err != nil {
+		return false, err
+	}
+	tables := make(map[string]bool, len(names))
+	for _, name := range names {
+		tables[fold(name)] = true
+	}
+	// skip reports a model whose table is not looked for: an unmanaged one
+	// and one the routers keep off the database.
+	skip := func(ms *ModelState) bool {
+		return ms.Unmanaged ||
+			!x.db.Router().AllowMigrate(x.db.Alias(), m.App, orm.Hints{"model_name": lowerName(ms.Name)})
+	}
+	found := false
+	for _, op := range m.Operations {
+		switch op := op.(type) {
+		case CreateModel:
+			ms, err := after.mustModel(m.App, op.Name)
+			if err != nil {
+				return false, err
+			}
+			if skip(ms) {
+				continue
+			}
+			if !tables[fold(ms.Table)] {
+				return false, nil
+			}
+			found = true
+		case AddField:
+			ms, err := after.mustModel(m.App, op.Model)
+			if err != nil {
+				return false, err
+			}
+			if skip(ms) {
+				continue
+			}
+			if op.Field.IsManyToMany() {
+				// The field adds the table of its through model.
+				through, err := throughTable(after, ms, op.Field)
+				if err != nil {
+					return false, err
+				}
+				if !tables[fold(through)] {
+					return false, nil
+				}
+				found = true
+				continue
+			}
+			columns, err := x.db.ColumnNames(ctx, ms.Table)
+			if err != nil {
+				return false, err
+			}
+			if !slices.ContainsFunc(columns, func(c string) bool { return fold(c) == fold(op.Field.Column) }) {
+				return false, nil
+			}
+			found = true
+		}
+	}
+	return found, nil
+}
+
+// throughTable returns the table of the through model of the many-to-many
+// field f of owner: the table of its explicit through model, or the one of
+// the auto-created one.
+func throughTable(state *ProjectState, owner *ModelState, f FieldState) (string, error) {
+	if f.RelThrough != "" {
+		through, ok := state.Models[f.RelThrough]
+		if !ok {
+			return "", fmt.Errorf("migrations: field %s has the through model %s, which is not in the migration state",
+				f.Name, f.RelThrough)
+		}
+		return through.Table, nil
+	}
+	through, err := autoThroughModelState(state, owner, f)
+	if err != nil {
+		return "", err
+	}
+	return through.Table, nil
 }
 
 // unapplyMigration runs one migration backwards and removes its record, in

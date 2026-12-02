@@ -331,15 +331,16 @@ func TestMigrationCommandUsageErrors(t *testing.T) {
 	}{
 		{[]string{"showmigrations", "--list", "--plan"}, "argument --plan: not allowed with argument --list"},
 		{[]string{"sqlmigrate", "migrations"}, "sqlmigrate takes an app label and a migration name"},
-		{
-			[]string{"migrate", "migrations", "0001", "0002"},
-			"migrate takes at most an app label and a migration name, got: migrations 0001 0002",
-		},
 	}
 	for _, tt := range tests {
 		_, err := c.fail(tt.args...)
 		assertCommandError(t, err, tt.message, 2)
 	}
+
+	args := []string{"migrate", "migrations", "0001", "0002"}
+	_, err := c.fail(args...)
+	djangotest.AssertEqual(t, err.Error(), "manage.py migrate: error: unrecognized arguments: 0002")
+	djangotest.AssertEqual(t, c.app.Run(args), 2)
 }
 
 // TestSqlmigrateUnknownMigration checks Django's message for a migration
