@@ -5,6 +5,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strconv"
 	"time"
@@ -23,7 +24,7 @@ const subqueryAlias = "subquery"
 // subquery, as in Django's Query.get_aggregation. So does a query whose
 // aggregate reads an annotation that holds a subquery, and one that selects
 // a SetReturning function, which changes the number of rows.
-func (q *query) aggregateSQL(aggs []annotation) (string, []any, []valueType, error) {
+func (q *query) aggregateSQL(aggs []annotation) (string, []any, []aggOutput, error) {
 	if q.combinator != "" {
 		return q.combinedAggregateSQL(aggs)
 	}
@@ -32,7 +33,7 @@ func (q *query) aggregateSQL(aggs []annotation) (string, []any, []valueType, err
 		return "", nil, nil, err
 	}
 	w := newSQLWriter(c.d)
-	types := make([]valueType, len(aggs))
+	types := make([]aggOutput, len(aggs))
 	// The values over no rows are known when every expression has one.
 	skip := c.empty && emptyValuesKnown(aggs)
 
@@ -52,7 +53,7 @@ func (q *query) aggregateSQL(aggs []annotation) (string, []any, []valueType, err
 				return "", nil, nil, fmt.Errorf("orm: %s is not an aggregate expression", a.name)
 			}
 			items[i] = selectItem{node: n, alias: a.name}
-			types[i] = n.vtype()
+			types[i] = aggOutput{vtype: n.vtype(), custom: customTypeOf(n)}
 			// A later aggregate of the call may refer to this one by name.
 			c.annots[a.name] = n
 			c.annotNames = append(c.annotNames, a.name)
@@ -116,7 +117,7 @@ func (q *query) aggregateSQL(aggs []annotation) (string, []any, []valueType, err
 			return "", nil, nil, fmt.Errorf("orm: %s is not an aggregate expression", a.name)
 		}
 		outer[i] = selectItem{node: n, alias: a.name}
-		types[i] = n.vtype()
+		types[i] = aggOutput{vtype: n.vtype(), custom: customTypeOf(n)}
 		named[a.name] = n
 	}
 	inner = c.pruneInner(inner, prunable, used)
@@ -438,6 +439,13 @@ func emptyResult(v any, t valueType) (any, error) {
 	return convertValue(v, t)
 }
 
+// aggOutput is the type of the value of an aggregate: the type that it reads
+// as and the custom value type that wraps it, nil for none.
+type aggOutput struct {
+	vtype  valueType
+	custom reflect.Type
+}
+
 // aggregate runs the aggregates over the rows of q and returns their values
 // by name.
 func (q *query) aggregate(ctx context.Context, aggs []annotation) (map[string]any, error) {
@@ -454,7 +462,7 @@ func (q *query) aggregate(ctx context.Context, aggs []annotation) (map[string]an
 		out := make(map[string]any, len(aggs))
 		for i, a := range aggs {
 			v, _ := emptyValue(a.expr)
-			if out[a.name], err = emptyResult(v, types[i]); err != nil {
+			if out[a.name], err = emptyResult(v, types[i].vtype); err != nil {
 				return nil, fmt.Errorf("orm: aggregate %s: %s: %w", q.model.Name(), a.name, err)
 			}
 		}
@@ -483,7 +491,10 @@ func (q *query) aggregate(ctx context.Context, aggs []annotation) (map[string]an
 	}
 	out := make(map[string]any, len(aggs))
 	for i, a := range aggs {
-		v, err := convertValue(raw[i], types[i])
+		v, err := convertValue(raw[i], types[i].vtype)
+		if err == nil && v != nil && types[i].custom != nil {
+			v, err = newCustomValue(types[i].custom, v)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("orm: aggregate %s: %s: %w", q.model.Name(), a.name, err)
 		}

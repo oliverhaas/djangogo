@@ -22,7 +22,8 @@ import (
 // decoded from JSON, to the Go value of f (Django's Field.to_python). A value
 // that does not convert gives a *ValidationError with Django's message. A
 // foreign key or one-to-one field converts as the field it refers to, and a
-// many-to-many field returns value unchanged.
+// many-to-many field returns value unchanged. A field of a custom value type
+// returns a value of its type.
 func (f *Field) ToPython(value any) (any, error) {
 	if f.Rel != nil {
 		if f.Rel.Kind == RelM2M {
@@ -32,6 +33,14 @@ func (f *Field) ToPython(value any) (any, error) {
 			return key.ToPython(value)
 		}
 	}
+	if f.custom != nil {
+		return customToPython(f, value)
+	}
+	return toPythonKind(f, value)
+}
+
+// toPythonKind is ToPython of f, a field that is no relation, by its kind.
+func toPythonKind(f *Field, value any) (any, error) {
 	switch f.Kind {
 	case KindAuto, KindInt, KindSmallInt, KindBigInt,
 		KindPositiveSmallInt, KindPositiveInt, KindPositiveBigInt:

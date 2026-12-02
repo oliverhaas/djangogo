@@ -614,7 +614,34 @@ func TestSerializersDeferredFieldSerialization(t *testing.T) {
 // Ported from Django: tests/serializers/tests.py::SerializersTestBase.test_custom_field_serialization
 // Check that custom model fields serialize and deserialize via value_to_string and to_python.
 func TestSerializersCustomFieldSerialization(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: custom model fields, Django: test_custom_field_serialization serializes and deserializes a custom TeamField via value_to_string and to_python")
+	for _, format := range testFormats {
+		t.Run(format, func(t *testing.T) {
+			djangotest.EachDB(t, serializerModels(), func(t *testing.T, db *orm.DB) {
+				ctx := context.Background()
+				const teamStr = "Spartak Moskva"
+				player := mustCreate(t, db, &Player{Name: "Soslan Djanaev", Rank: 1, Team: Team{Title: teamStr}})
+				players, err := orm.Query[Player](db).All(ctx)
+				if err != nil {
+					t.Fatalf("All: %v", err)
+				}
+				serialStr, err := serializers.Serialize(ctx, db, format, players)
+				if err != nil {
+					t.Fatalf("Serialize: %v", err)
+				}
+				team := getFieldValues(t, format, serialStr, "team")
+				djangotest.AssertEqual(t, len(team) > 0, true)
+				djangotest.AssertEqual(t, team[0], any(teamStr))
+
+				deserialObjs, err := collectDeserialized(ctx, db, format, serialStr)
+				if err != nil {
+					t.Fatalf("Deserialize: %v", err)
+				}
+				got, ok := deserialObjs[0].Object.(*Player)
+				djangotest.AssertEqual(t, ok, true)
+				djangotest.AssertEqual(t, got.Team.ToString(), player.Team.ToString())
+			})
+		})
+	}
 }
 
 // Ported from Django: tests/serializers/tests.py::SerializersTestBase.test_pre_1000ad_date

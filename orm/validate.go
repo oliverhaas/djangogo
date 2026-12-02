@@ -420,6 +420,17 @@ func fieldValueState(f *Field, value any) (unwrapped any, isNull, isEmpty bool) 
 			return key, false, false
 		}
 	}
+	// A value of a custom value type is checked as its value of the base
+	// field.
+	if dv, ok, err := customValueOf(f, value); ok {
+		if err == nil && dv != nil {
+			dv, err = convertValue(dv, fieldValueType(f))
+		}
+		if err != nil || dv == nil {
+			return nil, true, true
+		}
+		return fieldValueState(f, dv)
+	}
 	switch v := value.(type) {
 	case string:
 		return v, false, v == ""

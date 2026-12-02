@@ -363,6 +363,9 @@ func inferFieldKind(f *Field, rt reflect.Type, fieldName, tag string) error {
 	case reflect.Bool:
 		f.Kind = KindBool
 	default:
+		if isCustomValueType(rt) {
+			return inferCustomKind(f, rt, fieldName, tag)
+		}
 		return fmt.Errorf("orm: field %s: unsupported type %s", fieldName, rt)
 	}
 	return nil
@@ -482,6 +485,25 @@ func applyFilePathTagOption(f *Field, fieldName, token string) error {
 // with the Go type inferred earlier.
 func applyTypeTag(f *Field, fieldName, typeName string) error {
 	switch typeName {
+	case "char":
+		if f.Kind != KindChar {
+			return fmt.Errorf("orm: field %s: type=char is only valid for string fields", fieldName)
+		}
+	case "bool":
+		if f.Kind != KindBool {
+			return fmt.Errorf("orm: field %s: type=bool is only valid for bool fields", fieldName)
+		}
+	case "datetime":
+		if f.Kind != KindDateTime {
+			return fmt.Errorf("orm: field %s: type=datetime is only valid for time.Time fields", fieldName)
+		}
+	case "auto":
+		// An auto field is an integer primary key whose value the database
+		// generates, Django's AutoField.
+		if !isIntegerKind(f.Kind) {
+			return fmt.Errorf("orm: field %s: type=auto is only valid for integer fields", fieldName)
+		}
+		f.Kind = KindAuto
 	case "text":
 		if f.Kind != KindChar {
 			return fmt.Errorf("orm: field %s: type=text is only valid for string fields", fieldName)
@@ -900,6 +922,12 @@ func bindField(d Dialect, f *Field, v any) (any, error) {
 	if f == nil {
 		return bindUntyped(v)
 	}
+	if dv, ok, err := customValueOf(f, v); ok {
+		if err != nil || dv == nil {
+			return nil, err
+		}
+		v = dv
+	}
 	if isIntegerKind(f.Kind) {
 		switch x := v.(type) {
 		case string:
@@ -1313,6 +1341,13 @@ func assignFieldScanned(d Dialect, f *Field, dst reflect.Value, v any) error {
 	if f == nil {
 		return assignScanned(dst, v)
 	}
+	if f.custom != nil && dst.Type() == f.custom {
+		base, err := customBaseValue(d, f, v)
+		if err != nil {
+			return err
+		}
+		return scanCustomInto(dst, base)
+	}
 	if f.Rel != nil {
 		key, err := scanKeyForField(targetRootKey(f), v)
 		if err != nil {
@@ -1472,8 +1507,18 @@ func parseKey(key *Field, s, what string) (any, error) {
 
 // scanKeyForField converts the raw column value of a relation into the Go
 // key value that the target primary key field pkField holds: int64 for an
-// integer key, a string for a text key and a UUID for a UUID key.
+// integer key, a string for a text key, a UUID for a UUID key and a value
+// of the type of a key of a custom value type.
 func scanKeyForField(pkField *Field, raw any) (any, error) {
+	key, err := scanKeyBase(pkField, raw)
+	if err != nil || key == nil || pkField == nil || pkField.custom == nil {
+		return key, err
+	}
+	return newCustomValue(pkField.custom, key)
+}
+
+// scanKeyBase is scanKeyForField without the custom value type of the key.
+func scanKeyBase(pkField *Field, raw any) (any, error) {
 	if raw == nil {
 		return nil, nil
 	}

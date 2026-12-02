@@ -550,15 +550,15 @@ func (s *selectStmt) renderCompound(w *sqlWriter) {
 
 // combinedAggregateSQL is aggregateSQL for a combined query. It counts the
 // rows of the compound statement, the one aggregate it computes.
-func (q *query) combinedAggregateSQL(aggs []annotation) (string, []any, []valueType, error) {
-	types := make([]valueType, len(aggs))
+func (q *query) combinedAggregateSQL(aggs []annotation) (string, []any, []aggOutput, error) {
+	types := make([]aggOutput, len(aggs))
 	for i, a := range aggs {
 		e := a.expr
 		if e.kind != exprAggregate || e.fn != "COUNT" || e.arg == nil || e.arg.kind != exprStar ||
 			e.distinct || e.filter != nil {
 			return "", nil, nil, errors.New(`orm: Aggregate on a combined queryset supports only Count("*")`)
 		}
-		types[i] = typeInt
+		types[i] = aggOutput{vtype: typeInt}
 	}
 	cs, err := q.compound(nil, partRows, q.sliced())
 	if err != nil {

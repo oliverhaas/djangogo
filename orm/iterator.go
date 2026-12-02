@@ -140,7 +140,7 @@ func (q *query) valuesIterator(ctx context.Context, chunkSize int) (*[]string, i
 			row := make([]any, len(ks))
 			for i := range ks {
 				var err error
-				if row[i], err = convertValue(raw[i], stmt.items[i].node.vtype()); err != nil {
+				if row[i], err = convertNodeValue(raw[i], stmt.items[i].node); err != nil {
 					return nil, fmt.Errorf("%s: %w", ks[i], err)
 				}
 			}

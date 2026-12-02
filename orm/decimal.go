@@ -345,6 +345,9 @@ func (d *Decimal) Scan(src any) error {
 	case nil:
 		*d = Decimal{}
 		return nil
+	case Decimal:
+		*d = v
+		return nil
 	case string:
 		parsed, err := ParseDecimal(v)
 		if err != nil {

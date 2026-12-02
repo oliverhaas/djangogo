@@ -2111,6 +2111,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - `signing` ports `django.core.signing`: `Signer`, `TimestampSigner`, `Dumps`
   and `Loads`, and signed cookies. A value that Django signs with the same key
   passes `Unsign`.
+- ORM: a model field can have a custom value type, Django's field subclass: a
+  type with `Scan` and `Value` and a `type=` tag that names its base field,
+  such as `type=char;max_length=10`. `PreSave` is Django's `pre_save`, and
+  `type=auto` makes a custom auto primary key. See `orm.CustomValue`.
 
 ### Changed
 

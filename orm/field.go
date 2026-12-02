@@ -263,6 +263,9 @@ type Field struct {
 	widthField, heightField *Field
 	// explicitType reports whether a type= tag option was explicitly specified.
 	explicitType bool
+	// custom is the Go type of a field of a custom value type, nil for any
+	// other field. See CustomValue.
+	custom reflect.Type
 	// dbColumn reports whether a column= tag option set Column, Django's
 	// db_column.
 	dbColumn bool

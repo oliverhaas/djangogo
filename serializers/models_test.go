@@ -2,6 +2,7 @@ package serializers_test
 
 import (
 	"context"
+	"database/sql/driver"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -152,13 +153,32 @@ func (Movie) Meta() orm.Meta {
 	return orm.Meta{Ordering: []string{"title"}}
 }
 
-// Player is Django's serializers.Player with Team stored as a string field for
-// primary-key and integer-field error message tests.
+// Team is Django's serializers.Team, the value of TeamField.
+type Team struct {
+	Title string
+}
+
+// ToString returns the title, Django's Team.to_string.
+func (t Team) ToString() string { return t.Title }
+
+// Scan builds the team from its title, TeamField.from_db_value and
+// to_python.
+func (t *Team) Scan(src any) error {
+	s, _ := src.(string)
+	t.Title = s
+	return nil
+}
+
+// Value returns the title, TeamField.get_db_prep_save.
+func (t Team) Value() (driver.Value, error) { return t.Title, nil }
+
+// Player is Django's serializers.Player. The tag of Team gives the base
+// field and the options of TeamField.
 type Player struct {
 	ID   int64
 	Name string `orm:"max_length=50"`
 	Rank int64
-	Team string `orm:"max_length=100"`
+	Team Team `orm:"type=char;max_length=100"`
 }
 
 // ComplexModel is Django's serializers.ComplexModel.

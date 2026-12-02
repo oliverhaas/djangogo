@@ -225,6 +225,9 @@ func (qs *QuerySet[T]) BulkCreate(ctx context.Context, objs []*T, opts ...BulkOp
 			return err
 		}
 		applyAutoNowOnCreate(v, m.fields, now)
+		if err := applyPreSave(v, m.fields, true); err != nil {
+			return err
+		}
 		if err := commitFiles(m, v, m.fields); err != nil {
 			return err
 		}

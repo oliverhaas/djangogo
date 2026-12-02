@@ -142,6 +142,9 @@ func (d *Date) Scan(src any) error {
 	case nil:
 		*d = Date{}
 		return nil
+	case Date:
+		*d = v
+		return nil
 	case time.Time:
 		*d = calendarDate(v)
 		return nil
@@ -294,6 +297,9 @@ func (t *Time) Scan(src any) error {
 	switch v := src.(type) {
 	case nil:
 		*t = Time{}
+		return nil
+	case Time:
+		*t = v
 		return nil
 	case time.Time:
 		*t = TimeFromTime(v)

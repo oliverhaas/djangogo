@@ -2,6 +2,8 @@ package orm_test
 
 import (
 	"context"
+	"database/sql/driver"
+	"math/rand/v2"
 	"testing"
 
 	"github.com/oliverhaas/djangogo/djangotest"
@@ -36,9 +38,82 @@ func (cpkBusiness) Meta() orm.Meta {
 	return orm.Meta{VerboseNamePlural: "businesses"}
 }
 
+// cpkMyWrapper is tests/custom_pk/fields.py::MyWrapper, the value of
+// MyWrapperField.
+type cpkMyWrapper struct {
+	value string
+}
+
+// String returns the wrapped text.
+func (w cpkMyWrapper) String() string { return w.value }
+
+// Scan wraps the text of the column, MyWrapperField.from_db_value.
+func (w *cpkMyWrapper) Scan(src any) error {
+	s, _ := src.(string)
+	w.value = s
+	return nil
+}
+
+// Value returns the wrapped text, MyWrapperField.get_db_prep_value, and NULL
+// for an empty one.
+func (w cpkMyWrapper) Value() (driver.Value, error) {
+	if w.value == "" {
+		return nil, nil
+	}
+	return w.value, nil
+}
+
+// PreSave gives an empty value ten random lowercase letters,
+// MyWrapperField.pre_save.
+func (w *cpkMyWrapper) PreSave(bool) error {
+	if w.value == "" {
+		const letters = "abcdefghijklmnopqrstuvwxyz"
+		b := make([]byte, 10)
+		for i, j := range rand.Perm(len(letters))[:10] {
+			b[i] = letters[j]
+		}
+		w.value = string(b)
+	}
+	return nil
+}
+
+// cpkBar is Django's custom_pk.Bar: a primary key of a custom field type.
+// The tag gives the base field and the options of MyWrapperField.
+type cpkBar struct {
+	ID cpkMyWrapper `orm:"pk;type=char;max_length=10;index"`
+}
+
+// cpkFoo is Django's custom_pk.Foo.
+type cpkFoo struct {
+	ID  int64
+	Bar orm.FK[cpkBar] `orm:"on_delete=cascade"`
+}
+
+// cpkMyAutoID is the value of tests/custom_pk/fields.py::MyAutoField: a
+// MyWrapper of the generated key.
+type cpkMyAutoID struct {
+	value int64
+}
+
+// Scan wraps the key of the column, MyAutoField.from_db_value.
+func (w *cpkMyAutoID) Scan(src any) error {
+	n, _ := src.(int64)
+	w.value = n
+	return nil
+}
+
+// Value returns the key, MyAutoField.get_prep_value.
+func (w cpkMyAutoID) Value() (driver.Value, error) { return w.value, nil }
+
+// cpkCustomAutoFieldModel is Django's custom_pk.CustomAutoFieldModel.
+type cpkCustomAutoFieldModel struct {
+	ID cpkMyAutoID `orm:"pk;type=auto"`
+}
+
 // cpkModels returns the models of Django's custom_pk test app.
 func cpkModels() []any {
-	return []any{djangotest.App("custom_pk", &cpkEmployee{}, &cpkBusiness{})}
+	return []any{djangotest.App("custom_pk",
+		&cpkEmployee{}, &cpkBusiness{}, &cpkBar{}, &cpkFoo{}, &cpkCustomAutoFieldModel{})}
 }
 
 // cpkFixture holds the rows created by BasicCustomPKTests.setUpTestData.
@@ -284,21 +359,51 @@ func TestCustomPKZeroNonAutoincrementPk(t *testing.T) {
 	})
 }
 
+// Go: the related bar loads with SelectRelated, where Django loads f.bar on
+// access.
+//
 // Ported from Django: tests/custom_pk/tests.py::CustomPKTests.test_custom_field_pk
 func TestCustomPKCustomFieldPk(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: custom field classes with pre_save and from_db_value/to_python wrapper types (MyWrapperField)")
+	djangotest.EachDB(t, cpkModels(), func(t *testing.T, db *orm.DB) {
+		newBar := create(t, db, &cpkBar{})
+		djangotest.AssertEqual(t, len(newBar.ID.String()), 10)
+		newFoo := create(t, db, &cpkFoo{Bar: fkOf(newBar)})
+
+		for _, value := range []any{newBar.ID, newBar} {
+			f := mustGet(t, orm.Query[cpkFoo](db).SelectRelated("bar"), "bar", value)
+			djangotest.AssertEqual(t, f.ID, newFoo.ID)
+			djangotest.AssertEqual(t, f.Bar.Key(), any(newBar.ID))
+			bar, ok := f.Bar.Object()
+			djangotest.AssertEqual(t, ok, true)
+			djangotest.AssertEqual(t, *bar, *newBar)
+		}
+	})
 }
 
 // No Go counterpart: CustomPKTests.test_required_pk tests creating an Employee without specifying employee_code, which leaves the Python attribute as None (SQL NULL); in Go a non-pointer int64 field has zero value 0, which is a valid non-auto primary key.
 
+// Go: the field type makes the key a cpkMyAutoID; the test checks that the
+// generated key reaches it.
+//
 // Ported from Django: tests/custom_pk/tests.py::CustomPKTests.test_auto_field_subclass_create
 func TestCustomPKAutoFieldSubclassCreate(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: custom AutoField subclasses with from_db_value wrapper conversion (MyAutoField)")
+	djangotest.EachDB(t, cpkModels(), func(t *testing.T, db *orm.DB) {
+		obj := create(t, db, &cpkCustomAutoFieldModel{})
+		djangotest.AssertEqual(t, obj.ID.value > 0, true)
+		got := mustGet(t, orm.Query[cpkCustomAutoFieldModel](db), "pk", obj.ID)
+		djangotest.AssertEqual(t, got.ID, obj.ID)
+	})
 }
 
 // Ported from Django: tests/custom_pk/tests.py::CustomPKTests.test_auto_field_subclass_bulk_create
 func TestCustomPKAutoFieldSubclassBulkCreate(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: custom AutoField subclasses with from_db_value wrapper conversion (MyAutoField)")
+	djangotest.EachDB(t, cpkModels(), func(t *testing.T, db *orm.DB) {
+		obj := &cpkCustomAutoFieldModel{}
+		if err := orm.Query[cpkCustomAutoFieldModel](db).BulkCreate(context.Background(), []*cpkCustomAutoFieldModel{obj}); err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, obj.ID.value > 0, true)
+	})
 }
 
 // cpkTypedID has an integer field named ID with a type= tag but no pk tag.

@@ -20,16 +20,12 @@ func TestAutoFieldValidCase(t *testing.T) {
 }
 
 // Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::AutoFieldTests.test_primary_key
-//
-// Go: the registry makes only the primary key an auto field, so the port
-// sets the kind of a second field in the metadata.
 func TestAutoFieldPrimaryKey(t *testing.T) {
 	type Model struct {
 		Another int64 `orm:"pk;type=int"`
-		Field   int64
+		Field   int64 `orm:"type=auto"`
 	}
 	reg := modelRegistry(t, invalidModelsApp, &Model{})
-	field(t, reg, &Model{}, "Field").Kind = orm.KindAuto
 	assertMessages(t, modelMessages(reg), checks.Error(
 		"AutoFields must set primary_key=True.",
 		checks.Obj("invalid_models_tests.Model.field"),

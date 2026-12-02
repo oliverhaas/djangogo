@@ -200,7 +200,7 @@ func (r *Registry) RegisterApp(app string, model any) (*Model, error) {
 	if pkField == nil {
 		// Auto-promote an integer field named exactly "ID".
 		for _, f := range declared {
-			if f.Name == "ID" && f.Kind == KindInt {
+			if f.Name == "ID" && (f.Kind == KindInt || f.Kind == KindAuto) {
 				pkField = f
 				break
 			}

@@ -469,6 +469,15 @@ func relationKeyValue(rel *orm.Relation, key any) (any, error) {
 // kindValue returns fv, a non-pointer value of field f, as its Python-layer
 // value.
 func kindValue(f *orm.Field, fv reflect.Value) (any, error) {
+	// A value of a custom value type serializes as its value of the base
+	// field, as Django's value_to_string of a field subclass.
+	if ct := f.CustomType(); ct != nil && fv.Type() == ct {
+		base, err := f.BaseValue(fv.Interface())
+		if err != nil || base == nil {
+			return nil, err
+		}
+		fv = reflect.ValueOf(base)
+	}
 	switch f.Kind {
 	case orm.KindAuto:
 		n := readIntField(fv)

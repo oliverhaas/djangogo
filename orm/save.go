@@ -2,6 +2,7 @@ package orm
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"reflect"
 	"slices"
@@ -147,6 +148,9 @@ func insertFrom(ctx context.Context, db *DB, m *Model, v reflect.Value, from int
 			return err
 		}
 		applyAutoNowOnCreate(v, part.fields, db.now())
+		if err := applyPreSave(v, part.fields, true); err != nil {
+			return err
+		}
 	}
 	// Store new files after the stamps, which a function of Meta.UploadTo
 	// can read, as Django's FileField.pre_save runs after the auto_now ones
@@ -425,6 +429,9 @@ func saveObject(ctx context.Context, db *DB, m *Model, v reflect.Value, opts []S
 		if f.AutoNow && isTemporalAutoKind(f.Kind) {
 			stampTemporalAuto(v.FieldByIndex(f.Index), f.Kind, now)
 		}
+	}
+	if err := applyPreSave(v, fields, false); err != nil {
+		return err
 	}
 	if err := commitFiles(m, v, fields); err != nil {
 		return err
@@ -958,6 +965,14 @@ func applyDefaults(ctx context.Context, v reflect.Value, fields []*Field) error 
 		if err != nil {
 			return err
 		}
+		if f.custom != nil {
+			if def != nil {
+				if err := scanCustomInto(fv, def); err != nil {
+					return fmt.Errorf("orm: field %s: default: %w", f.Name, err)
+				}
+			}
+			continue
+		}
 		setFieldDefault(fv, def)
 	}
 	return nil
@@ -1026,7 +1041,8 @@ func applyAutoNowOnCreate(v reflect.Value, fields []*Field, now time.Time) {
 }
 
 // writeBackAutoPK assigns the database-generated id into the auto primary-key
-// struct field, handling both signed and unsigned integer kinds.
+// struct field, handling both signed and unsigned integer kinds and a key
+// of a custom value type, whose Scan gets the id.
 func writeBackAutoPK(pkField reflect.Value, id int64, modelName string) error {
 	switch pkField.Kind() {
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
@@ -1034,6 +1050,9 @@ func writeBackAutoPK(pkField reflect.Value, id int64, modelName string) error {
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
 		pkField.SetUint(uint64(id))
 	default:
+		if s, ok := pkField.Addr().Interface().(sql.Scanner); ok {
+			return s.Scan(id)
+		}
 		return fmt.Errorf("orm: insert %s: cannot assign auto pk to %s field", modelName, pkField.Kind())
 	}
 	return nil
