@@ -140,7 +140,7 @@ func (r *Registry) resolveM2MRelations() error {
 				continue
 			}
 			if f.Rel.ThroughName != "" && f.Rel.DBTable != "" {
-				return fmt.Errorf("orm: model %s field %s: cannot specify both through and db_table", m.name, f.Name)
+				return fmt.Errorf("orm: model %s field %s: Cannot specify a db_table if an intermediary model is used.", m.name, f.Name) //nolint:revive,staticcheck // Django's message
 			}
 			if f.Rel.ThroughName != "" && f.Rel.NoDBConstraint {
 				return fmt.Errorf("orm: model %s field %s: cannot specify both through and db_constraint=false", m.name, f.Name)
@@ -549,6 +549,13 @@ func normalizeKeyArg(reg *Registry, targetModel *Model, key, throughFK *Field, r
 func ManyValues(ctx context.Context, db *DB, owner any, f *Field) ([]any, error) {
 	if f == nil || f.Rel == nil || f.Rel.Kind != RelM2M {
 		return nil, fmt.Errorf("orm: ManyValues requires an M2M field")
+	}
+	// An owner without a primary key has no related objects, as in Django's
+	// ManyToManyField.value_from_object.
+	if om, val, _, err := inspectOwner(db.Registry(), owner); err == nil {
+		if _, zero := fieldKey(om.PrimaryKey(), val); zero {
+			return []any{}, nil
+		}
 	}
 	m, err := newDynamicManyManager(db, owner, f)
 	if err != nil {

@@ -248,14 +248,16 @@ func toPythonDecimal(f *Field, value any) (any, error) {
 		return DecimalFromInt(int64(v)), nil
 	case int8:
 		return DecimalFromInt(int64(v)), nil
-	case float64:
-		d, err := DecimalFromFloat(v)
-		if err != nil {
-			return nil, fieldInvalidError(f, "invalid", invalidMsg, v)
+	case float64, float32:
+		// Round to max_digits significant digits, as Django's
+		// DecimalField.context does; without max_digits, to Python's
+		// default of 28.
+		fl := reflect.ValueOf(v).Float()
+		prec := 28
+		if f != nil && f.MaxDigits > 0 {
+			prec = f.MaxDigits
 		}
-		return d, nil
-	case float32:
-		d, err := DecimalFromFloat(float64(v))
+		d, err := decimalFromFloatPrec(fl, prec)
 		if err != nil {
 			return nil, fieldInvalidError(f, "invalid", invalidMsg, v)
 		}

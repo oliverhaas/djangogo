@@ -2480,6 +2480,19 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 
 ### Fixed
 
+- ORM: on PostgreSQL, filtering a bool field with `1` or `"1"` failed with an
+  encoding error. Bool and float lookup values convert as in Django's
+  `get_prep_value`.
+- ORM: `Field.Clean` accepted a non-numeric string for a decimal field and
+  left date, time and duration strings unparsed. It parses them as Django's
+  `to_python`.
+- ORM: decimal `ToPython` kept every digit of a float. It rounds to
+  `max_digits`.
+- ORM: a named string type with choices rejected its own constants in
+  validation.
+- ORM: `orm.ManyValues` failed for an unsaved owner. It returns no keys.
+- Validation messages showed a `[]byte` value as a list of numbers instead
+  of `b'...'`.
 - ORM: saving a multi-table child loaded with `Defer` or `Only` ran a
   `SELECT` for each table without a loaded field. The save now updates the
   tables of the loaded fields only, as Django does.

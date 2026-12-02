@@ -97,7 +97,7 @@ type boolModel struct {
 
 type nullBoolModel struct {
 	ID      int64
-	NBField *bool `orm:"null"`
+	NBField *bool `orm:"null;blank"`
 }
 
 type fkToBools struct {

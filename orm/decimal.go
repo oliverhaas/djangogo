@@ -114,6 +114,37 @@ func DecimalFromFloat(f float64) (Decimal, error) {
 	return ParseDecimal(strconv.FormatFloat(f, 'g', -1, 64))
 }
 
+// decimalFromFloatPrec converts a finite float64 to a Decimal of its exact
+// binary value rounded half to even to prec significant digits, Python's
+// decimal.Context(prec=prec).create_decimal_from_float. NaN and infinities
+// return an error.
+func decimalFromFloatPrec(f float64, prec int) (Decimal, error) {
+	if math.IsNaN(f) || math.IsInf(f, 0) {
+		return Decimal{}, fmt.Errorf("orm: %v value must be a decimal number", f)
+	}
+	if f == 0 {
+		return Decimal{neg: math.Signbit(f)}, nil
+	}
+	// The exact value is num / 2**k, which is num * 5**k / 10**k.
+	r := new(big.Rat).SetFloat64(math.Abs(f))
+	k := r.Denom().BitLen() - 1
+	coef := new(big.Int).Mul(r.Num(), new(big.Int).Exp(big.NewInt(5), big.NewInt(int64(k)), nil)).String()
+	d := Decimal{neg: f < 0, coef: coef, exp: -k}
+	if len(d.coef) <= prec {
+		return d, nil
+	}
+	cut := len(d.coef) - prec
+	kept, dropped := d.coef[:prec], d.coef[prec:]
+	if shouldRoundUpHalfEven(kept, dropped) {
+		n, _ := new(big.Int).SetString(kept, 10)
+		kept = n.Add(n, big.NewInt(1)).String()
+		if len(kept) > prec {
+			kept, cut = kept[:prec], cut+1
+		}
+	}
+	return Decimal{neg: d.neg, coef: kept, exp: d.exp + cut}, nil
+}
+
 // digits returns the coefficient digits, or "0" when d is zero.
 func (d Decimal) digits() string {
 	if d.coef == "" {

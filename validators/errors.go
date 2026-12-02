@@ -1,6 +1,7 @@
 package validators
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"math"
@@ -306,6 +307,8 @@ func PyString(v any) string {
 		return formatDuration(t)
 	case fmt.Stringer:
 		return t.String()
+	case []byte:
+		return pyBytesRepr(t)
 	}
 	if rv := reflect.ValueOf(v); rv.Kind() == reflect.Slice && rv.Type().Elem().Kind() != reflect.Uint8 {
 		items := make([]string, rv.Len())
@@ -315,6 +318,37 @@ func PyString(v any) string {
 		return "[" + strings.Join(items, ", ") + "]"
 	}
 	return fmt.Sprint(v)
+}
+
+// pyBytesRepr renders b the way Python's str() and repr() render bytes:
+// b'...' with printable ASCII as it is and other bytes as \xNN escapes.
+func pyBytesRepr(b []byte) string {
+	quote := byte('\'')
+	if bytes.IndexByte(b, '\'') >= 0 && bytes.IndexByte(b, '"') < 0 {
+		quote = '"'
+	}
+	var out strings.Builder
+	out.WriteString("b")
+	out.WriteByte(quote)
+	for _, c := range b {
+		switch {
+		case c == quote || c == '\\':
+			out.WriteByte('\\')
+			out.WriteByte(c)
+		case c == '\t':
+			out.WriteString(`\t`)
+		case c == '\n':
+			out.WriteString(`\n`)
+		case c == '\r':
+			out.WriteString(`\r`)
+		case c >= 0x20 && c < 0x7f:
+			out.WriteByte(c)
+		default:
+			fmt.Fprintf(&out, `\x%02x`, c)
+		}
+	}
+	out.WriteByte(quote)
+	return out.String()
 }
 
 // PyRepr renders v the way Python's repr() renders the corresponding value:

@@ -339,6 +339,18 @@ func (f *Field) toCleanValue(value any) (any, error) {
 		}
 	}
 	switch f.Kind {
+	case KindDecimal:
+		// Convert as Django's DecimalField.to_python does before the field
+		// validates the value.
+		if _, ok := unwrapped.(Decimal); !ok {
+			return toPythonDecimal(f, unwrapped)
+		}
+	case KindDate, KindDateTime, KindTime, KindDuration:
+		// Parse text as Django's to_python does before the field validates
+		// the value.
+		if s, ok := unwrapped.(string); ok {
+			return f.ToPython(s)
+		}
 	case KindGenericIPAddress:
 		if s, ok := unwrapped.(string); ok {
 			trimmed := strings.TrimSpace(s)

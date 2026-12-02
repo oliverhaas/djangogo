@@ -563,10 +563,12 @@ func valuesEqualForChoice(a, b any) bool {
 			return ai == bi
 		}
 	}
+	// Compare a named string type by its text, as a Django TextChoices
+	// member equals its value.
+	if av, bv := reflect.ValueOf(a), reflect.ValueOf(b); av.Kind() == reflect.String {
+		return bv.Kind() == reflect.String && av.String() == bv.String()
+	}
 	switch x := a.(type) {
-	case string:
-		y, ok := b.(string)
-		return ok && x == y
 	case bool:
 		y, ok := b.(bool)
 		return ok && x == y

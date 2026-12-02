@@ -92,17 +92,25 @@ func TestFloatFieldSaveLoad(t *testing.T) {
 }
 
 // Ported from Django: tests/model_fields/test_decimalfield.py::DecimalFieldTests.test_to_python
-func TestDecimalFieldToGo(t *testing.T) {
-	d, err := orm.ParseDecimal("3.14")
-	djangotest.AssertEqual(t, err, nil)
-	djangotest.AssertEqual(t, d.String(), "3.14")
-
-	di := orm.DecimalFromInt(3)
-	djangotest.AssertEqual(t, di.String(), "3")
-
-	// ROUND_HALF_EVEN quantization matches Django's Decimal context.
-	djangotest.AssertEqual(t, orm.MustDecimal("2.0625").Quantize(3).String(), "2.062")
-	djangotest.AssertEqual(t, orm.MustDecimal("2.1875").Quantize(3).String(), "2.188")
+func TestDecimalFieldToPython(t *testing.T) {
+	f := mfField(t, &mfDecimalValidation{}, "Field")
+	for _, c := range []struct {
+		value any
+		want  string
+	}{
+		{3, "3"},
+		{"3.14", "3.14"},
+		// ToPython converts floats and honors max_digits.
+		{3.1415926535897, "3.142"},
+		{2.4, "2.400"},
+		// Uses the default rounding of ROUND_HALF_EVEN.
+		{2.0625, "2.062"},
+		{2.1875, "2.188"},
+	} {
+		got, err := f.ToPython(c.value)
+		djangotest.AssertEqual(t, err, nil)
+		djangotest.AssertEqual(t, got.(orm.Decimal).String(), c.want)
+	}
 }
 
 // Ported from Django: tests/model_fields/test_decimalfield.py::DecimalFieldTests.test_filter_with_strings

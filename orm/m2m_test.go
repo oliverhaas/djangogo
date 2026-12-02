@@ -96,7 +96,7 @@ func TestM2MValidationErrors(t *testing.T) {
 	r2 := orm.NewRegistry()
 	_, _ = r2.Register(&target{})
 	_, _ = r2.Register(&badBoth{})
-	if err := r2.Resolve(); err == nil || !strings.Contains(err.Error(), "both through and db_table") {
+	if err := r2.Resolve(); err == nil || !strings.Contains(err.Error(), "Cannot specify a db_table if an intermediary model is used.") {
 		t.Errorf("Resolve badBoth = %v, want through+db_table error", err)
 	}
 

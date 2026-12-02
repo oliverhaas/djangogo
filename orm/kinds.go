@@ -913,6 +913,30 @@ func bindField(d Dialect, f *Field, v any) (any, error) {
 	}
 
 	switch f.Kind {
+	case KindFloat:
+		// Convert as Django's FloatField.get_prep_value does with
+		// float(value): filter("size", "1.5") compares with 1.5.
+		switch x := v.(type) {
+		case string:
+			return parseFloatValue(f, x, x)
+		case []byte:
+			return parseFloatValue(f, string(x), x)
+		}
+		if !isNumber(v) {
+			return nil, fmt.Errorf("orm: Field '%s' expected a number but got %#v.", preparingField(f).Attr, v) //nolint:revive,staticcheck // Django's message
+		}
+	case KindBool:
+		// Convert as Django's BooleanField.get_prep_value does:
+		// filter("flag", 1) and filter("flag", "1") compare with true.
+		if rv := reflect.ValueOf(v); rv.Kind() == reflect.Bool {
+			v = rv.Bool()
+		} else if _, ok := v.(driver.Valuer); !ok {
+			b, err := toPythonBool(f, v)
+			if err != nil || b == nil {
+				return nil, err
+			}
+			v = b
+		}
 	case KindDateTime:
 		// Write in UTC, as Django does with USE_TZ: SQLite keeps the offset
 		// in the text, and text with mixed offsets sorts and compares wrong.
@@ -995,6 +1019,18 @@ func parseIntegerValue(f *Field, s string) (int64, error) {
 	if err != nil {
 		return 0, fmt.Errorf("orm: Field '%s' expected a number but got %s.", //nolint:revive,staticcheck // Django's message
 			preparingField(f).Attr, validators.PyRepr(s))
+	}
+	return n, nil
+}
+
+// parseFloatValue converts the text s, a value of the float field f given as
+// value, to a float64, as Django's FloatField.get_prep_value does with
+// float(value).
+func parseFloatValue(f *Field, s string, value any) (float64, error) {
+	n, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
+	if err != nil && !errors.Is(err, strconv.ErrRange) {
+		return 0, fmt.Errorf("orm: Field '%s' expected a number but got %s.", //nolint:revive,staticcheck // Django's message
+			preparingField(f).Attr, validators.PyRepr(value))
 	}
 	return n, nil
 }
