@@ -114,10 +114,29 @@ func TestAbstractInheritedFields(t *testing.T) {
 // and test_choices_negative_index slice the choices of a field, including a
 // CallableChoiceIterator. Field.Choices is a Go slice.
 
-// No Go counterpart: tests/model_fields/tests.py::ChoicesTests.test_choices_from_enum
-// resolves an IntegerChoices class given as choices. Go has no enum classes:
-// Meta.Choices takes a []orm.Choice, and dict and iterator choices are slices
-// too.
+// meChoiceful has the field choices_from_enum of
+// tests/model_fields/models.py::Choiceful.
+type meChoiceful struct {
+	ID              int64
+	ChoicesFromEnum meSuit
+}
+
+// Meta gives ChoicesFromEnum the choices of meSuits.
+func (meChoiceful) Meta() orm.Meta {
+	return orm.Meta{Choices: map[string][]orm.Choice{"ChoicesFromEnum": meSuits.Choices()}}
+}
+
+// Go: Meta.Choices takes the choices of an Enum from its Choices method.
+//
+// Ported from Django: tests/model_fields/tests.py::ChoicesTests.test_choices_from_enum
+func TestChoicesFromEnum(t *testing.T) {
+	reg := djangotest.NewRegistry(t, djangotest.App("model_fields", &meChoiceful{}))
+	m, ok := reg.ModelOf(&meChoiceful{})
+	djangotest.AssertEqual(t, ok, true)
+	f, ok := m.FieldByName("ChoicesFromEnum")
+	djangotest.AssertEqual(t, ok, true)
+	djangotest.AssertEqual(t, f.EffectiveChoices(), meSuits.Choices())
+}
 
 // Ported from Django: tests/model_fields/tests.py::GetFieldDisplayTests.test_get_FIELD_display_translated
 //

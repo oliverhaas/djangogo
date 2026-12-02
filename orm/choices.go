@@ -497,10 +497,40 @@ func formatChoiceString(v any) string {
 		return strconv.FormatFloat(float64(x), 'g', -1, 32)
 	case float64:
 		return strconv.FormatFloat(x, 'g', -1, 64)
-	case fmt.Stringer:
-		return x.String()
 	default:
+		if s, ok := formatNamedBasic(x); ok {
+			return s
+		}
+		if s, ok := x.(fmt.Stringer); ok {
+			return s.String()
+		}
 		return fmt.Sprint(x)
+	}
+}
+
+// formatNamedBasic formats a value of a named type of a basic kind, such as an
+// enumeration type Suit int, by its kind, so that a String method that returns
+// a label does not replace the value. A time.Duration keeps its String form.
+func formatNamedBasic(v any) (string, bool) {
+	rv := reflect.ValueOf(v)
+	if rv.Type() == reflect.TypeFor[time.Duration]() {
+		return "", false
+	}
+	switch rv.Kind() {
+	case reflect.String:
+		return rv.String(), true
+	case reflect.Bool:
+		return strconv.FormatBool(rv.Bool()), true
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return strconv.FormatInt(rv.Int(), 10), true
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return strconv.FormatUint(rv.Uint(), 10), true
+	case reflect.Float32:
+		return strconv.FormatFloat(rv.Float(), 'g', -1, 32), true
+	case reflect.Float64:
+		return strconv.FormatFloat(rv.Float(), 'g', -1, 64), true
+	default:
+		return "", false
 	}
 }
 

@@ -2105,6 +2105,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   and `get_field()`, list the fields, reverse relations and private fields of
   a model, with `IncludeParents` and `IncludeHidden`. `MetaField.Flags`
   returns Django's field attribute flags, such as `Concrete` and `ManyToOne`.
+- ORM: `Enum` ports `TextChoices` and `IntegerChoices`: names and labels for
+  the constants of a named type, and `Choices` for `Meta.Choices`.
+  `WithEmpty` adds the `__empty__` choice.
 
 ### Changed
 
@@ -2915,6 +2918,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - On SQLite, a pattern lookup on a UUID field with an expression as its
   value, such as `Filter("field__contains", orm.F("value"))`, missed rows
   when the value had hyphens. It now strips them.
+- A choice field of a named integer or string type with a `String` method,
+  such as an enumeration, rendered the `String` text as the option value and
+  selected no option for the stored value.
 
 ### Security
 

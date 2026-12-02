@@ -410,7 +410,31 @@ func fieldInitial(mf *orm.Field, fv reflect.Value) any {
 			return string(x)
 		}
 	}
+	// A named type of a basic kind, such as an enumeration type Suit int,
+	// gives its value as the predeclared type, so that a String method that
+	// returns a label does not replace the value.
+	if t, ok := basicKindTypes[fv.Kind()]; ok && fv.Type() != t && fv.Type() != reflect.TypeFor[time.Duration]() {
+		return fv.Convert(t).Interface()
+	}
 	return v
+}
+
+// basicKindTypes maps a basic kind to its predeclared type.
+var basicKindTypes = map[reflect.Kind]reflect.Type{
+	reflect.String:  reflect.TypeFor[string](),
+	reflect.Bool:    reflect.TypeFor[bool](),
+	reflect.Int:     reflect.TypeFor[int](),
+	reflect.Int8:    reflect.TypeFor[int8](),
+	reflect.Int16:   reflect.TypeFor[int16](),
+	reflect.Int32:   reflect.TypeFor[int32](),
+	reflect.Int64:   reflect.TypeFor[int64](),
+	reflect.Uint:    reflect.TypeFor[uint](),
+	reflect.Uint8:   reflect.TypeFor[uint8](),
+	reflect.Uint16:  reflect.TypeFor[uint16](),
+	reflect.Uint32:  reflect.TypeFor[uint32](),
+	reflect.Uint64:  reflect.TypeFor[uint64](),
+	reflect.Float32: reflect.TypeFor[float32](),
+	reflect.Float64: reflect.TypeFor[float64](),
 }
 
 // setScalar assigns a cleaned value to a struct field, converting between the
