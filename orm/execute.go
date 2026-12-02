@@ -26,14 +26,19 @@ func (db *DB) CreateTable(ctx context.Context, m *Model) error {
 // schema editor does with its deferred SQL. Tables that exist already are an
 // error. A model that Registry.Swap swapped out gets no table, and neither
 // does an unmanaged model (Meta.Unmanaged), as Django's migrate creates none.
+// A model outside models that one of them refers to has its table already.
 func (db *DB) CreateTables(ctx context.Context, models ...*Model) error {
-	created := make(map[*Model]bool, len(models))
+	order := creationOrder(models)
+	pending := make(map[*Model]bool, len(order))
+	for _, m := range order {
+		pending[m] = true
+	}
 	var later []deferredFK
-	for _, m := range creationOrder(models) {
+	for _, m := range order {
 		if m.swapped != "" || m.unmanaged {
 			continue
 		}
-		if err := db.createTable(ctx, m, created, &later); err != nil {
+		if err := db.createTable(ctx, m, pending, &later); err != nil {
 			return err
 		}
 	}
@@ -53,11 +58,11 @@ type deferredFK struct {
 	field *Field
 }
 
-// createTable creates the table of m. With created, which holds the models
-// whose tables CreateTables has created, a ForeignKeyDialect creates the
-// table without its foreign keys when one refers to a table that does not
-// exist yet, and the foreign keys go to later.
-func (db *DB) createTable(ctx context.Context, m *Model, created map[*Model]bool, later *[]deferredFK) error {
+// createTable creates the table of m. With pending, which holds the models
+// whose tables CreateTables has yet to create, a ForeignKeyDialect creates
+// the table without its foreign keys when one refers to one of them, and the
+// foreign keys go to later.
+func (db *DB) createTable(ctx context.Context, m *Model, pending map[*Model]bool, later *[]deferredFK) error {
 	for _, f := range m.LocalFields() {
 		// ColumnType leaves out a database default or a generated clause
 		// without SQL; report it.
@@ -73,7 +78,7 @@ func (db *DB) createTable(ctx context.Context, m *Model, created map[*Model]bool
 		return err
 	}
 	ddl := db.dialect.CreateTableSQL(m)
-	if fk, ok := db.dialect.(ForeignKeyDialect); ok && created != nil && refersAhead(m, created) {
+	if fk, ok := db.dialect.(ForeignKeyDialect); ok && pending != nil && refersAhead(m, pending) {
 		ddl = fk.CreateTableNoForeignKeysSQL(m)
 		for _, f := range m.LocalFields() {
 			if f.Rel != nil && f.Rel.Target != nil && !f.Rel.NoDBConstraint {
@@ -105,14 +110,12 @@ func (db *DB) createTable(ctx context.Context, m *Model, created map[*Model]bool
 			return fmt.Errorf("orm: create table %s: %w", m.Table(), err)
 		}
 	}
-	if created != nil {
-		created[m] = true
-	}
+	delete(pending, m)
 	for _, f := range m.m2mFields {
 		// The table of the parent model creates the through table of an
 		// inherited field.
 		if f.inheritedFrom == nil && f.Rel != nil && f.Rel.AutoCreated && f.Rel.Through != nil {
-			if err := db.createTable(ctx, f.Rel.Through, created, later); err != nil {
+			if err := db.createTable(ctx, f.Rel.Through, pending, later); err != nil {
 				return err
 			}
 		}
@@ -121,13 +124,13 @@ func (db *DB) createTable(ctx context.Context, m *Model, created map[*Model]bool
 }
 
 // refersAhead reports whether a foreign key constraint of m refers to
-// another model whose table is not in created.
-func refersAhead(m *Model, created map[*Model]bool) bool {
+// another model in pending.
+func refersAhead(m *Model, pending map[*Model]bool) bool {
 	for _, f := range m.LocalFields() {
 		if f.Rel == nil || f.Rel.Target == nil || f.Rel.NoDBConstraint {
 			continue
 		}
-		if t := f.Rel.Target.ConcreteModel(); t != m && !created[t] {
+		if t := f.Rel.Target.ConcreteModel(); t != m && pending[t] {
 			return true
 		}
 	}
@@ -137,14 +140,20 @@ func refersAhead(m *Model, created map[*Model]bool) bool {
 // creationOrder sorts models so that a model follows every model its foreign
 // keys and auto-created many-to-many tables reference, keeping the given
 // order otherwise. The members of a reference cycle, and a model that refers
-// to itself, keep the given order among themselves.
+// to itself, keep the given order among themselves. The concrete models of
+// models make up the result; the models they reference outside it are left
+// out.
 func creationOrder(models []*Model) []*Model {
+	in := make(map[*Model]bool, len(models))
+	for _, m := range models {
+		in[m.ConcreteModel()] = true
+	}
 	out := make([]*Model, 0, len(models))
 	state := make(map[*Model]int, len(models)) // 0 new, 1 visiting, 2 done
 	var visit func(m *Model)
 	visit = func(m *Model) {
 		m = m.ConcreteModel()
-		if state[m] != 0 {
+		if !in[m] || state[m] != 0 {
 			return
 		}
 		state[m] = 1

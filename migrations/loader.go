@@ -348,6 +348,17 @@ func (l *Loader) MigratedApps() []string {
 	return out
 }
 
+// UnmigratedApps returns the sorted labels of the installed apps without
+// migrations.
+func (l *Loader) UnmigratedApps() []string {
+	out := make([]string, 0, len(l.unmigratedApps))
+	for app := range l.unmigratedApps {
+		out = append(out, app)
+	}
+	sort.Strings(out)
+	return out
+}
+
 // HasMigrations reports whether app has at least one migration.
 func (l *Loader) HasMigrations(app string) bool { return l.migratedApps[app] }
 

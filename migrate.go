@@ -11,6 +11,7 @@ import (
 
 	"github.com/oliverhaas/djangogo/conf"
 	"github.com/oliverhaas/djangogo/migrations"
+	"github.com/oliverhaas/djangogo/orm"
 )
 
 // errNoDatabase is returned by the commands that need a database.
@@ -143,12 +144,13 @@ func (c *migrateCommand) Run(args []string) error {
 	fs := flag.NewFlagSet("migrate", flag.ContinueOnError)
 	fs.SetOutput(app.Out)
 	fs.Usage = func() {
-		_, _ = fmt.Fprintln(app.Out, "usage: migrate [app_label] [migration_name] [--fake] [--plan] [--prune] [--noinput]")
+		_, _ = fmt.Fprintln(app.Out, "usage: migrate [app_label] [migration_name] [--fake] [--plan] [--prune] [--run-syncdb] [--noinput]")
 		fs.PrintDefaults()
 	}
 	fake := fs.Bool("fake", false, "mark migrations as run without actually running them")
 	showPlan := fs.Bool("plan", false, "show the operations that would be performed, without running them")
 	prune := fs.Bool("prune", false, "delete the rows of the tracking table that name migrations that no longer exist")
+	runSyncdb := fs.Bool("run-syncdb", false, "Creates tables for apps without migrations.")
 	noInput := fs.Bool("noinput", false, "never prompt for input")
 	fs.BoolVar(noInput, "no-input", false, "never prompt for input")
 	database := fs.String("database", conf.DefaultDatabaseAlias,
@@ -181,7 +183,7 @@ func (c *migrateCommand) Run(args []string) error {
 		return err
 	}
 
-	targets, err := c.targets(loader, pos)
+	targets, err := c.targets(loader, pos, *runSyncdb)
 	if err != nil {
 		return err
 	}
@@ -205,7 +207,24 @@ func (c *migrateCommand) Run(args []string) error {
 		return nil
 	}
 
-	c.printTargets(targets, len(pos) == 2)
+	// Ignore --run-syncdb when every app has migrations.
+	var syncLabels []string
+	syncLine := ""
+	if unmigrated := loader.UnmigratedApps(); *runSyncdb && len(unmigrated) > 0 {
+		syncLabels = unmigrated
+		syncLine = "  Synchronize unmigrated apps: " + strings.Join(unmigrated, ", ")
+		if len(pos) > 0 {
+			syncLabels = pos[:1]
+			syncLine = "  Synchronize unmigrated app: " + pos[0]
+		}
+	}
+	c.printTargets(targets, len(pos) == 2, syncLine)
+	if len(syncLabels) > 0 {
+		c.println("Synchronizing apps without migrations:")
+		if err := c.syncApps(ctx, db, syncLabels); err != nil {
+			return err
+		}
+	}
 	c.println("Running migrations:")
 	if len(plan) == 0 {
 		c.println("  No migrations to apply.")
@@ -213,6 +232,8 @@ func (c *migrateCommand) Run(args []string) error {
 		if err != nil {
 			return err
 		}
+		// The apps that --run-syncdb synchronized go without migrations.
+		pending = slices.DeleteFunc(pending, func(label string) bool { return slices.Contains(syncLabels, label) })
 		if len(pending) > 0 {
 			quoted := make([]string, len(pending))
 			for i, label := range pending {
@@ -269,8 +290,9 @@ func (c *migrateCommand) println(line string) {
 
 // targets turns the positional arguments into migration targets: all leaf
 // migrations, the leaves of one app, one named migration, or "zero" for an
-// app without any applied migration.
-func (c *migrateCommand) targets(loader *migrations.Loader, pos []string) ([]migrations.Key, error) {
+// app without any applied migration. With syncdb, the app has to be one
+// without migrations instead.
+func (c *migrateCommand) targets(loader *migrations.Loader, pos []string, syncdb bool) ([]migrations.Key, error) {
 	if len(pos) == 0 {
 		return loader.Graph.LeafNodes(), nil
 	}
@@ -278,7 +300,10 @@ func (c *migrateCommand) targets(loader *migrations.Loader, pos []string) ([]mig
 	if err := c.app.checkAppLabels(loader, []string{label}, 1); err != nil {
 		return nil, err
 	}
-	if !loader.HasMigrations(label) {
+	switch {
+	case syncdb && loader.HasMigrations(label):
+		return nil, commandError(1, "Can't use run_syncdb with app '%s' as it has migrations.", label)
+	case !syncdb && !loader.HasMigrations(label):
 		return nil, commandError(1, "App '%s' does not have migrations.", label)
 	}
 	if len(pos) == 1 {
@@ -346,9 +371,50 @@ func (c *migrateCommand) prune(ctx context.Context, executor *migrations.Executo
 	return nil
 }
 
-// printTargets prints the "Operations to perform" block.
-func (c *migrateCommand) printTargets(targets []migrations.Key, named bool) {
+// syncApps creates the tables of the apps with the labels, as the syncdb
+// phase of Django's migrate does: the tables of their managed concrete
+// models that the routers keep on db and that do not exist yet, in one
+// transaction.
+func (c *migrateCommand) syncApps(ctx context.Context, db *orm.DB, labels []string) error {
+	tables, err := db.TableNames(ctx)
+	if err != nil {
+		return err
+	}
+	var models []*orm.Model
+	if c.app.Models != nil {
+		for _, m := range c.app.Models.Models() {
+			if slices.Contains(labels, m.App()) && !m.AutoCreated() && !slices.Contains(tables, m.Table()) &&
+				db.Router().AllowMigrateModel(db.Alias(), m) {
+				models = append(models, m)
+			}
+		}
+	}
+	c.println("  Creating tables...")
+	return db.Atomic(ctx, func(ctx context.Context) error {
+		var create []*orm.Model
+		for _, m := range models {
+			// A proxy, an unmanaged and a swapped out model get no table.
+			if m.Proxy() || !m.Managed() || m.Swapped() != "" {
+				continue
+			}
+			c.println("    Creating table " + m.Table())
+			create = append(create, m)
+		}
+		if err := db.CreateTables(ctx, create...); err != nil {
+			return err
+		}
+		c.println("    Running deferred SQL...")
+		return nil
+	})
+}
+
+// printTargets prints the "Operations to perform" block, which starts with
+// syncLine unless it is empty.
+func (c *migrateCommand) printTargets(targets []migrations.Key, named bool, syncLine string) {
 	c.println("Operations to perform:")
+	if syncLine != "" {
+		c.println(syncLine)
+	}
 	switch {
 	case !named:
 		set := map[string]bool{}

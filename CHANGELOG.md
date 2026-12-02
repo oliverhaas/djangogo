@@ -2138,6 +2138,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   the dummy backend keeps the results for tests. Task signals and logging,
   `Using`, `GetResult` and `RegisterBackend` for backends of your own are
   included.
+- `migrate --run-syncdb` creates the tables of apps without migrations, as
+  Django's does. `DB.TableNames` lists the tables of a database.
+  `DB.CreateTables` creates only the tables of the models it is given; the
+  tables they refer to must exist.
 
 ### Changed
 

@@ -457,3 +457,108 @@ func TestSqlmigrateNonexistentAppLabel(t *testing.T) {
 	_, err := c.fail("sqlmigrate", "nonexistent_app", "0002")
 	assertCommandError(t, err, nonexistentAppError, 1)
 }
+
+// syncClassroom is Django's unmigrated_app_syncdb.Classroom.
+type syncClassroom struct {
+	ID int64
+}
+
+// Meta gives syncClassroom the table of Django's model.
+func (syncClassroom) Meta() orm.Meta { return orm.Meta{Table: "unmigrated_app_syncdb_classroom"} }
+
+// syncLesson is Django's unmigrated_app_syncdb.Lesson.
+type syncLesson struct {
+	ID        int64
+	Classroom orm.FK[syncClassroom] `orm:"on_delete=cascade"`
+}
+
+// Meta gives syncLesson the table of Django's model.
+func (syncLesson) Meta() orm.Meta { return orm.Meta{Table: "unmigrated_app_syncdb_lesson"} }
+
+// syncUnmigratedModel is Django's unmigrated_app_simple.UnmigratedModel, a
+// model of an app without migrations.
+type syncUnmigratedModel struct {
+	ID int64
+}
+
+// Meta gives syncUnmigratedModel the table of Django's model.
+func (syncUnmigratedModel) Meta() orm.Meta {
+	return orm.Meta{Table: "unmigrated_app_simple_unmigratedmodel"}
+}
+
+// syncdbApp returns Django's unmigrated_app_syncdb test app.
+func syncdbApp() djangotest.AppModels {
+	return djangotest.App("unmigrated_app_syncdb", &syncClassroom{}, &syncLesson{})
+}
+
+// createTableStatements returns the captured statements that create a table.
+func createTableStatements(qc *djangotest.QueryCapture) []string {
+	var out []string
+	for _, q := range qc.Queries() {
+		if strings.Contains(q.SQL, "CREATE TABLE") {
+			out = append(out, q.SQL)
+		}
+	}
+	return out
+}
+
+// Go: the captured statements stand in for the mocked
+// BaseDatabaseSchemaEditor.execute. Besides the two CREATE TABLE statements,
+// the index of the foreign key is created.
+//
+// Ported from Django: tests/migrations/test_commands.py::MigrateTests.test_migrate_syncdb_deferred_sql_executed_with_schemaeditor
+func TestMigrateSyncdbDeferredSQLExecutedWithSchemaeditor(t *testing.T) {
+	djangotest.EachDB(t, nil, func(t *testing.T, db *orm.DB) {
+		c := newCommand(t, db, nil, syncdbApp())
+		qc := djangotest.CaptureQueries(db)
+		stdout := c.call("migrate", "--run-syncdb")
+		qc.Stop()
+		djangotest.AssertEqual(t, len(createTableStatements(qc)), 2)
+		djangotest.AssertIndexExists(t, db, "unmigrated_app_syncdb_lesson", "classroom_id")
+		assertIn(t, stdout, "Synchronize unmigrated apps: unmigrated_app_syncdb")
+		assertIn(t, stdout, "Creating tables...")
+		assertIn(t, stdout, "Creating table unmigrated_app_syncdb_classroom")
+	})
+}
+
+// Ported from Django: tests/migrations/test_commands.py::MigrateTests.test_migrate_syncdb_app_with_migrations
+func TestMigrateSyncdbAppWithMigrations(t *testing.T) {
+	db := djangotest.NewDB(t)
+	c := newCommand(t, db, testMigrations(), djangotest.App("migrations"))
+	_, err := c.fail("migrate", "migrations", "--run-syncdb")
+	assertCommandError(t, err, "Can't use run_syncdb with app 'migrations' as it has migrations.", 1)
+}
+
+// Running migrate --run-syncdb with an app label only creates the tables of
+// that app.
+//
+// Ported from Django: tests/migrations/test_commands.py::MigrateTests.test_migrate_syncdb_app_label
+func TestMigrateSyncdbAppLabel(t *testing.T) {
+	djangotest.EachDB(t, nil, func(t *testing.T, db *orm.DB) {
+		c := newCommand(t, db, nil, syncdbApp(),
+			djangotest.App("unmigrated_app_simple", &syncUnmigratedModel{}))
+		qc := djangotest.CaptureQueries(db)
+		stdout := c.call("migrate", "unmigrated_app_syncdb", "--run-syncdb")
+		qc.Stop()
+		djangotest.AssertEqual(t, len(createTableStatements(qc)), 2)
+		djangotest.AssertIndexExists(t, db, "unmigrated_app_syncdb_lesson", "classroom_id")
+		assertIn(t, stdout, "Synchronize unmigrated app: unmigrated_app_syncdb")
+		djangotest.AssertTableNotExists(t, db, "unmigrated_app_simple_unmigratedmodel")
+	})
+}
+
+// No Django test exists: a second migrate --run-syncdb leaves the existing
+// tables alone, and the synchronized app gets no hint about missing
+// migrations.
+func TestMigrateSyncdbExistingTables(t *testing.T) {
+	djangotest.EachDB(t, nil, func(t *testing.T, db *orm.DB) {
+		c := newCommand(t, db, nil, syncdbApp())
+		c.call("migrate", "--run-syncdb")
+		qc := djangotest.CaptureQueries(db)
+		stdout := c.call("migrate", "--run-syncdb")
+		qc.Stop()
+		djangotest.AssertEqual(t, len(createTableStatements(qc)), 0)
+		assertIn(t, stdout, "Creating tables...")
+		assertNotIn(t, stdout, "have changes")
+	})
+}
