@@ -798,7 +798,7 @@ func validateForeignKeyExists(ctx context.Context, db *DB, f *Field, pk any) err
 		return nil
 	}
 	q := managerQuery(db, target, target.BaseManager()).
-		filter([]any{targetPK.Column, pk, f.Rel.LimitChoicesTo()}, false)
+		filter([]any{attname(targetPK), pk, f.Rel.LimitChoicesTo()}, false)
 	exists, err := queryExists(ctx, q)
 	if err != nil {
 		return err
@@ -845,7 +845,7 @@ func validateUniqueInternal(ctx context.Context, db *DB, m *Model, instance any,
 				// The row gets the database default, Django's
 				// DatabaseDefault, which a lookup resolves to its
 				// expression.
-				filterArgs = append(filterArgs, f.Column, *f.DBDefault)
+				filterArgs = append(filterArgs, attname(f), *f.DBDefault)
 				continue
 			}
 			if f.PrimaryKey && !adding {
@@ -868,7 +868,7 @@ func validateUniqueInternal(ctx context.Context, db *DB, m *Model, instance any,
 					break
 				}
 			}
-			filterArgs = append(filterArgs, f.Column, unwrapped)
+			filterArgs = append(filterArgs, attname(f), unwrapped)
 		}
 		if skipped || len(filterArgs) == 0 {
 			continue
@@ -878,7 +878,7 @@ func validateUniqueInternal(ctx context.Context, db *DB, m *Model, instance any,
 		// the fields; its primary key is the field of m that holds it.
 		q := newQuery(db, uc.model).filter(filterArgs, false)
 		if key := m.keyOf(uc.model); !adding && key != nil && !pkFieldIsZero(key, rv.FieldByIndex(key.Index)) {
-			q = q.filter([]any{uc.model.pk.Column, rv.FieldByIndex(key.Index).Interface()}, true)
+			q = q.filter([]any{attname(uc.model.pk), rv.FieldByIndex(key.Index).Interface()}, true)
 		}
 		exists, err := queryExists(ctx, q)
 		if err != nil {

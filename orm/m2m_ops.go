@@ -26,7 +26,7 @@ func (c *manyCore) normalizeAndDedupePKs(raw []any) ([]any, error) {
 	seen := make(map[any]bool, len(raw))
 	out := make([]any, 0, len(raw))
 	for _, r := range raw {
-		pk, err := normalizeKeyArg(c.db.Registry(), c.targetModel, c.targetKey, r)
+		pk, err := normalizeKeyArg(c.db.Registry(), c.targetModel, c.targetKey, c.targetFK, r)
 		if err != nil {
 			return nil, err
 		}

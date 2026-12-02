@@ -92,6 +92,62 @@ func isForwardToOne(k RelKind) bool { return k == RelFK || k == RelO2O }
 // its column ("author_id"), Django's attname for a relation ("<attr>_id"), or
 // "pk" for the primary key.
 //
+// throughHops returns the hops from the table of the model that fk refers
+// to into the table of through, the through model that declares or inherits
+// fk: one hop when that table holds the column of fk. A through model under
+// multi-table inheritance holds an inherited fk in the table of an ancestor:
+// the hops then join that table and go down the parent links to the table of
+// through, whose rows alone belong to the relation, as the path of Django's
+// inherited foreign key does.
+func throughHops(through *Model, fk *Field, nullable bool) []hop {
+	h := hop{
+		fromColumn: fk.Rel.TargetKey().Column,
+		target:     through,
+		toColumn:   fk.Column,
+		nullable:   nullable,
+		many:       true,
+	}
+	anc := fk.inheritedFrom
+	if anc == nil || through.ConcreteModel() == anc {
+		return []hop{h}
+	}
+	var down []hop
+	for cur := through; cur.ConcreteModel() != anc; {
+		link := cur.parentLink
+		if link == nil {
+			return []hop{h}
+		}
+		parent := link.Rel.Target
+		down = append(down, hop{fromColumn: parent.pk.Column, target: cur, toColumn: link.Column, nullable: nullable})
+		cur = parent
+	}
+	h.target = anc
+	slices.Reverse(down)
+	return append([]hop{h}, down...)
+}
+
+// m2mHops returns the hops of a many-to-many relation through the model
+// through: from the model that in refers to into the table of through, and
+// out of it along out, to the model that out refers to. An out that through
+// inherits under multi-table inheritance first joins the table of the
+// ancestor that holds its column.
+func m2mHops(through *Model, in, out *Field) []hop {
+	hops := throughHops(through, in, true)
+	if anc := out.inheritedFrom; anc != nil && through.ConcreteModel() != anc {
+		up, _ := ancestorHops(through, anc)
+		for i := range up {
+			up[i].nullable = true
+		}
+		hops = append(hops, up...)
+	}
+	return append(hops, hop{
+		fromColumn: out.Column,
+		target:     out.Rel.Target,
+		toColumn:   out.Rel.TargetKey().Column,
+		nullable:   out.Null,
+	})
+}
+
 // Forward M2M fields and reverse relations (reverse FK, O2O, and M2M) are
 // matched when no concrete field of m carries name.
 func lookupName(m *Model, name string) (*Field, *relationPath, bool) {
@@ -122,21 +178,7 @@ func lookupName(m *Model, name string) (*Field, *relationPath, bool) {
 		f.Rel != nil && f.Rel.Target != nil && f.Rel.Target.PrimaryKey() != nil &&
 		f.Rel.Through != nil && f.Rel.SourceField != nil && f.Rel.TargetField != nil {
 		return nil, &relationPath{
-			hops: []hop{
-				{
-					fromColumn: f.Rel.SourceField.Rel.TargetKey().Column,
-					target:     f.Rel.Through,
-					toColumn:   f.Rel.SourceField.Column,
-					nullable:   true,
-					many:       true,
-				},
-				{
-					fromColumn: f.Rel.TargetField.Column,
-					target:     f.Rel.Target,
-					toColumn:   f.Rel.TargetField.Rel.TargetKey().Column,
-					nullable:   f.Rel.TargetField.Null,
-				},
-			},
+			hops:         m2mHops(f.Rel.Through, f.Rel.SourceField, f.Rel.TargetField),
 			target:       f.Rel.Target,
 			through:      f.Rel.Through,
 			throughLocal: f.Rel.TargetField,
@@ -149,21 +191,7 @@ func lookupName(m *Model, name string) (*Field, *relationPath, bool) {
 			rel := rev.Field.Rel
 			if rel != nil && rel.Through != nil && rel.SourceField != nil && rel.TargetField != nil {
 				return nil, &relationPath{
-					hops: []hop{
-						{
-							fromColumn: rel.TargetField.Rel.TargetKey().Column,
-							target:     rel.Through,
-							toColumn:   rel.TargetField.Column,
-							nullable:   true,
-							many:       true,
-						},
-						{
-							fromColumn: rel.SourceField.Column,
-							target:     rev.Source,
-							toColumn:   rel.SourceField.Rel.TargetKey().Column,
-							nullable:   rel.SourceField.Null,
-						},
-					},
+					hops:         m2mHops(rel.Through, rel.TargetField, rel.SourceField),
 					target:       rev.Source,
 					through:      rel.Through,
 					throughLocal: rel.SourceField,
@@ -221,15 +249,13 @@ func lookupParent(m *Model, name string) (*Field, *relationPath, bool) {
 }
 
 // lookupField finds the field of m addressed by name: "pk", an attribute
-// name, a column name, or a relation's attname.
+// name or a relation's attname, as Django's Options.get_field. A column name
+// addresses no field.
 func lookupField(m *Model, name string) (*Field, bool) {
 	if name == "pk" {
 		return m.pk, m.pk != nil
 	}
 	if f, ok := m.byAttr[name]; ok {
-		return f, true
-	}
-	if f, ok := m.byColumn[name]; ok {
 		return f, true
 	}
 	if attr, ok := strings.CutSuffix(name, "_id"); ok {

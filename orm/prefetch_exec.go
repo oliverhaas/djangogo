@@ -400,7 +400,7 @@ func prefetchReverseO2O(
 		// one object, so the order does not matter.
 		base = base.loading(step.rev.Field).clearOrdering()
 		bs := prefetchBatchSize(db)
-		fkFilterKey := step.rev.Field.Column + "__in"
+		fkFilterKey := attname(step.rev.Field) + "__in"
 		for start := 0; start < len(pks); start += bs {
 			chunk := pks[start:min(start+bs, len(pks))]
 			q := base.filter([]any{fkFilterKey, chunk}, false)
@@ -478,7 +478,7 @@ func prefetchReverseFK(
 		// The foreign key matches a row to its parent.
 		base = base.loading(step.rev.Field).withPrefetchSlice(step.rev.Field)
 		bs := prefetchBatchSize(db)
-		fkFilterKey := step.rev.Field.Column + "__in"
+		fkFilterKey := attname(step.rev.Field) + "__in"
 		for start := 0; start < len(pks); start += bs {
 			chunk := pks[start:min(start+bs, len(pks))]
 			q := base.filter([]any{fkFilterKey, chunk}, false)

@@ -288,7 +288,11 @@ func (r *RawQuerySet[T]) fetch(ctx context.Context, each func(row reflect.Value,
 		if to, ok := r.translations[col]; ok {
 			name = to
 		}
-		if f, ok := lookupField(m, name); ok {
+		f, ok := m.byColumn[name]
+		if !ok {
+			f, ok = lookupField(m, name)
+		}
+		if ok {
 			fields[i] = f
 			hasPK = hasPK || f == m.pk
 		}

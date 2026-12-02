@@ -52,9 +52,10 @@ type compiler struct {
 	// empty reports that the filters can match no row. The statement builders
 	// then return errEmptyResultSet, after they validated the rest of the query.
 	empty bool
-	// m2mPrefetchJoin holds the through-table join used by an M2M prefetch
-	// query so rowsStmt selects its parent FK column.
-	m2mPrefetchJoin *join
+	// m2mPrefetchCol is the column of the foreign key of the through model
+	// to the parent in an M2M prefetch query, which rowsStmt selects and a
+	// sliced prefetch partitions by.
+	m2mPrefetchCol *colNode
 	// parent is the compiler of the query that this one is a subquery of, nil
 	// for a query of its own. outerRefs are the references to it, which a
 	// GROUP BY of the parent needs.

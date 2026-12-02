@@ -416,7 +416,7 @@ func (m *RelatedManager[Child]) QuerySet() *QuerySet[Child] {
 	if m.keyErr != nil {
 		return m.managerSet().None()
 	}
-	qs := m.managerSet().Filter(m.rev.Field.Column, m.ownerPK)
+	qs := m.managerSet().Filter(attname(m.rev.Field), m.ownerPK)
 	if m.ownerPtr.IsValid() {
 		qs.q.known = &knownRelated{field: m.rev.Field, key: m.ownerPK, ptr: m.ownerPtr}
 	}
@@ -572,7 +572,7 @@ func (m *RelatedManager[Child]) Add(ctx context.Context, objs ...*Child) error {
 		return err
 	}
 	base := &QuerySet[Child]{q: managerQuery(m.db, m.rev.Source, m.rev.Source.BaseManager())}
-	if _, err := base.Filter("pk__in", pks).Update(ctx, m.rev.Field.Column, m.ownerPK); err != nil {
+	if _, err := base.Filter("pk__in", pks).Update(ctx, attname(m.rev.Field), m.ownerPK); err != nil {
 		return err
 	}
 	for _, obj := range objs {
@@ -643,7 +643,7 @@ func (m *RelatedManager[Child]) RemoveWith(ctx context.Context, objs []*Child, o
 	if err != nil {
 		return err
 	}
-	qs := m.managerSet().Filter(m.rev.Field.Column, m.ownerPK, "pk__in", pks)
+	qs := m.managerSet().Filter(attname(m.rev.Field), m.ownerPK, "pk__in", pks)
 	removed, err := m.detach(ctx, qs, parseManyConfig(opts), pks)
 	if err != nil {
 		return err
@@ -701,7 +701,7 @@ func (m *RelatedManager[Child]) ClearWith(ctx context.Context, opts ...ManyOptio
 	if !m.rev.Field.Null {
 		return fmt.Errorf("orm: cannot clear non-nullable foreign key %s.%s", m.rev.Source.Name(), m.rev.Field.Attr)
 	}
-	qs := m.managerSet().Filter(m.rev.Field.Column, m.ownerPK)
+	qs := m.managerSet().Filter(attname(m.rev.Field), m.ownerPK)
 	_, err := m.detach(ctx, qs, parseManyConfig(opts), nil)
 	return err
 }
@@ -739,7 +739,7 @@ func (m *RelatedManager[Child]) detach(ctx context.Context, qs *QuerySet[Child],
 		}
 		pks, qs = keys, Query[Child](m.db).Filter("pk__in", keys)
 	}
-	if _, err := qs.Update(ctx, m.rev.Field.Column, nil); err != nil {
+	if _, err := qs.Update(ctx, attname(m.rev.Field), nil); err != nil {
 		return nil, err
 	}
 	return pks, nil
@@ -773,7 +773,7 @@ func (m *RelatedManager[Child]) Set(ctx context.Context, objs []*Child, opts ...
 	}
 	err := m.db.Atomic(ctx, func(txCtx context.Context) error {
 		if m.rev.Field.Null {
-			qs := m.managerSet().Filter(m.rev.Field.Column, m.ownerPK)
+			qs := m.managerSet().Filter(attname(m.rev.Field), m.ownerPK)
 			if len(pks) > 0 {
 				qs = qs.Exclude("pk__in", pks)
 			}

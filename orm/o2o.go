@@ -162,7 +162,7 @@ func RelatedOne[Child any](ctx context.Context, db *DB, owner any, name string) 
 			return ptr, nil
 		}
 	}
-	child, err := BaseQuery[Child](db).Get(ctx, rev.Field.Column, ownerPK)
+	child, err := BaseQuery[Child](db).Get(ctx, attname(rev.Field), ownerPK)
 	if err != nil {
 		if errors.Is(err, ErrDoesNotExist) {
 			setReverseOneCacheModel(ownerModel, ownerVal, rev.Name, nil, rev.Source, true)

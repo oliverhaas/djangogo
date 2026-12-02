@@ -377,42 +377,30 @@ func (c *compiler) filterTree() (*whereNode, error) {
 	root := &whereNode{conn: connAnd}
 	var coreJoin *join
 	if mf := c.q.m2mFilter; mf != nil && c.q.model != nil && mf.targetKey != nil {
-		h := hop{
-			fromColumn: mf.targetKey.Column,
-			target:     mf.through,
-			toColumn:   mf.targetFKCol,
-			nullable:   false,
-			many:       true,
-		}
 		// The join is one of its own, as that of Django's core filter of the
 		// manager: an And merge of another manager joins the table again.
-		joins := c.joins.setup([]hop{h}, map[*join]bool{})
-		coreJoin = joins[0]
+		joins := c.joins.setup(throughHops(mf.through, mf.targetFK, false), map[*join]bool{})
+		coreJoin = joins[len(joins)-1]
 		arg, err := bindField(c.d, mf.sourceField, mf.ownerPK)
 		if err != nil {
 			return nil, err
 		}
 		pred := &predicate{
 			lookup: lookupExact,
-			lhs:    colNode{join: joins[0], field: mf.sourceField},
+			lhs:    c.fieldColumn(coreJoin, mf.sourceField),
 			rhs:    []sqlNode{paramNode{value: arg}},
 		}
 		root.children = append(root.children, whereChild{pred: pred})
 	}
 	if mp := c.q.m2mPrefetch; mp != nil && c.q.model != nil && mp.targetKey != nil {
-		h := hop{
-			fromColumn: mp.targetKey.Column,
-			target:     mp.through,
-			toColumn:   mp.targetFK.Column,
-			nullable:   false,
-			many:       true,
-		}
-		joins := c.joins.setup([]hop{h}, nil)
+		joins := c.joins.setup(throughHops(mp.through, mp.targetFK, false), nil)
 		c.joins.demote(joins)
-		c.m2mPrefetchJoin = joins[0]
+		col, up := c.joins.fieldColumn(joins[len(joins)-1], mp.sourceFK, nil)
+		c.joins.demote(up)
+		c.m2mPrefetchCol = &col
 		pred := &predicate{
 			lookup: lookupIn,
-			lhs:    colNode{join: joins[0], field: mp.sourceFK},
+			lhs:    col,
 			rhs:    make([]sqlNode, 0, len(mp.parentPKs)),
 		}
 		for _, pk := range mp.parentPKs {

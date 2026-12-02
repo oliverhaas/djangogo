@@ -2056,6 +2056,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 
 ### Changed
 
+- **BREAKING**: a keyword lookup no longer accepts the column name of a
+  field, such as `Filter("firstname", "John")` for a field with
+  `column=firstname`. It fails with Django's "Cannot resolve keyword" error,
+  as in Django. Use the field name, such as `first_name`. `Raw` still maps
+  the columns of its result to fields by column name.
 - **BREAKING**: on PostgreSQL, a query of rows or values with
   `SelectForUpdate` outside `Atomic` returns an error matched by
   `orm.ErrTransactionManagement`, as in Django. Before, it ran in autocommit
@@ -2808,6 +2813,20 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   primary key has a default, such as a UUID key with `default=uuid4`, ran an
   UPDATE of the parent table before the INSERT. It now inserts directly, as
   Django does.
+- `Add` and `Remove` on a many-to-many relation whose through model has a
+  foreign key with `to_field` to a nullable field, such as a `*string` key,
+  failed with a foreign key error or removed nothing.
+- A many-to-many manager of an unsaved object whose `to_field` key is set
+  inserted through rows for an object without a row. It now fails with
+  Django's error "'Car' instance needs to have a primary key value before a
+  many-to-many relationship can be used". An object whose `to_field` key is
+  nil gets Django's error `"<Car: None>" needs to have a value for field
+  "make"`, and adding such an object gets Django's "Cannot add" error that
+  names the object and the field.
+- Queries on a many-to-many relation whose through model is a child under
+  multi-table inheritance, with a foreign key that it inherits from its
+  parent, failed with a "no such column" error. The manager, filters across
+  the relation and `PrefetchRelated` now join the table of the parent.
 
 ### Security
 

@@ -500,7 +500,7 @@ func (c UniqueConstraint) validate(ctx context.Context, db *DB, m *Model, rv ref
 				// The row gets the database default, Django's
 				// DatabaseDefault, which a lookup resolves to its
 				// expression.
-				args = append(args, f.Column, *f.DBDefault)
+				args = append(args, attname(f), *f.DBDefault)
 				continue
 			}
 			value, isNull, _ := fieldValueState(f, fv.Interface())
@@ -513,9 +513,9 @@ func (c UniqueConstraint) validate(ctx context.Context, db *DB, m *Model, rv ref
 				// equal to NULL in SQL.
 				return nil
 			case isNull:
-				args = append(args, f.Column+lookupSep+lookupIsNull, true)
+				args = append(args, attname(f)+lookupSep+lookupIsNull, true)
 			default:
-				args = append(args, f.Column, value)
+				args = append(args, attname(f), value)
 			}
 		}
 		q = q.filter(args, false)
@@ -558,7 +558,7 @@ func (c UniqueConstraint) validate(ctx context.Context, db *DB, m *Model, rv ref
 		q = q.filter(conds, false)
 	}
 	if pk := m.PrimaryKey(); !adding && pk != nil && !pkFieldIsZero(pk, rv.FieldByIndex(pk.Index)) {
-		q = q.filter([]any{pk.Column, rv.FieldByIndex(pk.Index).Interface()}, true)
+		q = q.filter([]any{attname(pk), rv.FieldByIndex(pk.Index).Interface()}, true)
 	}
 	if c.Condition.empty() {
 		exists, err := queryExists(ctx, q)

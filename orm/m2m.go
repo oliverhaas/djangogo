@@ -419,7 +419,20 @@ func fieldKey(pk *Field, sv reflect.Value) (val any, zero bool) {
 		key := keyed.Key()
 		return key, key == nil
 	}
+	return keyValue(fv)
+}
+
+// keyValue returns the value of fv, the field of a key, reporting whether
+// it is unset. The field of a nullable key, such as the *string of a
+// to_field= target, is unset when nil and holds the value it points at.
+func keyValue(fv reflect.Value) (val any, zero bool) {
 	switch fv.Kind() {
+	case reflect.Pointer:
+		if fv.IsNil() {
+			return nil, true
+		}
+		val, _ = keyValue(fv.Elem())
+		return val, false
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
 		n := fv.Int()
 		return n, n == 0
@@ -434,12 +447,20 @@ func fieldKey(pk *Field, sv reflect.Value) (val any, zero bool) {
 	}
 }
 
+// cannotAddNone returns Django's error for an object of m, the struct value
+// obj, whose value for throughFK, the foreign key of the through model to
+// m, is nil.
+func cannotAddNone(m *Model, obj reflect.Value, throughFK *Field) error {
+	return fmt.Errorf("orm: Cannot add \"<%s: %s>\": the value for field \"%s\" is None", //nolint:revive,staticcheck // Django's message
+		m.Name(), Label(m, obj.Interface()), throughFK.Attr)
+}
+
 // normalizeKeyArg converts a caller-supplied value of the field key of
 // targetModel (int, int64, numeric string, string, UUID, or model instance)
 // into a canonical Go key. The key is the target key of an M2M relation: the
-// primary key, or the field of the to_field of the foreign key of the
-// through model.
-func normalizeKeyArg(reg *Registry, targetModel *Model, key *Field, raw any) (any, error) {
+// primary key, or the field of the to_field of throughFK, the foreign key of
+// the through model to targetModel.
+func normalizeKeyArg(reg *Registry, targetModel *Model, key, throughFK *Field, raw any) (any, error) {
 	if raw == nil {
 		return nil, fmt.Errorf("orm: M2M primary key must not be nil")
 	}
@@ -459,7 +480,7 @@ func normalizeKeyArg(reg *Registry, targetModel *Model, key *Field, raw any) (an
 		case key.PrimaryKey && zero:
 			return nil, fmt.Errorf("orm: cannot add unsaved %s instance; save it first", targetModel.Name())
 		case val == nil:
-			return nil, fmt.Errorf("orm: Cannot add \"%v\": the value for field \"%s\" is None", raw, key.Attr) //nolint:revive,staticcheck // Django's message
+			return nil, cannotAddNone(targetModel, rv, throughFK)
 		}
 		return val, nil
 	}

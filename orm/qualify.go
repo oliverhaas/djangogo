@@ -164,16 +164,16 @@ func (c *compiler) addPrefetchSlice() error {
 	ps := c.q.prefetchSlice
 	var parent sqlNode
 	if ps.parentKey != nil {
-		n, err := c.resolveExpr(F(ps.parentKey.Column))
+		n, err := c.resolveExpr(F(attname(ps.parentKey)))
 		if err != nil {
 			return err
 		}
 		parent = n
 	} else {
-		if c.m2mPrefetchJoin == nil {
+		if c.m2mPrefetchCol == nil {
 			return errors.New("orm: a sliced prefetch queryset of a many-to-many relation has no join to the through table")
 		}
-		parent = colNode{join: c.m2mPrefetchJoin, field: c.q.m2mPrefetch.sourceFK}
+		parent = *c.m2mPrefetchCol
 	}
 	order, err := c.resolveOrder(nil)
 	if err != nil {

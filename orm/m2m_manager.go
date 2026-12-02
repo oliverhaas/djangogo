@@ -10,12 +10,12 @@ import (
 // m2mCoreFilter restricts a QuerySet to rows linked to one owner through an
 // M2M intermediate table.
 type m2mCoreFilter struct {
-	through     *Model
-	targetFKCol string
-	sourceFKCol string
+	through *Model
+	// targetFK is the foreign key of through to the queried model and
+	// sourceField the one to the owner.
+	targetFK    *Field
 	sourceField *Field
-	// targetKey is the field of the queried model that the column
-	// targetFKCol refers to.
+	// targetKey is the field of the queried model that targetFK refers to.
 	targetKey *Field
 	ownerPK   any
 	// sticky is the index of the Filter or Exclude call that follows the
@@ -113,8 +113,7 @@ func (c *manyCore) ownerRows() *query {
 	q := c.managerRows().clone()
 	q.m2mFilter = &m2mCoreFilter{
 		through:     c.through,
-		targetFKCol: c.targetFK.Column,
-		sourceFKCol: c.sourceFK.Column,
+		targetFK:    c.targetFK,
 		sourceField: c.sourceFK,
 		targetKey:   c.targetKey,
 		ownerPK:     c.ownerPK,
@@ -221,10 +220,19 @@ func newManyCore(db *DB, owner any, name string, wantTarget reflect.Type) manyCo
 	// declares the relation, which for an owner with parent models is the
 	// key of a parent, or to the field of the to_field of sourceFK, Django's
 	// related_val.
-	ownerPK, zero := fieldKey(ownerModel.relatedKeyOf(sourceFK.Rel), ownerVal)
+	ownerKey := ownerModel.relatedKeyOf(sourceFK.Rel)
+	ownerPK, zero := fieldKey(ownerKey, ownerVal)
 	if zero {
 		core.err = fmt.Errorf(
-			"orm: '%s' instance needs to have a primary key value before this many-to-many relationship can be used",
+			"orm: \"<%s: %s>\" needs to have a value for field \"%s\" before this many-to-many relationship can be used",
+			ownerModel.Name(), Label(ownerModel, ownerVal.Interface()), ownerKey.Attr,
+		)
+		return core
+	}
+	// Django requires the primary key even of a relation with to_field=.
+	if _, zero := fieldKey(ownerModel.PrimaryKey(), ownerVal); zero {
+		core.err = fmt.Errorf(
+			"orm: '%s' instance needs to have a primary key value before a many-to-many relationship can be used",
 			ownerModel.Name(),
 		)
 		return core
@@ -433,7 +441,7 @@ func (m *ManyManager[T]) AddWith(ctx context.Context, objs []*T, opts ...ManyOpt
 	if m.core.err != nil {
 		return m.core.err
 	}
-	pks, err := extractObjKeys(m.core.targetModel, m.core.targetKey, objs)
+	pks, err := extractObjKeys(m.core.targetModel, m.core.targetKey, m.core.targetFK, objs)
 	if err != nil {
 		return err
 	}
@@ -456,7 +464,7 @@ func (m *ManyManager[T]) Remove(ctx context.Context, objs ...*T) error {
 	if m.core.err != nil {
 		return m.core.err
 	}
-	pks, err := extractObjKeys(m.core.targetModel, m.core.targetKey, objs)
+	pks, err := extractObjKeys(m.core.targetModel, m.core.targetKey, m.core.targetFK, objs)
 	if err != nil {
 		return err
 	}
@@ -480,7 +488,7 @@ func (m *ManyManager[T]) Set(ctx context.Context, objs []*T, opts ...ManyOption)
 	if m.core.err != nil {
 		return m.core.err
 	}
-	pks, err := extractObjKeys(m.core.targetModel, m.core.targetKey, objs)
+	pks, err := extractObjKeys(m.core.targetModel, m.core.targetKey, m.core.targetFK, objs)
 	if err != nil {
 		return err
 	}
@@ -610,19 +618,21 @@ func toAnyOptions(opts []ManyOption) []any {
 }
 
 // extractObjKeys extracts the values of the field key, the target key of an
-// M2M relation, from saved *T pointers.
-func extractObjKeys[T any](model *Model, key *Field, objs []*T) ([]any, error) {
+// M2M relation, from saved *T pointers. throughFK is the foreign key of the
+// through model to model.
+func extractObjKeys[T any](model *Model, key, throughFK *Field, objs []*T) ([]any, error) {
 	keys := make([]any, len(objs))
 	for i, obj := range objs {
 		if obj == nil {
 			return nil, fmt.Errorf("orm: M2M operation requires non-nil %s instances", model.Name())
 		}
-		val, zero := fieldKey(key, reflect.ValueOf(obj).Elem())
+		sv := reflect.ValueOf(obj).Elem()
+		val, zero := fieldKey(key, sv)
 		switch {
 		case key.PrimaryKey && zero:
 			return nil, fmt.Errorf("orm: %s instance isn't saved; save it before adding to an M2M relation", model.Name())
 		case val == nil:
-			return nil, fmt.Errorf("orm: Cannot add \"%v\": the value for field \"%s\" is None", obj, key.Attr) //nolint:revive,staticcheck // Django's message
+			return nil, cannotAddNone(model, sv, throughFK)
 		}
 		keys[i] = val
 	}

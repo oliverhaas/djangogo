@@ -169,7 +169,7 @@ func performDateChecks(ctx context.Context, db *DB, m *Model, rv reflect.Value, 
 
 		q := newQuery(db, m).filter(filterArgs, false)
 		if !adding && pk != nil && !pkFieldIsZero(pk, rv.FieldByIndex(pk.Index)) {
-			q = q.filter([]any{pk.Column, rv.FieldByIndex(pk.Index).Interface()}, true)
+			q = q.filter([]any{attname(pk), rv.FieldByIndex(pk.Index).Interface()}, true)
 		}
 		exists, err := queryExists(ctx, q)
 		if err != nil {

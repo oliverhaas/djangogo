@@ -36,6 +36,9 @@ type m2mArticle struct {
 	Authors      orm.M2M[m2mUser] `orm:"through=m2mUserArticle"`
 }
 
+// String returns the headline, as Django's Article.__str__ does.
+func (a m2mArticle) String() string { return a.Headline }
+
 // Meta sets the headline ordering and the default manager of Django's
 // many_to_many.Article.
 func (m2mArticle) Meta() orm.Meta {
@@ -180,9 +183,8 @@ func TestManyToManyAdd(t *testing.T) {
 		// Unsaved instance cannot use M2M relationship.
 		a5 := &m2mArticle{Headline: "Django lets you create web apps easily"}
 		err := orm.Many[m2mPublication](db, a5, "publications").Add(ctx, f.p1)
-		if err == nil || !strings.Contains(err.Error(), "needs to have a primary key value") {
-			t.Fatalf("unsaved Add error = %v, want primary key error", err)
-		}
+		assertErrorContains(t, err, `"<m2mArticle: Django lets you create web apps easily>" needs to have `+
+			`a value for field "id" before this many-to-many relationship can be used`)
 
 		// Save and associate.
 		if err := orm.Query[m2mArticle](db).Save(ctx, a5); err != nil {

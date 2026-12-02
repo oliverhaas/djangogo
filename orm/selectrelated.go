@@ -246,10 +246,10 @@ func (c *compiler) rowsItems() ([]selectItem, *rowPlan, error) {
 	q := c.q
 	plan := &rowPlan{dialect: c.d, model: q.model}
 	items := make([]selectItem, 0, len(q.model.fields)+1)
-	if c.m2mPrefetchJoin != nil && q.m2mPrefetch != nil {
+	if c.m2mPrefetchCol != nil && q.m2mPrefetch != nil {
 		srcFK := q.m2mPrefetch.sourceFK
 		items = append(items, selectItem{
-			node:  colNode{join: c.m2mPrefetchJoin, field: srcFK},
+			node:  *c.m2mPrefetchCol,
 			alias: "_prefetch_related_val_" + srcFK.Column,
 		})
 		plan.prefetchParentField = q.m2mPrefetch.parentPKField
