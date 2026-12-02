@@ -126,22 +126,17 @@ func (e *SchemaEditor) dropAutoThroughTables(ctx context.Context, state *Project
 
 // alterM2MField applies database changes for an AlterField or RenameField on an
 // M2M field (renaming or updating its auto-created join table when needed).
+// Like Django, it refuses to turn an M2M field into another field or back,
+// and to add or remove a through model, which would drop or create the join
+// table and lose its rows.
 func (e *SchemaEditor) alterM2MField(ctx context.Context, from, to *ProjectState, oldMS, newMS *ModelState, oldF, newF FieldState) error {
 	switch {
-	case !oldF.HasAutoThrough() && !newF.HasAutoThrough():
+	case oldF.IsManyToMany() != newF.IsManyToMany() || oldF.HasAutoThrough() != newF.HasAutoThrough():
+		return fmt.Errorf("Cannot alter field %s.%s into %s.%s - they are not compatible types (you cannot alter to or from M2M fields, or add or remove through= on M2M fields)", //nolint:revive,staticcheck // Django's message
+			oldMS.Label(), oldF.Attr(), newMS.Label(), newF.Attr())
+	case !oldF.HasAutoThrough():
+		// Both sides have through models; this is a no-op.
 		return nil
-	case oldF.HasAutoThrough() && !newF.HasAutoThrough():
-		oldTh, err := autoThroughModelState(from, oldMS, oldF)
-		if err != nil {
-			return err
-		}
-		return e.deleteTable(ctx, oldTh.Table)
-	case !oldF.HasAutoThrough() && newF.HasAutoThrough():
-		newTh, err := autoThroughModelState(to, newMS, newF)
-		if err != nil {
-			return err
-		}
-		return e.createModel(ctx, to, newTh)
 	}
 
 	oldTh, err := autoThroughModelState(from, oldMS, oldF)

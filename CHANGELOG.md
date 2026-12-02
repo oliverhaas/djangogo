@@ -2010,6 +2010,7 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - `djangotest.AssertIn`, Django's `assertIn` on a list, and
   `djangotest.ConstraintsForColumn` and `djangotest.ConstraintOpclasses`,
   Django's `get_constraints_for_column` and `get_constraint_opclasses`.
+- `djangotest.TableColumns` returns the sorted column names of a table.
 
 ### Changed
 
@@ -2735,6 +2736,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   for example an index created by hand. The schema editor now drops every
   plain single-column index of the column except those of `Meta.Indexes`,
   as Django does.
+- An `AlterField` that added or removed the through model of a many-to-many
+  field dropped or created the join table, so its rows were lost. It now
+  fails with Django's "they are not compatible types" error, as does an
+  `AlterField` that turns a many-to-many field into another field. Make such
+  a change with a `RunSQL` whose `StateOperations` hold the `AlterField`.
 
 ### Security
 

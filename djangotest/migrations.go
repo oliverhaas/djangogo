@@ -3,6 +3,7 @@ package djangotest
 import (
 	"context"
 	"database/sql"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -62,6 +63,13 @@ func schemaTableExists(t TB, db *orm.DB, table string) bool {
 	var n int
 	schemaRows(t, db, query, []any{table}, func(rows *sql.Rows) error { return rows.Scan(&n) })
 	return n > 0
+}
+
+// TableColumns returns the sorted names of the columns of table, the keys of
+// Django's column_classes.
+func TableColumns(t TB, db *orm.DB, table string) []string {
+	t.Helper()
+	return slices.Sorted(maps.Keys(schemaColumns(t, db, table)))
 }
 
 // schemaColumns returns the columns of a table mapped to whether they accept

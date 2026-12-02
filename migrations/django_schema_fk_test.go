@@ -102,8 +102,10 @@ func TestSchemaM2MDBConstraint(t *testing.T) {
 }
 
 // No Go counterpart: tests/schema/tests.py::SchemaTests.test_m2m_db_constraint_custom
-// and test_m2m_db_constraint_inherited repeat test_m2m_db_constraint with
-// subclasses of ManyToManyField, which Go has no counterpart of.
+// No Go counterpart: tests/schema/tests.py::SchemaTests.test_m2m_db_constraint_inherited
+//
+// Go: both repeat test_m2m_db_constraint with a custom M2M field class and a
+// subclass of ManyToManyField, which Go has no counterpart of.
 
 // No Django test exists: turning db_constraint off and on again on an M2M
 // field drops and adds the foreign keys of its auto-created join table.
