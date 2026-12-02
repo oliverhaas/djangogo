@@ -86,6 +86,8 @@ func defaultLabel(m *Model, instance any) string {
 
 // pkValue returns the primary-key value of instance via reflection, or an empty
 // string when the model has no primary key or instance is not a usable struct.
+// An unset key shows as Django's None: a zero auto key, a nil pointer, or a
+// relation without a key.
 func pkValue(m *Model, instance any) any {
 	pk := m.PrimaryKey()
 	if pk == nil {
@@ -101,5 +103,15 @@ func pkValue(m *Model, instance any) any {
 	if v.Kind() != reflect.Struct {
 		return ""
 	}
-	return v.FieldByIndex(pk.Index).Interface()
+	fv := v.FieldByIndex(pk.Index)
+	if keyed, ok := fv.Interface().(interface{ Key() any }); ok && pk.Rel != nil {
+		if key := keyed.Key(); key != nil {
+			return key
+		}
+		return "None"
+	}
+	if (pk.Kind == KindAuto || fv.Kind() == reflect.Pointer) && fv.IsZero() {
+		return "None"
+	}
+	return fv.Interface()
 }

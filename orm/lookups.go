@@ -148,15 +148,17 @@ func matchingChars(a, b string) int {
 // matching lookups (iexact, contains, icontains, startswith, istartswith,
 // endswith, iendswith, regex, iregex), which is where SQLite and PostgreSQL
 // differ. lhs is the rendered column or expression and rhs the placeholder of
-// the pattern. The pattern of every lookup but regex and iregex is a LIKE
-// pattern in which the ORM has already escaped "%", "_", and "\" with a
-// backslash.
+// the pattern. internalType is the Django field class name of the column,
+// such as "GenericIPAddressField", or "" when lhs is an expression; it is
+// the internal_type of Django's lookup_cast. The pattern of every lookup but
+// regex and iregex is a LIKE pattern in which the ORM has already escaped
+// "%", "_", and "\" with a backslash.
 //
 // A dialect that does not implement the interface, or returns ok false, gets
 // the portable form `lhs LIKE rhs ESCAPE '\'`. The regex lookups have no
 // portable form and are an error on such a dialect.
 type LookupDialect interface {
-	LookupSQL(lookup, lhs, rhs string) (sql string, ok bool)
+	LookupSQL(lookup, internalType, lhs, rhs string) (sql string, ok bool)
 }
 
 // parseLookup splits a filter key into the field path and the lookup. A key
@@ -279,7 +281,7 @@ func (p *predicate) render(w *sqlWriter) {
 	default:
 		lhs := w.capture(func() { p.lhs.render(w) })
 		rhs := w.capture(func() { p.rhs[0].render(w) })
-		w.write(patternSQL(w.d, p.lookup, lhs, rhs))
+		w.write(patternSQL(w.d, p.lookup, lookupInternalType(p.lhs), lhs, rhs))
 	}
 }
 
@@ -303,11 +305,21 @@ func (p *predicate) renderIn(w *sqlWriter) {
 	w.write(")")
 }
 
+// lookupInternalType returns the Django field class name of the column that
+// n reads, Django's lhs.output_field.get_internal_type(), or "" when n is an
+// expression.
+func lookupInternalType(n sqlNode) string {
+	if c, ok := n.(colNode); ok && c.field != nil {
+		return c.field.InternalType()
+	}
+	return ""
+}
+
 // patternSQL returns the SQL of a pattern lookup for dialect d, falling back
 // to the portable LIKE form.
-func patternSQL(d Dialect, lookup, lhs, rhs string) string {
+func patternSQL(d Dialect, lookup, internalType, lhs, rhs string) string {
 	if ld, ok := d.(LookupDialect); ok {
-		if s, ok := ld.LookupSQL(lookup, lhs, rhs); ok {
+		if s, ok := ld.LookupSQL(lookup, internalType, lhs, rhs); ok {
 			return s
 		}
 	}
@@ -320,7 +332,7 @@ func supportsRegex(d Dialect) bool {
 	if !ok {
 		return false
 	}
-	_, ok = ld.LookupSQL(lookupRegex, "x", "y")
+	_, ok = ld.LookupSQL(lookupRegex, "", "x", "y")
 	return ok
 }
 

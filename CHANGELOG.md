@@ -2117,6 +2117,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - The registration error for a `to_field` that the target model inherits
   from its parent has Django's text: "'app.Model.field' refers to field
   'key' which is not local to model 'app.Target'.".
+- **BREAKING**: `orm.LookupDialect.LookupSQL` takes the Django field class
+  name of the column as its second argument, Django's `internal_type` of
+  `lookup_cast`. A custom dialect adds the parameter.
 - **BREAKING**: a keyword lookup no longer accepts the column name of a
   field, such as `Filter("firstname", "John")` for a field with
   `column=firstname`. It fails with Django's "Cannot resolve keyword" error,
@@ -2493,6 +2496,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 
 ### Fixed
 
+- ORM: on PostgreSQL, `contains` and the other text lookups on an IP address
+  field matched the subnet mask: `submitted_from__contains="32"` matched
+  every IPv4 address. They read the address through `HOST()`, as in Django.
+- `orm.Label` of an unsaved instance showed its auto primary key as 0. It
+  shows "None", as Django's "Default object (None)".
 - ORM: on PostgreSQL, filtering a bool field with `1` or `"1"` failed with an
   encoding error. Bool and float lookup values convert as in Django's
   `get_prep_value`.

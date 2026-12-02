@@ -45,7 +45,7 @@ func (Dialect) Features() orm.Features {
 // form: SQLite's LIKE ignores the case of ASCII letters only, so the
 // case-sensitive lookups (contains, startswith, endswith) match ASCII letters
 // of either case, as they do in Django on SQLite.
-func (Dialect) LookupSQL(lookup, lhs, rhs string) (string, bool) {
+func (Dialect) LookupSQL(lookup, _, lhs, rhs string) (string, bool) {
 	switch lookup {
 	case "regex":
 		return lhs + " REGEXP " + rhs, true

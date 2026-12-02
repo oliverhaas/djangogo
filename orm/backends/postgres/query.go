@@ -51,16 +51,22 @@ func (Dialect) Features() orm.Features {
 // to text so that the lookups also work on a non-text column, and the
 // case-insensitive ones compare the upper-cased sides, because LIKE is
 // case-sensitive on PostgreSQL. The regex lookups use the POSIX operators.
-func (Dialect) LookupSQL(lookup, lhs, rhs string) (string, bool) {
+// An IP address column reads through HOST(), which leaves out the subnet
+// mask that its text form ends with, as Django's lookup_cast does.
+func (Dialect) LookupSQL(lookup, internalType, lhs, rhs string) (string, bool) {
+	text := lhs + "::text"
+	if internalType == "GenericIPAddressField" {
+		text = "HOST(" + lhs + ")"
+	}
 	switch lookup {
 	case "contains", "startswith", "endswith":
-		return lhs + `::text LIKE ` + rhs + ` ESCAPE '\'`, true
+		return text + ` LIKE ` + rhs + ` ESCAPE '\'`, true
 	case "iexact", "icontains", "istartswith", "iendswith":
-		return `UPPER(` + lhs + `::text) LIKE UPPER(` + rhs + `) ESCAPE '\'`, true
+		return `UPPER(` + text + `) LIKE UPPER(` + rhs + `) ESCAPE '\'`, true
 	case "regex":
-		return lhs + "::text ~ " + rhs, true
+		return text + " ~ " + rhs, true
 	case "iregex":
-		return lhs + "::text ~* " + rhs, true
+		return text + " ~* " + rhs, true
 	default:
 		return "", false
 	}
