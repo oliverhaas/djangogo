@@ -603,10 +603,26 @@ func (e *SchemaEditor) removeField(ctx context.Context, from, to *ProjectState, 
 		}
 		return e.deleteTable(ctx, th.Table)
 	}
-	if e.isSQLite() {
+	if e.isSQLite() && !sqliteCanDropColumn(oldMS, f) {
 		return e.remakeTable(ctx, to, oldMS, newMS, nil)
 	}
 	return e.Execute(ctx, "ALTER TABLE "+e.q(oldMS.Table)+" DROP COLUMN "+e.q(f.Column))
+}
+
+// sqliteCanDropColumn reports whether SQLite drops the column of f with ALTER
+// TABLE DROP COLUMN, which refuses a primary key, a unique or indexed column,
+// a foreign key and a column that an index, a constraint or a generated
+// column names. As in Django, such a field remakes the table instead. A model
+// with indexes, constraints, unique_together or generated fields of its own
+// also remakes it, because their expressions are not inspected here.
+func sqliteCanDropColumn(ms *ModelState, f FieldState) bool {
+	if uniqueField(f) || indexedField(f) || f.IsRelation() || f.Generated != nil {
+		return false
+	}
+	if len(ms.Indexes) > 0 || len(ms.Constraints) > 0 || len(ms.UniqueTogether) > 0 {
+		return false
+	}
+	return !slices.ContainsFunc(ms.Fields, func(other FieldState) bool { return other.Generated != nil })
 }
 
 // schemaEqual reports whether two fields produce the same column apart from

@@ -2369,6 +2369,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - `Filter` with a map, such as `Filter(map[string]any{"note": "n1"})`, now
   fails with Django's message "cannot parse keyword query as dict", in place
   of the message about alternating keys and values.
+- On SQLite, a `RemoveField` of a plain column runs `ALTER TABLE ... DROP
+  COLUMN` and no longer copies the whole table, as in Django. A primary key,
+  a unique, indexed or foreign key column, and a model with indexes,
+  constraints, `UniqueTogether` or generated fields still remake the table.
 
 ### Fixed
 
