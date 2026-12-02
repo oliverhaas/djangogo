@@ -506,7 +506,7 @@ func (s *AdminSite) EachContext(r *http.Request) map[string]any {
 		"is_popup":                 false,
 		"is_nav_sidebar_enabled":   s.EnableNavSidebar,
 		"prefix":                   s.prefix(),
-		"user_has_usable_password": u != nil && u.IsAuthenticated() && u.HasUsablePassword(),
+		"user_has_usable_password": u.IsAuthenticated() && u.HasUsablePassword(),
 	}
 }
 
