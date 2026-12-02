@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/oliverhaas/djangogo/checks"
 	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/orm"
 )
@@ -227,6 +228,13 @@ func TestFlatChoices(t *testing.T) {
 	djangotest.AssertEqual(t, flatCall[0].Value, "0")
 	djangotest.AssertEqual(t, flatCall[1].Value, "1")
 	djangotest.AssertEqual(t, flatCall[2].Value, "2")
+}
+
+// Ported from Django: tests/model_fields/tests.py::ChoicesTests.test_check
+func TestChoicesCheck(t *testing.T) {
+	reg := djangotest.NewRegistry(t, djangotest.App("model_fields", &choicefulModel{}))
+	msgs := checks.Default.Run(&checks.Context{Models: reg}, checks.RunOptions{Tags: []string{checks.TagModels}})
+	djangotest.AssertEqual(t, len(msgs), 0)
 }
 
 // Ported from Django: tests/model_fields/tests.py::ChoicesTests.test_invalid_choice

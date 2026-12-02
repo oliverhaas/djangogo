@@ -2089,6 +2089,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   longer counts as changed.
 - `ModelMultipleChoiceField.ToGo` returns the selected rows of a list of
   keys with one query, Django's `to_python`.
+- The model form option `forms.WithChoicesFieldClass` builds the form field
+  of a model field with choices with another constructor, such as
+  `forms.NewTypedMultipleChoiceField`, Django's
+  `Field.formfield(choices_form_class=)`.
 
 ### Changed
 

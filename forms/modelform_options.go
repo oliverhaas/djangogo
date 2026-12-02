@@ -17,6 +17,9 @@ import (
 //	Meta.error_messages  WithErrorMessages, once per field
 //	Meta.field_classes   WithFieldClass, once per field
 //
+// WithChoicesFieldClass is the choices_form_class argument of Django's
+// Field.formfield.
+//
 // A field is named by its attribute name ("created_at"); the Go field name
 // ("CreatedAt") is accepted as well.
 type ModelFormOption func(*modelFormConfig)
@@ -44,6 +47,7 @@ type modelFormConfig struct {
 	formFields    map[string]Field
 	factories     map[string]fieldFactory
 	classes       map[string]fieldClass
+	choiceClasses map[string]fieldClass
 	extraOptions  map[string][]FieldOption
 	callback      func(mf *orm.Field, f Field) Field
 	cleaners      []func(*Form) error
@@ -150,10 +154,23 @@ func WithFormField(field string, f Field) ModelFormOption {
 //
 // Unlike WithFormField, the field is part of the form only when WithFields
 // and WithExclude select it. A field with choices keeps its TypedChoiceField,
-// as in Django. A relation keeps its choice field, where Django uses class:
-// use WithQuerySet or WithFormField for it.
+// as in Django; WithChoicesFieldClass replaces it. A relation keeps its
+// choice field, where Django uses class: use WithQuerySet or WithFormField
+// for it.
 func WithFieldClass[F Field](field string, class func(opts ...FieldOption) F) ModelFormOption {
 	return func(c *modelFormConfig) { c.classes[field] = Class(class) }
+}
+
+// WithChoicesFieldClass builds the form field of a model field with choices
+// with class instead of NewTypedChoiceField, Django's
+// Field.formfield(choices_form_class=). class receives the choices, the
+// coercion and the empty value of the TypedChoiceField:
+//
+//	forms.WithChoicesFieldClass("sizes", forms.NewTypedMultipleChoiceField)
+//
+// A field without choices ignores it.
+func WithChoicesFieldClass[F Field](field string, class func(opts ...FieldOption) F) ModelFormOption {
+	return func(c *modelFormConfig) { c.choiceClasses[field] = Class(class) }
 }
 
 // WithFieldOptions adds options to the form field of a model field, the
@@ -246,6 +263,7 @@ func newModelFormConfig(m *orm.Model, opts []ModelFormOption) *modelFormConfig {
 		formFields:    map[string]Field{},
 		factories:     map[string]fieldFactory{},
 		classes:       map[string]fieldClass{},
+		choiceClasses: map[string]fieldClass{},
 		extraOptions:  map[string][]FieldOption{},
 		fieldCleaners: map[string]func(*Form, any) (any, error){},
 	}
@@ -315,6 +333,7 @@ func (c *modelFormConfig) normalize(m *orm.Model) {
 	c.formFields = renamed(m, c.formFields)
 	c.factories = renamed(m, c.factories)
 	c.classes = renamed(m, c.classes)
+	c.choiceClasses = renamed(m, c.choiceClasses)
 	c.extraOptions = renamed(m, c.extraOptions)
 	c.fieldCleaners = renamed(m, c.fieldCleaners)
 }

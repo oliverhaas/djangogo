@@ -56,3 +56,92 @@ func TestModelFieldShowHiddenInitial(t *testing.T) {
 	formField = mfFormField(t, &mfChoicesModel{}, "Field", forms.ShowHiddenInitial(false))
 	djangotest.AssertEqual(t, formField.Base().ShowHiddenInitial, false)
 }
+
+// mfCharChoices has the field models.CharField(choices=[("a", "a")]) of
+// Django's test_choices_form_class and test_formfield_disabled.
+type mfCharChoices struct {
+	ID    int64
+	Field string `orm:"max_length=10"`
+}
+
+// Meta gives Field the choice "a".
+func (mfCharChoices) Meta() orm.Meta {
+	return orm.Meta{Choices: map[string][]orm.Choice{"Field": {orm.ChoiceOf("a", "a")}}}
+}
+
+// Ported from Django: tests/model_fields/tests.py::BasicFieldTests.test_choices_form_class
+func TestModelFieldChoicesFormClass(t *testing.T) {
+	// Can supply a custom choices form class to Field.formfield().
+	m, err := orm.NewRegistry().RegisterApp("model_fields", &mfCharChoices{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	form := forms.FromModel(m, forms.WithFields("field"),
+		forms.WithChoicesFieldClass("field", forms.NewTypedMultipleChoiceField))
+	if err := form.Err(); err != nil {
+		t.Fatal(err)
+	}
+	def, _ := form.FieldDef("field")
+	if _, ok := def.(*forms.TypedMultipleChoiceField); !ok {
+		t.Fatalf("form field is %T, want *forms.TypedMultipleChoiceField", def)
+	}
+}
+
+// Ported from Django: tests/model_fields/tests.py::BasicFieldTests.test_formfield_disabled
+func TestModelFieldFormFieldDisabled(t *testing.T) {
+	// Field.formfield() sets disabled for fields with choices.
+	formField := mfFormField(t, &mfCharChoices{}, "Field", forms.Disabled())
+	djangotest.AssertEqual(t, formField.Base().Disabled, true)
+}
+
+// mfChoiceful has the fields of Django's tests/model_fields/models.py::Choiceful
+// that test_formfield reads.
+type mfChoiceful struct {
+	ID                  int64
+	NoChoices           *int `orm:"null"`
+	EmptyChoices        *int `orm:"null"`
+	WithChoices         *int `orm:"null"`
+	WithChoicesGrouped  *int `orm:"null"`
+	EmptyChoicesBool    bool
+	EmptyChoicesText    string `orm:"type=text"`
+	ChoicesFromCallable int
+}
+
+// Meta declares empty, flat, grouped and callable choices.
+func (mfChoiceful) Meta() orm.Meta {
+	return orm.Meta{
+		Choices: map[string][]orm.Choice{
+			"EmptyChoices":       {},
+			"EmptyChoicesBool":   {},
+			"EmptyChoicesText":   {},
+			"WithChoices":        {orm.ChoiceOf(1, "A")},
+			"WithChoicesGrouped": {orm.ChoiceGroup("Thing", orm.ChoiceOf(1, "A"))},
+		},
+		ChoicesFunc: map[string]func() []orm.Choice{
+			"ChoicesFromCallable": func() []orm.Choice {
+				return []orm.Choice{orm.ChoiceOf(0, "0"), orm.ChoiceOf(1, "1"), orm.ChoiceOf(2, "2")}
+			},
+		},
+	}
+}
+
+// Ported from Django: tests/model_fields/tests.py::ChoicesTests.test_formfield
+//
+// Go: TypedChoiceField stands in for Django's ChoiceField subclass check.
+func TestChoicesFormField(t *testing.T) {
+	noChoices := mfFormField(t, &mfChoiceful{}, "NoChoices")
+	if _, ok := noChoices.(*forms.IntegerField); !ok {
+		t.Fatalf("NoChoices form field is %T, want *forms.IntegerField", noChoices)
+	}
+	for _, name := range []string{
+		"EmptyChoices", "EmptyChoicesBool", "EmptyChoicesText", "WithChoices",
+		"WithChoicesGrouped", "ChoicesFromCallable",
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := mfFormField(t, &mfChoiceful{}, name)
+			if _, ok := f.(*forms.TypedChoiceField); !ok {
+				t.Fatalf("form field is %T, want *forms.TypedChoiceField", f)
+			}
+		})
+	}
+}

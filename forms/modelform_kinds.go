@@ -32,9 +32,10 @@ var (
 // formFieldFor returns the form field of a model field, Django's
 // Field.formfield, or nil for a kind that has none (such as KindAuto). extra
 // are the keyword arguments of formfield: they apply after the options that
-// mf implies, so they win. It returns the error of building a FilePathField,
-// which reads its directory.
-func formFieldFor(db *orm.DB, mf *orm.Field, factory fieldFactory, class fieldClass, extra []FieldOption) (Field, error) {
+// mf implies, so they win. choicesClass replaces the TypedChoiceField of a
+// field with choices. It returns the error of building a FilePathField, which
+// reads its directory.
+func formFieldFor(db *orm.DB, mf *orm.Field, factory fieldFactory, class, choicesClass fieldClass, extra []FieldOption) (Field, error) {
 	opts := []FieldOption{Required(!mf.Blank), Label(fieldLabel(mf)), HelpText(mf.HelpText)}
 	if mf.HasDefault {
 		// A default computed anew each time gets a hidden input with the
@@ -83,6 +84,9 @@ func formFieldFor(db *orm.DB, mf *orm.Field, factory fieldFactory, class fieldCl
 		opts = append(opts, ChoiceList(choices), Coerce(coerceForField(mf)))
 		if mf.Null {
 			opts = append(opts, EmptyValue(nil))
+		}
+		if choicesClass != nil {
+			return choicesClass(append(opts, extra...)...), nil
 		}
 		return NewTypedChoiceField(append(opts, extra...)...), nil
 	}

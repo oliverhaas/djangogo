@@ -74,7 +74,7 @@ func buildModelForm(db *orm.DB, m *orm.Model, cfg *modelFormConfig) (*Form, map[
 			continue
 		default:
 			var err error
-			field, err = formFieldFor(db, mf, cfg.factories[name], cfg.classes[name], cfg.extraOptions[name])
+			field, err = formFieldFor(db, mf, cfg.factories[name], cfg.classes[name], cfg.choiceClasses[name], cfg.extraOptions[name])
 			if err != nil {
 				form.fail(err)
 				continue
