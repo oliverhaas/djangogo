@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"net/http"
 	"os"
@@ -24,6 +25,7 @@ import (
 	"github.com/oliverhaas/djangogo/orm"
 	"github.com/oliverhaas/djangogo/sessions"
 	"github.com/oliverhaas/djangogo/sites"
+	"github.com/oliverhaas/djangogo/tasks"
 	"github.com/oliverhaas/djangogo/templates"
 )
 
@@ -112,6 +114,29 @@ func (a *Application) configureMail() error {
 		Location:         loc,
 		DefaultCharset:   s.DefaultCharset,
 	})
+	return nil
+}
+
+// configureTasks applies the task settings to the tasks package. Each backend
+// must be one the tasks package knows, by its name or by Django's dotted path
+// of a built-in backend.
+func (a *Application) configureTasks() error {
+	s := a.Settings
+	if s.Tasks == nil {
+		tasks.Configure(nil)
+		return nil
+	}
+	cfg := make(map[string]tasks.BackendConfig, len(s.Tasks))
+	for _, alias := range slices.Sorted(maps.Keys(s.Tasks)) {
+		b := s.Tasks[alias]
+		if !tasks.HasBackend(b.Backend) {
+			return &conf.ImproperlyConfigured{Msg: fmt.Sprintf(
+				"TASKS[%q] names %q, which is not a known task backend; the backends are %s.",
+				alias, b.Backend, strings.Join(tasks.BackendNames(), ", "))}
+		}
+		cfg[alias] = tasks.BackendConfig{Backend: b.Backend, Queues: b.Queues, Options: b.Options}
+	}
+	tasks.Configure(cfg)
 	return nil
 }
 

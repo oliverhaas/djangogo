@@ -28,6 +28,7 @@ import (
 	"github.com/oliverhaas/djangogo/orm"
 	"github.com/oliverhaas/djangogo/sessions"
 	"github.com/oliverhaas/djangogo/sites"
+	"github.com/oliverhaas/djangogo/tasks"
 	"github.com/oliverhaas/djangogo/urls"
 )
 
@@ -615,4 +616,32 @@ func TestFileSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	djangotest.AssertEqual(t, url, "/media/a%20b.txt")
+}
+
+// No Django test exists: Settings.Tasks configures the backends of the tasks
+// package, and a backend the tasks package does not know stops New.
+func TestTasksSetting(t *testing.T) {
+	t.Cleanup(tasks.Configure(nil))
+
+	s := conf.Defaults()
+	s.Tasks = map[string]conf.TaskBackend{
+		"default": {Backend: "django.tasks.backends.dummy.DummyBackend", Queues: []string{}},
+	}
+	newWiredApp(t, s)
+	b, err := tasks.Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := b.(*tasks.DummyBackend); !ok {
+		t.Fatalf("default backend is a %T, want *tasks.DummyBackend", b)
+	}
+
+	s.Tasks = map[string]conf.TaskBackend{"default": {Backend: "does.not.exist"}}
+	_, err = newWiredAppErr(t, s)
+	var ic *conf.ImproperlyConfigured
+	if !errors.As(err, &ic) {
+		t.Fatalf("New = %v, want ImproperlyConfigured", err)
+	}
+	djangotest.AssertEqual(t, ic.Msg,
+		`TASKS["default"] names "does.not.exist", which is not a known task backend; the backends are dummy, immediate.`)
 }

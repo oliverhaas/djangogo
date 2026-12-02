@@ -2131,6 +2131,13 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   returns the URL of an instance.
 - ORM: `Meta.DefaultRelatedName` (Django's `default_related_name`) names the
   reverse relations of a model's relations that have no `related_name` tag.
+- The `tasks` package runs background tasks (Django 6.0's `django.tasks`):
+  `tasks.New` makes a task of a top-level function, `Enqueue` queues it and
+  returns its `Result`, and the setting `Tasks` (TASKS) configures backends
+  by alias. The immediate backend, the default, runs a task in `Enqueue`;
+  the dummy backend keeps the results for tests. Task signals and logging,
+  `Using`, `GetResult` and `RegisterBackend` for backends of your own are
+  included.
 
 ### Changed
 

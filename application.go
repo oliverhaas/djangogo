@@ -210,6 +210,10 @@ func New(settings conf.Settings, appConfigs ...apps.Config) (*Application, error
 		_ = app.Close()
 		return nil, err
 	}
+	if err := app.configureTasks(); err != nil {
+		_ = app.Close()
+		return nil, err
+	}
 	app.configureFiles()
 	sites.Configure(sites.Config{SiteID: app.Settings.SiteID})
 	// Validate reports a TimeZone that does not load; the default time zone

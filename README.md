@@ -152,6 +152,7 @@ go run . startproject --template https://example.com/blog_template.tgz blog
 | `flatpages`       | Simple HTML pages of a site, stored in the database.                       |
 | `messages`        | One-time messages for the next page, in a signed cookie or the session.    |
 | `mail`            | Email messages and the SMTP, console, file, locmem and dummy backends.     |
+| `tasks`           | Background tasks, their results, and the immediate and dummy backends.     |
 | `files`           | File storages on disk or in memory, uploaded files and `STORAGES` aliases. |
 | `middleware`      | Host validation, security headers, X-Frame-Options, gzip, error pages.     |
 | `staticfiles`     | Static file finders, `collectstatic`, `findstatic` and debug serving.      |
@@ -361,6 +362,13 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
   some long headers with encoded words differently, and raises an
   `IndexError` for an address such as `to@`. A header of a parsed message
   that holds 8-bit bytes keeps its lines, where Python encodes it.
+- **Tasks:** a task function has the signature `tasks.Func`: it takes its
+  arguments as JSON values and reads its task context with
+  `tasks.FromContext`, where Django passes the context as the first argument
+  of a `takes_context` task. There are no async tasks. As in Django, only the
+  immediate and dummy backends ship; a backend for workers embeds
+  `tasks.BaseBackend` and finds a task function by its path with
+  `tasks.Lookup`.
 - **Commands:** the auto-reloader of `runserver` needs the `go` command and
   the source of the program; it rebuilds the whole program on each change.
   `shell` is a query shell over the models, not a Go REPL. `collectstatic` has no post-processing (manifest

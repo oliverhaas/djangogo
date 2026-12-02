@@ -327,6 +327,11 @@ type Settings struct {
 	// new Django project.
 	AuthPasswordValidators []PasswordValidator
 
+	// Tasks maps aliases to task backends (TASKS). Nil selects Django's
+	// default, the "default" alias with the immediate backend; an empty,
+	// non-nil map configures none. See the tasks package.
+	Tasks map[string]TaskBackend
+
 	// defaulted records that the defaults were applied, so a false or empty
 	// value set afterwards is kept.
 	defaulted bool
@@ -373,6 +378,19 @@ type PasswordValidator struct {
 	// Name identifies the validator, for example "MinimumLengthValidator".
 	Name string
 	// Options holds the validator's options, for example {"min_length": 12}.
+	Options map[string]any
+}
+
+// TaskBackend configures one task backend (an entry of Django's TASKS).
+type TaskBackend struct {
+	// Backend names the backend: "immediate", "dummy", a name passed to
+	// tasks.RegisterBackend, or Django's dotted path of a built-in backend,
+	// such as "django.tasks.backends.immediate.ImmediateBackend" (BACKEND).
+	Backend string
+	// Queues lists the queues the backend accepts (QUEUES). Nil means only
+	// "default"; an empty, non-nil list means any queue.
+	Queues []string
+	// Options holds the options of the backend (OPTIONS).
 	Options map[string]any
 }
 
