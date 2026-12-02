@@ -1,6 +1,7 @@
 package forms_test
 
 import (
+	"database/sql/driver"
 	"strings"
 	"testing"
 	"time"
@@ -319,6 +320,50 @@ func (AttnameConstraintsModel) Meta() orm.Meta {
 	}}
 }
 
+// Markup is the value of Django's MarkupField in tests/model_forms/models.py,
+// a custom value type over a char field.
+type Markup string
+
+// Scan reads the markup from its column.
+func (m *Markup) Scan(src any) error {
+	s, _ := src.(string)
+	*m = Markup(s)
+	return nil
+}
+
+// Value returns the markup for its column.
+func (m Markup) Value() (driver.Value, error) { return string(m), nil }
+
+// FormField returns nil, as MarkupField.formfield: the field stays out of
+// every model form.
+func (Markup) FormField(*orm.Field, forms.Field) forms.Field { return nil }
+
+// CustomFieldForExclusionModel is the CustomFieldForExclusionModel of
+// Django's tests/model_forms/models.py.
+type CustomFieldForExclusionModel struct {
+	ID     int64
+	Name   string `orm:"max_length=10"`
+	Markup Markup `orm:"max_length=20"`
+}
+
+// Cost is a custom value type over a decimal field.
+type Cost struct {
+	Amount orm.Decimal
+}
+
+// Scan reads the amount from the value of the decimal field.
+func (c *Cost) Scan(src any) error { return c.Amount.Scan(src) }
+
+// Value returns the amount for the decimal column.
+func (c Cost) Value() (driver.Value, error) { return c.Amount.Value() }
+
+// CostItem is a model with a field of the custom value type Cost.
+type CostItem struct {
+	ID   int64
+	Name string `orm:"max_length=20"`
+	Cost Cost   `orm:"type=decimal;max_digits=6;decimal_places=2"`
+}
+
 // mfModels returns the models of the ported tests/model_forms tests.
 func mfModels() []any {
 	return []any{
@@ -327,6 +372,7 @@ func mfModels() []any {
 		&Character{}, &Student{},
 		&Award{}, &PublicationDefaults{}, &ArticleStatus{}, &CustomErrorMessage{},
 		&NullableUniqueCharFieldModel{}, &ConstraintsModel{}, &AttnameConstraintsModel{},
+		&CustomFieldForExclusionModel{}, &CostItem{},
 	}
 }
 

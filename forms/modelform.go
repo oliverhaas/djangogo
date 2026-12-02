@@ -79,6 +79,9 @@ func buildModelForm(db *orm.DB, m *orm.Model, cfg *modelFormConfig) (*Form, map[
 				form.fail(err)
 				continue
 			}
+			if field != nil {
+				field = customFormField(mf, field)
+			}
 			if cfg.callback != nil && field != nil {
 				field = cfg.callback(mf, field)
 			}

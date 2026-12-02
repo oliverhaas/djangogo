@@ -752,6 +752,52 @@ func inventoryNames(cleaned any) []string {
 	return names
 }
 
+// Ported from Django: tests/model_forms/tests.py::OtherModelFormTests.test_model_field_that_returns_none_to_exclude_itself_with_explicit_fields
+func TestOtherModelFormModelFieldThatReturnsNoneToExcludeItselfWithExplicitFields(t *testing.T) {
+	eachMF(t, func(t *testing.T, db *orm.DB) {
+		f := forms.NewModelForm[CustomFieldForExclusionModel](db, forms.WithFields("name", "markup"))
+		djangotest.AssertEqual(t, f.FieldNames(), []string{"name"})
+		assertHTMLEqual(t, f.String(),
+			`<div><label for="id_name">Name:</label><input type="text" `+
+				`name="name" maxlength="10" required id="id_name"></div>`)
+	})
+}
+
+// Go: a model form edits a field of a custom value type as its base field.
+// The form shows the value of the base field, and Scan builds the saved
+// value from the cleaned value.
+func TestModelFormCustomValueType(t *testing.T) {
+	eachMF(t, func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		item := &CostItem{Name: "Pear", Cost: Cost{Amount: orm.MustDecimal("1.50")}}
+		if err := orm.Query[CostItem](db).Create(ctx, item); err != nil {
+			t.Fatal(err)
+		}
+		f := forms.NewModelForm[CostItem](db, forms.WithFields("name", "cost")).WithInstance(item)
+		f.AutoID = ""
+		assertHTMLEqual(t, f.String(),
+			`<div>Name:<input type="text" name="name" value="Pear" maxlength="20" required></div>`+
+				`<div>Cost:<input type="number" name="cost" value="1.50" step="0.01" required></div>`)
+
+		bound := forms.NewModelForm[CostItem](db, forms.WithFields("name", "cost")).WithInstance(item).
+			Bind(vals("name", "Pear", "cost", "2.75"))
+		djangotest.AssertEqual(t, bound.Errors().Messages(), map[string][]string{})
+		djangotest.AssertEqual(t, bound.HasChanged(), true)
+		if _, err := bound.Save(ctx); err != nil {
+			t.Fatal(err)
+		}
+		fresh, err := orm.Query[CostItem](db).Get(ctx, "id", item.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, fresh.Cost.Amount.String(), "2.75")
+
+		same := forms.NewModelForm[CostItem](db, forms.WithFields("name", "cost")).WithInstance(&fresh).
+			Bind(vals("name", "Pear", "cost", "2.75"))
+		djangotest.AssertEqual(t, same.HasChanged(), false)
+	})
+}
+
 // Ported from Django: tests/model_forms/tests.py::ModelFormCustomErrorTests.test_custom_error_messages
 func TestModelFormCustomErrorMessages(t *testing.T) {
 	eachMF(t, func(t *testing.T, db *orm.DB) {

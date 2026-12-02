@@ -368,6 +368,9 @@ func inferFieldKind(f *Field, rt reflect.Type, fieldName, tag string) error {
 		}
 		return fmt.Errorf("orm: field %s: unsupported type %s", fieldName, rt)
 	}
+	if rt.PkgPath() != "" && isCustomValueType(rt) {
+		f.custom = rt
+	}
 	return nil
 }
 

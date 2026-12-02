@@ -209,8 +209,7 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
   Django inserts a new instance whose key has a default without the UPDATE.
   `Create` or `orm.ForceInsert()` skips the UPDATE. A custom field type
   (`orm.CustomValue`, Django's field subclass) uses the column of the base
-  field that its `type=` tag names: no custom `db_type`, and no model form
-  field yet.
+  field that its `type=` tag names: no custom `db_type`.
 - **Model options:** `orm.Meta` has `ordering`, `unique_together`, `indexes`,
   verbose names, `db_table`, per-field choices, validators and error
   messages, `limit_choices_to`, `constraints`, managers, proxy models,

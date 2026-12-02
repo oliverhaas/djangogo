@@ -2115,6 +2115,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   type with `Scan` and `Value` and a `type=` tag that names its base field,
   such as `type=char;max_length=10`. `PreSave` is Django's `pre_save`, and
   `type=auto` makes a custom auto primary key. See `orm.CustomValue`.
+- Forms: a model form edits a field of a custom value type as its base field.
+  `forms.FormFielder` on the type replaces the form field, or leaves the
+  field out of the form, as Django's `formfield` of a field subclass.
 
 ### Changed
 

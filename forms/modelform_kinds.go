@@ -29,6 +29,29 @@ var (
 	byteSliceType      = reflect.TypeOf([]byte(nil))
 )
 
+// FormFielder is implemented by a custom value type (orm.CustomValue) whose
+// model field makes its own form field, Django's formfield of a model field
+// subclass. FormField gets the model field and the form field of its base
+// field and returns the form field to use. A nil result leaves the field out
+// of a model form, also when WithFields names it.
+type FormFielder interface {
+	FormField(mf *orm.Field, base Field) Field
+}
+
+// customFormField returns the form field of mf from FormField when mf is a
+// field of a custom value type that implements FormFielder, and base for any
+// other field.
+func customFormField(mf *orm.Field, base Field) Field {
+	ct := mf.CustomType()
+	if ct == nil {
+		return base
+	}
+	if ff, ok := reflect.New(ct).Interface().(FormFielder); ok {
+		return ff.FormField(mf, base)
+	}
+	return base
+}
+
 // formFieldFor returns the form field of a model field, Django's
 // Field.formfield, or nil for a kind that has none (such as KindAuto). extra
 // are the keyword arguments of formfield: they apply after the options that
@@ -349,8 +372,9 @@ func coerceForField(mf *orm.Field) func(string) (any, error) {
 
 // fieldInitial returns the value of a model field of an instance as a form
 // shows it: the target key for a relation, the primary key or the value of
-// its to_field, nil for nil pointers or zero dates and times, and the
-// form-side representation for ORM value types.
+// its to_field, nil for nil pointers or zero dates and times, the value of
+// the base field for a custom value type, and the form-side representation
+// for ORM value types.
 func fieldInitial(mf *orm.Field, fv reflect.Value) any {
 	if mf.Rel != nil {
 		keyed, ok := fv.Interface().(interface{ Key() any })
@@ -367,6 +391,13 @@ func fieldInitial(mf *orm.Field, fv reflect.Value) any {
 			return nil
 		}
 		fv = fv.Elem()
+	}
+	if ct := mf.CustomType(); ct != nil && fv.Type() == ct {
+		base, err := mf.BaseValue(fv.Interface())
+		if err != nil || base == nil {
+			return nil
+		}
+		fv = reflect.ValueOf(base)
 	}
 	v := fv.Interface()
 	switch x := v.(type) {
@@ -460,6 +491,9 @@ func setScalar(mf *orm.Field, fv reflect.Value, val any) error {
 		fv.Set(rv)
 		return nil
 	}
+	if mf != nil && mf.CustomType() != nil && fv.Type() == mf.CustomType() {
+		return setCustomScalar(mf, fv, val)
+	}
 
 	// Kind-specific conversions for ORM value types and JSON targets.
 	if handled, err := setKindScalar(mf, fv, val); handled || err != nil {
@@ -521,6 +555,21 @@ func setScalar(mf *orm.Field, fv reflect.Value, val any) error {
 		return nil
 	}
 	return fmt.Errorf("forms: field %s: cannot assign %T to %s", mf.Attr, val, fv.Type())
+}
+
+// setCustomScalar assigns val to fv, a struct field of the custom value type
+// of mf, as the to_python of a Django field subclass: it converts val to the
+// Go type of the base field, and Scan builds the value from that.
+func setCustomScalar(mf *orm.Field, fv reflect.Value, val any) error {
+	base := reflect.New(mf.BaseType()).Elem()
+	if err := setScalar(mf, base, val); err != nil {
+		return err
+	}
+	scanner, _ := fv.Addr().Interface().(sql.Scanner)
+	if err := scanner.Scan(base.Interface()); err != nil {
+		return fmt.Errorf("forms: field %s: %w", mf.Attr, err)
+	}
+	return nil
 }
 
 // setKindScalar handles conversions into ORM value types (orm.Decimal,

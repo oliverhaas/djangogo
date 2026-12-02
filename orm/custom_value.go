@@ -22,10 +22,15 @@ import (
 // the Max, Min and Sum of the column, with Scan, which gets the value as
 // the base field reads it: an int64 for an integer field, a float64, a
 // string, a bool, a time.Time, a Decimal, a Date, a Time, a time.Duration,
-// a UUID or a []byte. The type=auto tag makes the field
-// an auto primary key, whose generated key reaches Scan as an int64.
+// a UUID or a []byte. The type=auto tag makes the field an auto primary key,
+// whose generated key reaches Scan as an int64.
 //
-// *T can also implement PreSaver.
+// A named type of a basic kind with these methods, such as type Markup
+// string, is a custom value type too. Its base field is the field of its
+// kind, and a type= tag can name another.
+//
+// *T can also implement PreSaver. The forms package builds the form field
+// of the base field for a model form, and forms.FormFielder replaces it.
 type CustomValue interface {
 	sql.Scanner
 	driver.Valuer
@@ -261,4 +266,31 @@ func customToPython(f *Field, value any) (any, error) {
 		return base, err
 	}
 	return newCustomValue(f.custom, base)
+}
+
+// BaseType returns the Go type of the values of the base field of f, a field
+// of a custom value type, as BaseValue returns them and Scan gets them, and
+// nil for any other field.
+func (f *Field) BaseType() reflect.Type {
+	if f.custom == nil {
+		return nil
+	}
+	return valueGoTypes[fieldValueType(f)]
+}
+
+// valueGoTypes maps a value type to the Go type of the values that
+// convertValue returns for it.
+var valueGoTypes = map[valueType]reflect.Type{
+	typeInt:       reflect.TypeFor[int64](),
+	typeFloat:     reflect.TypeFor[float64](),
+	typeString:    reflect.TypeFor[string](),
+	typeBool:      reflect.TypeFor[bool](),
+	typeTime:      timeType,
+	typeDecimal:   decimalType,
+	typeDate:      dateType,
+	typeTimeOfDay: timeOfDayType,
+	typeDuration:  durationType,
+	typeUUID:      uuidType,
+	typeJSON:      jsonRawMessageType,
+	typeBinary:    byteSliceType,
 }
