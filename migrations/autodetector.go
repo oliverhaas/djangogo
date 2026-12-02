@@ -87,6 +87,9 @@ const (
 	depAlterTogether
 	// depRemoveIndex: an index or a constraint of the model is removed.
 	depRemoveIndex
+	// depRemoveOrderWrt: Meta.OrderWithRespectTo of the model stops naming
+	// the field.
+	depRemoveOrderWrt
 )
 
 // opDep says that an operation must come after the operation that does kind
@@ -114,6 +117,8 @@ func satisfies(op Operation, dep opDep) bool {
 			return dep.field == "" || slices.ContainsFunc(o.Fields, func(f FieldState) bool { return f.Name == dep.field })
 		case AddField:
 			return dep.field != "" && o.Model == dep.model && o.Field.Name == dep.field
+		case AlterOrderWithRespectTo:
+			return dep.field != "" && o.Name == dep.model && o.OrderField == dep.field
 		}
 	case depRemove:
 		switch o := op.(type) {
@@ -135,6 +140,9 @@ func satisfies(op Operation, dep opDep) bool {
 		case RemoveConstraint:
 			return o.Model == dep.model
 		}
+	case depRemoveOrderWrt:
+		o, ok := op.(AlterOrderWithRespectTo)
+		return ok && o.Name == dep.model && o.OrderWithRespectTo != dep.field
 	}
 	return false
 }
@@ -261,6 +269,7 @@ func (a *Autodetector) detectChanges(graph *Graph) error {
 	if err := a.generateAlteredFields(); err != nil {
 		return err
 	}
+	a.generateAlteredOrderWithRespectTo()
 	a.generateAlteredUniqueTogether(false)
 	a.generateAddedIndexes()
 	a.generateAddedConstraints()

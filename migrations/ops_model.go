@@ -29,6 +29,10 @@ type CreateModel struct {
 	Unmanaged bool
 	// TableComment is the comment of the table (Meta.TableComment).
 	TableComment string
+	// OrderWithRespectTo is the Go name of the field that
+	// Meta.OrderWithRespectTo names, or "". Fields then hold the field of
+	// type orm.OrderWrt.
+	OrderWithRespectTo string
 }
 
 // StateForwards adds the model to the state.
@@ -55,7 +59,7 @@ func (o CreateModel) StateForwards(app string, state *ProjectState) error {
 	ms := &ModelState{
 		App: app, Name: o.Name, Table: table, Fields: o.Fields, Indexes: o.Indexes,
 		UniqueTogether: o.UniqueTogether, Constraints: o.Constraints, Unmanaged: o.Unmanaged,
-		TableComment: o.TableComment,
+		TableComment: o.TableComment, OrderWithRespectTo: o.OrderWithRespectTo,
 	}
 	state.AddModel(ms.clone())
 	return nil
@@ -547,4 +551,113 @@ func (AlterModelTableComment) Category() Category { return CategoryAlteration }
 // NameFragment returns "alter_<model>_table_comment".
 func (o AlterModelTableComment) NameFragment() string {
 	return "alter_" + lowerName(o.Name) + "_table_comment"
+}
+
+// AlterOrderWithRespectTo sets Meta.OrderWithRespectTo of a model, Django's
+// AlterOrderWithRespectTo. An operation that sets the option on a model
+// without it adds the field of type orm.OrderWrt named OrderField, an
+// integer column "_order" that is 0 for the existing rows. One that unsets
+// the option removes that field and its column. One that changes the field
+// the option names changes the state only.
+type AlterOrderWithRespectTo struct {
+	// Name is the Go type name of the model.
+	Name string
+	// OrderWithRespectTo is the Go name of the field the option names, or
+	// "" to unset the option.
+	OrderWithRespectTo string
+	// OrderField is the Go name of the field of type orm.OrderWrt that the
+	// operation adds when it sets the option on a model without it. Django
+	// names the field _order and needs no name.
+	OrderField string
+}
+
+// orderWrtField returns the field of type orm.OrderWrt named name, as the ORM
+// derives it.
+func orderWrtField(name string) FieldState {
+	return FieldState{Name: name, Column: "_order", Kind: orm.KindInt, OrderWrt: true}
+}
+
+// applyOrderWrt returns fields after the option order_with_respect_to is set
+// to wrt: with the field of type orm.OrderWrt named orderField appended when
+// wrt is set and fields have no such field, and without that field when wrt
+// is "". ok is false when the field is to be appended and orderField is "".
+func applyOrderWrt(fields []FieldState, wrt, orderField string) (out []FieldState, ok bool) {
+	isOrder := func(f FieldState) bool { return f.OrderWrt }
+	switch {
+	case wrt == "":
+		return slices.DeleteFunc(slices.Clone(fields), isOrder), true
+	case slices.ContainsFunc(fields, isOrder):
+		return fields, true
+	case orderField == "":
+		return fields, false
+	}
+	return append(slices.Clone(fields), orderWrtField(orderField)), true
+}
+
+// StateForwards sets the option and adds or removes the field of type
+// orm.OrderWrt.
+func (o AlterOrderWithRespectTo) StateForwards(app string, state *ProjectState) error {
+	ms, err := state.mustModel(app, o.Name)
+	if err != nil {
+		return err
+	}
+	fields, ok := applyOrderWrt(ms.Fields, o.OrderWithRespectTo, o.OrderField)
+	if !ok {
+		return fmt.Errorf("migrations: AlterOrderWithRespectTo on %s needs the OrderField to add", ms.Label())
+	}
+	if _, exists := ms.FieldByName(o.OrderField); exists && len(fields) > len(ms.Fields) {
+		return fmt.Errorf("migrations: %s already has a field named %q", ms.Label(), o.OrderField)
+	}
+	ms.Fields = fields
+	ms.OrderWithRespectTo = o.OrderWithRespectTo
+	return nil
+}
+
+// DatabaseForwards adds the column of the field of type orm.OrderWrt when
+// the option is set on a model without it, and drops the column when the
+// option is unset. A change of the field the option names leaves the table
+// alone.
+func (o AlterOrderWithRespectTo) DatabaseForwards(ctx context.Context, app string, e *SchemaEditor, from, to *ProjectState) error {
+	oldMS, newMS, err := modelPair(app, o.Name, from, to)
+	if err != nil {
+		return err
+	}
+	if !e.allowMigrateModel(newMS) {
+		return nil
+	}
+	oldField, newField := oldMS.orderField(), newMS.orderField()
+	switch {
+	case oldMS.OrderWithRespectTo != "" && newMS.OrderWithRespectTo == "" && oldField != nil:
+		return e.removeField(ctx, from, to, oldMS, newMS, *oldField)
+	case oldMS.OrderWithRespectTo == "" && newMS.OrderWithRespectTo != "" && newField != nil:
+		var oneOff any
+		if newField.Default == nil {
+			oneOff = int64(0)
+		}
+		return e.addField(ctx, to, oldMS, newMS, *newField, oneOff)
+	}
+	return nil
+}
+
+// DatabaseBackwards undoes DatabaseForwards: from is the state after the
+// operation and to the state before it, as in Django.
+func (o AlterOrderWithRespectTo) DatabaseBackwards(ctx context.Context, app string, e *SchemaEditor, from, to *ProjectState) error {
+	return o.DatabaseForwards(ctx, app, e, from, to)
+}
+
+// Describe returns Django's description.
+func (o AlterOrderWithRespectTo) Describe() string {
+	wrt := "None"
+	if o.OrderWithRespectTo != "" {
+		wrt = naming.SnakeCase(o.OrderWithRespectTo)
+	}
+	return "Set order_with_respect_to on " + o.Name + " to " + wrt
+}
+
+// Category marks the operation as an alteration.
+func (AlterOrderWithRespectTo) Category() Category { return CategoryAlteration }
+
+// NameFragment returns "alter_<model>_order_with_respect_to".
+func (o AlterOrderWithRespectTo) NameFragment() string {
+	return "alter_" + lowerName(o.Name) + "_order_with_respect_to"
 }

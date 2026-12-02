@@ -295,10 +295,9 @@ func TestOptimizerCreateAlterUniqueDeleteModel(t *testing.T) {
 }
 
 // No Go counterpart: OptimizerTests.test_create_alter_index_delete_model,
-// test_create_alter_owrt_delete_model, test_alter_alter_index_model,
-// test_alter_alter_owrt_model, test_create_alter_index_field and
-// test_create_alter_owrt_field test AlterIndexTogether and
-// AlterOrderWithRespectTo, which the Go migrations do not have.
+// test_alter_alter_index_model and test_create_alter_index_field test
+// AlterIndexTogether, which the Go migrations do not have. The owrt tests
+// are in django_order_wrt_test.go.
 
 // Ported from Django: tests/migrations/test_optimizer.py::OptimizerTests.test_alter_alter_table_model
 func TestOptimizerAlterAlterTableModel(t *testing.T) {

@@ -2062,7 +2062,12 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   owner (Django's `get_<model>_order` and `set_<model>_order`), and
   `orm.GetNextInOrder` and `orm.GetPreviousInOrder` return the neighbors of
   a row. The checks report a Meta that sets an ordering as well
-  (`models.E021`). Migrations treat `_order` as a plain integer field so far.
+  (`models.E021`). `makemigrations` writes the new
+  `migrations.AlterOrderWithRespectTo` operation when a model sets, changes
+  or unsets the option: setting it adds the `_order` column with 0 for the
+  existing rows, and unsetting it drops the column. `CreateModel` records the
+  option, and the optimizer folds the operation into `CreateModel` as Django
+  does.
 
 ### Changed
 

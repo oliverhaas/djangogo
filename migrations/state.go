@@ -76,6 +76,10 @@ type FieldState struct {
 	RelDBTable string
 	// RelSymmetrical records whether a self-referential M2M is symmetrical.
 	RelSymmetrical bool
+	// OrderWrt marks the field of type orm.OrderWrt, the _order field of a
+	// model with ModelState.OrderWithRespectTo. AlterOrderWithRespectTo adds
+	// and removes it with the option.
+	OrderWrt bool
 }
 
 // Equal reports whether two field states are identical.
@@ -124,8 +128,14 @@ func (f FieldState) IsConcrete() bool { return f.RelKind != orm.RelM2M }
 func (f FieldState) HasAutoThrough() bool { return f.RelKind == orm.RelM2M && f.RelThrough == "" }
 
 // Attr returns the snake_case attribute name, the counterpart of Django's
-// field name: "created_at" for CreatedAt.
-func (f FieldState) Attr() string { return naming.SnakeCase(f.Name) }
+// field name: "created_at" for CreatedAt, and "_order" for the field of type
+// orm.OrderWrt.
+func (f FieldState) Attr() string {
+	if f.OrderWrt {
+		return "_order"
+	}
+	return naming.SnakeCase(f.Name)
+}
 
 // named reports whether name names f in an expression: its Go name or its
 // attribute name.
@@ -167,6 +177,7 @@ func fieldStateFromField(f *orm.Field) FieldState {
 		AutoNowAdd:    f.AutoNowAdd,
 		DBComment:     f.DBComment,
 		DBCollation:   f.DBCollation,
+		OrderWrt:      f.IsOrderWrt(),
 	}
 	if f.HasDefault {
 		fs.Default = f.Default
@@ -230,6 +241,10 @@ type ModelState struct {
 	// db_table_comment), or "" for none. A database with comments,
 	// PostgreSQL, stores it.
 	TableComment string
+	// OrderWithRespectTo is the Go name of the field that
+	// Meta.OrderWithRespectTo names, Django's order_with_respect_to option,
+	// or "" for none. The model then has a field of type orm.OrderWrt.
+	OrderWithRespectTo string
 }
 
 // Label returns "app.Name".
@@ -272,6 +287,17 @@ func (m *ModelState) constraintNames() []string {
 		names[i] = c.ConstraintName()
 	}
 	return names
+}
+
+// orderField returns the field of type orm.OrderWrt, or nil when the model
+// has none.
+func (m *ModelState) orderField() *FieldState {
+	for i := range m.Fields {
+		if m.Fields[i].OrderWrt {
+			return &m.Fields[i]
+		}
+	}
+	return nil
 }
 
 // IndexByName returns the model-level index with the given name.
@@ -507,8 +533,8 @@ type fieldRef struct {
 }
 
 // StateFromRegistry snapshots every model of r, including its M2M fields and
-// its Meta.Indexes, Meta.UniqueTogether and Meta.Constraints options. Models
-// keep their registration order.
+// its Meta.Indexes, Meta.UniqueTogether, Meta.Constraints and
+// Meta.OrderWithRespectTo options. Models keep their registration order.
 func StateFromRegistry(r *orm.Registry) *ProjectState {
 	ps := NewProjectState()
 	for _, m := range r.Models() {
@@ -530,17 +556,21 @@ func StateFromRegistry(r *orm.Registry) *ProjectState {
 				fields = append(fields, fieldStateFromField(f))
 			}
 		}
-		indexes := m.Indexes()
+		var orderWrt string
+		if f := m.OrderWithRespectTo(); f != nil {
+			orderWrt = f.Name
+		}
 		ps.AddModel(&ModelState{
-			App:            m.App(),
-			Name:           m.Name(),
-			Table:          m.Table(),
-			Fields:         fields,
-			Indexes:        indexes,
-			UniqueTogether: m.UniqueTogether(),
-			Constraints:    m.Constraints(),
-			Unmanaged:      !m.Managed(),
-			TableComment:   m.TableComment(),
+			App:                m.App(),
+			Name:               m.Name(),
+			Table:              m.Table(),
+			Fields:             fields,
+			Indexes:            m.Indexes(),
+			UniqueTogether:     m.UniqueTogether(),
+			Constraints:        m.Constraints(),
+			Unmanaged:          !m.Managed(),
+			TableComment:       m.TableComment(),
+			OrderWithRespectTo: orderWrt,
 		})
 	}
 	return ps

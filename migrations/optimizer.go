@@ -134,6 +134,18 @@ func reduce(op, other Operation, app string) ([]Operation, int) {
 			return []Operation{other}, reduceReplaced
 		}
 		return through(!referencesModel(other, o.Name, app))
+	case AlterOrderWithRespectTo:
+		if x, ok := other.(AlterOrderWithRespectTo); ok && x.Name == o.Name {
+			// The later operation keeps the field that this one adds.
+			if x.OrderWithRespectTo != "" && x.OrderField == "" {
+				x.OrderField = o.OrderField
+			}
+			return []Operation{x}, reduceReplaced
+		}
+		if deletesModel(other, o.Name) {
+			return []Operation{other}, reduceReplaced
+		}
+		return through(!referencesModel(other, o.Name, app))
 	case AddField:
 		return reduceAddField(o, other, app)
 	case RemoveField:
@@ -233,6 +245,17 @@ func reduceCreateModel(o CreateModel, other Operation, app string) ([]Operation,
 			c.TableComment = x.TableComment
 			return one(c)
 		}
+	case AlterOrderWithRespectTo:
+		if x.Name == o.Name {
+			fields, ok := applyOrderWrt(o.Fields, x.OrderWithRespectTo, x.OrderField)
+			if !ok {
+				return nil, false
+			}
+			c := o
+			c.Fields = fields
+			c.OrderWithRespectTo = x.OrderWithRespectTo
+			return one(c)
+		}
 	case AlterUniqueTogether:
 		if x.Name == o.Name {
 			c := o
@@ -260,6 +283,10 @@ func reduceCreateModel(o CreateModel, other Operation, app string) ([]Operation,
 		if x.Model == o.Name {
 			c := o
 			c.Fields = slices.DeleteFunc(slices.Clone(o.Fields), func(f FieldState) bool { return f.Name == x.Field })
+			if o.OrderWithRespectTo == x.Field {
+				c.OrderWithRespectTo = ""
+				c.Fields, _ = applyOrderWrt(c.Fields, "", "")
+			}
 			c.UniqueTogether = nil
 			for _, set := range o.UniqueTogether {
 				rest := slices.DeleteFunc(slices.Clone(set), func(n string) bool { return n == x.Field })
@@ -281,6 +308,9 @@ func reduceCreateModel(o CreateModel, other Operation, app string) ([]Operation,
 			c.UniqueTogether = cloneFieldSets(o.UniqueTogether)
 			for _, set := range c.UniqueTogether {
 				renameIn(set, x.OldName, x.NewName)
+			}
+			if o.OrderWithRespectTo == x.OldName {
+				c.OrderWithRespectTo = x.NewName
 			}
 			c.Indexes = cloneIndexes(o.Indexes)
 			for i := range c.Indexes {
@@ -421,6 +451,8 @@ func referencesModel(op Operation, name, app string) bool {
 		return o.Name == name
 	case AlterModelTableComment:
 		return o.Name == name
+	case AlterOrderWithRespectTo:
+		return o.Name == name
 	case AlterUniqueTogether:
 		return o.Name == name
 	case AddField:
@@ -465,6 +497,9 @@ func referencesField(op Operation, model, field, app string) bool {
 		}
 		return len(o.UniqueTogether) == 0 ||
 			slices.ContainsFunc(o.UniqueTogether, func(set []string) bool { return slices.Contains(set, field) })
+	case AlterOrderWithRespectTo:
+		return o.Name == model &&
+			(o.OrderWithRespectTo == "" || o.OrderWithRespectTo == field || o.OrderField == field)
 	}
 	return referencesModel(op, model, app)
 }

@@ -248,6 +248,10 @@ func (o RenameField) StateForwards(app string, state *ProjectState) error {
 	for _, set := range ms.UniqueTogether {
 		renameIn(set, o.OldName, o.NewName)
 	}
+	// Django's ProjectState.rename_field leaves order_with_respect_to alone.
+	if ms.OrderWithRespectTo == o.OldName {
+		ms.OrderWithRespectTo = o.NewName
+	}
 	for _, ref := range state.referringKeys(ms.Label(), o.OldName, false) {
 		ref.field.RelToField = o.NewName
 	}

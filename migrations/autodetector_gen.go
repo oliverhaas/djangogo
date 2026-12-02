@@ -203,10 +203,13 @@ func (a *Autodetector) generateDeletedModels() {
 // unique-together sets come last, because they may cover relation fields.
 // The optimizer folds everything back into the CreateModel where it can.
 //
+// Meta.OrderWithRespectTo follows the relation fields as
+// AlterOrderWithRespectTo, which adds the field of type orm.OrderWrt.
+//
 // The managed models come first, then the unmanaged ones. An unmanaged model
-// gets its CreateModel without the relation fields, indexes, constraints and
-// unique-together sets, as in Django: no operation that changes the
-// database follows for it.
+// gets its CreateModel without the relation fields, indexes, constraints,
+// unique-together sets and Meta.OrderWithRespectTo, as in Django: no
+// operation that changes the database follows for it.
 func (a *Autodetector) generateCreatedModels() {
 	oldKeys := union(a.oldModels, a.oldUnmanaged)
 	added := sortedDiff(a.newModels, oldKeys, compareModelKeys)
@@ -218,7 +221,7 @@ func (a *Autodetector) generateCreatedModels() {
 		related := relationFields(ms)
 		var plain []FieldState
 		for _, f := range ms.Fields {
-			if !f.IsRelation() || f.PrimaryKey {
+			if (!f.IsRelation() || f.PrimaryKey) && !f.OrderWrt {
 				plain = append(plain, f)
 			}
 		}
@@ -236,9 +239,16 @@ func (a *Autodetector) generateCreatedModels() {
 		for _, f := range related {
 			a.addOperation(key.app, AddField{Model: key.name, Field: f}, append(foreignKeyDeps(f), created), false)
 		}
-		relatedDeps := make([]opDep, 0, len(related)+1)
+		relatedDeps := make([]opDep, 0, len(related)+2)
 		for _, f := range related {
 			relatedDeps = append(relatedDeps, opDep{app: key.app, model: key.name, field: f.Name, kind: depCreate})
+		}
+		if order := ms.orderField(); ms.OrderWithRespectTo != "" && order != nil {
+			a.addOrderWrt(key, ms, []opDep{
+				{app: key.app, model: key.name, field: ms.OrderWithRespectTo, kind: depCreate},
+				created,
+			})
+			relatedDeps = append(relatedDeps, opDep{app: key.app, model: key.name, field: order.Name, kind: depCreate})
 		}
 		relatedDeps = append(relatedDeps, created)
 		for _, idx := range ms.Indexes {
@@ -449,15 +459,29 @@ func (a *Autodetector) generateAlteredUniqueTogether(removalOnly bool) {
 	}
 }
 
+// removeFieldDeps returns what RemoveField of the field of key waits for:
+// the unset of Meta.OrderWithRespectTo, and the unique-together sets,
+// indexes and constraints that cover the field.
+func removeFieldDeps(key fieldKey) []opDep {
+	return []opDep{
+		{app: key.app, model: key.model, field: key.field, kind: depRemoveOrderWrt},
+		{app: key.app, model: key.model, field: key.field, kind: depAlterTogether},
+		{app: key.app, model: key.model, field: key.field, kind: depRemoveIndex},
+	}
+}
+
 // generateRemovedFields generates RemoveField. A field goes after the
-// unique-together sets and indexes that may cover it and after the
-// generated fields that read it.
+// unique-together sets and indexes that may cover it, after the generated
+// fields that read it, and after the unset of Meta.OrderWithRespectTo that
+// names it. The field of type orm.OrderWrt of a model that unsets the option
+// is left to AlterOrderWithRespectTo.
 func (a *Autodetector) generateRemovedFields() {
 	for _, key := range sortedDiff(a.oldFields, a.newFields, compareFieldKeys) {
-		deps := append([]opDep{
-			{app: key.app, model: key.model, field: key.field, kind: depAlterTogether},
-			{app: key.app, model: key.model, field: key.field, kind: depRemoveIndex},
-		}, a.generatedReaderDeps(key)...)
+		mk := modelKey{key.app, key.model}
+		if f, ok := a.oldModel(mk).FieldByName(key.field); ok && f.OrderWrt && a.to.Models[mk.label()].OrderWithRespectTo == "" {
+			continue
+		}
+		deps := append(removeFieldDeps(key), a.generatedReaderDeps(key)...)
 		a.addOperation(key.app, RemoveField{Model: key.model, Field: key.field}, deps, false)
 	}
 }
@@ -505,10 +529,16 @@ func fillsExistingRows(f FieldState) bool {
 
 // generateAddedFields generates AddField. A NOT NULL field that has nothing
 // to fill existing rows with needs a one-off default from the questioner.
+//
+// The field of type orm.OrderWrt of a model that sets Meta.OrderWithRespectTo
+// is left to AlterOrderWithRespectTo.
 func (a *Autodetector) generateAddedFields() error {
 	for _, key := range sortedDiff(a.newFields, a.oldFields, compareFieldKeys) {
 		ms := a.to.Models[ModelLabel(key.app, key.model)]
 		field, _ := ms.FieldByName(key.field)
+		if field.OrderWrt && a.oldModel(modelKey{key.app, key.model}).OrderWithRespectTo == "" {
+			continue
+		}
 		deps := []opDep{{app: key.app, model: key.model, field: key.field, kind: depRemove}}
 		if field.IsRelation() {
 			deps = append(deps, foreignKeyDeps(*field)...)
@@ -583,10 +613,7 @@ func (a *Autodetector) generateAlteredFields() error {
 		// (matching Django #23938 and M2M target-change detection).
 		if old.IsManyToMany() != field.IsManyToMany() ||
 			(old.IsManyToMany() && field.IsManyToMany() && old.RelTo != compared.RelTo) {
-			a.addOperation(key.app, RemoveField{Model: key.model, Field: key.field}, []opDep{
-				{app: key.app, model: key.model, field: key.field, kind: depAlterTogether},
-				{app: key.app, model: key.model, field: key.field, kind: depRemoveIndex},
-			}, false)
+			a.addOperation(key.app, RemoveField{Model: key.model, Field: key.field}, removeFieldDeps(key), false)
 			addDeps := append([]opDep{{app: key.app, model: key.model, field: key.field, kind: depRemove}}, deps...)
 			addOp := AddField{Model: key.model, Field: *field}
 			if !fillsExistingRows(*field) {
@@ -610,6 +637,50 @@ func (a *Autodetector) generateAlteredFields() error {
 		a.addOperation(key.app, op, deps, false)
 	}
 	return nil
+}
+
+// addOrderWrt generates the AlterOrderWithRespectTo that sets
+// Meta.OrderWithRespectTo of ms, the model of key, on a model without it,
+// with deps. The operation adds the field of type orm.OrderWrt as the ORM
+// derives it, so an AlterField follows when the field of ms differs, as for
+// a db_column tag.
+func (a *Autodetector) addOrderWrt(key modelKey, ms *ModelState, deps []opDep) {
+	order := ms.orderField()
+	a.addOperation(key.app,
+		AlterOrderWithRespectTo{Name: key.name, OrderWithRespectTo: ms.OrderWithRespectTo, OrderField: order.Name},
+		deps, false)
+	if *order != orderWrtField(order.Name) {
+		a.addOperation(key.app, AlterField{Model: key.name, Field: *order},
+			[]opDep{{app: key.app, model: key.name, field: order.Name, kind: depCreate}}, false)
+	}
+}
+
+// generateAlteredOrderWithRespectTo generates AlterOrderWithRespectTo for the
+// kept managed models whose Meta.OrderWithRespectTo changed, Django's
+// generate_altered_order_with_respect_to. An operation that sets the option
+// goes after the creation of the field it names; one that unsets it goes
+// before the removal of that field, through the dependency of RemoveField.
+// A field the option names that is only renamed is no change: RenameField
+// renames the option.
+func (a *Autodetector) generateAlteredOrderWithRespectTo() {
+	for _, key := range a.keptModels {
+		oldWrt := a.oldModel(key).OrderWithRespectTo
+		if oldWrt != "" {
+			oldWrt = a.newFieldName(key, oldWrt)
+		}
+		newMS := a.to.Models[key.label()]
+		newWrt := newMS.OrderWithRespectTo
+		switch {
+		case oldWrt == newWrt:
+		case newWrt == "":
+			a.addOperation(key.app, AlterOrderWithRespectTo{Name: key.name}, nil, false)
+		case oldWrt == "" && newMS.orderField() != nil:
+			a.addOrderWrt(key, newMS, []opDep{{app: key.app, model: key.name, field: newWrt, kind: depCreate}})
+		default:
+			a.addOperation(key.app, AlterOrderWithRespectTo{Name: key.name, OrderWithRespectTo: newWrt},
+				[]opDep{{app: key.app, model: key.name, field: newWrt, kind: depCreate}}, false)
+		}
+	}
 }
 
 // generateAlteredOptions generates AlterModelOptions for the models that

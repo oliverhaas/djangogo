@@ -270,6 +270,9 @@ func (w *writer) operation(op Operation) (string, error) {
 		if o.TableComment != "" {
 			fmt.Fprintf(&b, "TableComment: %q,\n", o.TableComment)
 		}
+		if o.OrderWithRespectTo != "" {
+			fmt.Fprintf(&b, "OrderWithRespectTo: %q,\n", o.OrderWithRespectTo)
+		}
 		b.WriteString("}")
 	case DeleteModel:
 		fmt.Fprintf(&b, "migrations.DeleteModel{Name: %q}", o.Name)
@@ -289,6 +292,15 @@ func (w *writer) operation(op Operation) (string, error) {
 		} else {
 			fmt.Fprintf(&b, "migrations.AlterModelTableComment{Name: %q}", o.Name)
 		}
+	case AlterOrderWithRespectTo:
+		fmt.Fprintf(&b, "migrations.AlterOrderWithRespectTo{Name: %q", o.Name)
+		if o.OrderWithRespectTo != "" {
+			fmt.Fprintf(&b, ", OrderWithRespectTo: %q", o.OrderWithRespectTo)
+		}
+		if o.OrderField != "" {
+			fmt.Fprintf(&b, ", OrderField: %q", o.OrderField)
+		}
+		b.WriteString("}")
 	case AlterUniqueTogether:
 		fmt.Fprintf(&b, "migrations.AlterUniqueTogether{\nName: %q,\n", o.Name)
 		if len(o.UniqueTogether) > 0 {
@@ -474,6 +486,7 @@ func (w *writer) fieldParts(f FieldState) (string, error) {
 		parts = append(parts, fmt.Sprintf("RelDBTable: %q", f.RelDBTable))
 	}
 	flag(f.RelSymmetrical, "RelSymmetrical")
+	flag(f.OrderWrt, "OrderWrt")
 	return strings.Join(parts, ", "), nil
 }
 

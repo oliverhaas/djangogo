@@ -36,6 +36,10 @@ var orderWrtType = reflect.TypeFor[OrderWrt]()
 // Options.order_with_respect_to, or nil when the model sets none.
 func (m *Model) OrderWithRespectTo() *Field { return m.orderWrt }
 
+// IsOrderWrt reports whether f has the type OrderWrt: the _order field of a
+// model with Meta.OrderWithRespectTo.
+func (f *Field) IsOrderWrt() bool { return f.orderWrt }
+
 // OrderingClash reports whether Meta sets both an ordering and
 // OrderWithRespectTo, Django's Options._ordering_clash (models.E021).
 func (m *Model) OrderingClash() bool { return m.orderingClash }
