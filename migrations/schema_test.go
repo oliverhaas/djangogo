@@ -154,6 +154,7 @@ func TestAlterFieldPostgresAltersInPlace(t *testing.T) {
 			oneOff: "it's unknown",
 			want: []string{
 				`UPDATE "zoo_pony" SET "name" = 'it''s unknown' WHERE "name" IS NULL;`,
+				`SET CONSTRAINTS ALL IMMEDIATE;`,
 				`ALTER TABLE "zoo_pony" ALTER COLUMN "name" SET NOT NULL;`,
 			},
 		},

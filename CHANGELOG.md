@@ -2688,6 +2688,19 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   query when code read its foreign key back to the owner, and returned a
   copy of the owner. The row now holds the owner itself, so
   `child.Parent.Fetch` runs no query, as Django's known related objects do.
+- A migration that added a non-null blank binary field to a table with rows
+  failed with "cannot add the non-nullable field". The existing rows now get
+  the empty byte string, as Django's effective default gives them.
+- On PostgreSQL, a migration that changed the data of a foreign key column
+  and then altered the column, dropped its foreign key, created an index on
+  it or made a column not null failed with "pending trigger events". The
+  schema editor now runs the deferred checks of the affected constraints
+  first, as Django's `SET CONSTRAINTS ... IMMEDIATE` statements do.
+- A table name that was already quoted, such as `"table_author"` or
+  `"schema"."table"` in `Meta.Table`, got a second pair of quotes, so the
+  database created a table whose name contained the quotes. Such a name is
+  now used as is, as Django's `quote_name` does, and index and constraint
+  names drop its quotes.
 
 ### Security
 

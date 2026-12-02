@@ -25,8 +25,13 @@ func (Dialect) Name() string { return "sqlite" }
 func (Dialect) Placeholder(int) string { return "?" }
 
 // Quote returns the identifier surrounded by double quotes with any internal
-// double quotes escaped by doubling them.
+// double quotes escaped by doubling them. An identifier that starts and ends
+// with a double quote is already quoted and returned as is, as Django's
+// quote_name does, so a table name such as `"schema"."table"` works.
 func (Dialect) Quote(ident string) string {
+	if len(ident) >= 2 && strings.HasPrefix(ident, `"`) && strings.HasSuffix(ident, `"`) {
+		return ident
+	}
 	return `"` + strings.ReplaceAll(ident, `"`, `""`) + `"`
 }
 

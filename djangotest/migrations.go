@@ -625,3 +625,35 @@ func AssertPrimaryKey(t TB, db *orm.DB, table, column string) {
 		t.Errorf("table %q has the primary key %v, want %q", table, columns, column)
 	}
 }
+
+// ConstraintCounts holds the number of foreign keys, unique constraints and
+// other indexes on one column, the dict of Django's get_constraints_count.
+type ConstraintCounts struct {
+	FKs     int
+	Uniques int
+	Indexes int
+}
+
+// CountConstraints counts the constraints of table on exactly the column
+// column: the foreign keys to toTable(toColumn), the unique constraints and
+// unique indexes, and the other indexes (Django's get_constraints_count).
+func CountConstraints(t TB, db *orm.DB, table, column, toTable, toColumn string) ConstraintCounts {
+	t.Helper()
+	var counts ConstraintCounts
+	for _, fk := range schemaForeignKeys(t, db, table) {
+		if fk.column == column && fk.toTable == toTable && (fk.toColumn == toColumn || fk.toColumn == "") {
+			counts.FKs++
+		}
+	}
+	for _, idx := range schemaIndexes(t, db, table) {
+		if len(idx.columns) != 1 || idx.columns[0] != column {
+			continue
+		}
+		if idx.unique {
+			counts.Uniques++
+		} else {
+			counts.Indexes++
+		}
+	}
+	return counts
+}

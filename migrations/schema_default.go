@@ -28,9 +28,9 @@ var Now any = nowDefault{}
 
 // effectiveDefault returns the value existing rows get for a column, or nil
 // when there is none. The order follows Django: a one-off or field default,
-// then the empty string for a blank text column, then the current time for an
-// auto_now column. The database computes a generated column, which has
-// none.
+// then the empty string for a blank text or binary column, then the current
+// time for an auto_now column. The database computes a generated column,
+// which has none.
 func effectiveDefault(f FieldState, oneOff any) any {
 	switch {
 	case f.Generated != nil:
@@ -43,6 +43,8 @@ func effectiveDefault(f FieldState, oneOff any) any {
 		f.Kind == orm.KindSlug || f.Kind == orm.KindEmail || f.Kind == orm.KindURL || f.Kind.IsFile() ||
 		f.Kind == orm.KindFilePath):
 		return ""
+	case !f.Null && f.Blank && f.Kind == orm.KindBinary:
+		return []byte{}
 	case (f.AutoNow || f.AutoNowAdd) && f.Kind == orm.KindDate:
 		return dateNowDefault{}
 	case (f.AutoNow || f.AutoNowAdd) && f.Kind == orm.KindTime:

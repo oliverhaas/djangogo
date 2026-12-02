@@ -19,7 +19,7 @@ import (
 // written into the new table from the state, and those of other tables keep
 // pointing to the table by name.
 func (e *SchemaEditor) remakeTable(ctx context.Context, state *ProjectState, oldMS, newMS *ModelState, exprs map[string]string) error {
-	tmp := "new__" + newMS.Table
+	tmp := "new__" + stripQuotes(newMS.Table)
 	create, err := e.createTableSQL(state, newMS, tmp)
 	if err != nil {
 		return err
@@ -98,6 +98,12 @@ ORDER BY c.conname`
 	return names, nil
 }
 
+// setConstraintsImmediate runs the deferred checks of the named constraints
+// now. PostgreSQL refuses to alter a table with pending checks.
+func (e *SchemaEditor) setConstraintsImmediate(ctx context.Context, names ...string) error {
+	return e.Execute(ctx, "SET CONSTRAINTS "+e.qAll(names)+" IMMEDIATE")
+}
+
 // dropConstraints drops every constraint of the given type on the column.
 func (e *SchemaEditor) dropConstraints(ctx context.Context, table, column, contype string) error {
 	names, err := e.constraintNames(ctx, table, []string{column}, contype)
@@ -105,6 +111,14 @@ func (e *SchemaEditor) dropConstraints(ctx context.Context, table, column, conty
 		return err
 	}
 	for _, name := range names {
+		if contype == "f" {
+			// The deferred checks of a foreign key run before it is
+			// dropped, so the same transaction can drop it after a change
+			// of its data, as Django's sql_delete_fk does.
+			if err := e.setConstraintsImmediate(ctx, name); err != nil {
+				return err
+			}
+		}
 		if err := e.Execute(ctx, "ALTER TABLE "+e.q(table)+" DROP CONSTRAINT "+e.q(name)); err != nil {
 			return err
 		}
@@ -142,8 +156,21 @@ func (e *SchemaEditor) alterFieldPostgres(ctx context.Context, from, state *Proj
 		oldF.RelNoDBConstraint != newF.RelNoDBConstraint
 	renamed := oldF.Column != newF.Column
 
-	if oldF.hasFKConstraint() && relChanged {
+	switch {
+	case oldF.hasFKConstraint() && relChanged:
 		if err := e.dropConstraints(ctx, table, oldF.Column, "f"); err != nil {
+			return err
+		}
+	case oldF.hasFKConstraint():
+		// Django drops and re-adds the foreign key of every altered column,
+		// which checks the rows again. The schema editor keeps the key and
+		// runs its deferred checks now, so that the same transaction can
+		// alter the column after a change of its data.
+		names, err := e.constraintNames(ctx, table, []string{oldF.Column}, "f")
+		if err != nil {
+			return err
+		}
+		if err := e.setConstraintsImmediate(ctx, names...); err != nil {
 			return err
 		}
 	}
@@ -199,6 +226,12 @@ func (e *SchemaEditor) alterFieldPostgres(ctx context.Context, from, state *Proj
 		}
 		if fill != "" {
 			if err := e.Execute(ctx, "UPDATE "+e.q(table)+" SET "+col+" = "+fill+" WHERE "+col+" IS NULL"); err != nil {
+				return err
+			}
+			// The deferred checks run now, so that the ALTER TABLE below
+			// finds no pending trigger events, as Django's
+			// sql_update_with_default does.
+			if err := e.Execute(ctx, "SET CONSTRAINTS ALL IMMEDIATE"); err != nil {
 				return err
 			}
 		}
@@ -378,9 +411,26 @@ func (e *SchemaEditor) addForeignKey(ctx context.Context, state *ProjectState, t
 	if err != nil {
 		return err
 	}
-	name := createIndexName(table, []string{f.Column}, "_fk_"+target.Table+"_"+key.Column, maxNameLength(e.dialect))
+	name := fkName(e.dialect, table, f.Column, target.Table, key.Column)
 	return e.Execute(ctx, "ALTER TABLE "+e.q(table)+" ADD CONSTRAINT "+e.q(name)+
 		" FOREIGN KEY ("+e.q(f.Column)+") "+ref)
+}
+
+// fkName returns the name of the FOREIGN KEY constraint of column of table
+// that refers to toTable(toColumn), Django's _fk_constraint_name.
+func fkName(d orm.Dialect, table, column, toTable, toColumn string) string {
+	_, toTable = splitIdentifier(toTable)
+	return createIndexName(table, []string{column}, "_fk_"+toTable+"_"+toColumn, maxNameLength(d))
+}
+
+// fkConstraintName returns the name of the FOREIGN KEY constraint of the
+// relation field f of table.
+func (e *SchemaEditor) fkConstraintName(state *ProjectState, table string, f FieldState) (string, error) {
+	target, key, err := state.relatedKey(f)
+	if err != nil {
+		return "", err
+	}
+	return fkName(e.dialect, table, f.Column, target.Table, key.Column), nil
 }
 
 // renameUniqueTogether renames the unique-together constraints whose computed

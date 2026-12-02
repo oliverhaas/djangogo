@@ -484,13 +484,21 @@ func (e *SchemaEditor) addField(ctx context.Context, state *ProjectState, oldMS,
 	if err != nil {
 		return err
 	}
-	ref := ""
+	ref, fkConstraint := "", ""
 	if f.hasFKConstraint() {
 		clause, err := e.referencesClause(state, f)
 		if err != nil {
 			return err
 		}
 		ref = " " + clause
+		if !e.isSQLite() {
+			// PostgreSQL names the constraint, which is checked at once
+			// below.
+			if fkConstraint, err = e.fkConstraintName(state, newMS.Table, f); err != nil {
+				return err
+			}
+			ref = " CONSTRAINT " + e.q(fkConstraint) + ref
+		}
 	}
 	table := e.q(newMS.Table)
 	column, err := e.columnDef(state, newMS, f)
@@ -519,6 +527,14 @@ func (e *SchemaEditor) addField(ctx context.Context, state *ProjectState, oldMS,
 		}
 		if err := e.Execute(ctx, stmt+ref); err != nil {
 			return err
+		}
+		if fkConstraint != "" {
+			// The deferred check of the new constraint runs now, so that
+			// the same transaction can change the data of the column, as
+			// Django's sql_create_column_inline_fk does.
+			if err := e.setConstraintsImmediate(ctx, fkConstraint); err != nil {
+				return err
+			}
 		}
 		if def != nil {
 			// The default only fills the existing rows; the ORM sets defaults
