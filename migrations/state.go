@@ -265,6 +265,15 @@ func (m *ModelState) ConstraintByName(name string) (orm.Constraint, bool) {
 	return nil, false
 }
 
+// constraintNames returns the names of the constraints of Meta.Constraints.
+func (m *ModelState) constraintNames() []string {
+	names := make([]string, len(m.Constraints))
+	for i, c := range m.Constraints {
+		names[i] = c.ConstraintName()
+	}
+	return names
+}
+
 // IndexByName returns the model-level index with the given name.
 func (m *ModelState) IndexByName(name string) (*Index, bool) {
 	for i := range m.Indexes {

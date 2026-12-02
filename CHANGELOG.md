@@ -2011,6 +2011,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `djangotest.ConstraintsForColumn` and `djangotest.ConstraintOpclasses`,
   Django's `get_constraints_for_column` and `get_constraint_opclasses`.
 - `djangotest.TableColumns` returns the sorted column names of a table.
+- `djangotest.Constraints` returns the constraints and the indexes of a
+  table by name as `djangotest.ConstraintInfo` values, Django's
+  `get_constraints`. On SQLite it names the constraints without a name as
+  Django does.
 
 ### Changed
 
@@ -2741,6 +2745,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   fails with Django's "they are not compatible types" error, as does an
   `AlterField` that turns a many-to-many field into another field. Make such
   a change with a `RunSQL` whose `StateOperations` hold the `AlterField`.
+- On PostgreSQL, an `AlterField` that removed `Unique` from a field, or
+  turned a positive integer field into another integer field, also dropped
+  a unique or check constraint of `Meta.Constraints` on the same column. It
+  now leaves the constraints of `Meta.Constraints` in place, as Django does.
 
 ### Security
 

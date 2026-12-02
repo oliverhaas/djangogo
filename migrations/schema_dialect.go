@@ -59,12 +59,11 @@ func (e *SchemaEditor) remakeTable(ctx context.Context, state *ProjectState, old
 
 // constraintNames returns the names of the PostgreSQL constraints of the
 // given type ('u' unique, 'f' foreign key, 'c' check) that cover exactly
-// columns. The
-// database is asked because a constraint written inline keeps the name it got
-// when it was created, even after its table or column is renamed. In collect
-// mode, and when the lookup finds nothing, the name PostgreSQL would give by
-// default is returned.
-func (e *SchemaEditor) constraintNames(ctx context.Context, table string, columns []string, contype string) ([]string, error) {
+// columns, except the names in exclude. The database is asked because a
+// constraint written inline keeps the name it got when it was created, even
+// after its table or column is renamed. In collect mode, and when the lookup
+// finds nothing, the name PostgreSQL would give by default is returned.
+func (e *SchemaEditor) constraintNames(ctx context.Context, table string, columns []string, contype string, exclude ...string) ([]string, error) {
 	_, relname := orm.SplitIdentifier(table)
 	suffix := map[string]string{"u": "key", "f": "fkey", "c": "check"}[contype]
 	fallback := []string{relname + "_" + strings.Join(columns, "_") + "_" + suffix}
@@ -72,7 +71,7 @@ func (e *SchemaEditor) constraintNames(ctx context.Context, table string, column
 		fallback = []string{relname + "_pkey"}
 	}
 	if e.collecting {
-		return fallback, nil
+		return slices.DeleteFunc(fallback, func(name string) bool { return slices.Contains(exclude, name) }), nil
 	}
 	const query = `SELECT c.conname FROM pg_constraint c
 JOIN pg_class t ON t.oid = c.conrelid
@@ -100,7 +99,7 @@ ORDER BY c.conname`
 	if len(names) == 0 {
 		return fallback, nil
 	}
-	return names, nil
+	return slices.DeleteFunc(names, func(name string) bool { return slices.Contains(exclude, name) }), nil
 }
 
 // likeIndexed reports whether the column of f gets a second index with a
@@ -261,9 +260,10 @@ func (e *SchemaEditor) setConstraintsImmediate(ctx context.Context, table string
 	return e.Execute(ctx, "SET CONSTRAINTS "+strings.Join(qualified, ", ")+" IMMEDIATE")
 }
 
-// dropConstraints drops every constraint of the given type on the column.
-func (e *SchemaEditor) dropConstraints(ctx context.Context, table, column, contype string) error {
-	names, err := e.constraintNames(ctx, table, []string{column}, contype)
+// dropConstraints drops every constraint of the given type on the column,
+// except the constraints named in exclude.
+func (e *SchemaEditor) dropConstraints(ctx context.Context, table, column, contype string, exclude ...string) error {
+	names, err := e.constraintNames(ctx, table, []string{column}, contype, exclude...)
 	if err != nil {
 		return err
 	}
@@ -362,13 +362,15 @@ func (e *SchemaEditor) alterFieldPostgres(ctx context.Context, from, state *Proj
 		}
 		likeDropped = true
 	}
+	// The constraints of Meta.Constraints on the column stay, as in Django.
+	metaNames := oldMS.constraintNames()
 	if oldF.Unique && (!newF.Unique || becamePK) {
-		if err := e.dropConstraints(ctx, table, oldF.Column, "u"); err != nil {
+		if err := e.dropConstraints(ctx, table, oldF.Column, "u", metaNames...); err != nil {
 			return err
 		}
 	}
 	if positiveCheck(oldF) && !positiveCheck(newF) {
-		if err := e.dropConstraints(ctx, table, oldF.Column, "c"); err != nil {
+		if err := e.dropConstraints(ctx, table, oldF.Column, "c", metaNames...); err != nil {
 			return err
 		}
 	}
