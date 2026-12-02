@@ -2674,6 +2674,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   queryset prefetches `"qualifications"`, ran once per object when a reverse
   foreign key or many-to-many prefetch used that manager. They now run once
   for all objects, after the related rows, as in Django.
+- `CheckConstraint.Validate` of a multi-table child that has no row yet read
+  its parent link as 0, so a condition such as
+  `Q("product_ptr_id__isnull", false)` held. The parent link of such a child
+  is now NULL, as in Django.
 
 ### Security
 

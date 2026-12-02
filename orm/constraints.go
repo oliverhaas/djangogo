@@ -819,6 +819,9 @@ func instanceValues(db *DB, m *Model, rv reflect.Value, adding bool) (map[*Field
 		switch {
 		case f.Kind == KindAuto && fv.IsZero():
 			// An auto primary key that is not set yet is NULL.
+		case f.Rel != nil && f.Rel.ParentLink && f.Rel.Target.pk.Kind == KindAuto && fv.IsZero():
+			// The parent link of a child whose parent has no row yet is
+			// NULL, as the auto primary key it reads.
 		case f.Rel != nil:
 			if pk, isNull, _ := fieldValueState(f, fv.Interface()); !isNull {
 				value = pk

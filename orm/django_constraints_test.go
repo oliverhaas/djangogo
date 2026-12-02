@@ -143,18 +143,16 @@ type consJSONFieldModel struct {
 	Data json.RawMessage `orm:"null"`
 }
 
-// consParentLink stands in for Django's ChildUniqueConstraintProduct, whose
-// parent link uniqueconstraintproduct_ptr is a foreign key.
-type consParentLink struct {
-	ID     int64
-	Parent orm.FK[consUniqueProduct] `orm:"null"`
-}
+// consChildUniqueProduct mirrors Django's
+// constraints.ChildUniqueConstraintProduct, a multi-table child of
+// UniqueConstraintProduct.
+type consChildUniqueProduct struct{ consUniqueProduct }
 
 // consModels returns the models of Django's constraints app.
 func consModels() []any {
 	return []any{djangotest.App("constraints",
 		&consProduct{}, &consUniqueProduct{}, &consConditionProduct{},
-		&consChildModel{}, &consJSONFieldModel{}, &consParentLink{}, &consSingleUnique{},
+		&consChildModel{}, &consJSONFieldModel{}, &consChildUniqueProduct{}, &consSingleUnique{},
 		&consDatabaseDefault{}, &consDeferrable{}, &consInclude{},
 	)}
 }
@@ -201,14 +199,44 @@ func assertValid(t *testing.T, err error) {
 // consPtr returns a pointer to v.
 func consPtr[T any](v T) *T { return &v }
 
-// No Go counterpart: BaseConstraintTests.test_constraint_sql, test_create_sql,
-// test_remove_sql, test_validate, test_contains_expressions and
-// test_deconstruction test the methods of the abstract BaseConstraint, which
-// orm.Constraint seals. CheckConstraintTests.test_invalid_check_types and
-// UniqueConstraintTests.test_condition_must_be_q are type errors in Go.
-// test_eq and test_repr of both classes have no counterpart: constraints are
-// plain struct values. The test_deconstruction* tests are ported in
-// django_constraints_source_test.go.
+// No Go counterpart: tests/constraints/tests.py::BaseConstraintTests.test_constraint_sql
+// No Go counterpart: tests/constraints/tests.py::BaseConstraintTests.test_create_sql
+// No Go counterpart: tests/constraints/tests.py::BaseConstraintTests.test_remove_sql
+// No Go counterpart: tests/constraints/tests.py::BaseConstraintTests.test_validate
+// No Go counterpart: tests/constraints/tests.py::BaseConstraintTests.test_contains_expressions
+// No Go counterpart: tests/constraints/tests.py::BaseConstraintTests.test_deconstruction
+//
+// These test the methods of the abstract BaseConstraint, which orm.Constraint
+// seals. The test_deconstruction tests of CheckConstraint and
+// UniqueConstraint are ported in django_constraints_source_test.go.
+
+// No Go counterpart: tests/constraints/tests.py::CheckConstraintTests.test_invalid_check_types
+// No Go counterpart: tests/constraints/tests.py::UniqueConstraintTests.test_condition_must_be_q
+//
+// A condition that is not an orm.Cond is a type error in Go.
+
+// No Go counterpart: tests/constraints/tests.py::CheckConstraintTests.test_eq
+// No Go counterpart: tests/constraints/tests.py::CheckConstraintTests.test_repr
+// No Go counterpart: tests/constraints/tests.py::CheckConstraintTests.test_repr_with_violation_error_code
+// No Go counterpart: tests/constraints/tests.py::CheckConstraintTests.test_repr_with_violation_error_message
+// No Go counterpart: tests/constraints/tests.py::UniqueConstraintTests.test_eq
+// No Go counterpart: tests/constraints/tests.py::UniqueConstraintTests.test_eq_with_condition
+// No Go counterpart: tests/constraints/tests.py::UniqueConstraintTests.test_eq_with_deferrable
+// No Go counterpart: tests/constraints/tests.py::UniqueConstraintTests.test_eq_with_expressions
+// No Go counterpart: tests/constraints/tests.py::UniqueConstraintTests.test_eq_with_include
+// No Go counterpart: tests/constraints/tests.py::UniqueConstraintTests.test_eq_with_nulls_distinct
+// No Go counterpart: tests/constraints/tests.py::UniqueConstraintTests.test_eq_with_opclasses
+// No Go counterpart: tests/constraints/tests.py::UniqueConstraintTests.test_repr
+// No Go counterpart: tests/constraints/tests.py::UniqueConstraintTests.test_repr_with_condition
+// No Go counterpart: tests/constraints/tests.py::UniqueConstraintTests.test_repr_with_deferrable
+// No Go counterpart: tests/constraints/tests.py::UniqueConstraintTests.test_repr_with_expressions
+// No Go counterpart: tests/constraints/tests.py::UniqueConstraintTests.test_repr_with_include
+// No Go counterpart: tests/constraints/tests.py::UniqueConstraintTests.test_repr_with_nulls_distinct
+// No Go counterpart: tests/constraints/tests.py::UniqueConstraintTests.test_repr_with_opclasses
+// No Go counterpart: tests/constraints/tests.py::UniqueConstraintTests.test_repr_with_violation_error_code
+// No Go counterpart: tests/constraints/tests.py::UniqueConstraintTests.test_repr_with_violation_error_message
+//
+// Constraints are plain struct values without __eq__ or __repr__.
 
 // Ported from Django: tests/constraints/tests.py::BaseConstraintTests.test_default_violation_error_message
 func TestConstraintsDefaultViolationErrorMessage(t *testing.T) {
@@ -412,17 +440,17 @@ func TestConstraintsCheckValidatePKField(t *testing.T) {
 }
 
 // Ported from Django: tests/constraints/tests.py::CheckConstraintTests.test_validate_fk_attname
-//
-// Django uses the parent link of a multi-table child; a plain foreign key
-// stands in for it.
 func TestConstraintsCheckValidateFKAttname(t *testing.T) {
 	djangotest.EachDB(t, consModels(), func(t *testing.T, db *orm.DB) {
 		ctx := context.Background()
-		constraint := orm.CheckConstraint{Condition: orm.Q("parent_id__isnull", false), Name: "parent_ptr_present"}
-		assertViolation(t, constraint.Validate(ctx, db, &consParentLink{}), "Constraint “parent_ptr_present” is violated.")
-		assertValid(t, constraint.Validate(ctx, db, &consParentLink{Parent: fkTo[consUniqueProduct](1)}))
+		constraint := orm.CheckConstraint{
+			Condition: orm.Q("consuniqueproduct_ptr_id__isnull", false), Name: "parent_ptr_present",
+		}
+		assertViolation(t, constraint.Validate(ctx, db, &consChildUniqueProduct{}),
+			"Constraint “parent_ptr_present” is violated.")
+		assertValid(t, constraint.Validate(ctx, db, &consChildUniqueProduct{consUniqueProduct{ID: 1}}))
 		// The name of the field excludes its references by column.
-		assertValid(t, constraint.Validate(ctx, db, &consParentLink{}, "parent"))
+		assertValid(t, constraint.Validate(ctx, db, &consChildUniqueProduct{}, "consuniqueproduct_ptr"))
 	})
 }
 
@@ -654,13 +682,16 @@ func TestConstraintsUniqueModelValidationWithCondition(t *testing.T) {
 	})
 }
 
-// No Go counterpart: UniqueConstraintTests.test_model_validation_constraint_no_code_error
-// overrides validate() in a subclass; orm.Constraint is sealed.
+// No Go counterpart: tests/constraints/tests.py::UniqueConstraintTests.test_model_validation_constraint_no_code_error
+//
+// The test overrides validate() in a subclass; orm.Constraint is sealed.
 
 // Ported from Django: tests/constraints/tests.py::UniqueConstraintTests.test_validate
 //
-// The last part of Django's test validates a multi-table child, which Go
-// models do not have.
+// Go: Django validates the child against the parent model with
+// validate(UniqueConstraintProduct, child). Go validates the parent struct
+// that the child embeds; ValidateConstraints of the child also checks the
+// constraints of its parent.
 func TestConstraintsUniqueValidate(t *testing.T) {
 	djangotest.EachDB(t, consModels(), func(t *testing.T, db *orm.DB) {
 		ctx := context.Background()
@@ -678,6 +709,13 @@ func TestConstraintsUniqueValidate(t *testing.T) {
 		assertValid(t, constraint.Validate(ctx, db, nonUnique, "name"))
 		assertValid(t, constraint.Validate(ctx, db, nonUnique, "color"))
 		assertValid(t, constraint.Validate(ctx, db, nonUnique, "name", "color"))
+		// Validation on a child instance.
+		child := &consChildUniqueProduct{consUniqueProduct{Name: p1.Name, Color: p1.Color}}
+		assertViolation(t, constraint.Validate(ctx, db, &child.consUniqueProduct), msg)
+		err := orm.ValidateConstraints(ctx, db, child)
+		if err == nil || !strings.Contains(err.Error(), msg) {
+			t.Errorf("ValidateConstraints(child) = %v, want %q", err, msg)
+		}
 	})
 }
 
@@ -1192,9 +1230,9 @@ func TestConstraintsNameCollisionInSameModel(t *testing.T) {
 // Django test exists: Django reports them with the system check models.E041.
 func TestConstraintsJoinedField(t *testing.T) {
 	djangotest.EachDB(t, consModels(), func(t *testing.T, db *orm.DB) {
-		constraint := orm.CheckConstraint{Condition: orm.Q("parent__name", "x"), Name: "joined"}
-		err := constraint.Validate(context.Background(), db, &consParentLink{})
-		assertErrorContains(t, err, `constraint "joined" refers to the joined field "parent__name"`)
+		constraint := orm.CheckConstraint{Condition: orm.Q("consuniqueproduct_ptr__name", "x"), Name: "joined"}
+		err := constraint.Validate(context.Background(), db, &consChildUniqueProduct{})
+		assertErrorContains(t, err, `constraint "joined" refers to the joined field "consuniqueproduct_ptr__name"`)
 	})
 }
 
