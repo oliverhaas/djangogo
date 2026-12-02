@@ -2036,6 +2036,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   UPDATE returns the stored value into the struct. An insert refuses `F()`,
   as in Django. `QuerySet.Create` takes save options too, for `Assign` and
   `ForceInsert`.
+- `orm.InBulkBy(ctx, qs, field, values)`, Django's `in_bulk(field_name=...)`:
+  maps the rows of a queryset by a unique field other than the primary key,
+  such as a slug. The field must be unique on its own: a unique field, the
+  only field of an unconditional unique constraint, or the only field of
+  `Distinct(fields...)`.
 
 ### Changed
 

@@ -2,6 +2,7 @@ package orm_test
 
 import (
 	"context"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"strconv"
@@ -59,6 +60,13 @@ type lkSeason struct {
 	NulledTextField *string `orm:"type=text;null"`
 }
 
+// Meta holds the unique constraint of Django's Season.Meta.
+func (lkSeason) Meta() orm.Meta {
+	return orm.Meta{Constraints: []orm.Constraint{
+		orm.UniqueConstraint{Fields: []string{"year"}, Name: "season_year_unique"},
+	}}
+}
+
 // lkGame is Game of Django's tests/lookup/models.py.
 type lkGame struct {
 	ID     int64
@@ -74,18 +82,27 @@ type lkProduct struct {
 	QtyTarget orm.Decimal `orm:"max_digits=6;decimal_places=2"`
 }
 
-// lkStock is Stock of Django's tests/lookup/models.py.
+// lkStock is Stock of Django's tests/lookup/models.py, with Django's reverse
+// query name "stock".
 type lkStock struct {
 	ID           int64
-	Product      orm.FK[lkProduct] `orm:"on_delete=cascade"`
+	Product      orm.FK[lkProduct] `orm:"on_delete=cascade;related_query_name=stock"`
 	Short        bool              `orm:"default=false"`
 	QtyAvailable orm.Decimal       `orm:"max_digits=6;decimal_places=2"`
 }
 
 // lkPlayer is Player of Django's tests/lookup/models.py.
 type lkPlayer struct {
+	ID    int64
+	Name  string          `orm:"max_length=100"`
+	Games orm.M2M[lkGame] `orm:"related_name=players"`
+}
+
+// lkAlarm is Alarm of Django's tests/lookup/models.py.
+type lkAlarm struct {
 	ID   int64
-	Name string `orm:"max_length=100"`
+	Desc string `orm:"max_length=100"`
+	Time orm.Time
 }
 
 // lkFixture is the data of LookupTests.setUpTestData.
@@ -98,7 +115,7 @@ type lkFixture struct {
 // lkModels returns the models of the lookup app.
 func lkModels() []any {
 	return []any{djangotest.App("lookup", &lkAuthor{}, &lkArticle{}, &lkTag{}, &lkSeason{}, &lkGame{},
-		&lkPlayer{}, &lkProduct{}, &lkStock{})}
+		&lkPlayer{}, &lkProduct{}, &lkStock{}, &lkAlarm{})}
 }
 
 // lkSetNull stores NULL in one column of one row. A plain Go field cannot
@@ -330,10 +347,166 @@ func TestLookupInBulkSlicedQueryset(t *testing.T) {
 	})
 }
 
-// Ported from Django: tests/lookup/tests.py::LookupTests.test_values_filter_and_no_fields
-func TestLookupValuesFilterAndNoFields(t *testing.T) {
+// lkKeyIDs maps each key of an InBulk result to the primary key of its row.
+func lkKeyIDs[K comparable, T any](rows map[K]T, id func(T) int64) map[K]int64 {
+	out := make(map[K]int64, len(rows))
+	for k, row := range rows {
+		out[k] = id(row)
+	}
+	return out
+}
+
+// Ported from Django: tests/lookup/tests.py::LookupTests.test_iterator
+//
+// Go: Iterator returns an iter.Seq2, the counterpart of the Python iterator.
+func TestLookupIterator(t *testing.T) {
+	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
+		lkSetUp(t, db)
+		ctx := context.Background()
+		headlines := func(qs *orm.QuerySet[lkArticle]) []string {
+			t.Helper()
+			var out []string
+			for a, err := range qs.Iterator(ctx, 0) {
+				if err != nil {
+					t.Fatalf("Iterator: %v", err)
+				}
+				out = append(out, a.Headline)
+			}
+			return out
+		}
+		djangotest.AssertSequenceEqual(t, headlines(lkArticles(db)), []string{
+			"Article 5", "Article 6", "Article 4", "Article 2", "Article 3", "Article 7", "Article 1",
+		})
+		// Iterator can be used on any QuerySet.
+		djangotest.AssertSequenceEqual(t, headlines(lkArticles(db).Filter("headline__endswith", "4")),
+			[]string{"Article 4"})
+	})
+}
+
+// Ported from Django: tests/lookup/tests.py::LookupTests.test_in_bulk_with_field
+//
+// Go: orm.InBulkBy is in_bulk(field_name=...).
+func TestLookupInBulkWithField(t *testing.T) {
 	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
 		f := lkSetUp(t, db)
+		arts, err := orm.InBulkBy(context.Background(), lkArticles(db), "slug",
+			[]string{f.a1.Slug, f.a2.Slug, f.a3.Slug})
+		if err != nil {
+			t.Fatalf("InBulkBy: %v", err)
+		}
+		djangotest.AssertEqual(t, lkKeyIDs(arts, lkID), map[string]int64{
+			f.a1.Slug: f.a1.ID, f.a2.Slug: f.a2.ID, f.a3.Slug: f.a3.ID,
+		})
+	})
+}
+
+// Ported from Django: tests/lookup/tests.py::LookupTests.test_in_bulk_meta_constraint
+func TestLookupInBulkMetaConstraint(t *testing.T) {
+	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
+		season2011 := create(t, db, &lkSeason{Year: 2011})
+		season2012 := create(t, db, &lkSeason{Year: 2012})
+		create(t, db, &lkSeason{Year: 2013})
+		seasons, err := orm.InBulkBy(context.Background(), orm.Query[lkSeason](db), "year",
+			[]int64{season2011.Year, season2012.Year})
+		if err != nil {
+			t.Fatalf("InBulkBy: %v", err)
+		}
+		djangotest.AssertEqual(t, lkKeyIDs(seasons, lqID), map[int64]int64{
+			season2011.Year: season2011.ID, season2012.Year: season2012.ID,
+		})
+	})
+}
+
+// Ported from Django: tests/lookup/tests.py::LookupTests.test_in_bulk_non_unique_field
+func TestLookupInBulkNonUniqueField(t *testing.T) {
+	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
+		f := lkSetUp(t, db)
+		_, err := orm.InBulkBy(context.Background(), lkArticles(db), "author", []int64{f.au1.ID})
+		assertErrorContains(t, err, "in_bulk()'s field_name must be a unique field but 'author' isn't")
+	})
+}
+
+// Ported from Django: tests/lookup/tests.py::LookupTests.test_in_bulk_distinct_field
+func TestLookupInBulkDistinctField(t *testing.T) {
+	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
+		if !doDistinctOn(db) {
+			t.Skip("can_distinct_on_fields")
+		}
+		f := lkSetUp(t, db)
+		arts, err := orm.InBulkBy(context.Background(), lkArticles(db).OrderBy("headline").Distinct("headline"),
+			"headline", []string{f.a1.Headline, f.a5.Headline})
+		if err != nil {
+			t.Fatalf("InBulkBy: %v", err)
+		}
+		djangotest.AssertEqual(t, lkKeyIDs(arts, lkID), map[string]int64{
+			f.a1.Headline: f.a1.ID, f.a5.Headline: f.a5.ID,
+		})
+	})
+}
+
+// Ported from Django: tests/lookup/tests.py::LookupTests.test_in_bulk_multiple_distinct_field
+//
+// Go: InBulkBy always takes the values, so nil stands in for the missing
+// id_list.
+func TestLookupInBulkMultipleDistinctField(t *testing.T) {
+	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
+		if !doDistinctOn(db) {
+			t.Skip("can_distinct_on_fields")
+		}
+		lkSetUp(t, db)
+		_, err := orm.InBulkBy[time.Time](context.Background(),
+			lkArticles(db).OrderBy("headline", "pub_date").Distinct("headline", "pub_date"), "pub_date", nil)
+		assertErrorContains(t, err, "in_bulk()'s field_name must be a unique field but 'pub_date' isn't")
+	})
+}
+
+// lkBulkModel is the model of test_in_bulk_non_unique_meta_constaint. Its
+// partial constraint needs the field is_active, which the Django model does
+// not declare.
+type lkBulkModel struct {
+	ID       int64
+	Ean      string `orm:"max_length=100"`
+	Brand    string `orm:"max_length=100"`
+	Name     string `orm:"max_length=80"`
+	IsActive bool
+}
+
+// Meta holds the constraints of the Django model: neither makes a single
+// field unique for all rows.
+func (lkBulkModel) Meta() orm.Meta {
+	return orm.Meta{Constraints: []orm.Constraint{
+		orm.UniqueConstraint{Fields: []string{"ean"}, Name: "partial_ean_unique", Condition: orm.Q("is_active", true)},
+		orm.UniqueConstraint{Fields: []string{"brand", "name"}, Name: "together_brand_name_unique"},
+	}}
+}
+
+// Ported from Django: tests/lookup/tests.py::LookupTests.test_in_bulk_non_unique_meta_constaint
+func TestLookupInBulkNonUniqueMetaConstaint(t *testing.T) {
+	djangotest.EachDB(t, []any{djangotest.App("lookup", &lkBulkModel{})}, func(t *testing.T, db *orm.DB) {
+		for _, field := range []string{"brand", "ean"} {
+			t.Run(field, func(t *testing.T) {
+				_, err := orm.InBulkBy[string](context.Background(), orm.Query[lkBulkModel](db), field, nil)
+				assertErrorContains(t, err,
+					"in_bulk()'s field_name must be a unique field but '"+field+"' isn't")
+			})
+		}
+	})
+}
+
+// No Go counterpart: tests/lookup/tests.py::LookupTests.test_in_bulk_not_model_iterable
+// No Go counterpart: tests/lookup/tests.py::LookupTests.test_in_bulk_preserve_ordering
+// No Go counterpart: tests/lookup/tests.py::LookupTests.test_in_bulk_preserve_ordering_with_batch_size
+//
+// Go: InBulk and InBulkBy take a *QuerySet[T], never the queryset of Values
+// or ValuesList, and return a Go map, which has no order.
+
+// Ported from Django: tests/lookup/tests.py::LookupTests.test_values
+//
+// Go: Annotate with RawSQL stands in for extra(select=...).
+func TestLookupValues(t *testing.T) {
+	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
+		f := lkSetUp(t, db)
+		ctx := context.Background()
 
 		// Values returns a list of maps instead of object instances, and you can
 		// specify which fields you want to retrieve.
@@ -353,14 +526,6 @@ func TestLookupValuesFilterAndNoFields(t *testing.T) {
 				"slug":      "a6",
 			},
 		})
-	})
-}
-
-// Ported from Django: tests/lookup/tests.py::LookupTests.test_values_single_field
-func TestLookupValuesSingleField(t *testing.T) {
-	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
-		lkSetUp(t, db)
-
 		assertValues(t, lkArticles(db).Values("headline"), []map[string]any{
 			{"headline": "Article 5"},
 			{"headline": "Article 6"},
@@ -370,25 +535,9 @@ func TestLookupValuesSingleField(t *testing.T) {
 			{"headline": "Article 7"},
 			{"headline": "Article 1"},
 		})
-	})
-}
-
-// Ported from Django: tests/lookup/tests.py::LookupTests.test_values_filter_and_single_field
-func TestLookupValuesFilterAndSingleField(t *testing.T) {
-	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
-		f := lkSetUp(t, db)
-
 		assertValues(t, lkArticles(db).Filter("pub_date__exact", day(2005, 7, 27)).Values("id"),
 			[]map[string]any{{"id": f.a2.ID}, {"id": f.a3.ID}, {"id": f.a7.ID}})
-	})
-}
-
-// Ported from Django: tests/lookup/tests.py::LookupTests.test_values_two_fields
-func TestLookupValuesTwoFields(t *testing.T) {
-	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
-		f := lkSetUp(t, db)
-
-		assertValues(t, lkArticles(db).Values("id", "headline"), []map[string]any{
+		idHeadlines := []map[string]any{
 			{"id": f.a5.ID, "headline": "Article 5"},
 			{"id": f.a6.ID, "headline": "Article 6"},
 			{"id": f.a4.ID, "headline": "Article 4"},
@@ -396,15 +545,37 @@ func TestLookupValuesTwoFields(t *testing.T) {
 			{"id": f.a3.ID, "headline": "Article 3"},
 			{"id": f.a7.ID, "headline": "Article 7"},
 			{"id": f.a1.ID, "headline": "Article 1"},
-		})
-	})
-}
-
-// Ported from Django: tests/lookup/tests.py::LookupTests.test_values_relations
-func TestLookupValuesRelations(t *testing.T) {
-	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
-		f := lkSetUp(t, db)
-
+		}
+		assertValues(t, lkArticles(db).Values("id", "headline"), idHeadlines)
+		// You can use Values with Iterator for memory savings, because
+		// Iterator uses database-level iteration.
+		var rows []map[string]any
+		for row, err := range lkArticles(db).Values("id", "headline").Iterator(ctx, 0) {
+			if err != nil {
+				t.Fatalf("Iterator: %v", err)
+			}
+			rows = append(rows, row)
+		}
+		djangotest.AssertEqual(t, rows, idHeadlines)
+		// Values works with the fields that RawSQL annotates.
+		ordered := []*lkArticle{f.a5, f.a6, f.a4, f.a2, f.a3, f.a7, f.a1}
+		plusOne := make([]map[string]any, len(ordered))
+		for i, a := range ordered {
+			plusOne[i] = map[string]any{"id": a.ID, "id_plus_one": a.ID + 1}
+		}
+		assertValues(t, lkArticles(db).Annotate("id_plus_one", orm.RawSQL("id + 1")).Values("id", "id_plus_one"),
+			plusOne)
+		qs := lkArticles(db).Filter("id", f.a1.ID)
+		names := []string{"one", "two", "three", "four", "five", "six", "seven", "eight"}
+		keys := make([]string, 0, len(names))
+		want := map[string]any{}
+		for i, n := range names {
+			key := "id_plus_" + n
+			qs = qs.Annotate(key, orm.RawSQL(fmt.Sprintf("id+%d", i+1)))
+			keys = append(keys, key)
+			want[key] = f.a1.ID + int64(i+1)
+		}
+		assertValues(t, qs.Values(keys...), []map[string]any{want})
 		// You can specify fields from forward and reverse relations, just
 		// like Filter.
 		assertValues(t, lkArticles(db).Values("headline", "author__name"), []map[string]any{
@@ -442,14 +613,11 @@ func TestLookupValuesRelations(t *testing.T) {
 				row(f.au2, f.a6, f.t3),
 				row(f.au2, f.a7, f.t3),
 			})
-	})
-}
-
-// Ported from Django: tests/lookup/tests.py::LookupTests.test_values_no_field_names
-func TestLookupValuesNoFieldNames(t *testing.T) {
-	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
-		f := lkSetUp(t, db)
-
+		// A name that is neither a field of the model nor an annotation is an
+		// error.
+		_, err := lkArticles(db).Annotate("id_plus_one", orm.RawSQL("id + 1")).Values("id", "id_plus_two").All(ctx)
+		assertFieldError(t, err, "cannot resolve keyword 'id_plus_two' into field. Choices are: "+
+			"author, author_id, headline, id, id_plus_one, pub_date, slug, tag")
 		// If you don't specify field names to Values, all are returned.
 		assertValues(t, orm.Query[lkArticle](db).Filter("id", f.a5.ID).Values(), []map[string]any{{
 			"id":        f.a5.ID,
@@ -461,95 +629,68 @@ func TestLookupValuesNoFieldNames(t *testing.T) {
 	})
 }
 
-// Ported from Django: tests/lookup/tests.py::LookupTests.test_values_list_filter_and_no_fields
-func TestLookupValuesListFilterAndNoFields(t *testing.T) {
+// Ported from Django: tests/lookup/tests.py::LookupTests.test_values_list
+//
+// Go: flat=True is the method Flat, and orm.Pluck is its typed form. Flat
+// is a method, so the error of a flat list of two fields comes from calling
+// it rather than from building the queryset. Annotate with RawSQL stands in
+// for extra(select=...).
+func TestLookupValuesList(t *testing.T) {
 	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
 		f := lkSetUp(t, db)
+		ctx := context.Background()
 
-		// ValuesList is similar to Values, except that the results are slices in
-		// the order of the keys, here the order of the model's fields.
+		// ValuesList is similar to Values, except that the results are slices
+		// in the order of the keys, here the order of the model's fields.
 		assertValuesList(t, lkArticles(db).Filter("id__in", [2]int64{f.a5.ID, f.a6.ID}).ValuesList(), [][]any{
 			{f.a5.ID, "Article 5", time.Date(2005, 8, 1, 9, 0, 0, 0, time.UTC), f.au2.ID, "a5"},
 			{f.a6.ID, "Article 6", time.Date(2005, 8, 1, 8, 0, 0, 0, time.UTC), f.au2.ID, "a6"},
 		})
-	})
-}
-
-// Ported from Django: tests/lookup/tests.py::LookupTests.test_values_list_single_field
-func TestLookupValuesListSingleField(t *testing.T) {
-	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
-		lkSetUp(t, db)
-
+		assertFlat(t, lkArticles(db).ValuesList(),
+			[]any{f.a5.ID, f.a6.ID, f.a4.ID, f.a2.ID, f.a3.ID, f.a7.ID, f.a1.ID})
 		assertValuesList(t, lkArticles(db).ValuesList("headline"), [][]any{
 			{"Article 5"}, {"Article 6"}, {"Article 4"}, {"Article 2"}, {"Article 3"}, {"Article 7"}, {"Article 1"},
 		})
-	})
-}
-
-// Ported from Django: tests/lookup/tests.py::LookupTests.test_values_list_single_field_order_by
-func TestLookupValuesListSingleFieldOrderBy(t *testing.T) {
-	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
-		f := lkSetUp(t, db)
-
-		assertValuesList(t, orm.Query[lkArticle](db).ValuesList("id").OrderBy("id"), [][]any{
-			{f.a1.ID}, {f.a2.ID}, {f.a3.ID}, {f.a4.ID}, {f.a5.ID}, {f.a6.ID}, {f.a7.ID},
-		})
-	})
-}
-
-// Ported from Django: tests/lookup/tests.py::LookupTests.test_values_list_flat_order_by
-//
-// flat=True is the method Flat, and orm.Pluck is its typed form.
-func TestLookupValuesListFlatOrderBy(t *testing.T) {
-	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
-		f := lkSetUp(t, db)
-
+		byID := []*lkArticle{f.a1, f.a2, f.a3, f.a4, f.a5, f.a6, f.a7}
+		ids := make([][]any, len(byID))
+		for i, a := range byID {
+			ids[i] = []any{a.ID}
+		}
+		assertValuesList(t, orm.Query[lkArticle](db).ValuesList("id").OrderBy("id"), ids)
 		assertFlat(t, orm.Query[lkArticle](db).ValuesList("id").OrderBy("id"),
 			[]any{f.a1.ID, f.a2.ID, f.a3.ID, f.a4.ID, f.a5.ID, f.a6.ID, f.a7.ID})
-
-		ids, err := orm.Pluck[int64](context.Background(), orm.Query[lkArticle](db).OrderBy("id"), "id")
+		plucked, err := orm.Pluck[int64](ctx, orm.Query[lkArticle](db).OrderBy("id"), "id")
 		if err != nil {
 			t.Fatalf("Pluck: %v", err)
 		}
-		djangotest.AssertSequenceEqual(t, ids, lkIDs(f.a1, f.a2, f.a3, f.a4, f.a5, f.a6, f.a7))
-	})
-}
-
-// Ported from Django: tests/lookup/tests.py::LookupTests.test_values_list_relations
-func TestLookupValuesListRelations(t *testing.T) {
-	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
-		f := lkSetUp(t, db)
-		args := []string{"name", "article__headline", "article__tag__name"}
-		rows, err := lkAuthors(db).ValuesList(args...).OrderBy("name", "article__headline", "article__tag__name").All(context.Background())
-		if err != nil {
-			t.Fatalf("ValuesList: %v", err)
+		djangotest.AssertSequenceEqual(t, plucked, lkIDs(byID...))
+		plusOne := lkArticles(db).Annotate("id_plus_one", orm.RawSQL("id+1")).OrderBy("id")
+		assertValuesList(t, plusOne.ValuesList("id"), ids)
+		plusOneFirst := make([][]any, len(byID))
+		plusOneLast := make([][]any, len(byID))
+		for i, a := range byID {
+			plusOneFirst[i] = []any{a.ID + 1, a.ID}
+			plusOneLast[i] = []any{a.ID, a.ID + 1}
 		}
+		assertValuesList(t, plusOne.ValuesList("id_plus_one", "id"), plusOneFirst)
+		assertValuesList(t, plusOne.ValuesList("id", "id_plus_one"), plusOneLast)
+		args := []string{"name", "article__headline", "article__tag__name"}
 		row := func(au *lkAuthor, a *lkArticle, tg *lkTag) []any {
 			return []any{au.Name, a.Headline, tg.Name}
 		}
-		djangotest.AssertEqual(t, rows, [][]any{
-			row(f.au1, f.a1, f.t1),
-			row(f.au1, f.a2, f.t1),
-			row(f.au1, f.a3, f.t1),
-			row(f.au1, f.a3, f.t2),
-			row(f.au1, f.a4, f.t2),
-			row(f.au2, f.a5, f.t2),
-			row(f.au2, f.a5, f.t3),
-			row(f.au2, f.a6, f.t3),
-			row(f.au2, f.a7, f.t3),
-		})
-	})
-}
-
-// Ported from Django: tests/lookup/tests.py::LookupTests.test_values_list_flat_more_than_one_field
-//
-// Flat is a method here, so the error comes from calling it rather than from
-// building the queryset, and names the Go identifiers.
-func TestLookupValuesListFlatMoreThanOneField(t *testing.T) {
-	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
-		lkSetUp(t, db)
-
-		_, err := orm.Query[lkArticle](db).ValuesList("id", "headline").Flat(context.Background())
+		assertValuesList(t, lkAuthors(db).ValuesList(args...).OrderBy("name", "article__headline", "article__tag__name"),
+			[][]any{
+				row(f.au1, f.a1, f.t1),
+				row(f.au1, f.a2, f.t1),
+				row(f.au1, f.a3, f.t1),
+				row(f.au1, f.a3, f.t2),
+				row(f.au1, f.a4, f.t2),
+				row(f.au2, f.a5, f.t2),
+				row(f.au2, f.a5, f.t3),
+				row(f.au2, f.a6, f.t3),
+				row(f.au2, f.a7, f.t3),
+			})
+		_, err = orm.Query[lkArticle](db).ValuesList("id", "headline").Flat(ctx)
 		assertErrorContains(t, err, "Flat is not valid when ValuesList is called with more than one field")
 	})
 }
@@ -1128,6 +1269,271 @@ func TestLookupLookupDirectValueRHSUnwrapped(t *testing.T) {
 		djangotest.AssertSequenceEqual(t, queries[0].Args, []any{2, 1})
 	})
 }
+
+// Ported from Django: tests/lookup/tests.py::LookupTests.test_in_different_database
+func TestLookupInDifferentDatabase(t *testing.T) {
+	otherModels := append(lkModels(), djangotest.Alias("other"))
+	run := func(t *testing.T, db, other *orm.DB) {
+		_, err := lkArticles(db).Filter("id__in", orm.Query[lkArticle](other)).All(context.Background())
+		assertErrorContains(t, err, "subqueries aren't allowed across different databases")
+	}
+	t.Run("sqlite", func(t *testing.T) {
+		run(t, djangotest.NewDB(t, lkModels()...), djangotest.NewDB(t, otherModels...))
+	})
+	t.Run("postgres", func(t *testing.T) {
+		run(t, djangotest.NewPostgresDB(t, lkModels()...), djangotest.NewPostgresDB(t, otherModels...))
+	})
+}
+
+// No Go counterpart: tests/lookup/tests.py::LookupTests.test_in_ignore_none_with_unhashable_items
+//
+// Go: a value has no hash that the list of an "in" lookup could need, so
+// test_in_ignore_none covers the list with nil.
+
+// Ported from Django: tests/lookup/tests.py::LookupTests.test_lookup_collision
+func TestLookupLookupCollision(t *testing.T) {
+	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		// gt is used as a code number for the year, e.g. 111=>2009.
+		season := func(year, gt int64, aways ...string) {
+			s := create(t, db, &lkSeason{Year: year, Gt: gt})
+			for _, away := range aways {
+				create(t, db, &lkGame{Season: fkOf(s), Home: "Houston Astros", Away: away})
+			}
+		}
+		season(2009, 111, "St. Louis Cardinals")
+		season(2010, 222, "Chicago Cubs", "Milwaukee Brewers", "St. Louis Cardinals")
+		season(2011, 333, "St. Louis Cardinals", "Milwaukee Brewers")
+		player := func(name string, args ...any) {
+			p := create(t, db, &lkPlayer{Name: name})
+			games, err := orm.Query[lkGame](db).Filter(args...).All(ctx)
+			if err != nil {
+				t.Fatalf("games of %s: %v", name, err)
+			}
+			ptrs := make([]*lkGame, len(games))
+			for i := range games {
+				ptrs[i] = &games[i]
+			}
+			if err := orm.Many[lkGame](db, p, "games").Set(ctx, ptrs); err != nil {
+				t.Fatalf("set the games of %s: %v", name, err)
+			}
+		}
+		player("Hunter Pence", "season__year__in", []int64{2009, 2010})
+		player("Ivan Rodriquez", "season__year", 2009)
+		player("Pedro Feliz", "season__year__in", []int64{2011})
+		player("Johnson", "season__year__in", []int64{2011})
+		games := func(args ...any) int64 {
+			t.Helper()
+			return mustCount(t, orm.Query[lkGame](db).Filter(args...))
+		}
+		players := func(args ...any) int64 {
+			t.Helper()
+			return mustCount(t, orm.Query[lkPlayer](db).Filter(args...).Distinct())
+		}
+
+		// Games in 2010
+		djangotest.AssertEqual(t, games("season__year", 2010), 3)
+		djangotest.AssertEqual(t, games("season__year__exact", 2010), 3)
+		djangotest.AssertEqual(t, games("season__gt", 222), 3)
+		djangotest.AssertEqual(t, games("season__gt__exact", 222), 3)
+
+		// Games in 2011
+		djangotest.AssertEqual(t, games("season__year", 2011), 2)
+		djangotest.AssertEqual(t, games("season__year__exact", 2011), 2)
+		djangotest.AssertEqual(t, games("season__gt", 333), 2)
+		djangotest.AssertEqual(t, games("season__gt__exact", 333), 2)
+		djangotest.AssertEqual(t, games("season__year__gt", 2010), 2)
+		djangotest.AssertEqual(t, games("season__gt__gt", 222), 2)
+
+		// Games played in 2010 and 2011
+		djangotest.AssertEqual(t, games("season__year__in", []int64{2010, 2011}), 5)
+		djangotest.AssertEqual(t, games("season__year__gt", 2009), 5)
+		djangotest.AssertEqual(t, games("season__gt__in", []int64{222, 333}), 5)
+		djangotest.AssertEqual(t, games("season__gt__gt", 111), 5)
+
+		// Players who played in 2009
+		djangotest.AssertEqual(t, players("games__season__year", 2009), 2)
+		djangotest.AssertEqual(t, players("games__season__year__exact", 2009), 2)
+		djangotest.AssertEqual(t, players("games__season__gt", 111), 2)
+		djangotest.AssertEqual(t, players("games__season__gt__exact", 111), 2)
+
+		// Players who played in 2010
+		djangotest.AssertEqual(t, players("games__season__year", 2010), 1)
+		djangotest.AssertEqual(t, players("games__season__year__exact", 2010), 1)
+		djangotest.AssertEqual(t, players("games__season__gt", 222), 1)
+		djangotest.AssertEqual(t, players("games__season__gt__exact", 222), 1)
+
+		// Players who played in 2011
+		djangotest.AssertEqual(t, players("games__season__year", 2011), 2)
+		djangotest.AssertEqual(t, players("games__season__year__exact", 2011), 2)
+		djangotest.AssertEqual(t, players("games__season__gt", 333), 2)
+		djangotest.AssertEqual(t, players("games__season__year__gt", 2010), 2)
+		djangotest.AssertEqual(t, players("games__season__gt__gt", 222), 2)
+	})
+}
+
+// lkNulled is the transform "nulled" of Django's NulledTextField, whose SQL
+// is NULL.
+func lkNulled(any) orm.Expr { return orm.RawSQL("NULL") }
+
+// Ported from Django: tests/lookup/tests.py::LookupTests.test_exact_none_transform
+//
+// Go: RegisterTransform registers the transform for every text field, where
+// Django registers it on NulledTextField only.
+func TestLookupExactNoneTransform(t *testing.T) {
+	t.Cleanup(orm.RegisterTransform(orm.KindText, "nulled", lkNulled))
+	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
+		create(t, db, &lkSeason{Year: 1, NulledTextField: new("not null")})
+		seasons := orm.Query[lkSeason](db)
+		djangotest.AssertEqual(t, mustExists(t, seasons.Filter("nulled_text_field__isnull", true)), false)
+		djangotest.AssertEqual(t, mustExists(t, seasons.Filter("nulled_text_field__nulled__isnull", true)), true)
+		djangotest.AssertEqual(t, mustExists(t, seasons.Filter("nulled_text_field__nulled__exact", nil)), true)
+		djangotest.AssertEqual(t, mustExists(t, seasons.Filter("nulled_text_field__nulled", nil)), true)
+	})
+}
+
+// No Go counterpart: tests/lookup/tests.py::LookupTests.test_exact_booleanfield
+// No Go counterpart: tests/lookup/tests.py::LookupTests.test_exact_booleanfield_annotation
+//
+// Go: both test a workaround for MySQL, which is out of scope.
+
+// lkNulledText is a text that is NULL when empty: Django's NulledTextField
+// turns "" into None in get_prep_value.
+type lkNulledText string
+
+// Value returns nil for the empty text.
+func (s lkNulledText) Value() (driver.Value, error) {
+	if s == "" {
+		return nil, nil
+	}
+	return string(s), nil
+}
+
+// Ported from Django: tests/lookup/tests.py::LookupTests.test_custom_field_none_rhs
+//
+// Go: the value converts itself with driver.Valuer, where Django's field
+// converts it with get_prep_value. A value that converts to nil makes exact
+// an isnull lookup, as in Django.
+func TestLookupCustomFieldNoneRHS(t *testing.T) {
+	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
+		season := create(t, db, &lkSeason{Year: 2012})
+		seasons := orm.Query[lkSeason](db)
+		djangotest.AssertEqual(t,
+			mustExists(t, seasons.Filter("pk", season.ID, "nulled_text_field__isnull", true)), true)
+		djangotest.AssertEqual(t,
+			mustExists(t, seasons.Filter("pk", season.ID, "nulled_text_field", lkNulledText(""))), true)
+	})
+}
+
+// Ported from Django: tests/lookup/tests.py::LookupTests.test_pattern_lookups_with_substr
+func TestLookupPatternLookupsWithSubstr(t *testing.T) {
+	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
+		lkSetUp(t, db)
+		a := create(t, db, &lkAuthor{Name: "John Smith", Alias: "Johx"})
+		b := create(t, db, &lkAuthor{Name: "Rhonda Simpson", Alias: "sonx"})
+		tests := []struct {
+			lookup string
+			want   []*lkAuthor
+		}{
+			{"startswith", []*lkAuthor{a}},
+			{"istartswith", []*lkAuthor{a}},
+			{"contains", []*lkAuthor{a, b}},
+			{"icontains", []*lkAuthor{a, b}},
+			{"endswith", []*lkAuthor{b}},
+			{"iendswith", []*lkAuthor{b}},
+		}
+		for _, tt := range tests {
+			t.Run(tt.lookup, func(t *testing.T) {
+				want := make([]int64, len(tt.want))
+				for i, au := range tt.want {
+					want[i] = au.ID
+				}
+				authors := lkAuthors(db).Filter("name__"+tt.lookup, orm.Substr("alias", 1, 3))
+				djangotest.AssertQuerySetEqual(t, authors, want, func(au lkAuthor) int64 { return au.ID },
+					djangotest.Unordered())
+			})
+		}
+	})
+}
+
+// lkIsNullNoneRHS is the lookup "isnull_none_rhs" of Django's
+// NulledTextField, an isnull lookup: it compares whether the value is NULL
+// with the value of the lookup.
+func lkIsNullNoneRHS(lhs, rhs any) orm.Expr { return orm.Exact(orm.IsNull(lhs, true), rhs) }
+
+// Ported from Django: tests/lookup/tests.py::LookupTests.test_custom_lookup_none_rhs
+//
+// Go: RegisterLookup registers the lookup for every text field, where Django
+// registers it on NulledTextField only. A registered lookup gets nil only as
+// "exact" or "iexact", so can_use_none_as_rhs and the check of the lookup
+// that build_lookup returns have no counterpart.
+func TestLookupCustomLookupNoneRHS(t *testing.T) {
+	t.Cleanup(orm.RegisterLookup(orm.KindText, "isnull_none_rhs", lkIsNullNoneRHS))
+	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
+		season := create(t, db, &lkSeason{Year: 2012})
+		djangotest.AssertEqual(t, mustExists(t,
+			orm.Query[lkSeason](db).Filter("pk", season.ID, "nulled_text_field__isnull_none_rhs", true)), true)
+	})
+}
+
+// Ported from Django: tests/lookup/tests.py::LookupTests.test_exact_exists
+func TestLookupExactExists(t *testing.T) {
+	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
+		lkSetUp(t, db)
+		qs := orm.Query[lkArticle](db).Filter("pk", orm.OuterRef("pk"))
+		seasons := orm.Query[lkSeason](db).Annotate("pk_exists", orm.Exists(qs)).Filter("pk_exists", orm.Exists(qs))
+		all, err := orm.Pluck[int64](context.Background(), orm.Query[lkSeason](db), "pk")
+		if err != nil {
+			t.Fatalf("Pluck: %v", err)
+		}
+		djangotest.AssertQuerySetEqual(t, seasons, all, lqID, djangotest.Unordered())
+	})
+}
+
+// Ported from Django: tests/lookup/tests.py::LookupTests.test_nested_outerref_lhs
+func TestLookupNestedOuterRefLHS(t *testing.T) {
+	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
+		f := lkSetUp(t, db)
+		ctx := context.Background()
+		tag := create(t, db, &lkTag{Name: f.au1.Alias})
+		if err := orm.Many[lkArticle](db, tag, "articles").Add(ctx, f.a1); err != nil {
+			t.Fatalf("Add: %v", err)
+		}
+		qs := orm.Query[lkTag](db).Annotate("has_author_alias_match", orm.Exists(
+			orm.Query[lkArticle](db).Annotate("author_exists", orm.Exists(
+				orm.Query[lkAuthor](db).Filter("alias", orm.OuterRef(orm.OuterRef("name"))),
+			)).Filter("author_exists", true),
+		))
+		got, err := qs.Get(ctx, "has_author_alias_match", true)
+		if err != nil {
+			t.Fatalf("Get: %v", err)
+		}
+		djangotest.AssertEqual(t, got.ID, tag.ID)
+	})
+}
+
+// Ported from Django: tests/lookup/tests.py::LookupTests.test_exact_query_rhs_with_selected_columns
+func TestLookupExactQueryRHSWithSelectedColumns(t *testing.T) {
+	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
+		lkSetUp(t, db)
+		newestAuthor := create(t, db, &lkAuthor{Name: "Author 2"})
+		authorsMaxIDs := orm.Query[lkAuthor](db).Filter("name", "Author 2").
+			Values("name").Annotate("max_id", orm.Max("id")).Values("max_id")
+		got, err := orm.Query[lkAuthor](db).Filter("id", authorsMaxIDs.Limit(1)).Get(context.Background())
+		if err != nil {
+			t.Fatalf("Get: %v", err)
+		}
+		djangotest.AssertEqual(t, got.ID, newestAuthor.ID)
+	})
+}
+
+// No Go counterpart: tests/lookup/test_lookups.py::LookupTests.test_equality
+// No Go counterpart: tests/lookup/test_lookups.py::LookupTests.test_repr
+// No Go counterpart: tests/lookup/test_lookups.py::LookupTests.test_hash
+// No Go counterpart: tests/lookup/test_lookups.py::YearLookupTests.test_get_bound_params
+//
+// Go: a lookup is an orm.Expr, which has no equality, hash or repr, and no
+// lookup class whose subclasses provide get_bound_params.
 
 // lqFixture is the data of LookupQueryingTests.setUpTestData.
 type lqFixture struct {

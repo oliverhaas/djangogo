@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 )
 
 // bulkConfig collects the options of BulkCreate and BulkUpdate.
@@ -154,36 +155,68 @@ func batchRows(d Dialect, ncols, requested, n int) int {
 //
 //	byID, err := orm.InBulk(ctx, orm.Query[Article](db), []int64{1, 2, 3})
 func InBulk[K comparable, T any](ctx context.Context, qs *QuerySet[T], pks []K) (map[K]T, error) {
-	out := make(map[K]T, len(pks))
+	return InBulkBy(ctx, qs, "pk", pks)
+}
+
+// InBulkBy is InBulk for a unique field other than the primary key, Django's
+// in_bulk(field_name=...): it returns the rows of qs whose field holds one of
+// values, as a map from that value to the row. The field must be unique on
+// its own: the primary key, a unique field, the only field of a unique
+// constraint without a condition, or the only field of Distinct(fields...).
+// A foreign key maps by the key of the related row.
+//
+//	bySlug, err := orm.InBulkBy(ctx, orm.Query[Article](db), "slug", []string{"a1", "a2"})
+func InBulkBy[K comparable, T any](ctx context.Context, qs *QuerySet[T], field string, values []K) (map[K]T, error) {
 	if qs.q.err != nil {
 		return nil, qs.q.err
 	}
 	if qs.q.sliced() {
 		return nil, errors.New("orm: cannot use 'limit' or 'offset' with in_bulk()")
 	}
-	if len(pks) == 0 {
+	m := qs.q.model
+	f, ok := lookupField(m, field)
+	switch {
+	case !ok && field == "pk":
+		return nil, fmt.Errorf("orm: model %s has no primary key", m.Name())
+	case !ok:
+		return nil, &FieldError{Model: m.Name(), Message: "has no field named '" + field + "'"}
+	case field != "pk" && !m.IsUniqueTarget(f) && !slices.Equal(qs.q.distinctFields, []string{field}):
+		return nil, fmt.Errorf("orm: in_bulk()'s field_name must be a unique field but '%s' isn't", field)
+	}
+	out := make(map[K]T, len(values))
+	if len(values) == 0 {
 		return out, nil
 	}
-	pk := qs.q.model.PrimaryKey()
-	if pk == nil {
-		return nil, fmt.Errorf("orm: model %s has no primary key", qs.q.model.Name())
-	}
-	size := len(pks)
+	size := len(values)
 	if maxParams := dialectFeatures(qs.q.db.dialect).MaxQueryParams; maxParams > 0 {
 		size = min(size, maxParams)
 	}
-	for start := 0; start < len(pks); start += size {
-		rows, err := qs.Filter("pk__in", pks[start:min(start+size, len(pks))]).All(ctx)
+	for start := 0; start < len(values); start += size {
+		rows, err := qs.Filter(field+"__in", values[start:min(start+size, len(values))]).All(ctx)
 		if err != nil {
 			return nil, err
 		}
 		for _, row := range rows {
-			key, err := convertTo[K](reflect.ValueOf(row).FieldByIndex(pk.Index).Interface())
+			key, err := bulkKey[K](reflect.ValueOf(row).FieldByIndex(f.Index))
 			if err != nil {
-				return nil, fmt.Errorf("orm: InBulk %s: %w", qs.q.model.Name(), err)
+				return nil, fmt.Errorf("orm: InBulk %s: %w", m.Name(), err)
 			}
 			out[key] = row
 		}
 	}
 	return out, nil
+}
+
+// bulkKey returns v, the value of a field of a row of InBulkBy, as a key of
+// type K: the value a pointer points to, and the related key of a foreign
+// key.
+func bulkKey[K comparable](v reflect.Value) (K, error) {
+	if v.Kind() == reflect.Pointer && !v.IsNil() {
+		v = v.Elem()
+	}
+	value := v.Interface()
+	if keyed, ok := value.(interface{ Key() any }); ok {
+		value = keyed.Key()
+	}
+	return convertTo[K](value)
 }
