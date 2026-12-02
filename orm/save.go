@@ -501,7 +501,7 @@ func (db *DB) insertParts(ctx context.Context, m *Model, v reflect.Value, from i
 			}
 		}
 		update = false
-		if err := db.insert(ctx, m, part, []reflect.Value{v}, false, x.exprs); err != nil {
+		if err := db.insert(ctx, m, part, []reflect.Value{v}, nil, insertExprs{x.exprs}); err != nil {
 			return err
 		}
 	}
@@ -608,12 +608,13 @@ func (db *DB) updateReturning(ctx context.Context, m *Model, v reflect.Value, re
 // auto key is set: when it is zero the column is left to the database and
 // the generated keys are written back into the structs, where the dialect
 // can return them. A field that leaves its column to its database default
-// gets the returned value too. With ignoreConflicts a row that violates a
-// constraint is skipped and nothing is written back. A field of exprs, the
-// expressions of Assign for a single object, gets its expression and the
-// stored value.
-func (db *DB) insert(ctx context.Context, m *Model, part tablePart, objs []reflect.Value, ignoreConflicts bool,
-	exprs map[*Field]sqlNode,
+// gets the returned value too. With a conflict clause that ignores
+// conflicts a row that violates a constraint is skipped and nothing is
+// written back; with one that updates them the keys of the updated rows are
+// written back too. A field that exprs gives an expression in a row gets
+// the expression there, and every row gets the stored value of the field.
+func (db *DB) insert(ctx context.Context, m *Model, part tablePart, objs []reflect.Value, conflict *conflictClause,
+	exprs insertExprs,
 ) error {
 	if len(objs) == 0 {
 		return nil
@@ -623,9 +624,11 @@ func (db *DB) insert(ctx context.Context, m *Model, part tablePart, objs []refle
 	generated := pk != nil && pk.Kind == KindAuto && objs[0].FieldByIndex(pk.Index).IsZero()
 	fields := insertFields(part, objs, generated, exprs)
 	for _, f := range fields {
-		if n, ok := exprs[f]; ok && readsColumn(n, func(colNode) bool { return true }) {
-			return fmt.Errorf("orm: failed to insert expression on %s.%s: F() expressions can only be used to update, not to insert",
-				m.Label(), f.Attr)
+		for _, row := range exprs {
+			if n, ok := row[f]; ok && readsColumn(n, func(colNode) bool { return true }) {
+				return fmt.Errorf("orm: failed to insert expression on %s.%s: F() expressions can only be used to update, not to insert",
+					m.Label(), f.Attr)
+			}
 		}
 	}
 
@@ -640,18 +643,25 @@ func (db *DB) insert(ctx context.Context, m *Model, part tablePart, objs []refle
 	} else if err := writeInsertValues(w, fields, objs, exprs); err != nil {
 		return fmt.Errorf("orm: insert %s: %w", m.Name(), err)
 	}
-	// A row of defaults has no value that could conflict.
-	if ignoreConflicts && len(fields) > 0 {
-		w.write(" ON CONFLICT DO NOTHING")
+	ignore := conflict != nil && conflict.ignore
+	switch {
+	case conflict == nil:
+	case ignore:
+		// A row of defaults has no value that could conflict.
+		if len(fields) > 0 {
+			w.write(" ON CONFLICT DO NOTHING")
+		}
+	default:
+		conflict.writeUpdate(w)
 	}
 
 	var returning []*Field
-	if !ignoreConflicts && d.SupportsReturning() {
+	if !ignore && d.SupportsReturning() {
 		if generated {
 			returning = append(returning, pk)
 		}
 		for _, f := range part.fields {
-			if f.DBDefault != nil || f.Generated != nil || exprs[f] != nil && slices.Contains(fields, f) {
+			if f.DBDefault != nil || f.Generated != nil || exprs.has(f) && slices.Contains(fields, f) {
 				returning = append(returning, f)
 			}
 		}
@@ -670,8 +680,8 @@ func (db *DB) insert(ctx context.Context, m *Model, part tablePart, objs []refle
 	if err != nil {
 		return fmt.Errorf("orm: insert %s: %w", m.Name(), err)
 	}
-	// Without RETURNING only the key of a single row is known.
-	if generated && !ignoreConflicts && len(objs) == 1 {
+	// Without RETURNING only the key of a single inserted row is known.
+	if generated && conflict == nil && len(objs) == 1 {
 		id, err := result.LastInsertId()
 		if err != nil {
 			return fmt.Errorf("orm: insert %s: last insert id: %w", m.Name(), err)
@@ -681,12 +691,61 @@ func (db *DB) insert(ctx context.Context, m *Model, part tablePart, objs []refle
 	return nil
 }
 
+// conflictClause is the ON CONFLICT clause of an INSERT: DO NOTHING when
+// ignore is set, else DO UPDATE SET of the update fields to the values of
+// the new row on a conflict on the unique fields.
+type conflictClause struct {
+	ignore bool
+	unique []*Field
+	update []*Field
+}
+
+// writeUpdate writes the DO UPDATE clause of c, Django's
+// on_conflict_suffix_sql for OnConflict.UPDATE.
+func (c *conflictClause) writeUpdate(w *sqlWriter) {
+	w.write(" ON CONFLICT(")
+	for i, f := range c.unique {
+		if i > 0 {
+			w.write(", ")
+		}
+		w.ident(f.Column)
+	}
+	w.write(") DO UPDATE SET ")
+	for i, f := range c.update {
+		if i > 0 {
+			w.write(", ")
+		}
+		w.ident(f.Column)
+		w.write(" = EXCLUDED.")
+		w.ident(f.Column)
+	}
+}
+
+// insertExprs holds the expressions of Assign and AssignTo for the rows of
+// an insert: the map at index r gives the fields of the r-th object that get
+// one. A row past the end or with a nil map has none.
+type insertExprs []map[*Field]sqlNode
+
+// of returns the expression that row r gives f.
+func (e insertExprs) of(r int, f *Field) (sqlNode, bool) {
+	if r >= len(e) {
+		return nil, false
+	}
+	n, ok := e[r][f]
+	return n, ok
+}
+
+// has reports whether a row gives f an expression.
+func (e insertExprs) has(f *Field) bool {
+	return slices.ContainsFunc(e, func(row map[*Field]sqlNode) bool { return row[f] != nil })
+}
+
 // insertFields returns the fields of part whose columns an insert of objs
 // names: all but a generated key, the generated fields and a column that
 // every row leaves to its database default. Such a column stays when it is
 // the last one of an insert of several rows, which DEFAULT VALUES cannot
-// write, and when exprs gives it an expression.
-func insertFields(part tablePart, objs []reflect.Value, generated bool, exprs map[*Field]sqlNode) []*Field {
+// write, and when a row of exprs gives it an expression.
+func insertFields(part tablePart, objs []reflect.Value, generated bool, exprs insertExprs) []*Field {
 	all := make([]*Field, 0, len(part.fields))
 	for _, f := range part.fields {
 		if generated && f == part.pk || f.Generated != nil {
@@ -697,7 +756,7 @@ func insertFields(part tablePart, objs []reflect.Value, generated bool, exprs ma
 	fields := make([]*Field, 0, len(all))
 	for i, f := range all {
 		others := len(fields) + len(all) - i - 1
-		if (len(objs) == 1 || others > 0) && exprs[f] == nil && allUseDBDefault(f, objs) {
+		if (len(objs) == 1 || others > 0) && !exprs.has(f) && allUseDBDefault(f, objs) {
 			continue
 		}
 		fields = append(fields, f)
@@ -722,9 +781,9 @@ func allUseDBDefault(f *Field, objs []reflect.Value) bool {
 // writeInsertValues writes the column list and the VALUES rows of an insert
 // of the fields of objs. A row that leaves a column to its database default
 // writes DEFAULT, or the default itself on a dialect without the keyword in
-// a VALUES list, as Django's DatabaseDefault does. A field of exprs gets its
-// expression.
-func writeInsertValues(w *sqlWriter, fields []*Field, objs []reflect.Value, exprs map[*Field]sqlNode) error {
+// a VALUES list, as Django's DatabaseDefault does. A field that exprs gives
+// an expression in a row gets the expression there.
+func writeInsertValues(w *sqlWriter, fields []*Field, objs []reflect.Value, exprs insertExprs) error {
 	w.write(" (")
 	for i, f := range fields {
 		if i > 0 {
@@ -744,7 +803,7 @@ func writeInsertValues(w *sqlWriter, fields []*Field, objs []reflect.Value, expr
 			if i > 0 {
 				w.write(", ")
 			}
-			if n, ok := exprs[f]; ok {
+			if n, ok := exprs.of(r, f); ok {
 				n.render(w)
 				continue
 			}

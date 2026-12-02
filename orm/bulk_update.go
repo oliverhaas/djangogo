@@ -15,7 +15,7 @@ var (
 	errBulkUpdateUnsaved    = errors.New("orm: all bulk_update() objects must have a primary key set")
 	errBulkUpdateConcrete   = errors.New("orm: bulk_update() can only be used with concrete fields")
 	errBulkUpdatePrimaryKey = errors.New("orm: bulk_update() cannot be used with primary key fields")
-	errBulkUpdateConflicts  = errors.New("orm: bulk_update() does not take IgnoreConflicts")
+	errBulkUpdateConflicts  = errors.New("orm: bulk_update() does not take IgnoreConflicts or UpdateConflicts")
 )
 
 // BulkUpdate writes the fields named by fields of each of objs to its row,
@@ -35,7 +35,7 @@ var (
 // parameters of one statement or when BatchSize is given. Several statements
 // run in one transaction. An object passed twice in one statement counts
 // once. Every object needs a primary key; a relation field to an unsaved
-// object is an error. IgnoreConflicts is an error.
+// object is an error. IgnoreConflicts and UpdateConflicts are errors.
 func (qs *QuerySet[T]) BulkUpdate(ctx context.Context, objs []*T, fields []string, opts ...BulkOption) (int64, error) {
 	qs = qs.forWrite()
 	if qs.q.err != nil {
@@ -48,7 +48,7 @@ func (qs *QuerySet[T]) BulkUpdate(ctx context.Context, objs []*T, fields []strin
 	switch {
 	case cfg.batchSizeErr != nil:
 		return 0, cfg.batchSizeErr
-	case cfg.ignoreConflicts:
+	case cfg.ignoreConflicts || cfg.updateConflicts:
 		return 0, errBulkUpdateConflicts
 	case len(fields) == 0:
 		return 0, errBulkUpdateNoFields
@@ -69,6 +69,10 @@ func (qs *QuerySet[T]) BulkUpdate(ctx context.Context, objs []*T, fields []strin
 		}
 	}
 	targets, err := bulkUpdateFields(m, fields)
+	if err != nil {
+		return 0, err
+	}
+	assigned, err := bulkUpdateAssigned(m, cfg, objs, targets)
 	if err != nil {
 		return 0, err
 	}
@@ -100,6 +104,10 @@ func (qs *QuerySet[T]) BulkUpdate(ctx context.Context, objs []*T, fields []strin
 		for _, f := range targets {
 			whens := make([]When, len(rows))
 			for i, v := range rows {
+				if e, ok := assigned[start+i][f]; ok {
+					whens[i] = When{Cond: Q("pk", b.keys[i]), Then: e}
+					continue
+				}
 				value, err := boundValue(db.Registry(), db.dialect, f, v.FieldByIndex(f.Index).Interface())
 				if err != nil {
 					return 0, fmt.Errorf("orm: bulk update %s: field %s: %w", m.Name(), f.Attr, err)
@@ -142,23 +150,59 @@ func (qs *QuerySet[T]) BulkUpdate(ctx context.Context, objs []*T, fields []strin
 	return total, nil
 }
 
+// bulkUpdateAssigned returns the expressions of AssignTo for the objects of
+// BulkUpdate, by index and field. Each one must name one of targets.
+func bulkUpdateAssigned[T any](m *Model, cfg *bulkConfig, objs []*T, targets []*Field) ([]map[*Field]Expr, error) {
+	byObj, err := assignedTo(cfg, objs)
+	if err != nil || byObj == nil {
+		return make([]map[*Field]Expr, len(objs)), err
+	}
+	out := make([]map[*Field]Expr, len(objs))
+	for i, as := range byObj {
+		for _, a := range as {
+			f, ok := lookupField(m, a.key)
+			if !ok || !slices.Contains(targets, f) {
+				return nil, &FieldError{
+					Model:   m.Name(),
+					Message: "cannot assign an expression to " + a.key + ": BulkUpdate does not update it",
+				}
+			}
+			if out[i] == nil {
+				out[i] = make(map[*Field]Expr, len(as))
+			}
+			out[i][f] = a.value
+		}
+	}
+	return out, nil
+}
+
+// namedFields resolves the field names of m, each named as in Filter. It
+// reports false when a name is that of a many-to-many field or a reverse
+// relation, which has no column, and fails on a name that m does not have.
+func namedFields(m *Model, names []string) ([]*Field, bool, error) {
+	fields := make([]*Field, 0, len(names))
+	concrete := true
+	for _, name := range names {
+		if f, ok := lookupField(m, name); ok {
+			fields = append(fields, f)
+			continue
+		}
+		if _, found := nonConcreteField(m, name); !found {
+			return nil, false, &FieldError{Model: m.Name(), Message: "has no field named '" + name + "'"}
+		}
+		concrete = false
+	}
+	return fields, concrete, nil
+}
+
 // bulkUpdateFields resolves the names that BulkUpdate is given to the fields
 // of m, in the order of Django's bulk_update(): every name must name a field,
 // then every field must be concrete, then none may be a primary key, of m or
 // of an ancestor.
 func bulkUpdateFields(m *Model, names []string) ([]*Field, error) {
-	fields := make([]*Field, 0, len(names))
-	concrete := true
-	for _, name := range names {
-		f, ok := lookupField(m, name)
-		if ok {
-			fields = append(fields, f)
-			continue
-		}
-		if _, found := nonConcreteField(m, name); !found {
-			return nil, &FieldError{Model: m.Name(), Message: "has no field named '" + name + "'"}
-		}
-		concrete = false
+	fields, concrete, err := namedFields(m, names)
+	if err != nil {
+		return nil, err
 	}
 	if !concrete {
 		return nil, errBulkUpdateConcrete

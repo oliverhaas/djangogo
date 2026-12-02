@@ -3,6 +3,7 @@ package orm_test
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -12,9 +13,8 @@ import (
 )
 
 // The models of Django's tests/bulk_create/models.py that the ported tests
-// use. NullableFields keeps the nullable foreign keys only: a plain Go field
-// cannot hold NULL. Restaurant is a plain model; in Django it inherits the
-// abstract Place.
+// use. NullableFields keeps the nullable foreign keys and the datetime field.
+// Restaurant is a plain model; in Django it inherits the abstract Place.
 
 type bcCountry struct {
 	ID           int64
@@ -23,10 +23,47 @@ type bcCountry struct {
 	Description  string `orm:"type=text"`
 }
 
+// Meta holds the unique constraint of Django's Country.Meta.
+func (bcCountry) Meta() orm.Meta {
+	return orm.Meta{Constraints: []orm.Constraint{
+		orm.UniqueConstraint{Fields: []string{"iso_two_letter", "name"}, Name: "country_name_iso_unique"},
+	}}
+}
+
+// bcProxyCountry is tests/bulk_create/models.py::ProxyCountry.
+type bcProxyCountry struct{ bcCountry }
+
+// Meta makes bcProxyCountry a proxy model.
+func (bcProxyCountry) Meta() orm.Meta { return orm.Meta{Proxy: true} }
+
+// bcProxyProxyCountry is tests/bulk_create/models.py::ProxyProxyCountry.
+type bcProxyProxyCountry struct{ bcProxyCountry }
+
+// Meta makes bcProxyProxyCountry a proxy model.
+func (bcProxyProxyCountry) Meta() orm.Meta { return orm.Meta{Proxy: true} }
+
+// bcProxyMultiCountry is tests/bulk_create/models.py::ProxyMultiCountry, a
+// multi-table child of a proxy model.
+type bcProxyMultiCountry struct{ bcProxyCountry }
+
+// Meta keeps bcProxyMultiCountry from taking the proxy Meta of its parent.
+func (bcProxyMultiCountry) Meta() orm.Meta { return orm.Meta{} }
+
+// bcProxyMultiProxyCountry is
+// tests/bulk_create/models.py::ProxyMultiProxyCountry.
+type bcProxyMultiProxyCountry struct{ bcProxyMultiCountry }
+
+// Meta makes bcProxyMultiProxyCountry a proxy model.
+func (bcProxyMultiProxyCountry) Meta() orm.Meta { return orm.Meta{Proxy: true} }
+
 type bcRestaurant struct {
 	ID   int64
 	Name string `orm:"max_length=100"`
 }
+
+// bcPizzeria is tests/bulk_create/models.py::Pizzeria, a multi-table child
+// of Restaurant.
+type bcPizzeria struct{ bcRestaurant }
 
 type bcState struct {
 	TwoLetterCode string `orm:"pk;max_length=2"`
@@ -48,16 +85,42 @@ type bcBigAutoFieldModel struct {
 }
 
 type bcNullableFields struct {
-	ID           int64
-	AutoField    orm.FK[bcNoFields]          `orm:"null"`
-	BigAutoField orm.FK[bcBigAutoFieldModel] `orm:"null"`
+	ID            int64
+	AutoField     orm.FK[bcNoFields]          `orm:"null"`
+	BigAutoField  orm.FK[bcBigAutoFieldModel] `orm:"null"`
+	DatetimeField *time.Time                  `orm:"null"`
+}
+
+// bcFieldsWithDBColumns is tests/bulk_create/models.py::FieldsWithDbColumns.
+type bcFieldsWithDBColumns struct {
+	ID   int64
+	Rank int64  `orm:"unique;column=rAnK"`
+	Name string `orm:"max_length=15;null;column=oTheRNaMe"`
+}
+
+// bcUpsertConflict is tests/bulk_create/models.py::UpsertConflict.
+type bcUpsertConflict struct {
+	ID     int64
+	Number int64 `orm:"unique"`
+	Rank   int64
+	Name   string `orm:"max_length=15"`
+}
+
+// bcRelatedModel is tests/bulk_create/models.py::RelatedModel, with Django's
+// reverse name "relatedmodel".
+type bcRelatedModel struct {
+	Name          string             `orm:"max_length=15;null"`
+	Country       orm.O2O[bcCountry] `orm:"pk;on_delete=cascade;related_name=relatedmodel"`
+	BigAutoFields orm.M2M[bcBigAutoFieldModel]
 }
 
 // bcModels returns the models of the bulk_create app.
 func bcModels() []any {
 	return []any{djangotest.App("bulk_create",
-		&bcCountry{}, &bcRestaurant{}, &bcState{}, &bcTwoFields{}, &bcNoFields{},
-		&bcBigAutoFieldModel{}, &bcNullableFields{})}
+		&bcCountry{}, &bcProxyCountry{}, &bcProxyProxyCountry{}, &bcProxyMultiCountry{},
+		&bcProxyMultiProxyCountry{}, &bcRestaurant{}, &bcPizzeria{}, &bcState{}, &bcTwoFields{},
+		&bcFieldsWithDBColumns{}, &bcUpsertConflict{}, &bcNoFields{}, &bcBigAutoFieldModel{},
+		&bcNullableFields{}, &bcRelatedModel{})}
 }
 
 // bcData returns the countries of BulkCreateTests.setUp.
@@ -297,7 +360,7 @@ func TestBulkCreateExplicitBatchSizeEfficiency(t *testing.T) {
 func bcManyCountries() []*bcCountry {
 	objs := make([]*bcCountry, 1000)
 	for i := range objs {
-		objs[i] = &bcCountry{Name: "Country " + string(rune('0'+i%10)), IsoTwoLetter: "X"}
+		objs[i] = &bcCountry{Name: "Country " + strconv.Itoa(i)}
 	}
 	return objs
 }
@@ -320,6 +383,32 @@ func TestBulkCreateMaxBatchSize(t *testing.T) {
 		maxBatch := bcMaxBatch(db, 3, len(objs))
 		want := (len(objs) + maxBatch - 1) / maxBatch
 		djangotest.AssertNumQueries(t, db, want, func() { bcCreate(t, db, objs) })
+	})
+}
+
+// Ported from Django: tests/bulk_create/tests.py::BulkCreateTests.test_bulk_insert_expressions
+//
+// Go: a struct field cannot hold an expression, so AssignTo gives the
+// second object its name. BulkCreate writes the stored value back.
+func TestBulkCreateBulkInsertExpressions(t *testing.T) {
+	djangotest.EachDB(t, bcModels(), func(t *testing.T, db *orm.DB) {
+		objs := []*bcRestaurant{{Name: "Sam's Shake Shack"}, {}}
+		bcCreate(t, db, objs, orm.AssignTo(objs[1], "name", orm.Lower(orm.Value("Betty's Beetroot Bar"))))
+		djangotest.AssertEqual(t, mustCount(t, orm.Query[bcRestaurant](db).Filter("name", "betty's beetroot bar")), 1)
+		djangotest.AssertEqual(t, objs[1].Name, "betty's beetroot bar")
+	})
+}
+
+// Ported from Django: tests/bulk_create/tests.py::BulkCreateTests.test_bulk_insert_now
+//
+// Go: AssignTo holds the expression that Django sets on the attribute.
+func TestBulkCreateBulkInsertNow(t *testing.T) {
+	djangotest.EachDB(t, bcModels(), func(t *testing.T, db *orm.DB) {
+		objs := []*bcNullableFields{{}, {}}
+		bcCreate(t, db, objs, orm.AssignTo(objs[0], "datetime_field", orm.Now()),
+			orm.AssignTo(objs[1], "datetime_field", orm.Now()))
+		djangotest.AssertEqual(t,
+			mustCount(t, orm.Query[bcNullableFields](db).Filter("datetime_field__isnull", false)), 2)
 	})
 }
 
@@ -458,6 +547,367 @@ func TestBulkCreateInvalidBatchSize(t *testing.T) {
 	djangotest.EachDB(t, bcModels(), func(t *testing.T, db *orm.DB) {
 		err := orm.Query[bcCountry](db).BulkCreate(context.Background(), nil, orm.BatchSize(-1))
 		assertErrorContains(t, err, "atch size must be a positive integer")
+	})
+}
+
+// No Go counterpart: tests/bulk_create/tests.py::BulkCreateTests.test_zero_as_autoval
+//
+// Go: SQLite and PostgreSQL accept 0 as an automatic primary key
+// (allows_auto_pk_0), so Django runs the test on MySQL only.
+
+// No Go counterpart: tests/bulk_create/tests.py::BulkCreateTests.test_set_state
+// No Go counterpart: tests/bulk_create/tests.py::BulkCreateTests.test_set_state_with_pk_specified
+//
+// Go: an object carries no _state, so there is no adding flag or database
+// alias that BulkCreate and Save could set.
+
+// No Go counterpart: tests/bulk_create/tests.py::BulkCreateTests.test_ignore_conflicts_value_error
+// No Go counterpart: tests/bulk_create/tests.py::BulkCreateTests.test_update_conflicts_unsupported
+// No Go counterpart: tests/bulk_create/tests.py::BulkCreateTests.test_update_conflicts_unique_field_unsupported
+// No Go counterpart: tests/bulk_create/tests.py::BulkCreateTests.test_update_conflicts_two_fields_no_unique_fields
+// No Go counterpart: tests/bulk_create/tests.py::BulkCreateTests.test_update_conflicts_unique_two_fields_unique_no_unique_fields
+// No Go counterpart: tests/bulk_create/tests.py::BulkCreateTests.test_update_conflicts_no_unique_fields
+//
+// Go: SQLite and PostgreSQL both ignore conflicts and update conflicts on
+// the given unique fields, so Django skips these tests on both.
+
+// Ported from Django: tests/bulk_create/tests.py::BulkCreateTests.test_multi_table_inheritance_unsupported
+func TestBulkCreateMultiTableInheritanceUnsupported(t *testing.T) {
+	djangotest.EachDB(t, bcModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		const msg = "can't bulk create a multi-table inherited model"
+		err := orm.Query[bcPizzeria](db).BulkCreate(ctx, []*bcPizzeria{
+			{bcRestaurant{Name: "The Art of Pizza"}},
+		})
+		assertErrorContains(t, err, msg)
+		err = orm.Query[bcProxyMultiCountry](db).BulkCreate(ctx, []*bcProxyMultiCountry{
+			{bcProxyCountry{bcCountry{Name: "Fillory", IsoTwoLetter: "FL"}}},
+		})
+		assertErrorContains(t, err, msg)
+		err = orm.Query[bcProxyMultiProxyCountry](db).BulkCreate(ctx, []*bcProxyMultiProxyCountry{
+			{bcProxyMultiCountry{bcProxyCountry{bcCountry{Name: "Fillory", IsoTwoLetter: "FL"}}}},
+		})
+		assertErrorContains(t, err, msg)
+	})
+}
+
+// Ported from Django: tests/bulk_create/tests.py::BulkCreateTests.test_proxy_inheritance_supported
+//
+// Go: a slice holds the objects of one model, so the proxy country and the
+// concrete one are created by two calls.
+func TestBulkCreateProxyInheritanceSupported(t *testing.T) {
+	djangotest.EachDB(t, bcModels(), func(t *testing.T, db *orm.DB) {
+		bcCreate(t, db, []*bcProxyCountry{{bcCountry{Name: "Qwghlm", IsoTwoLetter: "QW"}}})
+		bcCreate(t, db, []*bcCountry{{Name: "Tortall", IsoTwoLetter: "TA"}})
+		djangotest.AssertQuerySetEqual(t, orm.Query[bcProxyCountry](db), []string{"Qwghlm", "Tortall"},
+			func(c bcProxyCountry) string { return c.Name }, djangotest.Unordered())
+
+		bcCreate(t, db, []*bcProxyProxyCountry{{bcProxyCountry{bcCountry{Name: "Netherlands", IsoTwoLetter: "NT"}}}})
+		djangotest.AssertQuerySetEqual(t, orm.Query[bcProxyProxyCountry](db), []string{"Qwghlm", "Tortall", "Netherlands"},
+			func(c bcProxyProxyCountry) string { return c.Name }, djangotest.Unordered())
+	})
+}
+
+// Ported from Django: tests/bulk_create/tests.py::BulkCreateTests.test_ignore_update_conflicts_exclusive
+func TestBulkCreateIgnoreUpdateConflictsExclusive(t *testing.T) {
+	djangotest.EachDB(t, bcModels(), func(t *testing.T, db *orm.DB) {
+		err := orm.Query[bcCountry](db).BulkCreate(context.Background(), bcData(),
+			orm.IgnoreConflicts(), orm.UpdateConflicts(nil))
+		assertErrorContains(t, err, "IgnoreConflicts and UpdateConflicts are mutually exclusive")
+	})
+}
+
+// Ported from Django: tests/bulk_create/tests.py::BulkCreateTests.test_update_conflicts_no_update_fields
+func TestBulkCreateUpdateConflictsNoUpdateFields(t *testing.T) {
+	djangotest.EachDB(t, bcModels(), func(t *testing.T, db *orm.DB) {
+		err := orm.Query[bcCountry](db).BulkCreate(context.Background(), bcData(), orm.UpdateConflicts(nil))
+		assertErrorContains(t, err, "fields that will be updated when a row insertion fails on conflicts must be provided")
+	})
+}
+
+// bcTwoFieldsPair returns two TwoFields objects, the first with f1 and f2 of
+// 1, the second of 2.
+func bcTwoFieldsPair(first, second string) []*bcTwoFields {
+	return []*bcTwoFields{{F1: 1, F2: 1, Name: first}, {F1: 2, F2: 2, Name: second}}
+}
+
+// Ported from Django: tests/bulk_create/tests.py::BulkCreateTests.test_update_conflicts_nonexistent_update_fields
+func TestBulkCreateUpdateConflictsNonexistentUpdateFields(t *testing.T) {
+	djangotest.EachDB(t, bcModels(), func(t *testing.T, db *orm.DB) {
+		err := orm.Query[bcTwoFields](db).BulkCreate(context.Background(), bcTwoFieldsPair("", ""),
+			orm.UpdateConflicts([]string{"f1"}, "nonexistent"))
+		var fieldErr *orm.FieldError
+		if !errors.As(err, &fieldErr) {
+			t.Fatalf("error = %v, want a FieldError", err)
+		}
+		assertErrorContains(t, err, "bcTwoFields: has no field named 'nonexistent'")
+	})
+}
+
+// Ported from Django: tests/bulk_create/tests.py::BulkCreateTests.test_update_conflicts_unique_fields_required
+func TestBulkCreateUpdateConflictsUniqueFieldsRequired(t *testing.T) {
+	djangotest.EachDB(t, bcModels(), func(t *testing.T, db *orm.DB) {
+		err := orm.Query[bcTwoFields](db).BulkCreate(context.Background(), bcTwoFieldsPair("", ""),
+			orm.UpdateConflicts(nil, "f1"))
+		assertErrorContains(t, err, "unique fields that can trigger the upsert must be provided")
+	})
+}
+
+// Ported from Django: tests/bulk_create/tests.py::BulkCreateTests.test_update_conflicts_invalid_update_fields
+func TestBulkCreateUpdateConflictsInvalidUpdateFields(t *testing.T) {
+	djangotest.EachDB(t, bcModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		const msg = "bulk_create() can only be used with concrete fields in update_fields"
+		// Reverse one-to-one relationship.
+		err := orm.Query[bcCountry](db).BulkCreate(ctx, bcData(),
+			orm.UpdateConflicts([]string{"pk"}, "relatedmodel"))
+		assertErrorContains(t, err, msg)
+		// Many-to-many relationship.
+		err = orm.Query[bcRelatedModel](db).BulkCreate(ctx, []*bcRelatedModel{{Country: o2oOf(bcData()[0])}},
+			orm.UpdateConflicts([]string{"country"}, "big_auto_fields"))
+		assertErrorContains(t, err, msg)
+	})
+}
+
+// Ported from Django: tests/bulk_create/tests.py::BulkCreateTests.test_update_conflicts_pk_in_update_fields
+func TestBulkCreateUpdateConflictsPKInUpdateFields(t *testing.T) {
+	djangotest.EachDB(t, bcModels(), func(t *testing.T, db *orm.DB) {
+		err := orm.Query[bcBigAutoFieldModel](db).BulkCreate(context.Background(), []*bcBigAutoFieldModel{{}},
+			orm.UpdateConflicts([]string{"id"}, "id"))
+		assertErrorContains(t, err, "bulk_create() cannot be used with primary keys in update_fields")
+	})
+}
+
+// Ported from Django: tests/bulk_create/tests.py::BulkCreateTests.test_update_conflicts_invalid_unique_fields
+func TestBulkCreateUpdateConflictsInvalidUniqueFields(t *testing.T) {
+	djangotest.EachDB(t, bcModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		const msg = "bulk_create() can only be used with concrete fields in unique_fields"
+		// Reverse one-to-one relationship.
+		err := orm.Query[bcCountry](db).BulkCreate(ctx, bcData(),
+			orm.UpdateConflicts([]string{"relatedmodel"}, "name"))
+		assertErrorContains(t, err, msg)
+		// Many-to-many relationship.
+		err = orm.Query[bcRelatedModel](db).BulkCreate(ctx, []*bcRelatedModel{{Country: o2oOf(bcData()[0])}},
+			orm.UpdateConflicts([]string{"big_auto_fields"}, "name"))
+		assertErrorContains(t, err, msg)
+	})
+}
+
+// bcAssertKeysSet checks that BulkCreate wrote a primary key back into each
+// object, as Django checks with can_return_rows_from_bulk_insert, which
+// SQLite and PostgreSQL both have.
+func bcAssertKeysSet[T any](t *testing.T, objs []*T, id func(*T) int64) {
+	t.Helper()
+	for i, obj := range objs {
+		if id(obj) == 0 {
+			t.Errorf("object %d has no primary key", i)
+		}
+	}
+}
+
+// bcTwoFieldsRow is a TwoFields row without its primary key.
+type bcTwoFieldsRow struct {
+	F1, F2 int64
+	Name   string
+}
+
+// bcTwoFieldsRowOf returns the row of o without its primary key.
+func bcTwoFieldsRowOf(o bcTwoFields) bcTwoFieldsRow { return bcTwoFieldsRow{o.F1, o.F2, o.Name} }
+
+// bcUpdateConflictsTwoFields is _test_update_conflicts_two_fields. It returns
+// the error of the conflicting BulkCreate.
+func bcUpdateConflictsTwoFields(t *testing.T, db *orm.DB, unique ...string) error {
+	t.Helper()
+	rows := orm.Query[bcTwoFields](db)
+	bcCreate(t, db, bcTwoFieldsPair("a", "b"))
+	djangotest.AssertEqual(t, mustCount(t, rows), 2)
+
+	conflicting := bcTwoFieldsPair("c", "d")
+	if err := rows.BulkCreate(context.Background(), conflicting, orm.UpdateConflicts(unique, "name")); err != nil {
+		return err
+	}
+	bcAssertKeysSet(t, conflicting, func(o *bcTwoFields) int64 { return o.ID })
+	djangotest.AssertEqual(t, mustCount(t, rows), 2)
+	djangotest.AssertQuerySetEqual(t, rows, []bcTwoFieldsRow{{1, 1, "c"}, {2, 2, "d"}},
+		bcTwoFieldsRowOf, djangotest.Unordered())
+	return nil
+}
+
+// Ported from Django: tests/bulk_create/tests.py::BulkCreateTests.test_update_conflicts_two_fields_unique_fields_first
+func TestBulkCreateUpdateConflictsTwoFieldsUniqueFieldsFirst(t *testing.T) {
+	djangotest.EachDB(t, bcModels(), func(t *testing.T, db *orm.DB) {
+		if err := bcUpdateConflictsTwoFields(t, db, "f1"); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+// Ported from Django: tests/bulk_create/tests.py::BulkCreateTests.test_update_conflicts_two_fields_unique_fields_second
+func TestBulkCreateUpdateConflictsTwoFieldsUniqueFieldsSecond(t *testing.T) {
+	djangotest.EachDB(t, bcModels(), func(t *testing.T, db *orm.DB) {
+		if err := bcUpdateConflictsTwoFields(t, db, "f2"); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+// Ported from Django: tests/bulk_create/tests.py::BulkCreateTests.test_update_conflicts_unique_fields_pk
+func TestBulkCreateUpdateConflictsUniqueFieldsPK(t *testing.T) {
+	djangotest.EachDB(t, bcModels(), func(t *testing.T, db *orm.DB) {
+		rows := orm.Query[bcTwoFields](db)
+		bcCreate(t, db, bcTwoFieldsPair("a", "b"))
+		obj1 := mustGet(t, rows, "f1", 1)
+		obj2 := mustGet(t, rows, "f1", 2)
+
+		// The rows conflict on their primary keys; only the name is updated.
+		conflicting := []*bcTwoFields{
+			{ID: obj1.ID, F1: 3, F2: 3, Name: "c"},
+			{ID: obj2.ID, F1: 4, F2: 4, Name: "d"},
+		}
+		bcCreate(t, db, conflicting, orm.UpdateConflicts([]string{"pk"}, "name"))
+		bcAssertKeysSet(t, conflicting, func(o *bcTwoFields) int64 { return o.ID })
+		djangotest.AssertEqual(t, mustCount(t, rows), 2)
+		djangotest.AssertQuerySetEqual(t, rows, []bcTwoFieldsRow{{1, 1, "c"}, {2, 2, "d"}},
+			bcTwoFieldsRowOf, djangotest.Unordered())
+	})
+}
+
+// Ported from Django: tests/bulk_create/tests.py::BulkCreateTests.test_update_conflicts_two_fields_unique_fields_both
+//
+// Go: f1 and f2 are unique each, and no constraint covers both, so the
+// database rejects the conflict target.
+func TestBulkCreateUpdateConflictsTwoFieldsUniqueFieldsBoth(t *testing.T) {
+	djangotest.EachDB(t, bcModels(), func(t *testing.T, db *orm.DB) {
+		err := bcUpdateConflictsTwoFields(t, db, "f1", "f2")
+		if err == nil || errors.Is(err, orm.ErrIntegrity) {
+			t.Errorf("error = %v, want a database error that is not an integrity error", err)
+		}
+	})
+}
+
+// bcCountryRow is a Country row by its code and description.
+type bcCountryRow struct{ IsoTwoLetter, Description string }
+
+// bcUpdateConflictsUniqueTwoFields is _test_update_conflicts_unique_two_fields.
+// It returns the error of the conflicting BulkCreate.
+func bcUpdateConflictsUniqueTwoFields(t *testing.T, db *orm.DB, unique ...string) error {
+	t.Helper()
+	rows := orm.Query[bcCountry](db)
+	bcCreate(t, db, bcData())
+	djangotest.AssertEqual(t, mustCount(t, rows), 4)
+
+	newData := []*bcCountry{
+		// Conflicting countries.
+		{Name: "Germany", IsoTwoLetter: "DE", Description: "Germany is a country in Central Europe."},
+		{
+			Name: "Czech Republic", IsoTwoLetter: "CZ",
+			Description: "The Czech Republic is a landlocked country in Central Europe.",
+		},
+		// New countries.
+		{Name: "Australia", IsoTwoLetter: "AU"},
+		{Name: "Japan", IsoTwoLetter: "JP", Description: "Japan is an island country in East Asia."},
+	}
+	if err := rows.BulkCreate(context.Background(), newData, orm.UpdateConflicts(unique, "description")); err != nil {
+		return err
+	}
+	bcAssertKeysSet(t, newData, func(c *bcCountry) int64 { return c.ID })
+	djangotest.AssertEqual(t, mustCount(t, rows), 6)
+	djangotest.AssertQuerySetEqual(t, rows, []bcCountryRow{
+		{"US", ""},
+		{"NL", ""},
+		{"DE", "Germany is a country in Central Europe."},
+		{"CZ", "The Czech Republic is a landlocked country in Central Europe."},
+		{"AU", ""},
+		{"JP", "Japan is an island country in East Asia."},
+	}, func(c bcCountry) bcCountryRow { return bcCountryRow{c.IsoTwoLetter, c.Description} }, djangotest.Unordered())
+	return nil
+}
+
+// Ported from Django: tests/bulk_create/tests.py::BulkCreateTests.test_update_conflicts_unique_two_fields_unique_fields_both
+func TestBulkCreateUpdateConflictsUniqueTwoFieldsUniqueFieldsBoth(t *testing.T) {
+	djangotest.EachDB(t, bcModels(), func(t *testing.T, db *orm.DB) {
+		if err := bcUpdateConflictsUniqueTwoFields(t, db, "iso_two_letter", "name"); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+// Ported from Django: tests/bulk_create/tests.py::BulkCreateTests.test_update_conflicts_unique_two_fields_unique_fields_one
+//
+// Go: the unique constraint covers the code and the name, so the database
+// rejects a conflict target of the code alone.
+func TestBulkCreateUpdateConflictsUniqueTwoFieldsUniqueFieldsOne(t *testing.T) {
+	djangotest.EachDB(t, bcModels(), func(t *testing.T, db *orm.DB) {
+		err := bcUpdateConflictsUniqueTwoFields(t, db, "iso_two_letter")
+		if err == nil || errors.Is(err, orm.ErrIntegrity) {
+			t.Errorf("error = %v, want a database error that is not an integrity error", err)
+		}
+	})
+}
+
+// bcUpsertRow is an UpsertConflict row without its primary key.
+type bcUpsertRow struct {
+	Number, Rank int64
+	Name         string
+}
+
+// Ported from Django: tests/bulk_create/tests.py::BulkCreateTests.test_update_conflicts_unique_fields
+//
+// Go: the test inlines _test_update_conflicts with unique_fields=["number"].
+func TestBulkCreateUpdateConflictsUniqueFields(t *testing.T) {
+	djangotest.EachDB(t, bcModels(), func(t *testing.T, db *orm.DB) {
+		rows := orm.Query[bcUpsertConflict](db)
+		upsert := orm.UpdateConflicts([]string{"number"}, "name", "rank")
+		rowOf := func(u bcUpsertConflict) bcUpsertRow { return bcUpsertRow{u.Number, u.Rank, u.Name} }
+		id := func(u *bcUpsertConflict) int64 { return u.ID }
+		bcCreate(t, db, []*bcUpsertConflict{
+			{Number: 1, Rank: 1, Name: "John"},
+			{Number: 2, Rank: 2, Name: "Mary"},
+			{Number: 3, Rank: 3, Name: "Hannah"},
+		})
+		djangotest.AssertEqual(t, mustCount(t, rows), 3)
+
+		conflicting := []*bcUpsertConflict{
+			{Number: 1, Rank: 4, Name: "Steve"},
+			{Number: 2, Rank: 2, Name: "Olivia"},
+			{Number: 3, Rank: 1, Name: "Hannah"},
+		}
+		bcCreate(t, db, conflicting, upsert)
+		bcAssertKeysSet(t, conflicting, id)
+		djangotest.AssertEqual(t, mustCount(t, rows), 3)
+		djangotest.AssertQuerySetEqual(t, rows, []bcUpsertRow{{1, 4, "Steve"}, {2, 2, "Olivia"}, {3, 1, "Hannah"}},
+			rowOf, djangotest.Unordered())
+
+		// Django passes the same objects again, which now carry the keys of
+		// the rows they updated, and a new one.
+		more := []*bcUpsertConflict{conflicting[0], conflicting[1], conflicting[2], {Number: 4, Rank: 4, Name: "Mark"}}
+		bcCreate(t, db, more, upsert)
+		bcAssertKeysSet(t, more, id)
+		djangotest.AssertEqual(t, mustCount(t, rows), 4)
+		djangotest.AssertQuerySetEqual(t, rows,
+			[]bcUpsertRow{{1, 4, "Steve"}, {2, 2, "Olivia"}, {3, 1, "Hannah"}, {4, 4, "Mark"}},
+			rowOf, djangotest.Unordered())
+	})
+}
+
+// Ported from Django: tests/bulk_create/tests.py::BulkCreateTests.test_update_conflicts_unique_fields_update_fields_db_column
+func TestBulkCreateUpdateConflictsUniqueFieldsUpdateFieldsDBColumn(t *testing.T) {
+	djangotest.EachDB(t, bcModels(), func(t *testing.T, db *orm.DB) {
+		rows := orm.Query[bcFieldsWithDBColumns](db)
+		bcCreate(t, db, []*bcFieldsWithDBColumns{{Rank: 1, Name: "a"}, {Rank: 2, Name: "b"}})
+		djangotest.AssertEqual(t, mustCount(t, rows), 2)
+
+		conflicting := []*bcFieldsWithDBColumns{{Rank: 1, Name: "c"}, {Rank: 2, Name: "d"}}
+		bcCreate(t, db, conflicting, orm.UpdateConflicts([]string{"rank"}, "name"))
+		bcAssertKeysSet(t, conflicting, func(o *bcFieldsWithDBColumns) int64 { return o.ID })
+		djangotest.AssertEqual(t, mustCount(t, rows), 2)
+		type rankName struct {
+			Rank int64
+			Name string
+		}
+		djangotest.AssertQuerySetEqual(t, rows, []rankName{{1, "c"}, {2, "d"}},
+			func(o bcFieldsWithDBColumns) rankName { return rankName{o.Rank, o.Name} }, djangotest.Unordered())
 	})
 }
 

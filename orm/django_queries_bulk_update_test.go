@@ -301,7 +301,24 @@ func TestBulkUpdateNoteSetMixedFieldsToNull(t *testing.T) {
 	})
 }
 
-// No Go counterpart: BulkUpdateNoteTests.test_functions, BulkUpdateTests.test_field_references and BulkUpdateTests.test_f_expression assign an expression to a model attribute, which a field of a Go struct cannot hold. Update writes an expression.
+// Ported from Django: tests/queries/test_bulk_update.py::BulkUpdateNoteTests.test_functions
+//
+// Go: a struct field cannot hold an expression, so AssignTo gives each note
+// the expression that Django sets on the attribute.
+func TestBulkUpdateNoteFunctions(t *testing.T) {
+	djangotest.EachDB(t, buModels(), func(t *testing.T, db *orm.DB) {
+		notes := buNotes(t, db)
+		if _, err := orm.Query[qNote](db).Update(context.Background(), "note", "TEST"); err != nil {
+			t.Fatal(err)
+		}
+		opts := make([]orm.BulkOption, 0, len(notes))
+		for _, note := range notes {
+			opts = append(opts, orm.AssignTo(note, "note", orm.Lower("note")))
+		}
+		buUpdate(t, db, notes, []string{"note"}, opts...)
+		buAssertValues[qNote](t, db, "note", slices.Repeat([]any{"test"}, len(notes)))
+	})
+}
 
 // Ported from Django: tests/queries/test_bulk_update.py::BulkUpdateTests.test_no_fields
 func TestBulkUpdateNoFields(t *testing.T) {
@@ -478,6 +495,46 @@ func TestBulkUpdateInheritedFields(t *testing.T) {
 		buUpdate(t, db, categories, []string{"name", "special_name"})
 		buAssertValues[buSpecialCategory](t, db, "name", wantName)
 		buAssertValues[buSpecialCategory](t, db, "special_name", wantSpecial)
+	})
+}
+
+// Ported from Django: tests/queries/test_bulk_update.py::BulkUpdateTests.test_field_references
+//
+// Go: AssignTo holds the expression that Django sets on the attribute.
+func TestBulkUpdateFieldReferences(t *testing.T) {
+	djangotest.EachDB(t, buModels(), func(t *testing.T, db *orm.DB) {
+		numbers := make([]*qNumber, 0, 10)
+		opts := make([]orm.BulkOption, 0, 10)
+		for range 10 {
+			number := create(t, db, &qNumber{})
+			numbers = append(numbers, number)
+			opts = append(opts, orm.AssignTo(number, "num", orm.F("num").Add(1)))
+		}
+		buUpdate(t, db, numbers, []string{"num"}, opts...)
+		ids := make([]int64, 0, len(numbers))
+		for _, n := range numbers {
+			ids = append(ids, n.ID)
+		}
+		djangotest.AssertQuerySetEqual(t, orm.Query[qNumber](db).Filter("num", 1), ids,
+			func(n qNumber) int64 { return n.ID }, djangotest.Unordered())
+	})
+}
+
+// Ported from Django: tests/queries/test_bulk_update.py::BulkUpdateTests.test_f_expression
+//
+// Go: AssignTo holds the expression that Django sets on the attribute.
+func TestBulkUpdateFExpression(t *testing.T) {
+	djangotest.EachDB(t, buModels(), func(t *testing.T, db *orm.DB) {
+		notes := make([]*qNote, 0, 10)
+		opts := make([]orm.BulkOption, 0, 10)
+		for range 10 {
+			note := create(t, db, &qNote{Note: "test_note", Misc: "test_misc"})
+			notes = append(notes, note)
+			opts = append(opts, orm.AssignTo(note, "misc", orm.F("note")))
+		}
+		buUpdate(t, db, notes, []string{"misc"}, opts...)
+		djangotest.AssertQuerySetEqual(t, orm.Query[qNote](db).Filter("misc", "test_note"),
+			buNoteIDs(notes), buNoteID, djangotest.Unordered())
 	})
 }
 

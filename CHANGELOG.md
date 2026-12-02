@@ -2041,6 +2041,18 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   such as a slug. The field must be unique on its own: a unique field, the
   only field of an unconditional unique constraint, or the only field of
   `Distinct(fields...)`.
+- `orm.UpdateConflicts(uniqueFields, updateFields...)`, Django's
+  `bulk_create(update_conflicts=True, unique_fields=..., update_fields=...)`:
+  `BulkCreate` updates the existing row when an object conflicts with it on
+  the unique fields (an upsert, `ON CONFLICT ... DO UPDATE`), and writes back
+  the primary keys of the inserted and the updated rows. The option checks
+  match Django's: a primary key or a many-to-many field in the update fields
+  is an error, and so is combining it with `IgnoreConflicts`.
+- `orm.AssignTo(obj, key, expr)`, a bulk option that writes an expression to
+  a field of one object, as Django's `bulk_create` and `bulk_update` write an
+  expression assigned to a model attribute, such as
+  `BulkUpdate(ctx, objs, []string{"views"}, orm.AssignTo(objs[0], "views", orm.F("views").Add(1)))`.
+  `BulkCreate` returns the stored value into the struct and refuses `F()`.
 
 ### Changed
 

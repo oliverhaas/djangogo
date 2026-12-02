@@ -15,7 +15,29 @@ type bulkConfig struct {
 	batchSize       int
 	batchSizeErr    error
 	ignoreConflicts bool
+	// updateConflicts is set by UpdateConflicts, with the names of its
+	// fields.
+	updateConflicts bool
+	uniqueFields    []string
+	updateFields    []string
+	// assigned holds the assignments of AssignTo by object, and assignErr
+	// the error of an AssignTo without a pointer.
+	assigned  map[any][]assignment
+	assignErr error
 }
+
+// The errors of BulkCreate for its conflict options, Django's ValueErrors of
+// bulk_create().
+var (
+	errConflictsExclusive     = errors.New("orm: IgnoreConflicts and UpdateConflicts are mutually exclusive")
+	errUpdateFieldsRequired   = errors.New("orm: fields that will be updated when a row insertion fails on conflicts must be provided")
+	errUniqueFieldsRequired   = errors.New("orm: unique fields that can trigger the upsert must be provided")
+	errUpdateFieldsConcrete   = errors.New("orm: bulk_create() can only be used with concrete fields in update_fields")
+	errUpdateFieldsPrimaryKey = errors.New("orm: bulk_create() cannot be used with primary keys in update_fields")
+	errUniqueFieldsConcrete   = errors.New("orm: bulk_create() can only be used with concrete fields in unique_fields")
+	errAssignToPointer        = errors.New("orm: AssignTo needs a pointer to one of the objects")
+	errAssignToUnknown        = errors.New("orm: AssignTo names an object that is not one of the objects")
+)
 
 // errBatchSize is returned for a batch size below one. It is Django's "Batch
 // size must be a positive integer."
@@ -43,6 +65,103 @@ func IgnoreConflicts() BulkOption {
 	return func(c *bulkConfig) { c.ignoreConflicts = true }
 }
 
+// UpdateConflicts makes BulkCreate update the row that an object conflicts
+// with on uniqueFields (ON CONFLICT (...) DO UPDATE SET ...), like Django's
+// update_conflicts=True with unique_fields and update_fields. The fields
+// named by updateFields take the values of the object, and the other columns
+// keep their stored values. A field is named as in Filter, and "pk" names the
+// primary key. uniqueFields must match a unique field or constraint of the
+// table exactly. The primary keys of the inserted and the updated rows are
+// written back.
+func UpdateConflicts(uniqueFields []string, updateFields ...string) BulkOption {
+	return func(c *bulkConfig) {
+		c.updateConflicts = true
+		c.uniqueFields = uniqueFields
+		c.updateFields = updateFields
+	}
+}
+
+// AssignTo makes BulkCreate or BulkUpdate write the value of the expression
+// value to the column of the field key of obj, one of their objects, in
+// place of the value of the struct field, as Django writes an expression
+// that a model attribute holds:
+//
+//	qs.BulkCreate(ctx, objs, orm.AssignTo(objs[1], "created", orm.Now()))
+//	qs.BulkUpdate(ctx, objs, []string{"views"}, orm.AssignTo(objs[0], "views", orm.F("views").Add(1)))
+//
+// The rules of Assign apply. BulkCreate writes the stored value back into the
+// struct field; an INSERT cannot read columns, so it refuses F(). BulkUpdate
+// writes nothing back, and key must be one of the fields that it updates.
+func AssignTo(obj any, key string, value Expr) BulkOption {
+	return func(c *bulkConfig) {
+		if v := reflect.ValueOf(obj); v.Kind() != reflect.Pointer || v.IsNil() {
+			c.assignErr = errAssignToPointer
+			return
+		}
+		if c.assigned == nil {
+			c.assigned = make(map[any][]assignment)
+		}
+		c.assigned[obj] = append(c.assigned[obj], assignment{key: key, value: value})
+	}
+}
+
+// assignedTo returns the assignments of AssignTo for each of objs, by index,
+// or nil without any. It fails when AssignTo names an object that objs does
+// not hold.
+func assignedTo[T any](cfg *bulkConfig, objs []*T) ([][]assignment, error) {
+	if cfg.assignErr != nil {
+		return nil, cfg.assignErr
+	}
+	if len(cfg.assigned) == 0 {
+		return nil, nil
+	}
+	out := make([][]assignment, len(objs))
+	matched := make(map[any]bool, len(cfg.assigned))
+	for i, obj := range objs {
+		if a, ok := cfg.assigned[any(obj)]; ok {
+			out[i] = a
+			matched[any(obj)] = true
+		}
+	}
+	if len(matched) != len(cfg.assigned) {
+		return nil, errAssignToUnknown
+	}
+	return out, nil
+}
+
+// bulkConflict returns the conflict clause that the options of BulkCreate
+// ask for, or nil for none. It resolves the field names, then checks the
+// options as Django's _check_bulk_create_options does.
+func bulkConflict(m *Model, cfg *bulkConfig) (*conflictClause, error) {
+	unique, uniqueConcrete, err := namedFields(m, cfg.uniqueFields)
+	if err != nil {
+		return nil, err
+	}
+	update, updateConcrete, err := namedFields(m, cfg.updateFields)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case cfg.ignoreConflicts && cfg.updateConflicts:
+		return nil, errConflictsExclusive
+	case cfg.ignoreConflicts:
+		return &conflictClause{ignore: true}, nil
+	case !cfg.updateConflicts:
+		return nil, nil
+	case len(cfg.updateFields) == 0:
+		return nil, errUpdateFieldsRequired
+	case len(cfg.uniqueFields) == 0:
+		return nil, errUniqueFieldsRequired
+	case !updateConcrete:
+		return nil, errUpdateFieldsConcrete
+	case slices.ContainsFunc(update, func(f *Field) bool { return f == m.pk || f.PrimaryKey }):
+		return nil, errUpdateFieldsPrimaryKey
+	case !uniqueConcrete:
+		return nil, errUniqueFieldsConcrete
+	}
+	return &conflictClause{unique: unique, update: update}, nil
+}
+
 // BulkCreate inserts the objects with one multi-row INSERT, like Django's
 // bulk_create(). Defaults are applied and auto_now and auto_now_add fields
 // are stamped, but no save signal is fired. The generated primary keys are
@@ -65,13 +184,23 @@ func (qs *QuerySet[T]) BulkCreate(ctx context.Context, objs []*T, opts ...BulkOp
 	if cfg.batchSizeErr != nil {
 		return cfg.batchSizeErr
 	}
-	if len(objs) == 0 {
-		return nil
-	}
 	db, m := qs.q.db, qs.q.model
 	if m.parentLink != nil {
 		return fmt.Errorf("orm: bulk create %s: can't bulk create a multi-table inherited model", m.Name())
 	}
+	if len(objs) == 0 {
+		return nil
+	}
+	conflict, err := bulkConflict(m, cfg)
+	if err != nil {
+		return err
+	}
+	assigned, err := assignedTo(cfg, objs)
+	if err != nil {
+		return err
+	}
+	// rowExprs holds the resolved expressions of AssignTo by object.
+	rowExprs := make(map[any]map[*Field]sqlNode)
 	pk := m.PrimaryKey()
 	auto := pk != nil && pk.Kind == KindAuto
 	now := db.now()
@@ -97,6 +226,13 @@ func (qs *QuerySet[T]) BulkCreate(ctx context.Context, objs []*T, opts ...BulkOp
 		if err := commitFiles(m, v, m.fields); err != nil {
 			return err
 		}
+		if assigned != nil && assigned[i] != nil {
+			exprs, err := assignedNodes(db, m, assigned[i], nil)
+			if err != nil {
+				return err
+			}
+			rowExprs[any(obj)] = exprs
+		}
 		if auto && v.FieldByIndex(pk.Index).IsZero() {
 			withoutPK = append(withoutPK, v)
 		} else {
@@ -119,7 +255,14 @@ func (qs *QuerySet[T]) BulkCreate(ctx context.Context, objs []*T, opts ...BulkOp
 	}
 	run := func(ctx context.Context) error {
 		for _, batch := range batches {
-			if err := db.insert(ctx, m, m.ownPart(), batch, cfg.ignoreConflicts, nil); err != nil {
+			var exprs insertExprs
+			if len(rowExprs) > 0 {
+				exprs = make(insertExprs, len(batch))
+				for i, v := range batch {
+					exprs[i] = rowExprs[v.Addr().Interface()]
+				}
+			}
+			if err := db.insert(ctx, m, m.ownPart(), batch, conflict, exprs); err != nil {
 				return err
 			}
 		}

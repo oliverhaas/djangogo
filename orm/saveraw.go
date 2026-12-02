@@ -62,7 +62,7 @@ func SaveRaw(ctx context.Context, db *DB, obj any) error {
 		}
 	}
 	if !updated {
-		if err := db.insert(ctx, m, own, []reflect.Value{v}, false, nil); err != nil {
+		if err := db.insert(ctx, m, own, []reflect.Value{v}, nil, nil); err != nil {
 			db.markForRollbackOnError(ctx, err)
 			return err
 		}
