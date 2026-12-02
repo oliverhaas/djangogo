@@ -2121,6 +2121,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - ORM: the tag `db_type=` gives a column its own type, such as
   `db_type=citext`, as Django's `db_type` of a field subclass. A foreign key
   takes the type, and migrations create, alter and write it.
+- Forms: the JSON form field of a model field whose Go type is not
+  `json.RawMessage` or an interface decodes into that type.
+  `orm.Field.GoType` returns the Go type of a field.
 
 ### Changed
 

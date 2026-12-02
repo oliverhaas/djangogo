@@ -272,6 +272,9 @@ type Field struct {
 	// custom is the Go type of a field of a custom value type, nil for any
 	// other field. See CustomValue.
 	custom reflect.Type
+	// goType is the Go type of the struct field, nil for a field that no
+	// struct field declares.
+	goType reflect.Type
 	// dbColumn reports whether a column= tag option set Column, Django's
 	// db_column.
 	dbColumn bool
@@ -367,6 +370,7 @@ func parseStructField(sf reflect.StructField, index []int) (*Field, bool, error)
 		Column:   naming.SnakeCase(sf.Name),
 		Index:    index,
 		Editable: true,
+		goType:   sf.Type,
 	}
 
 	// Relation fields (FK[T], O2O[T], M2M[T]) are detected before the scalar type switch.
@@ -746,3 +750,8 @@ func applyDBConstraintTag(f *Field, fieldName, token string) error {
 	}
 	return nil
 }
+
+// GoType returns the Go type of the struct field of f, or nil for a field
+// that no struct field declares, such as a field of an auto-created
+// many-to-many table.
+func (f *Field) GoType() reflect.Type { return f.goType }

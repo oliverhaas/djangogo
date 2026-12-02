@@ -275,6 +275,9 @@ func kindField(mf *orm.Field, opts []FieldOption) ([]FieldOption, fieldClass) {
 	case orm.KindUUID:
 		return opts, Class(NewUUIDField)
 	case orm.KindJSON:
+		if dec := jsonTypeDecoder(mf.GoType()); dec != nil {
+			opts = append(opts, JSONDecoder(dec))
+		}
 		return opts, Class(NewJSONField)
 	case orm.KindBinary:
 		if !mf.Editable {
@@ -570,6 +573,27 @@ func setCustomScalar(mf *orm.Field, fv reflect.Value, val any) error {
 		return fmt.Errorf("forms: field %s: %w", mf.Attr, err)
 	}
 	return nil
+}
+
+// jsonTypeDecoder returns the decoder of the form field of a JSON model
+// field of Go type t, as Django's formfield passes the decoder of the model
+// field: the Go type is the decoder, and the decoder returns a value of t.
+// It returns nil for a json.RawMessage, an interface type and an unknown
+// type, which take any JSON value.
+func jsonTypeDecoder(t reflect.Type) func([]byte) (any, error) {
+	if t != nil && t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t == nil || t == jsonRawMessageType || t.Kind() == reflect.Interface {
+		return nil
+	}
+	return func(raw []byte) (any, error) {
+		v := reflect.New(t)
+		if err := json.Unmarshal(raw, v.Interface()); err != nil {
+			return nil, err
+		}
+		return v.Elem().Interface(), nil
+	}
 }
 
 // setKindScalar handles conversions into ORM value types (orm.Decimal,

@@ -18,8 +18,32 @@ type jfJSONModel struct {
 
 // jfNullableJSONModel represents Django's model_fields.NullableJSONModel.
 type jfNullableJSONModel struct {
-	ID    int64
-	Value json.RawMessage `orm:"null"`
+	ID          int64
+	Value       json.RawMessage `orm:"null;blank"`
+	ValueCustom jfCustomJSON    `orm:"type=json;null"`
+}
+
+// jfCustomJSON is the value of value_custom, Django's JSON field with
+// DjangoJSONEncoder and CustomJSONDecoder. Go: the type is the encoder and
+// the decoder. A UUID encodes as its text, and UnmarshalJSON turns the key
+// "uuid" into a UUID, as CustomJSONDecoder.as_uuid.
+type jfCustomJSON map[string]any
+
+// UnmarshalJSON decodes the object and reads the key "uuid" as a UUID.
+func (c *jfCustomJSON) UnmarshalJSON(b []byte) error {
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		return err
+	}
+	if s, ok := m["uuid"].(string); ok {
+		u, err := orm.ParseUUID(s)
+		if err != nil {
+			return err
+		}
+		m["uuid"] = u
+	}
+	*c = m
+	return nil
 }
 
 // jfRelatedJSONModel represents Django's model_fields.RelatedJSONModel.
@@ -120,7 +144,20 @@ func TestJSONFieldInvalidValue(t *testing.T) {
 
 // Ported from Django: tests/model_fields/test_jsonfield.py::JSONFieldTests.test_custom_encoder_decoder
 func TestJSONFieldCustomEncoderDecoder(t *testing.T) {
-	t.Skip("FIXME-PORT: custom JSON encoder/decoder on a model field")
+	djangotest.EachDB(t, jfModels(), func(t *testing.T, db *orm.DB) {
+		value := jfCustomJSON{"uuid": orm.MustUUID("{d85e2076-b67c-4ee7-8c3a-2bf5a2cc2475}")}
+		obj := &jfNullableJSONModel{ValueCustom: value}
+		m, _ := db.Registry().ModelOf(obj)
+		if err := orm.CleanFields(m, obj); err != nil {
+			t.Fatal(err)
+		}
+		create(t, db, obj)
+		got, err := orm.Query[jfNullableJSONModel](db).Get(context.Background(), "id", obj.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, got.ValueCustom, value)
+	})
 }
 
 // No Go counterpart: TestMethods.test_deconstruct tests Python's Field.deconstruct().
@@ -147,8 +184,16 @@ func TestJSONFieldValidationValidationError(t *testing.T) {
 }
 
 // Ported from Django: tests/model_fields/test_jsonfield.py::TestValidation.test_custom_encoder
+//
+// Go: the field of DjangoJSONEncoder is value_custom, whose Go type encodes
+// a UUID as its text.
 func TestJSONFieldValidationCustomEncoder(t *testing.T) {
-	t.Skip("FIXME-PORT: custom JSON encoder/decoder on a model field")
+	reg := djangotest.NewRegistry(t, djangotest.App("model_fields", &jfNullableJSONModel{}))
+	m, _ := reg.ModelOf(&jfNullableJSONModel{})
+	f, _ := m.FieldByAttr("value_custom")
+	value := orm.MustUUID("{d85e2076-b67c-4ee7-8c3a-2bf5a2cc2475}")
+	_, err := f.Clean(jfCustomJSON{"uuid": value}, nil)
+	djangotest.AssertEqual(t, err, nil)
 }
 
 // The ports of TestFormField are in package forms and those of
@@ -334,8 +379,16 @@ func TestJSONFieldQueryingOrderingGroupingByCount(t *testing.T) {
 }
 
 // Ported from Django: tests/model_fields/test_jsonfield.py::TestQuerying.test_order_grouping_custom_decoder
+//
+// Go: a key transform reads a json.RawMessage, whatever the Go type of the
+// field, so the value under "a" is the JSON text "b".
 func TestJSONFieldQueryingOrderGroupingCustomDecoder(t *testing.T) {
-	t.Skip("FIXME-PORT: custom JSON encoder/decoder on a model field")
+	jfEachQuerying(t, func(t *testing.T, db *orm.DB, _ []*jfNullableJSONModel) {
+		create(t, db, &jfNullableJSONModel{ValueCustom: jfCustomJSON{"a": "b"}})
+		qs := orm.Query[jfNullableJSONModel](db).Filter("value_custom__isnull", false)
+		assertValues(t, qs.Values("value_custom__a").Annotate("count", orm.Count("id")).OrderBy("value_custom__a"),
+			[]map[string]any{{"value_custom__a": json.RawMessage(`"b"`), "count": int64(1)}})
+	})
 }
 
 // jfRawSQL is the raw_sql of TestQuerying: a parameter read as JSON.
