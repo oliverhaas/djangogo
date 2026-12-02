@@ -48,3 +48,8 @@ func (q *InteractiveQuestioner) ChoiceInput(question string, choices []string) (
 func (q *InteractiveQuestioner) AskDefault(field FieldState) (any, error) {
 	return q.askDefault(field)
 }
+
+// FieldSource exposes fieldParts: the key-value pairs of the FieldState
+// literal that a migration writes for f, the counterpart of Django's
+// Field.deconstruct.
+func FieldSource(f FieldState) (string, error) { return (&writer{}).fieldParts(f) }

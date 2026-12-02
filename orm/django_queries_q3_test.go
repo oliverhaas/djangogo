@@ -56,6 +56,10 @@ func TestQueriesFieldErrorValuesList(t *testing.T) {
 // ValuesList is a []any, Go has no named tuples, and ValuesList takes keys,
 // so an expression is annotated under a name of its own first.
 
+// No Go counterpart: tests/model_utils/tests.py::NamedTupleClassTests.test_immutability:
+// create_namedtuple_class builds the named tuples of named=True, and Go has
+// no named tuples.
+
 // qArticleName returns the name of an article.
 func qArticleName(x qArticle) string { return x.Name }
 
