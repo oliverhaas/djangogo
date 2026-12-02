@@ -27,6 +27,13 @@ func (TaggedItem) Meta() orm.Meta {
 	return orm.Meta{Ordering: []string{"tag", "content_type__model"}}
 }
 
+// ValuableTaggedItem is tests/generic_relations/models.py::ValuableTaggedItem:
+// a multi-table child of TaggedItem.
+type ValuableTaggedItem struct {
+	TaggedItem
+	Value int64 `orm:"type=positive_int"`
+}
+
 // Comparison is tests/generic_relations/models.py::Comparison with the fields
 // of AbstractComparison: a model with two generic foreign keys.
 type Comparison struct {
@@ -59,12 +66,31 @@ type Vegetable struct {
 	orm.RelCache
 }
 
+// Carrot is tests/generic_relations/models.py::Carrot: a multi-table child of
+// Vegetable that inherits its generic relation.
+type Carrot struct{ Vegetable }
+
 // Mineral is tests/generic_relations/models.py::Mineral. It has no generic
 // relation.
 type Mineral struct {
 	ID       int64
 	Name     string `orm:"max_length=150"`
 	Hardness int    `orm:"type=positive_smallint"`
+}
+
+// Rock is tests/generic_relations/models.py::Rock: a multi-table child of
+// Mineral with a generic relation of its own.
+type Rock struct {
+	Mineral
+	Tags contenttypes.GenericRelation[TaggedItem]
+}
+
+// ValuableRock is tests/generic_relations/models.py::ValuableRock: a
+// multi-table child of Mineral whose generic relation holds the multi-table
+// child ValuableTaggedItem.
+type ValuableRock struct {
+	Mineral
+	Tags contenttypes.GenericRelation[ValuableTaggedItem]
 }
 
 // ManualPK is tests/generic_relations/models.py::ManualPK.
@@ -101,7 +127,8 @@ func genericModels() []any {
 	return []any{
 		contenttypes.App{},
 		djangotest.App("generic_relations",
-			&TaggedItem{}, &Comparison{}, &Animal{}, &Vegetable{}, &Mineral{}, &ManualPK{}, &AllowsNullGFK{}, &Gecko{}),
+			&TaggedItem{}, &ValuableTaggedItem{}, &Comparison{}, &Animal{}, &Vegetable{}, &Carrot{},
+			&Mineral{}, &Rock{}, &ValuableRock{}, &ManualPK{}, &AllowsNullGFK{}, &Gecko{}),
 	}
 }
 
@@ -1516,21 +1543,160 @@ func TestProxyRelatedModelGenericRelationSet(t *testing.T) {
 	})
 }
 
-// No Go counterpart: these GenericRelationsTests and the other test classes of
-// tests/generic_relations/tests.py cover Python concepts.
-//   - The async tests (test_generic_async_acreate, test_aadd, test_aset,
-//     test_aclear, test_aremove and the aget_or_create and aupdate_or_create
-//     tests): the Go ORM is synchronous, and a context carries cancellation.
-//   - test_generic_update_or_create_when_created_with_create_defaults,
-//     test_generic_update_or_create_when_updated_with_defaults and
-//     test_update_or_create_defaults_with_create_defaults: UpdateOrCreate has
-//     no create_defaults.
-//   - test_add_rejects_wrong_instances: the type parameter of the manager
-//     rejects another model at compile time.
-//   - test_gfk_subclasses, test_generic_relation_to_inherited_child,
-//     test_subclasses_with_gen_rel and test_subclasses_with_parent_gen_rel:
-//     there is no multi-table inheritance.
+// No Go counterpart: tests/generic_relations/tests.py::GenericRelationsTests.test_generic_async_acreate
+// No Go counterpart: tests/generic_relations/tests.py::GenericRelationsTests.test_generic_async_aget_or_create
+// No Go counterpart: tests/generic_relations/tests.py::GenericRelationsTests.test_generic_async_aupdate_or_create
+// No Go counterpart: tests/generic_relations/tests.py::GenericRelationsTests.test_generic_async_aupdate_or_create_with_create_defaults
+// No Go counterpart: tests/generic_relations/tests.py::GenericRelationsTests.test_aadd
+// No Go counterpart: tests/generic_relations/tests.py::GenericRelationsTests.test_aset
+// No Go counterpart: tests/generic_relations/tests.py::GenericRelationsTests.test_aclear
+// No Go counterpart: tests/generic_relations/tests.py::GenericRelationsTests.test_aremove
 //
+// The Go ORM is synchronous, and a context carries cancellation.
+
+// No Go counterpart: tests/generic_relations/tests.py::GenericRelationsTests.test_add_rejects_wrong_instances
+//
+// The type parameter of the manager rejects another model at compile time.
+
 // No Go counterpart: tests/contenttypes_tests/test_models.py::GenericPrefetchTests.test_querysets_required
 // checks a Python TypeError for a missing argument; Prefetch.QuerySets is an
 // optional field.
+
+// Ported from Django: tests/generic_relations/tests.py::GenericRelationsTests.test_generic_update_or_create_when_created_with_create_defaults
+func TestGenericUpdateOrCreateWhenCreatedWithCreateDefaults(t *testing.T) {
+	djangotest.EachDB(t, genericModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		d := genericSetUp(t, db)
+		count := countTags(t, db, d.bacon)
+		// Since the "stinky" tag does not exist, create a "juicy" tag.
+		tag, created, err := tagsOf(db, d.bacon).UpdateOrCreate(ctx,
+			orm.Defaults{"tag": "uncured"}, orm.CreateDefaults{"tag": "juicy"}, "tag", "stinky")
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, tag.Tag, "juicy")
+		djangotest.AssertEqual(t, created, true)
+		djangotest.AssertEqual(t, countTags(t, db, d.bacon), count+1)
+	})
+}
+
+// Ported from Django: tests/generic_relations/tests.py::GenericRelationsTests.test_generic_update_or_create_when_updated_with_defaults
+func TestGenericUpdateOrCreateWhenUpdatedWithDefaults(t *testing.T) {
+	djangotest.EachDB(t, genericModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		d := genericSetUp(t, db)
+		count := countTags(t, db, d.bacon)
+		tag := createTag(t, db, d.bacon, "stinky")
+		djangotest.AssertEqual(t, countTags(t, db, d.bacon), count+1)
+		got, created, err := tagsOf(db, d.bacon).UpdateOrCreate(ctx,
+			orm.Defaults{"tag": "juicy"}, orm.CreateDefaults{"tag": "uncured"}, "id", tag.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, created, false)
+		djangotest.AssertEqual(t, countTags(t, db, d.bacon), count+1)
+		djangotest.AssertEqual(t, got.Tag, "juicy")
+	})
+}
+
+// Ported from Django: tests/generic_relations/tests.py::GenericRelationsTests.test_gfk_subclasses
+func TestGenericGFKSubclasses(t *testing.T) {
+	djangotest.EachDB(t, genericModels(), func(t *testing.T, db *orm.DB) {
+		genericSetUp(t, db)
+		// A generic foreign key works on a multi-table child.
+		quartz := mustCreate(t, db, &Mineral{Name: "Quartz", Hardness: 7})
+		valuedtag := &ValuableTaggedItem{TaggedItem: TaggedItem{Tag: "shiny"}, Value: 10}
+		setObject(t, db, valuedtag, "content_object", quartz)
+		mustCreate(t, db, valuedtag)
+		assertSameObject(t, getObject(t, db, valuedtag, "content_object"), quartz)
+	})
+}
+
+// Ported from Django: tests/generic_relations/tests.py::GenericRelationsTests.test_generic_relation_to_inherited_child
+func TestGenericRelationToInheritedChild(t *testing.T) {
+	djangotest.EachDB(t, genericModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		genericSetUp(t, db)
+		// Generic relations to models that use multi-table inheritance work.
+		granite := mustCreate(t, db, &ValuableRock{Mineral: Mineral{Name: "granite", Hardness: 5}})
+		tag := &ValuableTaggedItem{TaggedItem: TaggedItem{Tag: "countertop"}, Value: 1}
+		setObject(t, db, tag, "content_object", granite)
+		mustCreate(t, db, tag)
+		count := func(args ...any) int64 {
+			t.Helper()
+			n, err := orm.Query[ValuableRock](db).Filter(args...).Count(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return n
+		}
+		djangotest.AssertEqual(t, count("tags__value", 1), int64(1))
+		djangotest.AssertEqual(t, count("tags__tag", "countertop"), int64(1))
+		// Deleting the rock deletes the related tag.
+		if _, err := orm.Query[ValuableRock](db).Filter("pk", granite.ID).Delete(ctx); err != nil {
+			t.Fatal(err)
+		}
+		n, err := orm.Query[ValuableTaggedItem](db).Count(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, n, int64(0))
+	})
+}
+
+// Ported from Django: tests/generic_relations/tests.py::GenericRelationsTests.test_subclasses_with_gen_rel
+func TestGenericSubclassesWithGenRel(t *testing.T) {
+	djangotest.EachDB(t, genericModels(), func(t *testing.T, db *orm.DB) {
+		genericSetUp(t, db)
+		// Concrete model subclasses with generic relations work.
+		granite := mustCreate(t, db, &Rock{Mineral: Mineral{Name: "granite", Hardness: 5}})
+		createTagFor(t, db, granite, "countertop")
+		got, err := orm.Query[Rock](db).Get(context.Background(), "tags__tag", "countertop")
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertSameObject(t, &got, granite)
+	})
+}
+
+// Ported from Django: tests/generic_relations/tests.py::GenericRelationsTests.test_subclasses_with_parent_gen_rel
+func TestGenericSubclassesWithParentGenRel(t *testing.T) {
+	djangotest.EachDB(t, genericModels(), func(t *testing.T, db *orm.DB) {
+		genericSetUp(t, db)
+		// Generic relations on a base class (Vegetable) work in subclasses
+		// (Carrot).
+		bear := mustCreate(t, db, &Carrot{Vegetable: Vegetable{Name: "carrot"}})
+		createTagFor(t, db, bear, "orange")
+		got, err := orm.Query[Carrot](db).Get(context.Background(), "tags__tag", "orange")
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertSameObject(t, &got, bear)
+	})
+}
+
+// Ported from Django: tests/generic_relations/tests.py::GenericRelationsTests.test_update_or_create_defaults_with_create_defaults
+func TestGenericUpdateOrCreateDefaultsWithCreateDefaults(t *testing.T) {
+	djangotest.EachDB(t, genericModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		genericSetUp(t, db)
+		// UpdateOrCreate assigns a generic foreign key from its defaults.
+		quartz := mustCreate(t, db, &Mineral{Name: "Quartz", Hardness: 7})
+		diamond := mustCreate(t, db, &Mineral{Name: "Diamond", Hardness: 7})
+		tag, created, err := orm.Query[TaggedItem](db).UpdateOrCreate(ctx,
+			orm.Defaults{"content_object": diamond}, orm.CreateDefaults{"content_object": quartz}, "tag", "shiny")
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, created, true)
+		assertSameObject(t, getObject(t, db, &tag, "content_object"), quartz)
+
+		tag, created, err = orm.Query[TaggedItem](db).UpdateOrCreate(ctx,
+			orm.Defaults{"content_object": diamond}, orm.CreateDefaults{"content_object": quartz}, "tag", "shiny")
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, created, false)
+		assertSameObject(t, getObject(t, db, &tag, "content_object"), diamond)
+	})
+}

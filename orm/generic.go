@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/oliverhaas/djangogo/internal/naming"
@@ -373,35 +374,66 @@ func contentTypePredicate(j *join, gr *GenericRelation) *predicate {
 }
 
 // genericPath returns the relation path of the generic relation gr from
-// gr.Model to gr.Related.
+// gr.Model to gr.Related. When Related inherits the object ID field under
+// multi-table inheritance, the generic join reaches the table of the
+// ancestor that holds the field, and the path continues down the parent
+// links to Related, as in Django.
 func genericPath(gr *GenericRelation) *relationPath {
-	return &relationPath{
-		hops: []hop{{
-			fromColumn: gr.Model.pk.Column,
-			target:     gr.Related,
-			toColumn:   gr.ObjectID.Column,
-			nullable:   true,
-			many:       true,
-			generic:    gr,
-		}},
-		target: gr.Related,
+	holder := gr.Related
+	if anc := gr.ObjectID.inheritedFrom; anc != nil {
+		holder = anc
 	}
+	hops := []hop{{
+		fromColumn: gr.Model.pk.Column,
+		target:     holder,
+		toColumn:   gr.ObjectID.Column,
+		nullable:   true,
+		many:       true,
+		generic:    gr,
+	}}
+	if holder != gr.Related {
+		hops = append(hops, descendantHops(gr.Related, holder)...)
+	}
+	return &relationPath{hops: hops, target: gr.Related}
 }
 
 // genericQueryPath returns the relation path of the related query name of gr,
-// from gr.Related back to gr.Model.
+// from gr.Related back to gr.Model. When Related inherits the object ID
+// field under multi-table inheritance, the path first joins the ancestor
+// that holds the field.
 func genericQueryPath(gr *GenericRelation) *relationPath {
-	return &relationPath{
-		hops: []hop{{
-			fromColumn:      gr.ObjectID.Column,
-			target:          gr.Model,
-			toColumn:        gr.Model.pk.Column,
-			nullable:        true,
-			generic:         gr,
-			genericOnParent: true,
-		}},
-		target: gr.Model,
+	back := hop{
+		fromColumn:      gr.ObjectID.Column,
+		target:          gr.Model,
+		toColumn:        gr.Model.pk.Column,
+		nullable:        true,
+		generic:         gr,
+		genericOnParent: true,
 	}
+	anc := gr.ObjectID.inheritedFrom
+	if anc == nil {
+		return &relationPath{hops: []hop{back}, target: gr.Model}
+	}
+	up, _ := ancestorHops(gr.Related, anc)
+	return &relationPath{hops: append(up, back), target: gr.Model}
+}
+
+// descendantHops returns the joins from the table of anc down to the table
+// of m, a descendant of anc under multi-table inheritance, along the reverse
+// parent links: the joins of ancestorHops in the other direction.
+func descendantHops(m, anc *Model) []hop {
+	var hops []hop
+	for cur := m; cur.ConcreteModel() != anc && cur.parentLink != nil; cur = cur.parentLink.Rel.Target {
+		link := cur.parentLink
+		hops = append(hops, hop{
+			fromColumn: link.Rel.TargetKey().Column,
+			target:     cur,
+			toColumn:   link.Column,
+			nullable:   true,
+		})
+	}
+	slices.Reverse(hops)
+	return hops
 }
 
 // genericFilter returns a clone of q, a query of gr.Related, restricted to

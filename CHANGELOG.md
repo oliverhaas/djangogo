@@ -2678,6 +2678,12 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   its parent link as 0, so a condition such as
   `Q("product_ptr_id__isnull", false)` held. The parent link of such a child
   is now NULL, as in Django.
+- A filter through a `GenericRelation` whose related model is a multi-table
+  child, such as `Filter("tags__value", 1)` where the tags are a child of
+  `TaggedItem`, failed with "no such column: ...object_id". The query now
+  joins the parent table that holds the object ID and the content type, then
+  the child, as Django does. The same holds for the related query name of
+  such a relation.
 
 ### Security
 
