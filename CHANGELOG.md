@@ -2129,6 +2129,8 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `auth.user`. Redirects, the edit views, the admin "View on site" link,
   sitemaps, feeds and `{{ obj.get_absolute_url }}` use it. `orm.AbsoluteURL`
   returns the URL of an instance.
+- ORM: `Meta.DefaultRelatedName` (Django's `default_related_name`) names the
+  reverse relations of a model's relations that have no `related_name` tag.
 
 ### Changed
 

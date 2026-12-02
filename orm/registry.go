@@ -122,6 +122,7 @@ func (r *Registry) RegisterApp(app string, model any) (*Model, error) {
 			}
 		}
 	}
+	defaultRelatedNames(meta.DefaultRelatedName, slices.Concat(fields, m2mFields))
 	expandRelatedNames(app, name, slices.Concat(fields, m2mFields), genericRels)
 	declared := fields
 
@@ -134,6 +135,7 @@ func (r *Registry) RegisterApp(app string, model any) (*Model, error) {
 			return nil, err
 		}
 		parentFields, parentM2M, link := inheritParent(lay.parent, lay.parentIndex, opts)
+		defaultRelatedNames(meta.DefaultRelatedName, []*Field{link})
 		expandRelatedNames(app, name, []*Field{link}, nil)
 		lost, err := clashesWithParent(name, lay.parent, lay.parentIndex,
 			slices.Concat(fields, m2mFields), slices.Concat(parentFields, parentM2M), link)

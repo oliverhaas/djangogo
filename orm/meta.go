@@ -113,6 +113,13 @@ type Meta struct {
 	// VerboseNamePlural overrides the human-readable plural name (Django's
 	// Meta.verbose_name_plural).
 	VerboseNamePlural string
+	// DefaultRelatedName is the related name of every relation of the model
+	// without a related_name tag (Django's Meta.default_related_name), and
+	// with it the name of the reverse relation in lookups. "%(class)s",
+	// "%(model_name)s" and "%(app_label)s" are replaced by the lowercased
+	// model name and app label, so an abstract model gives each child a
+	// name of its own.
+	DefaultRelatedName string
 	// Choices declares per-field choices keyed by Go struct field name,
 	// attribute name, or column name (Django's Field(choices=...)).
 	Choices map[string][]Choice

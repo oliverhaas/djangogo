@@ -372,6 +372,19 @@ func embedsPlainStruct(sf reflect.StructField) bool {
 	return !rel
 }
 
+// defaultRelatedNames gives each relation of fields without a related name
+// the related name name, Django's Meta.default_related_name.
+func defaultRelatedNames(name string, fields []*Field) {
+	if name == "" {
+		return
+	}
+	for _, f := range fields {
+		if f.Rel != nil && f.Rel.RelatedName == "" {
+			f.Rel.RelatedName = name
+		}
+	}
+}
+
 // expandRelatedNames replaces "%(class)s", "%(model_name)s" and
 // "%(app_label)s" in the related names of the relations of the model named
 // name in the app app, as Django's RelatedField.contribute_to_class does.
