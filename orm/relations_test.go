@@ -277,14 +277,22 @@ func TestFKRejectsScalarTags(t *testing.T) {
 	if _, err := reg.Register(&badMaxLen{}); err == nil {
 		t.Fatal("Register(badMaxLen): expected error for max_length on FK, got nil")
 	}
+}
 
-	type badPK struct {
-		ID     int64
+// No Django test exists: a foreign key with the tag pk is the primary key
+// of its model, as ForeignKey(primary_key=True).
+func TestFKAsPrimaryKey(t *testing.T) {
+	t.Parallel()
+
+	type fkPK struct {
 		Author orm.FK[relAuthor] `orm:"pk"`
 	}
-	reg = orm.NewRegistry()
-	if _, err := reg.Register(&badPK{}); err == nil {
-		t.Fatal("Register(badPK): expected error for pk on FK, got nil")
+	m, err := orm.NewRegistry().Register(&fkPK{})
+	if err != nil {
+		t.Fatalf("Register(fkPK): %v", err)
+	}
+	if got := m.PrimaryKey().Name; got != "Author" {
+		t.Fatalf("PrimaryKey().Name = %q, want Author", got)
 	}
 }
 

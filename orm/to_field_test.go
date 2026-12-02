@@ -72,7 +72,7 @@ func TestToFieldRegistrationErrors(t *testing.T) {
 	}{
 		{"missing", []any{&missing{}}, "The to_field 'bad' doesn't exist on the related model"},
 		{"empty", []any{&empty{}}, "to_field must not be empty"},
-		{"inherited", []any{&tfChild{}, &inherited{}}, "to_field name is a field that tfChild inherits from tfTarget"},
+		{"inherited", []any{&tfChild{}, &inherited{}}, "refers to field 'name' which is not local to model 'tfChild'."},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

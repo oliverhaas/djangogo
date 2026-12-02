@@ -72,11 +72,20 @@ type rawReviewer struct {
 // Meta names the table as Django does.
 func (rawReviewer) Meta() orm.Meta { return orm.Meta{Table: "raw_query_reviewer"} }
 
-// rawModels returns the models of Django's raw_query test app. BookFkAsPk and
-// FriendlyAuthor are left out: see the skipped tests.
+// rawBookFkAsPk is Django's raw_query.BookFkAsPk, whose primary key is a
+// foreign key with its own column name.
+type rawBookFkAsPk struct {
+	Book orm.FK[rawBook] `orm:"pk;on_delete=cascade;column=not_the_default"`
+}
+
+// Meta names the table as Django does.
+func (rawBookFkAsPk) Meta() orm.Meta { return orm.Meta{Table: "raw_query_bookfkaspk"} }
+
+// rawModels returns the models of Django's raw_query test app.
 func rawModels() []any {
 	return []any{djangotest.App("raw_query",
-		&rawAuthor{}, &rawFriendlyAuthor{}, &rawBook{}, &rawCoffee{}, &rawMixedCaseIDColumn{}, &rawReviewer{})}
+		&rawAuthor{}, &rawFriendlyAuthor{}, &rawBook{}, &rawBookFkAsPk{}, &rawCoffee{},
+		&rawMixedCaseIDColumn{}, &rawReviewer{})}
 }
 
 // rawFixture is the data of Django's RawQueryTests.
@@ -458,12 +467,15 @@ func TestRawQuerySubqueryInRawSQL(t *testing.T) {
 	})
 }
 
-// BookFkAsPk needs a foreign key that is the primary key, which the ORM cannot
-// declare (the pk option is not valid on a relation field).
-//
 // Ported from Django: tests/raw_query/tests.py::RawQueryTests.test_db_column_name_is_used_in_raw_query
 func TestRawQueryDbColumnNameIsUsedInRawQuery(t *testing.T) {
-	t.Skip("the ORM cannot declare a foreign key as the primary key (pk is not valid on a relation field)")
+	djangotest.EachDB(t, rawModels(), func(t *testing.T, db *orm.DB) {
+		f := rawSetUp(t, db)
+		b := create(t, db, &rawBookFkAsPk{Book: fkOf(f.b1)})
+		rows := rawAll(t, orm.Raw[rawBookFkAsPk](db, "SELECT not_the_default FROM raw_query_bookfkaspk"))
+		djangotest.AssertEqual(t, len(rows), 1)
+		djangotest.AssertEqual(t, rows[0].Book.Key(), b.Book.Key())
+	})
 }
 
 // Ported from Django: tests/raw_query/tests.py::RawQueryTests.test_decimal_parameter

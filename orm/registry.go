@@ -392,7 +392,12 @@ func (r *Registry) Resolve() error {
 			if f.Rel == nil {
 				continue
 			}
-			applyFKTargetKind(f, targetRootKey(f))
+			root := targetRootKey(f)
+			if root != nil && root.Rel != nil {
+				return fmt.Errorf("orm: model %s field %s: Cannot resolve output_field: "+
+					"its target key is a relation that refers back to it", m.name, f.Name)
+			}
+			applyFKTargetKind(f, root)
 			if err := parseRelationKeys(m, f); err != nil {
 				return err
 			}
@@ -424,8 +429,9 @@ func resolveToField(m *Model, f *Field) error {
 			m.name, f.Name, f.Rel.ToField, tm.Label())
 	}
 	if key.inheritedFrom != nil {
-		return fmt.Errorf("orm: model %s field %s: to_field %s is a field that %s inherits from %s; "+
-			"name a field of its own table", m.name, f.Name, f.Rel.ToField, tm.name, key.inheritedFrom.name)
+		//nolint:revive,staticcheck // Django's message
+		return fmt.Errorf("orm: '%s.%s' refers to field '%s' which is not local to model '%s'.",
+			m.Label(), f.Attr, key.Attr, tm.Label())
 	}
 	if key != tm.PrimaryKey() {
 		f.Rel.targetKey = key

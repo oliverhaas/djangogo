@@ -608,8 +608,9 @@ func checkFileField(f *orm.Field, obj Option) []Message {
 // reverse names that clash (fields.E302 to fields.E305), a to_field= target
 // whose values are not unique (fields.E311), on_delete=set_null on a field
 // that is not nullable (fields.E320), on_delete=set_default on a field
-// without a default (fields.E321) and a related_name on a symmetrical
-// many-to-many field, which has no effect (fields.W345).
+// without a default (fields.E321), a unique or primary key foreign key,
+// which is a one-to-one field (fields.W342), and a related_name on a
+// symmetrical many-to-many field, which has no effect (fields.W345).
 func checkRelation(reg *orm.Registry, m *orm.Model, f *orm.Field, obj Option) []Message {
 	messages := checkRelatedNames(m, f, obj)
 	if name, missing := missingTarget(reg, f); missing {
@@ -652,6 +653,14 @@ func checkRelation(reg *orm.Registry, m *orm.Model, f *orm.Field, obj Option) []
 			Hint("Set a default value, or change the on_delete rule."),
 			obj,
 			ID("fields.E321"),
+		))
+	}
+	if f.Rel.Kind == orm.RelFK && (f.Unique || f.PrimaryKey) {
+		messages = append(messages, Warning(
+			"Setting unique=True on a ForeignKey has the same effect as using a OneToOneField.",
+			Hint("ForeignKey(unique=True) is usually better served by a OneToOneField."),
+			obj,
+			ID("fields.W342"),
 		))
 	}
 	if f.Rel.Kind == orm.RelM2M && f.Rel.Symmetrical && f.Rel.RelatedName != "" {

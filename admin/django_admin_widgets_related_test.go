@@ -71,10 +71,9 @@ type WidgetAlbum struct {
 func (a WidgetAlbum) String() string { return a.Name }
 
 // WidgetReleaseEvent stands in for tests/admin_widgets/models.py::ReleaseEvent,
-// with its own primary key: a Go foreign key cannot be the primary key.
+// whose primary key is a foreign key.
 type WidgetReleaseEvent struct {
-	ID    int64
-	Album orm.FK[WidgetAlbum] `orm:"on_delete=cascade"`
+	Album orm.FK[WidgetAlbum] `orm:"pk;on_delete=cascade"`
 	Name  string              `orm:"max_length=100"`
 }
 
@@ -722,12 +721,11 @@ type Bonus struct {
 	Recipient orm.FK[Manager] `orm:"on_delete=cascade"`
 }
 
-// PKChild stands in for tests/admin_views/models.py::PKChild. The Go ORM has
-// no foreign key as the primary key, so a one-to-one field, a foreign key
-// with unique, is the primary key.
+// PKChild stands in for tests/admin_views/models.py::PKChild, whose primary
+// key is a foreign key.
 type PKChild struct {
-	Parent orm.O2O[Parent] `orm:"pk;on_delete=cascade"`
-	Name   string          `orm:"max_length=128"`
+	Parent orm.FK[Parent] `orm:"pk;on_delete=cascade"`
+	Name   string         `orm:"max_length=128"`
 }
 
 // Meta orders the children by parent.

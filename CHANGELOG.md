@@ -2075,9 +2075,17 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - A UUID field takes an integer from 0 to 2**128-1, of a Go integer type or
   a `*big.Int`, in filters and in `Field.ToPython`, as Django's
   `uuid.UUID(int=...)`.
+- An `orm.FK` or `orm.AnyFK` with the tag `pk` is the primary key of its
+  model, as Django's `ForeignKey(primary_key=True)`. `Resolve` refuses
+  relation primary keys that refer to each other in a cycle.
+- The model check `fields.W342` warns about a foreign key with `unique` or
+  `pk`, which is a one-to-one field.
 
 ### Changed
 
+- The registration error for a `to_field` that the target model inherits
+  from its parent has Django's text: "'app.Model.field' refers to field
+  'key' which is not local to model 'app.Target'.".
 - **BREAKING**: a keyword lookup no longer accepts the column name of a
   field, such as `Filter("firstname", "John")` for a field with
   `column=firstname`. It fails with Django's "Cannot resolve keyword" error,

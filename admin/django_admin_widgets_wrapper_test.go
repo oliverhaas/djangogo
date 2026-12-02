@@ -95,8 +95,7 @@ func TestRelatedFieldWidgetWrapper(t *testing.T) {
 		})
 
 		t.Run("test_data_model_ref_when_model_name_is_camel_case", func(t *testing.T) {
-			// Django's ReleaseEvent has the album as its primary key; the Go
-			// stand-in has its own id, and its model is named
+			// The Go stand-in of Django's ReleaseEvent is named
 			// WidgetReleaseEvent.
 			m, f := modelField(t, db, "admin_widgets.WidgetVideoStream", "ReleaseEvent")
 			wrapper := admin.NewRelatedFieldWidgetWrapper(forms.Select{}, env.site, m, f, admin.RelatedActions{Add: true})
@@ -109,7 +108,7 @@ func TestRelatedFieldWidgetWrapper(t *testing.T) {
 			  </select>
 			  <a class="related-widget-wrapper-link add-related" id="add_id_stream"
 			     data-popup="yes" title="Add another widget release event"
-			     href="` + addURL + `?_to_field=id&amp;_popup=1&_source_model=admin_widgets.widgetvideostream">
+			     href="` + addURL + `?_to_field=album&amp;_popup=1&_source_model=admin_widgets.widgetvideostream">
 			    <img src="/static/admin/img/icon-addlink.svg" alt="" width="24" height="24">
 			  </a>
 			</div>

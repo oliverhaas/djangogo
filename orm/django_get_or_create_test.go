@@ -42,8 +42,7 @@ type gocManualPrimaryKeyTest struct {
 }
 
 type gocProfile struct {
-	ID     int64
-	Person orm.FK[gocPerson]
+	Person orm.FK[gocPerson] `orm:"pk;on_delete=cascade"`
 }
 
 type gocTag struct {

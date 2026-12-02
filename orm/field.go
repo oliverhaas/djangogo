@@ -651,8 +651,8 @@ func parseDBDefault(kind Kind, raw string) (any, error) {
 // editable=, verbose_name=, help_text=, db_comment=, unique_for_date=,
 // unique_for_year=, unique_for_month=, column=), on_delete=, db_constraint=, to= (on an
 // AnyFK), to_field=, default= (a key of the target, empty for NULL) and
-// db_default= (a key of the target), but rejects scalar-only options such
-// as max_length, type=text, and pk.
+// db_default= (a key of the target) and pk, but rejects scalar-only options
+// such as max_length and type=text.
 func applyRelationTagOption(f *Field, fieldName, token string) error {
 	if handled, err := applyCommonTagOption(f, fieldName, token); handled || err != nil {
 		return err
@@ -703,9 +703,6 @@ func applyRelationTagOption(f *Field, fieldName, token string) error {
 		}
 		f.Rel.RelatedQueryName = rqn
 	case token == "pk":
-		if f.Rel.Kind != RelO2O {
-			return fmt.Errorf("orm: field %s: pk is not valid on a relation field", fieldName)
-		}
 		f.PrimaryKey = true
 	case token == "type=text" || strings.HasPrefix(token, "max_length="),
 		token == "auto_now", token == "auto_now_add", strings.HasPrefix(token, "db_collation="):
