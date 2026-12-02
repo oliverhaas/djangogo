@@ -470,7 +470,7 @@ func (f *Form) ChangedData() []string {
 	changed := []string{}
 	for _, name := range f.names {
 		bf := f.Field(name)
-		if bf.field.HasChanged(bf.Initial(), bf.Data()) {
+		if bf.hasChanged() {
 			changed = append(changed, name)
 		}
 	}

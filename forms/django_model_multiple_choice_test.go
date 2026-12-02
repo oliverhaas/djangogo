@@ -221,23 +221,22 @@ func TestModelMultipleChoiceRunValidators(t *testing.T) {
 }
 
 // Ported from Django: tests/model_forms/tests.py::ModelMultipleChoiceFieldTests.test_model_multiple_choice_show_hidden_initial
-//
-// show_hidden_initial does not exist in the package, so the submitted value
-// is compared with the form's initial value instead of the hidden one.
 func TestModelMultipleChoiceShowHiddenInitial(t *testing.T) {
 	eachMF(t, func(t *testing.T, db *orm.DB) {
 		ws := createWriters(t, db, 3)
 		person1, person2 := ws[1], ws[2]
 		writerForm := func(data url.Values) *forms.Form {
-			form := forms.New(forms.F("persons", forms.NewModelMultipleChoiceField(db, orm.Query[Writer](db))))
+			form := forms.New(forms.F("persons", forms.NewModelMultipleChoiceField(db, orm.Query[Writer](db),
+				forms.ShowHiddenInitial(true))))
 			form.Initial = map[string]any{"persons": []*Writer{person1, person2}}
 			return form.Bind(data)
 		}
-		form := writerForm(url.Values{"persons": {choiceID(person1.ID), choiceID(person2.ID)}})
+		both := []string{choiceID(person1.ID), choiceID(person2.ID)}
+		form := writerForm(url.Values{"initial-persons": both, "persons": both})
 		equal(t, form.IsValid(), true)
 		equal(t, form.HasChanged(), false)
 
-		form = writerForm(url.Values{"persons": {choiceID(person2.ID)}})
+		form = writerForm(url.Values{"initial-persons": both, "persons": {choiceID(person2.ID)}})
 		equal(t, form.IsValid(), true)
 		equal(t, form.HasChanged(), true)
 	})
@@ -262,7 +261,18 @@ func TestModelMultipleChoiceField22745(t *testing.T) {
 
 // Ported from Django: tests/model_forms/tests.py::ModelMultipleChoiceFieldTests.test_show_hidden_initial_changed_queries_efficiently
 func TestModelMultipleChoiceShowHiddenInitialChangedQueriesEfficiently(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: no show_hidden_initial, so a form has no initial-<name> input to compare with, Django: has_changed() reads the hidden initial value with one query")
+	eachMF(t, func(t *testing.T, db *orm.DB) {
+		writers := createWriters(t, db, 50)
+		pks := make([]string, len(writers))
+		for i, w := range writers {
+			pks[i] = choiceID(w.ID)
+		}
+		form := forms.New(forms.F("persons", forms.NewModelMultipleChoiceField(db, orm.Query[Writer](db),
+			forms.ShowHiddenInitial(true)))).Bind(url.Values{"initial-persons": pks})
+		djangotest.AssertNumQueries(t, db, 1, func() {
+			equal(t, form.HasChanged(), true)
+		})
+	})
 }
 
 // Ported from Django: tests/model_forms/tests.py::ModelMultipleChoiceFieldTests.test_clean_does_deduplicate_values

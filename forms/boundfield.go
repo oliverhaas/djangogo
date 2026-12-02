@@ -31,6 +31,10 @@ func (bf *BoundField) Form() *Form { return bf.form }
 // form's prefix.
 func (bf *BoundField) HTMLName() string { return bf.form.AddPrefix(bf.Name) }
 
+// HTMLInitialName returns the name attribute of the hidden input with the
+// initial value: "initial-" and the HTML name.
+func (bf *BoundField) HTMLInitialName() string { return "initial-" + bf.HTMLName() }
+
 // AutoID returns the HTML id of the field according to the form's AutoID
 // pattern, "" when ids are switched off.
 func (bf *BoundField) AutoID() string {
@@ -40,6 +44,11 @@ func (bf *BoundField) AutoID() string {
 	}
 	return strings.ReplaceAll(pattern, "%s", bf.HTMLName())
 }
+
+// htmlInitialID returns the id of the hidden input with the initial value:
+// "initial-" and the automatic id with the form's prefix added again, as
+// Django's html_initial_id.
+func (bf *BoundField) htmlInitialID() string { return "initial-" + bf.form.AddPrefix(bf.AutoID()) }
 
 // widgetID returns the id the widget is rendered with: its own id attribute or
 // the automatic one.
@@ -180,25 +189,41 @@ func (bf *BoundField) widget(w Widget) Widget {
 
 // AsWidget renders the field with the given widget, or with its own when w is
 // nil. attrs are added to the widget's attributes.
-func (bf *BoundField) AsWidget(w Widget, attrs Attrs) string {
-	w, built, subRequired := bf.widgetAttrs(w, attrs)
-	value := bf.Value()
+func (bf *BoundField) AsWidget(w Widget, attrs Attrs) string { return bf.asWidget(w, attrs, false) }
+
+// asWidget is AsWidget. With onlyInitial it renders the hidden input with the
+// initial value: its name and id have the prefix "initial-", and it keeps
+// the submitted value of that input.
+func (bf *BoundField) asWidget(w Widget, attrs Attrs, onlyInitial bool) string {
+	w, built, subRequired := bf.widgetAttrs(w, attrs, onlyInitial)
+	name := bf.HTMLName()
+	if onlyInitial {
+		name = bf.HTMLInitialName()
+	}
+	var value any
+	if _, sent := bf.form.data[name]; onlyInitial && bf.form.bound && sent {
+		value = widgetValue(hiddenWidget(bf.field), bf.form.data, bf.form.files, name)
+	} else {
+		value = bf.Value()
+	}
 	if rc, ok := w.(renderChecker); ok {
 		if err := rc.renderError(value); err != nil {
 			bf.form.fail(fmt.Errorf("forms: field %q: %w", bf.Name, err))
 		}
 	}
 	if subRequired != nil {
-		return w.(MultiValueWidget).RenderRequired(bf.HTMLName(), value, built, subRequired)
+		return w.(MultiValueWidget).RenderRequired(name, value, built, subRequired)
 	}
-	return w.Render(bf.HTMLName(), value, built)
+	return w.Render(name, value, built)
 }
 
 // widgetAttrs returns the widget AsWidget renders, with its choices, and the
 // attributes the field adds to those of the widget, Django's
 // build_widget_attrs. subRequired is not nil for a MultiValueField whose
 // subwidgets get the required attribute one by one, see subwidgetsRequired.
-func (bf *BoundField) widgetAttrs(w Widget, attrs Attrs) (_ Widget, built Attrs, subRequired []bool) {
+// With onlyInitial the id is the one of the hidden input with the initial
+// value.
+func (bf *BoundField) widgetAttrs(w Widget, attrs Attrs, onlyInitial bool) (_ Widget, built Attrs, subRequired []bool) {
 	w = bf.widget(w)
 	base := bf.field.Base()
 	built = mergeAttrs(bf.field.WidgetAttrs(w), attrs)
@@ -221,6 +246,9 @@ func (bf *BoundField) widgetAttrs(w Widget, attrs Attrs) (_ Widget, built Attrs,
 	if id := bf.AutoID(); id != "" {
 		if _, own := w.Attributes()["id"]; !own {
 			if _, given := built["id"]; !given {
+				if onlyInitial {
+					id = bf.htmlInitialID()
+				}
 				built["id"] = id
 			}
 		}
@@ -250,8 +278,14 @@ func (bf *BoundField) subwidgetsRequired(w Widget) []bool {
 	return required
 }
 
-// String renders the field with its own widget.
-func (bf *BoundField) String() string { return bf.AsWidget(nil, nil) }
+// String renders the field with its own widget, followed by the hidden input
+// with the initial value for a field with ShowHiddenInitial.
+func (bf *BoundField) String() string {
+	if bf.field.Base().ShowHiddenInitial {
+		return bf.AsWidget(nil, nil) + bf.asWidget(hiddenWidget(bf.field), nil, true)
+	}
+	return bf.AsWidget(nil, nil)
+}
 
 // HTML returns the rendered markup; templates print it without escaping.
 func (bf *BoundField) HTML() string { return bf.String() }
@@ -264,14 +298,40 @@ func (bf *BoundField) AsTextarea(attrs Attrs) string { return bf.AsWidget(Textar
 
 // AsHidden renders the field as <input type="hidden">, one input per value
 // for a field with several values.
-func (bf *BoundField) AsHidden(attrs Attrs) string {
-	switch bf.field.(type) {
+func (bf *BoundField) AsHidden(attrs Attrs) string { return bf.AsWidget(hiddenWidget(bf.field), attrs) }
+
+// hiddenWidget returns the widget that renders f as hidden inputs, Django's
+// Field.hidden_widget.
+func hiddenWidget(f Field) Widget {
+	switch f.(type) {
 	case *MultipleChoiceField, *TypedMultipleChoiceField, *ModelMultipleChoiceField:
-		return bf.AsWidget(MultipleHiddenInput{}, attrs)
+		return MultipleHiddenInput{}
 	case *SplitDateTimeField:
-		return bf.AsWidget(SplitHiddenDateTimeWidget{}, attrs)
+		return SplitHiddenDateTimeWidget{}
 	}
-	return bf.AsWidget(HiddenInput{}, attrs)
+	return HiddenInput{}
+}
+
+// hasChanged reports whether the submitted data differs from the initial
+// value, Django's BoundField._has_changed. For a field with
+// ShowHiddenInitial the initial value is the submitted value of the hidden
+// input, and a value the field cannot convert counts as changed.
+func (bf *BoundField) hasChanged() bool {
+	var initial any
+	if bf.field.Base().ShowHiddenInitial {
+		var data url.Values
+		if bf.form.bound {
+			data = bf.form.data
+		}
+		v, err := bf.field.ToGo(widgetValue(hiddenWidget(bf.field), data, bf.form.files, bf.HTMLInitialName()))
+		if err != nil {
+			return true
+		}
+		initial = v
+	} else {
+		initial = bf.Initial()
+	}
+	return bf.field.HasChanged(initial, bf.Data())
 }
 
 // LabelTag returns the label of the field wrapped in a <label> tag that points

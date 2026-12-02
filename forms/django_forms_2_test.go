@@ -919,10 +919,6 @@ func TestGetInitialForField(t *testing.T) {
 }
 
 // Ported from Django: tests/forms_tests/tests/test_forms.py::FormsTestCase.test_changed_data
-//
-// show_hidden_initial does not exist in the package, so the pedantic field
-// is compared with its own initial value instead of the hidden one; its
-// conversion fails either way.
 func TestChangedData(t *testing.T) {
 	newForm := func(extra ...forms.NamedField) *forms.Form {
 		return forms.New(append([]forms.NamedField{
@@ -939,8 +935,8 @@ func TestChangedData(t *testing.T) {
 	equal(t, slices.Contains(changed, "birthday"), false)
 
 	// A field raising a validation error is always in changed data.
-	p = newForm(forms.F("pedantic", newPedanticField(forms.Initial("whatever")))).Bind(vals(
-		"first_name", "Hans", "last_name", "Scrmbl", "birthday", "1974-08-16", "pedantic", "whatever"))
+	p = newForm(forms.F("pedantic", newPedanticField(forms.Initial("whatever"), forms.ShowHiddenInitial(true)))).Bind(vals(
+		"first_name", "Hans", "last_name", "Scrmbl", "birthday", "1974-08-16", "initial-pedantic", "whatever"))
 	equal(t, p.IsValid(), false)
 	equal(t, slices.Contains(p.ChangedData(), "pedantic"), true)
 }
@@ -1622,6 +1618,33 @@ func TestExtractingHiddenAndVisible(t *testing.T) {
 	}
 	equal(t, names(form.HiddenFields()), []string{"token"})
 	equal(t, names(form.VisibleFields()), []string{"artist", "name"})
+}
+
+// Ported from Django: tests/forms_tests/tests/test_forms.py::FormsTestCase.test_hidden_initial_gets_id
+func TestHiddenInitialGetsID(t *testing.T) {
+	f := forms.New(forms.F("field1", forms.NewCharField(forms.MaxLength(50), forms.ShowHiddenInitial(true))))
+	assertHTMLEqual(t, f.AsTable(),
+		`<tr><th><label for="id_field1">Field1:</label></th><td>`+
+			`<input id="id_field1" type="text" name="field1" maxlength="50" required>`+
+			`<input type="hidden" name="initial-field1" id="initial-id_field1">`+
+			"</td></tr>")
+}
+
+// No Django test exists: the hidden input with the initial value keeps its
+// submitted value, and its id repeats the form's prefix, as Django's
+// html_initial_id.
+func TestHiddenInitialPrefixAndSubmittedValue(t *testing.T) {
+	f := forms.New(forms.F("field1", forms.NewCharField(forms.Initial("a"), forms.ShowHiddenInitial(true))))
+	f.Prefix = "p"
+	f = f.Bind(vals("p-field1", "b", "initial-p-field1", "c"))
+	assertHTMLEqual(t, f.Field("field1").String(),
+		`<input type="text" name="p-field1" value="b" id="id_p-field1" required>`+
+			`<input type="hidden" name="initial-p-field1" value="c" id="initial-p-id_p-field1">`)
+	equal(t, f.ChangedData(), []string{"field1"})
+
+	f = forms.New(forms.F("field1", forms.NewCharField(forms.Initial("a"), forms.ShowHiddenInitial(true)))).
+		Bind(vals("field1", "b", "initial-field1", "b"))
+	equal(t, f.ChangedData(), []string{})
 }
 
 // Ported from Django: tests/forms_tests/tests/test_forms.py::FormsTestCase.test_error_html_required_html_classes

@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/forms"
@@ -216,6 +217,22 @@ type Person struct {
 	Name string `orm:"max_length=128"`
 }
 
+// Membership is the Membership model of Django's
+// tests/model_formsets/models.py.
+type Membership struct {
+	ID         int64
+	Person     orm.FK[Person]
+	DateJoined time.Time
+	Karma      int
+}
+
+// Meta gives date_joined the default datetime.datetime.now.
+func (Membership) Meta() orm.Meta {
+	return orm.Meta{DefaultFunc: map[string]orm.ValueFunc{
+		"date_joined": func(context.Context) (any, error) { return time.Now(), nil },
+	}}
+}
+
 // Team is the Team model of Django's tests/model_formsets/models.py.
 type Team struct {
 	ID   int64
@@ -421,7 +438,7 @@ func models() []any {
 			&Author{}, &BetterAuthor{}, &Book{}, &AlternateBook{}, &BookWithCustomPK{}, &Editor{},
 			&BookWithOptionalAltEditor{}, &AuthorMeeting{}, &CustomPrimaryKey{}, &Place{}, &Owner{},
 			&Location{}, &OwnerProfile{}, &Restaurant{}, &MexicanRestaurant{}, &ClassyMexicanRestaurant{},
-			&Product{}, &Price{}, &Repository{}, &Revision{}, &Person{}, &Team{}, &Player{},
+			&Product{}, &Price{}, &Repository{}, &Revision{}, &Person{}, &Membership{}, &Team{}, &Player{},
 			&Poet{}, &Poem{}, &Post{}, &AutoPKParent{}, &UUIDPKChildOfAutoPKParent{}, &ConstraintPrice{},
 			&UUIDPKParent{}, &UUIDPKChild{}, &ChildWithEditablePK{}, &AutoPKChildOfUUIDPKParent{},
 			&ParentWithUUIDAlternateKey{}, &ChildRelatedViaAK{},

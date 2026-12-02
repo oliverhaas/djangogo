@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -1576,9 +1577,88 @@ func TestUniqueTogetherWithInlineformsetFactory(t *testing.T) {
 }
 
 // Ported from Django: tests/model_formsets/tests.py::ModelFormsetTest.test_callable_defaults
+//
+// Go: the form shows a time in the current time zone, UTC here, so the
+// submitted times are formatted in UTC.
 func TestCallableDefaults(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: no callable datetime defaults and no show_hidden_initial, " +
-		"Django: a Membership with date_joined=timezone.now renders a hidden initial field")
+	eachDB(t, func(t *testing.T, db *orm.DB) {
+		// Use of callable defaults (see bug #7975).
+		person := create(t, db, &Person{Name: "Ringo"})
+		newFormSet := func(opts ...forms.ModelFormOption) *forms.InlineFormSet[Person, Membership] {
+			fs := forms.NewInlineFormSet[Person, Membership](db, "", opts...)
+			fs.CanDelete, fs.Extra = false, 1
+			return fs
+		}
+		formset := newFormSet().WithInstance(person)
+
+		// Django will render a hidden field for model fields that have a
+		// callable default. This is required to ensure the value is tested for
+		// change correctly when determine what extra forms have changed to
+		// save.
+		djangotest.AssertEqual(t, len(formset.Forms()), 1) // this formset only has one form
+		form := formset.Forms()[0]
+		field, _ := form.FieldDef("date_joined")
+		now := field.Base().Initial.(func() any)().(time.Time).UTC()
+		result := regexp.MustCompile(`[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?`).
+			ReplaceAllString(form.AsP(), "__DATETIME__")
+		djangotest.AssertHTMLEqual(t, result, fmt.Sprintf(
+			`<p><label for="id_membership_set-0-date_joined">Date joined:</label>`+
+				`<input type="text" name="membership_set-0-date_joined" `+
+				`value="__DATETIME__" id="id_membership_set-0-date_joined">`+
+				`<input type="hidden" name="initial-membership_set-0-date_joined" `+
+				`value="__DATETIME__" `+
+				`id="initial-membership_set-0-id_membership_set-0-date_joined"></p>`+
+				`<p><label for="id_membership_set-0-karma">Karma:</label>`+
+				`<input type="number" name="membership_set-0-karma" `+
+				`id="id_membership_set-0-karma">`+
+				`<input type="hidden" name="membership_set-0-person" value="%d" `+
+				`id="id_membership_set-0-person">`+
+				`<input type="hidden" name="membership_set-0-id" `+
+				`id="id_membership_set-0-id"></p>`, person.ID))
+
+		// test for validation with callable defaults. Validations rely on
+		// hidden fields
+
+		const layout = "2006-01-02 15:04:05"
+		data := url.Values{
+			"membership_set-TOTAL_FORMS":           {"1"},
+			"membership_set-INITIAL_FORMS":         {"0"},
+			"membership_set-MAX_NUM_FORMS":         {""},
+			"membership_set-0-date_joined":         {now.Format(layout)},
+			"initial-membership_set-0-date_joined": {now.Format(layout)},
+			"membership_set-0-karma":               {""},
+		}
+		formset = newFormSet().WithInstance(person).Bind(data)
+		djangotest.AssertEqual(t, formset.IsValid(), true)
+
+		// now test for when the data changes
+
+		oneDayLater := now.Add(24 * time.Hour)
+		filledData := url.Values{
+			"membership_set-TOTAL_FORMS":           {"1"},
+			"membership_set-INITIAL_FORMS":         {"0"},
+			"membership_set-MAX_NUM_FORMS":         {""},
+			"membership_set-0-date_joined":         {oneDayLater.Format(layout)},
+			"initial-membership_set-0-date_joined": {now.Format(layout)},
+			"membership_set-0-karma":               {""},
+		}
+		formset = newFormSet().WithInstance(person).Bind(filledData)
+		djangotest.AssertEqual(t, formset.IsValid(), false)
+
+		// now test with split datetime fields
+
+		formset = newFormSet(forms.WithFormField("date_joined", forms.NewSplitDateTimeField(
+			forms.Initial(now), forms.UseWidget(forms.SplitDateTimeWidget{})))).WithInstance(person).Bind(url.Values{
+			"membership_set-TOTAL_FORMS":           {"1"},
+			"membership_set-INITIAL_FORMS":         {"0"},
+			"membership_set-MAX_NUM_FORMS":         {""},
+			"membership_set-0-date_joined_0":       {now.Format("2006-01-02")},
+			"membership_set-0-date_joined_1":       {now.Format("15:04:05")},
+			"initial-membership_set-0-date_joined": {now.Format(layout)},
+			"membership_set-0-karma":               {""},
+		})
+		djangotest.AssertEqual(t, formset.IsValid(), true)
+	})
 }
 
 // Ported from Django: tests/model_formsets/tests.py::ModelFormsetTest.test_inlineformset_factory_with_null_fk

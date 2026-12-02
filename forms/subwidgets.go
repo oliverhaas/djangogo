@@ -66,7 +66,7 @@ type optionWidget interface {
 // the options of a choice widget, such as the radio buttons of a RadioSelect,
 // and the widget itself for any other field.
 func (bf *BoundField) Subwidgets() []BoundWidget {
-	w, attrs, _ := bf.widgetAttrs(nil, nil)
+	w, attrs, _ := bf.widgetAttrs(nil, nil, false)
 	name, value := bf.HTMLName(), bf.Value()
 	if ow, ok := w.(optionWidget); ok {
 		return ow.options(name, value, attrs)

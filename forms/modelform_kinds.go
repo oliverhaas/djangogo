@@ -37,9 +37,12 @@ var (
 func formFieldFor(db *orm.DB, mf *orm.Field, factory fieldFactory, class fieldClass, extra []FieldOption) (Field, error) {
 	opts := []FieldOption{Required(!mf.Blank), Label(fieldLabel(mf)), HelpText(mf.HelpText)}
 	if mf.HasDefault {
+		// A default computed anew each time gets a hidden input with the
+		// initial value, so that change detection compares with the value
+		// the form showed.
 		switch {
 		case mf.DefaultFunc != nil:
-			opts = append(opts, Initial(func() any {
+			opts = append(opts, ShowHiddenInitial(true), Initial(func() any {
 				// A default whose function fails shows no initial value; the
 				// save reports the error.
 				v, err := mf.DefaultValue(context.Background())
@@ -49,7 +52,7 @@ func formFieldFor(db *orm.DB, mf *orm.Field, factory fieldFactory, class fieldCl
 				return v
 			}))
 		case mf.Default == orm.DefaultUUID4:
-			opts = append(opts, Initial(func() any { return orm.NewUUID().String() }))
+			opts = append(opts, ShowHiddenInitial(true), Initial(func() any { return orm.NewUUID().String() }))
 		default:
 			opts = append(opts, Initial(mf.Default))
 		}

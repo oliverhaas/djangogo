@@ -160,11 +160,42 @@ func (f *ModelMultipleChoiceField) Clean(value any) (any, error) {
 	if !isList {
 		return nil, f.Error("invalid_list")
 	}
+	chosen, keys, err := f.checkValues(items)
+	if err != nil {
+		return nil, err
+	}
+	if err := f.RunValidators(keys); err != nil {
+		return nil, err
+	}
+	return f.collect(chosen), nil
+}
+
+// ToGo returns the selected rows of a list of keys, Django's
+// ModelMultipleChoiceField.to_python: an empty value is the empty list, and a
+// key that selects no row is "invalid_choice".
+func (f *ModelMultipleChoiceField) ToGo(value any) (any, error) {
+	items, isList := listItems(value)
+	if isList && len(items) == 0 || !isList && isEmpty(value) {
+		return f.collect(nil), nil
+	}
+	if !isList {
+		return nil, f.Error("invalid_list")
+	}
+	chosen, _, err := f.checkValues(items)
+	if err != nil {
+		return nil, err
+	}
+	return f.collect(chosen), nil
+}
+
+// checkValues returns the rows of the keys in items with one query, and the
+// keys without duplicates, Django's _check_values.
+func (f *ModelMultipleChoiceField) checkValues(items []any) ([]modelRow, []string, error) {
 	keys := make([]string, 0, len(items))
 	wanted := make(map[string]bool, len(items))
 	for _, item := range items {
 		if unhashable(item) {
-			return nil, f.Error("invalid_list")
+			return nil, nil, f.Error("invalid_list")
 		}
 		key := pyString(f.ModelChoiceField.PrepareValue(item))
 		if !wanted[key] {
@@ -175,17 +206,17 @@ func (f *ModelMultipleChoiceField) Clean(value any) (any, error) {
 	values := make([]any, len(keys))
 	for i, key := range keys {
 		if err := ProhibitNullCharactersValidator(key); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		v, ok := keyValue(f.key, key)
 		if !ok {
-			return nil, f.Error("invalid_pk_value", map[string]any{"pk": key})
+			return nil, nil, f.Error("invalid_pk_value", map[string]any{"pk": key})
 		}
 		values[i] = v
 	}
 	rows, err := f.rowsOfKeys(keys, values)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var chosen []modelRow
 	found := make(map[string]bool, len(keys))
@@ -197,13 +228,10 @@ func (f *ModelMultipleChoiceField) Clean(value any) (any, error) {
 	}
 	for _, key := range keys {
 		if !found[key] {
-			return nil, f.Error("invalid_choice", map[string]any{"value": key})
+			return nil, nil, f.Error("invalid_choice", map[string]any{"value": key})
 		}
 	}
-	if err := f.RunValidators(keys); err != nil {
-		return nil, err
-	}
-	return f.collect(chosen), nil
+	return chosen, keys, nil
 }
 
 // HasChanged compares the primary keys of the initial value with the

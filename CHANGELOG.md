@@ -2080,6 +2080,15 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   relation primary keys that refer to each other in a cycle.
 - The model check `fields.W342` warns about a foreign key with `unique` or
   `pk`, which is a one-to-one field.
+- The form field option `forms.ShowHiddenInitial(true)` renders a hidden
+  input `initial-<name>` with the initial value after the widget, and
+  `ChangedData` compares the submitted data with that input, as Django's
+  `show_hidden_initial=True`. Model forms set it for a field whose default
+  is `Meta.DefaultFunc` or `orm.DefaultUUID4`, as Django does for a callable
+  default: an extra formset form whose default changes between requests no
+  longer counts as changed.
+- `ModelMultipleChoiceField.ToGo` returns the selected rows of a list of
+  keys with one query, Django's `to_python`.
 
 ### Changed
 

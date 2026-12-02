@@ -68,6 +68,10 @@ type BaseField struct {
 	// Disabled renders the widget disabled and ignores submitted data in favor
 	// of the initial value.
 	Disabled bool
+	// ShowHiddenInitial renders a hidden input with the initial value after
+	// the widget. Change detection compares the submitted data with the value
+	// of that input instead of the initial value.
+	ShowHiddenInitial bool
 
 	self Field
 }
@@ -95,6 +99,7 @@ func (b *BaseField) init(self Field, widget Widget, messages map[string]string, 
 	}
 	b.HelpText = o.helpText
 	b.Disabled = o.disabled
+	b.ShowHiddenInitial = o.showHiddenInitial
 	b.ErrorMessages = map[string]string{"required": "This field is required."}
 	for code, msg := range messages {
 		b.ErrorMessages[code] = msg
@@ -252,6 +257,8 @@ type fieldOptions struct {
 	validators    []Validator
 	disabled      bool
 
+	showHiddenInitial bool
+
 	maxLength      int
 	minLength      int
 	allowEmptyFile bool
@@ -352,6 +359,12 @@ func Validators(validators ...Validator) FieldOption {
 // (disabled=True).
 func Disabled() FieldOption {
 	return func(o *fieldOptions) { o.disabled = true }
+}
+
+// ShowHiddenInitial sets whether the field renders a hidden input with its
+// initial value, which change detection reads (show_hidden_initial=).
+func ShowHiddenInitial(show bool) FieldOption {
+	return func(o *fieldOptions) { o.showHiddenInitial = show }
 }
 
 // MaxLength limits the length of a text value (max_length=).
