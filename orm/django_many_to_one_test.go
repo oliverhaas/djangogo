@@ -497,7 +497,24 @@ func TestManyToOneCachedForeignKeyWithToFieldNotClearedBySave(t *testing.T) {
 
 // Ported from Django: tests/many_to_one/tests.py::ManyToOneTests.test_reverse_foreign_key_instance_to_field_caching
 func TestManyToOneReverseForeignKeyInstanceToFieldCaching(t *testing.T) {
-	t.Skip("FIXME-PORT: a reverse manager does not set the owner on the rows it loads (Django's known related objects)")
+	djangotest.EachDB(t, m2oModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		parent := create(t, db, &m2oParent{Name: "a"})
+		create(t, db, &m2oToFieldChild{Parent: fkOf(parent)})
+		child, err := orm.RelatedSet[m2oToFieldChild](db, parent, "to_field_children").Get(ctx)
+		if err != nil {
+			t.Fatalf("Get: %v", err)
+		}
+		djangotest.AssertNumQueries(t, db, 0, func() {
+			got, err := child.Parent.Fetch(ctx, db)
+			if err != nil {
+				t.Fatalf("Fetch: %v", err)
+			}
+			if got != parent {
+				t.Errorf("child.Parent holds %p, want the owner %p", got, parent)
+			}
+		})
+	})
 }
 
 // TestManyToOneRemoveAndClear exercises Remove, Clear, Set, and custom

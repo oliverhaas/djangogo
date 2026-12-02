@@ -35,11 +35,14 @@ type query struct {
 	selectRelated   []string
 	prefetchRelated []Prefetch
 	prefetchedList  any
-	annotations     []annotation
-	values          *valuesSpec
-	limit           int // -1 means no limit
-	offset          int // 0 means no offset
-	distinct        bool
+	// known is the owner of a reverse manager, which each row it loads
+	// relates to, Django's _known_related_objects.
+	known       *knownRelated
+	annotations []annotation
+	values      *valuesSpec
+	limit       int // -1 means no limit
+	offset      int // 0 means no offset
+	distinct    bool
 	// distinctFields are the keys of Distinct(fields...): the statement
 	// keeps one row for each value of them (DISTINCT ON).
 	distinctFields []string

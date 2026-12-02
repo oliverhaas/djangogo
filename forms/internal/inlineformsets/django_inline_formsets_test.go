@@ -168,7 +168,8 @@ func TestSaveNew(t *testing.T) {
 
 // Ported from Django: tests/inline_formsets/tests.py::DeletionTests.test_add_form_uuid_pk
 func TestAddFormUUIDPK(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: the ORM has no db_default; Django: ParentUUIDPk.uuid has db_default=UUID4()")
+	t.Skip("the test is newer than Django 6.0.3: ParentUUIDPk.uuid has db_default=UUID4(), " +
+		"a database function that Django 6.0.3 does not have")
 }
 
 // Ported from Django: tests/inline_formsets/tests.py::InlineFormsetFactoryTest.test_inline_formset_factory
@@ -223,8 +224,8 @@ func TestAnyIterableAllowedAsArgumentToExclude(t *testing.T) {
 
 // Ported from Django: tests/inline_formsets/tests.py::InlineFormsetFactoryTest.test_zero_primary_key
 func TestZeroPrimaryKey(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: a zero integer primary key means the row is not saved; " +
-		"Django: a saved Poet can have id=0 where allows_auto_pk_0")
+	t.Skip("Go design: the zero value of an integer primary key marks an unsaved row, so no saved row has " +
+		"primary key 0; Django saves Poet(id=0) where allows_auto_pk_0")
 }
 
 // Ported from Django: tests/inline_formsets/tests.py::InlineFormsetFactoryTest.test_unsaved_fk_validate_unique

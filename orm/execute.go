@@ -208,6 +208,7 @@ func (q *query) fetchWithParent(ctx context.Context, each func(row reflect.Value
 		if err != nil {
 			return fmt.Errorf("orm: scan %s: %w", q.model.Name(), err)
 		}
+		q.known.apply(row)
 		each(row, parentKey, plan, annots)
 	}
 	if err := rows.Err(); err != nil {

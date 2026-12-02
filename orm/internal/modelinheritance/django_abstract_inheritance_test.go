@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/oliverhaas/djangogo/checks"
 	"github.com/oliverhaas/djangogo/contenttypes"
 	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/orm"
@@ -338,9 +339,49 @@ func TestAbstractShadowRelatedNameWhenSetToNone(t *testing.T) {
 	}
 }
 
+// rfAbstractBase is the AbstractBase of test_reverse_foreign_key.
+type rfAbstractBase struct {
+	Foo string `orm:"max_length=100"`
+}
+
+// Meta makes rfAbstractBase abstract.
+func (rfAbstractBase) Meta() orm.Meta { return orm.Meta{Abstract: true} }
+
+// rfDescendant is the Descendant of test_reverse_foreign_key.
+type rfDescendant struct {
+	ID int64
+	rfAbstractBase
+}
+
+// rfFoo is the Foo of test_reverse_foreign_key.
+type rfFoo struct {
+	ID  int64
+	Foo orm.FK[rfDescendant] `orm:"on_delete=cascade;related_name=foo"`
+}
+
 // Ported from Django: tests/model_inheritance/test_abstract_inheritance.py::AbstractInheritanceTests.test_reverse_foreign_key
 func TestAbstractReverseForeignKey(t *testing.T) {
-	t.Skip("FIXME-PORT: the checks have no reverse accessor clash checks (fields.E302, fields.E303)")
+	reg := djangotest.NewRegistry(t, contenttypes.App{}, djangotest.App("model_inheritance", &rfDescendant{}, &rfFoo{}))
+	var got []checks.Message
+	for _, m := range checks.Default.Run(&checks.Context{Models: reg}, checks.RunOptions{Tags: []string{checks.TagModels}}) {
+		if m.ID == "fields.E302" || m.ID == "fields.E303" {
+			got = append(got, m)
+		}
+	}
+	hint := checks.Hint("Rename field 'model_inheritance.rfDescendant.foo', or add/change a related_name " +
+		"argument to the definition for field 'model_inheritance.rfFoo.foo'.")
+	djangotest.AssertEqual(t, got, []checks.Message{
+		checks.Error(
+			"Reverse accessor 'rfDescendant.foo' for 'model_inheritance.rfFoo.foo' clashes with field name "+
+				"'model_inheritance.rfDescendant.foo'.",
+			hint, checks.Obj("model_inheritance.rfFoo.foo"), checks.ID("fields.E302"),
+		),
+		checks.Error(
+			"Reverse query name for 'model_inheritance.rfFoo.foo' clashes with field name "+
+				"'model_inheritance.rfDescendant.foo'.",
+			hint, checks.Obj("model_inheritance.rfFoo.foo"), checks.ID("fields.E303"),
+		),
+	})
 }
 
 // csConcreteParent is the ConcreteParent of

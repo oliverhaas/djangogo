@@ -417,6 +417,9 @@ func (m *RelatedManager[Child]) QuerySet() *QuerySet[Child] {
 		return m.managerSet().None()
 	}
 	qs := m.managerSet().Filter(m.rev.Field.Column, m.ownerPK)
+	if m.ownerPtr.IsValid() {
+		qs.q.known = &knownRelated{field: m.rev.Field, key: m.ownerPK, ptr: m.ownerPtr}
+	}
 	if m.named {
 		return qs
 	}
@@ -424,6 +427,30 @@ func (m *RelatedManager[Child]) QuerySet() *QuerySet[Child] {
 		qs.q.prefetchedList = items
 	}
 	return qs
+}
+
+// knownRelated is an object that the rows of a query relate to through
+// field, Django's _known_related_objects of a reverse manager. A loaded row
+// whose field holds key gets ptr as its loaded object, so reading the
+// relation runs no query and returns the object the manager came from.
+type knownRelated struct {
+	field *Field
+	key   any
+	ptr   reflect.Value
+}
+
+// apply sets the known object on row, a value of the model of the field,
+// when the field holds the key and has no loaded object yet, such as one
+// that SelectRelated loaded.
+func (k *knownRelated) apply(row reflect.Value) {
+	if k == nil || isForwardLoaded(row, k.field) {
+		return
+	}
+	key, ok := extractForwardFKKey(row, k.field)
+	if !ok || !reflect.TypeOf(key).Comparable() || key != k.key {
+		return
+	}
+	setForwardObject(row, k.field, k.ptr, k.key)
 }
 
 // All returns every Child row belonging to the owner.

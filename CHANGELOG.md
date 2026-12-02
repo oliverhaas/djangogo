@@ -2684,6 +2684,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   joins the parent table that holds the object ID and the content type, then
   the child, as Django does. The same holds for the related query name of
   such a relation.
+- A row that the reverse foreign key manager of `RelatedSet` loaded ran a
+  query when code read its foreign key back to the owner, and returned a
+  copy of the owner. The row now holds the owner itself, so
+  `child.Parent.Fetch` runs no query, as Django's known related objects do.
 
 ### Security
 

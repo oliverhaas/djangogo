@@ -54,6 +54,7 @@ func (qs *QuerySet[T]) Iterator(ctx context.Context, chunkSize int) iter.Seq2[T,
 			if err != nil {
 				return zero, err
 			}
+			qs.q.known.apply(row)
 			return row.Interface().(T), nil
 		}
 		var prefetch func([]T) error

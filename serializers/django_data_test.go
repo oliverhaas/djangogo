@@ -845,7 +845,8 @@ func TestSerializerDataSerializerPK0(t *testing.T) {
 				if db.Dialect().Name() == "postgres" {
 					t.Skip("PostgreSQL does not allow auto primary key 0 (allows_auto_pk_0 is false)")
 				}
-				t.Skip("FIXME-PORT: Go: orm.SaveRaw and orm.FK treat integer primary key 0 as unset, Django: serializerTestPK0 round-trips Anchor(pk=0) and FKData(data_id=0)")
+				t.Skip("Go design: orm.SaveRaw and orm.FK read the zero value of an integer primary key as unset; " +
+					"Django: serializerTestPK0 round-trips Anchor(pk=0) and FKData(data_id=0)")
 			})
 		})
 	}
