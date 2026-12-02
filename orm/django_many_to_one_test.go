@@ -2,6 +2,7 @@ package orm_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -33,7 +34,9 @@ type m2oCountry struct {
 	Name string `orm:"max_length=50"`
 }
 
+// m2oCity embeds RelCache to hold its prefetched districts.
 type m2oCity struct {
+	orm.RelCache
 	ID      int64
 	Country orm.FK[m2oCountry] `orm:"null;on_delete=cascade;related_name=cities"`
 	Name    string             `orm:"max_length=50"`
@@ -62,8 +65,15 @@ type m2oThird struct {
 }
 
 type m2oParent struct {
-	ID   int64
-	Name string `orm:"max_length=20;unique"`
+	ID        int64
+	Name      string           `orm:"max_length=20;unique"`
+	Bestchild orm.FK[m2oChild] `orm:"null;on_delete=set_null;related_name=favored_by"`
+}
+
+// m2oParentStringPrimaryKey is
+// tests/many_to_one/models.py::ParentStringPrimaryKey.
+type m2oParentStringPrimaryKey struct {
+	Name string `orm:"pk;max_length=15"`
 }
 
 type m2oChild struct {
@@ -80,6 +90,13 @@ type m2oToFieldChild struct {
 type m2oChildNullableParent struct {
 	ID     int64
 	Parent orm.FK[m2oParent] `orm:"null;on_delete=cascade"`
+}
+
+// m2oChildStringPrimaryKeyParent is
+// tests/many_to_one/models.py::ChildStringPrimaryKeyParent.
+type m2oChildStringPrimaryKeyParent struct {
+	ID     int64
+	Parent orm.FK[m2oParentStringPrimaryKey] `orm:"on_delete=cascade"`
 }
 
 type m2oCategory struct {
@@ -103,13 +120,35 @@ type m2oHidden struct {
 	Reporter orm.FK[m2oReporter] `orm:"on_delete=cascade;related_name=+"`
 }
 
+// m2oSchoolObjects is the default manager of School, Django's
+// SchoolManager: it reads the public schools only.
+var m2oSchoolObjects = orm.NewManager("objects", func(qs *orm.QuerySet[m2oSchool]) *orm.QuerySet[m2oSchool] {
+	return qs.Filter("is_public", true)
+})
+
+// m2oSchool is tests/many_to_one/models.py::School.
+type m2oSchool struct {
+	ID       int64
+	IsPublic bool
+}
+
+// Meta declares the manager of School.
+func (m2oSchool) Meta() orm.Meta { return orm.Meta{Managers: []orm.AnyManager{m2oSchoolObjects}} }
+
+// m2oStudent is tests/many_to_one/models.py::Student.
+type m2oStudent struct {
+	ID     int64
+	School orm.FK[m2oSchool] `orm:"on_delete=cascade"`
+}
+
 // m2oModels returns the model list for the many_to_one test app.
 func m2oModels() []any {
 	return []any{djangotest.App("many_to_one",
 		&m2oReporter{}, &m2oArticle{}, &m2oCountry{}, &m2oCity{}, &m2oDistrict{},
 		&m2oFirst{}, &m2oSecond{}, &m2oThird{}, &m2oParent{}, &m2oChild{},
 		&m2oChildNullableParent{}, &m2oCategory{}, &m2oRecord{}, &m2oRelation{},
-		&m2oHidden{}, &m2oToFieldChild{},
+		&m2oHidden{}, &m2oToFieldChild{}, &m2oParentStringPrimaryKey{}, &m2oChildStringPrimaryKeyParent{},
+		&m2oSchool{}, &m2oStudent{},
 	)}
 }
 
@@ -588,3 +627,492 @@ func TestManyToOneHiddenRelatedName(t *testing.T) {
 		}
 	})
 }
+
+// Ported from Django: tests/many_to_one/tests.py::ManyToOneTests.test_create
+//
+// Go: the key of an FK has the type of the primary key, so the port leaves
+// out the reporter_id given as a string.
+func TestManyToOneCreate(t *testing.T) {
+	djangotest.EachDB(t, m2oModels(), func(t *testing.T, db *orm.DB) {
+		f := m2oSetUp(t, db)
+		a3 := create(t, db, &m2oArticle{
+			Headline: "Third article", PubDate: orm.NewDate(2005, 7, 27), Reporter: fkTo[m2oReporter](f.r.ID),
+		})
+		r, err := a3.Reporter.Fetch(context.Background(), db)
+		if err != nil {
+			t.Fatalf("Fetch: %v", err)
+		}
+		djangotest.AssertEqual(t, r.ID, f.r.ID)
+		djangotest.AssertEqual(t, r.FirstName+" "+r.LastName, "John Smith")
+	})
+}
+
+// Ported from Django: tests/many_to_one/tests.py::ManyToOneTests.test_assign
+//
+// Go: Remove and Clear exist on every reverse set and fail on a foreign key
+// that cannot be NULL, where Django's manager has no such methods.
+func TestManyToOneAssign(t *testing.T) {
+	djangotest.EachDB(t, m2oModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		f := m2oSetUp(t, db)
+		articles := func(r *m2oReporter) *orm.RelatedManager[m2oArticle] {
+			return orm.RelatedSet[m2oArticle](db, r, "m2oarticle_set")
+		}
+		newArticle := &m2oArticle{Headline: "John's second story", PubDate: orm.NewDate(2005, 7, 29)}
+		if err := articles(f.r).Create(ctx, newArticle); err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+		newArticle2 := &m2oArticle{Headline: "Paul's story", PubDate: orm.NewDate(2006, 1, 17)}
+		if err := articles(f.r2).Create(ctx, newArticle2); err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+
+		// Assign the article to the reporter directly.
+		newArticle2.Reporter.SetObject(f.r, nil)
+		if err := orm.Query[m2oArticle](db).Save(ctx, newArticle2); err != nil {
+			t.Fatalf("Save: %v", err)
+		}
+		r, ok := newArticle2.Reporter.Object()
+		djangotest.AssertEqual(t, ok && r == f.r, true)
+		djangotest.AssertEqual(t, newArticle2.Reporter.PK(), f.r.ID)
+		djangotest.AssertQuerySetEqual(t, articles(f.r).QuerySet(),
+			[]string{"John's second story", "Paul's story", "This is a test"}, m2oHeadline)
+		djangotest.AssertQuerySetEqual(t, articles(f.r2).QuerySet(), []string{}, m2oHeadline)
+
+		// Set the article back again with Set.
+		if err := articles(f.r2).Set(ctx, []*m2oArticle{newArticle, newArticle2}); err != nil {
+			t.Fatalf("Set: %v", err)
+		}
+		djangotest.AssertQuerySetEqual(t, articles(f.r).QuerySet(), []string{"This is a test"}, m2oHeadline)
+		djangotest.AssertQuerySetEqual(t, articles(f.r2).QuerySet(),
+			[]string{"John's second story", "Paul's story"}, m2oHeadline)
+
+		// Because the foreign key cannot be NULL, existing members of the set
+		// remain.
+		if err := articles(f.r).Set(ctx, []*m2oArticle{newArticle}); err != nil {
+			t.Fatalf("Set: %v", err)
+		}
+		djangotest.AssertQuerySetEqual(t, articles(f.r).QuerySet(),
+			[]string{"John's second story", "This is a test"}, m2oHeadline)
+		djangotest.AssertQuerySetEqual(t, articles(f.r2).QuerySet(), []string{"Paul's story"}, m2oHeadline)
+		assertErrorContains(t, articles(f.r2).Remove(ctx, newArticle2), "nullable")
+		assertErrorContains(t, articles(f.r2).Clear(ctx), "nullable")
+	})
+}
+
+// m2oSaveParent saves p and fails the test when that fails.
+func m2oSaveParent(t *testing.T, db *orm.DB, p *m2oParent) {
+	t.Helper()
+	if err := orm.Query[m2oParent](db).Save(context.Background(), p); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+}
+
+// Ported from Django: tests/many_to_one/tests.py::ManyToOneTests.test_assign_fk_id_value
+//
+// Go: SetKey clears the loaded object even when the key stays the same, so
+// the port leaves out the last assignment of the same key.
+func TestManyToOneAssignFKIDValue(t *testing.T) {
+	djangotest.EachDB(t, m2oModels(), func(t *testing.T, db *orm.DB) {
+		parent := create(t, db, &m2oParent{Name: "jeff"})
+		child1 := create(t, db, &m2oChild{Name: "frank", Parent: fkOf(parent)})
+		child2 := create(t, db, &m2oChild{Name: "randy", Parent: fkOf(parent)})
+		parent.Bestchild = fkOf(child1)
+		m2oSaveParent(t, db, parent)
+		parent.Bestchild.SetKey(child2.ID)
+		m2oSaveParent(t, db, parent)
+		djangotest.AssertEqual(t, parent.Bestchild.PK(), child2.ID)
+		_, loaded := parent.Bestchild.Object()
+		djangotest.AssertEqual(t, loaded, false)
+		got, err := parent.Bestchild.Fetch(context.Background(), db)
+		if err != nil {
+			t.Fatalf("Fetch: %v", err)
+		}
+		djangotest.AssertEqual(t, got.ID, child2.ID)
+		_, loaded = parent.Bestchild.Object()
+		djangotest.AssertEqual(t, loaded, true)
+	})
+}
+
+// Ported from Django: tests/many_to_one/tests.py::ManyToOneTests.test_assign_fk_id_none
+//
+// Go: Fetch of an FK without a key fails with ErrDoesNotExist, where Django
+// returns None for a nullable foreign key and caches it.
+func TestManyToOneAssignFKIDNone(t *testing.T) {
+	djangotest.EachDB(t, m2oModels(), func(t *testing.T, db *orm.DB) {
+		parent := create(t, db, &m2oParent{Name: "jeff"})
+		child := create(t, db, &m2oChild{Name: "frank", Parent: fkOf(parent)})
+		parent.Bestchild = fkOf(child)
+		m2oSaveParent(t, db, parent)
+		parent.Bestchild.SetKey(nil)
+		m2oSaveParent(t, db, parent)
+		djangotest.AssertEqual(t, parent.Bestchild.Key(), nil)
+		_, loaded := parent.Bestchild.Object()
+		djangotest.AssertEqual(t, loaded, false)
+		_, err := parent.Bestchild.Fetch(context.Background(), db)
+		djangotest.AssertEqual(t, errors.Is(err, orm.ErrDoesNotExist), true)
+		djangotest.AssertEqual(t, mustGet(t, orm.Query[m2oParent](db), "pk", parent.ID).Bestchild.Key(), nil)
+	})
+}
+
+// Ported from Django: tests/many_to_one/tests.py::ManyToOneTests.test_select_related
+func TestManyToOneSelectRelated(t *testing.T) {
+	djangotest.EachDB(t, m2oModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		m2oSetUp(t, db)
+		r1 := create(t, db, &m2oReporter{FirstName: "Mike", LastName: "Royko", Email: "royko@suntimes.com"})
+		r2 := create(t, db, &m2oReporter{FirstName: "John", LastName: "Kass", Email: "jkass@tribune.com"})
+		create(t, db, &m2oArticle{Headline: "First", PubDate: orm.NewDate(1980, 4, 23), Reporter: fkOf(r1)})
+		create(t, db, &m2oArticle{Headline: "Second", PubDate: orm.NewDate(1980, 4, 23), Reporter: fkOf(r2)})
+		articles := orm.Query[m2oArticle](db).SelectRelated()
+		got, err := articles.Dates(ctx, "pub_date", "day", "ASC")
+		assertDates(t, got, err, orm.NewDate(1980, 4, 23), orm.NewDate(2005, 7, 27))
+		got, err = articles.Dates(ctx, "pub_date", "month", "ASC")
+		assertDates(t, got, err, orm.NewDate(1980, 4, 1), orm.NewDate(2005, 7, 1))
+		got, err = articles.Dates(ctx, "pub_date", "year", "ASC")
+		assertDates(t, got, err, orm.NewDate(1980, 1, 1), orm.NewDate(2005, 1, 1))
+	})
+}
+
+// Ported from Django: tests/many_to_one/tests.py::ManyToOneTests.test_explicit_fk
+func TestManyToOneExplicitFK(t *testing.T) {
+	djangotest.EachDB(t, m2oModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		f := m2oSetUp(t, db)
+		articles := orm.Query[m2oArticle](db)
+
+		// Create an article with GetOrCreate and an explicit value for the
+		// foreign key.
+		a2, created, err := articles.GetOrCreate(ctx, nil,
+			"headline", "John's second test", "pub_date", orm.NewDate(2011, 5, 7), "reporter_id", f.r.ID)
+		if err != nil {
+			t.Fatalf("GetOrCreate: %v", err)
+		}
+		djangotest.AssertEqual(t, created, true)
+		djangotest.AssertEqual(t, a2.Reporter.PK(), f.r.ID)
+
+		// Filters can name the explicit foreign key value.
+		djangotest.AssertQuerySetEqual(t, articles.Filter("reporter_id__exact", f.r.ID),
+			[]string{"John's second test", "This is a test"}, m2oHeadline)
+
+		// Create an article by Paul for the same date.
+		a3 := create(t, db, &m2oArticle{
+			Headline: "Paul's commentary", PubDate: orm.NewDate(2011, 5, 7), Reporter: fkTo[m2oReporter](f.r2.ID),
+		})
+		djangotest.AssertEqual(t, a3.Reporter.PK(), f.r2.ID)
+
+		// Get respects explicit foreign keys as well.
+		_, err = articles.Get(ctx, "reporter_id", f.r.ID)
+		assertErrorContains(t, err, "get() returned more than one m2oArticle -- it returned 2!")
+		got := mustGet(t, articles, "reporter_id", f.r2.ID, "pub_date", orm.NewDate(2011, 5, 7))
+		djangotest.AssertEqual(t, got.ID, a3.ID)
+	})
+}
+
+// Ported from Django: tests/many_to_one/tests.py::ManyToOneTests.test_fk_assignment_and_related_object_cache
+//
+// Go: an FK holds its loaded object, which stands for Django's cache of the
+// related object, so dropping the cache is assigning a new FK. The type of
+// the FK rules out an object of another model.
+func TestManyToOneFKAssignmentAndRelatedObjectCache(t *testing.T) {
+	djangotest.EachDB(t, m2oModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		fetch := func(fk *orm.FK[m2oParent]) *m2oParent {
+			t.Helper()
+			p, err := fk.Fetch(ctx, db)
+			if err != nil {
+				t.Fatalf("Fetch: %v", err)
+			}
+			return p
+		}
+		p := create(t, db, &m2oParent{Name: "Parent"})
+		create(t, db, &m2oChild{Name: "Child", Parent: fkOf(p)})
+
+		// Look up the object again so that it is a fresh object.
+		c := mustGet(t, orm.Query[m2oChild](db), "name", "Child")
+		p = fetch(&c.Parent)
+
+		// Reading the related object again returns the same object.
+		djangotest.AssertEqual(t, fetch(&c.Parent) == p, true)
+
+		// Without the cached object the read returns a new object.
+		c.Parent = fkTo[m2oParent](p.ID)
+		djangotest.AssertEqual(t, fetch(&c.Parent) == p, false)
+
+		// An assigned object is cached at once.
+		p2 := create(t, db, &m2oParent{Name: "Parent 2"})
+		c.Parent = fkOf(p2)
+		djangotest.AssertEqual(t, fetch(&c.Parent) == p2, true)
+
+		// Assigning no object succeeds for a nullable foreign key, and stays
+		// so after a save and a new read.
+		p.Bestchild = orm.FK[m2oChild]{}
+		djangotest.AssertEqual(t, p.Bestchild.Key(), nil)
+		m2oSaveParent(t, db, p)
+		djangotest.AssertEqual(t, p.Bestchild.Key(), nil)
+		djangotest.AssertEqual(t, mustGet(t, orm.Query[m2oParent](db), "name", "Parent").Bestchild.Key(), nil)
+
+		// A child without a parent fails in the database.
+		err := orm.Query[m2oChild](db).Create(ctx, &m2oChild{Name: "xyzzy"})
+		djangotest.AssertEqual(t, errors.Is(err, orm.ErrIntegrity), true)
+
+		// An unsaved related object stops the save.
+		unsaved := &m2oParent{}
+		err = orm.Query[m2oChild](db).Create(ctx, &m2oChild{Parent: fkOf(unsaved)})
+		assertErrorContains(t, err, "save() prohibited to prevent data loss due to unsaved related object 'parent'")
+		err = orm.Query[m2oToFieldChild](db).Create(ctx, &m2oToFieldChild{Parent: fkOf(unsaved)})
+		assertErrorContains(t, err, "save() prohibited to prevent data loss due to unsaved related object 'parent'")
+
+		// A key without an object makes the read fetch the object.
+		reloaded := mustGet(t, orm.Query[m2oParent](db), "name", "Parent")
+		c2 := m2oChild{Parent: fkTo[m2oParent](reloaded.ID)}
+		got := fetch(&c2.Parent)
+		djangotest.AssertEqual(t, got == &reloaded, false)
+		djangotest.AssertEqual(t, got.ID, reloaded.ID)
+	})
+}
+
+// Ported from Django: tests/many_to_one/tests.py::ManyToOneTests.test_save_fk_after_parent_with_non_numeric_pk_set_on_child
+func TestManyToOneSaveFKAfterParentWithNonNumericPKSetOnChild(t *testing.T) {
+	djangotest.EachDB(t, m2oModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		parent := &m2oParentStringPrimaryKey{}
+		child := &m2oChildStringPrimaryKeyParent{Parent: fkOf(parent)}
+		obj, _ := child.Parent.Object()
+		obj.Name = "jeff"
+		if err := orm.Query[m2oParentStringPrimaryKey](db).Save(ctx, parent); err != nil {
+			t.Fatalf("Save parent: %v", err)
+		}
+		if err := orm.Query[m2oChildStringPrimaryKeyParent](db).Save(ctx, child); err != nil {
+			t.Fatalf("Save child: %v", err)
+		}
+		reloaded := mustGet(t, orm.Query[m2oChildStringPrimaryKeyParent](db), "pk", child.ID)
+		got, err := reloaded.Parent.Fetch(ctx, db)
+		if err != nil {
+			t.Fatalf("Fetch: %v", err)
+		}
+		djangotest.AssertEqual(t, got.Name, parent.Name)
+		djangotest.AssertEqual(t, reloaded.Parent.Key(), any("jeff"))
+	})
+}
+
+// Ported from Django: tests/many_to_one/tests.py::ManyToOneTests.test_fk_to_bigautofield
+func TestManyToOneFKToBigAutoField(t *testing.T) {
+	djangotest.EachDB(t, m2oModels(), func(t *testing.T, db *orm.DB) {
+		ch := create(t, db, &m2oCity{Name: "Chicago"})
+		create(t, db, &m2oDistrict{City: fkOf(ch), Name: "Far South"})
+		create(t, db, &m2oDistrict{City: fkOf(ch), Name: "North"})
+		ny := create(t, db, &m2oCity{Name: "New York", ID: 1 << 33})
+		create(t, db, &m2oDistrict{City: fkOf(ny), Name: "Brooklyn"})
+		create(t, db, &m2oDistrict{City: fkOf(ny), Name: "Manhattan"})
+	})
+}
+
+// Ported from Django: tests/many_to_one/tests.py::ManyToOneTests.test_fk_to_smallautofield
+//
+// Go: every automatic key is a BigAutoField, so Country has the column type
+// of City.
+func TestManyToOneFKToSmallAutoField(t *testing.T) {
+	djangotest.EachDB(t, m2oModels(), func(t *testing.T, db *orm.DB) {
+		us := create(t, db, &m2oCountry{Name: "United States"})
+		create(t, db, &m2oCity{Country: fkOf(us), Name: "Chicago"})
+		create(t, db, &m2oCity{Country: fkOf(us), Name: "New York"})
+		uk := create(t, db, &m2oCountry{Name: "United Kingdom", ID: 1 << 11})
+		create(t, db, &m2oCity{Country: fkOf(uk), Name: "London"})
+		create(t, db, &m2oCity{Country: fkOf(uk), Name: "Edinburgh"})
+	})
+}
+
+// Ported from Django: tests/many_to_one/tests.py::ManyToOneTests.test_related_object
+//
+// Go: Meta is fixed when the model is registered, so the port leaves out the
+// change of School's base manager. The students are read again, as an FK
+// holds the object it was created with.
+func TestManyToOneRelatedObject(t *testing.T) {
+	djangotest.EachDB(t, m2oModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		publicSchool := create(t, db, &m2oSchool{IsPublic: true})
+		publicStudent := create(t, db, &m2oStudent{School: fkOf(publicSchool)})
+		privateSchool := create(t, db, &m2oSchool{IsPublic: false})
+		privateStudent := create(t, db, &m2oStudent{School: fkOf(privateSchool)})
+
+		// Only one school is available through the default manager.
+		djangotest.AssertQuerySetEqual(t, m2oSchoolObjects.Query(db), []int64{publicSchool.ID},
+			func(s m2oSchool) int64 { return s.ID })
+
+		// The base manager reads the school of a student, even one that the
+		// default manager leaves out.
+		for _, s := range []struct{ student, school int64 }{
+			{publicStudent.ID, publicSchool.ID}, {privateStudent.ID, privateSchool.ID},
+		} {
+			student := mustGet(t, orm.Query[m2oStudent](db), "pk", s.student)
+			school, err := student.School.Fetch(ctx, db)
+			if err != nil {
+				t.Fatalf("Fetch: %v", err)
+			}
+			djangotest.AssertEqual(t, school.ID, s.school)
+		}
+	})
+}
+
+// Ported from Django: tests/many_to_one/tests.py::ManyToOneTests.test_hasattr_related_object
+//
+// Go: reading the related object of an FK without a key fails with
+// ErrDoesNotExist, Django's RelatedObjectDoesNotExist.
+func TestManyToOneHasattrRelatedObject(t *testing.T) {
+	djangotest.EachDB(t, m2oModels(), func(t *testing.T, db *orm.DB) {
+		var a m2oArticle
+		_, err := a.Reporter.Fetch(context.Background(), db)
+		djangotest.AssertEqual(t, errors.Is(err, orm.ErrDoesNotExist), true)
+	})
+}
+
+// m2oDistrictName returns the name of a district.
+func m2oDistrictName(d m2oDistrict) string { return d.Name }
+
+// m2oPrefetchedDistricts creates the city "Musical City" with the district
+// "Ladida", and returns the districts of the city read again with its
+// districts prefetched.
+func m2oPrefetchedDistricts(t *testing.T, db *orm.DB) *orm.RelatedManager[m2oDistrict] {
+	t.Helper()
+	c := create(t, db, &m2oCity{Name: "Musical City"})
+	create(t, db, &m2oDistrict{Name: "Ladida", City: fkOf(c)})
+	city := mustGet(t, orm.Query[m2oCity](db).PrefetchRelated("districts"), "id", c.ID)
+	return orm.RelatedSet[m2oDistrict](db, &city, "districts")
+}
+
+// Ported from Django: tests/many_to_one/tests.py::ManyToOneTests.test_create_after_prefetch
+func TestManyToOneCreateAfterPrefetch(t *testing.T) {
+	djangotest.EachDB(t, m2oModels(), func(t *testing.T, db *orm.DB) {
+		districts := m2oPrefetchedDistricts(t, db)
+		djangotest.AssertQuerySetEqual(t, districts.QuerySet(), []string{"Ladida"}, m2oDistrictName)
+		if err := districts.Create(context.Background(), &m2oDistrict{Name: "Goa"}); err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+		djangotest.AssertQuerySetEqual(t, districts.QuerySet(), []string{"Ladida", "Goa"}, m2oDistrictName)
+	})
+}
+
+// Ported from Django: tests/many_to_one/tests.py::ManyToOneTests.test_clear_after_prefetch
+func TestManyToOneClearAfterPrefetch(t *testing.T) {
+	djangotest.EachDB(t, m2oModels(), func(t *testing.T, db *orm.DB) {
+		districts := m2oPrefetchedDistricts(t, db)
+		djangotest.AssertQuerySetEqual(t, districts.QuerySet(), []string{"Ladida"}, m2oDistrictName)
+		if err := districts.Clear(context.Background()); err != nil {
+			t.Fatalf("Clear: %v", err)
+		}
+		djangotest.AssertQuerySetEqual(t, districts.QuerySet(), []string{}, m2oDistrictName)
+	})
+}
+
+// Ported from Django: tests/many_to_one/tests.py::ManyToOneTests.test_remove_after_prefetch
+func TestManyToOneRemoveAfterPrefetch(t *testing.T) {
+	djangotest.EachDB(t, m2oModels(), func(t *testing.T, db *orm.DB) {
+		districts := m2oPrefetchedDistricts(t, db)
+		d := mustGet(t, orm.Query[m2oDistrict](db), "name", "Ladida")
+		djangotest.AssertQuerySetEqual(t, districts.QuerySet(), []string{"Ladida"}, m2oDistrictName)
+		if err := districts.Remove(context.Background(), &d); err != nil {
+			t.Fatalf("Remove: %v", err)
+		}
+		djangotest.AssertQuerySetEqual(t, districts.QuerySet(), []string{}, m2oDistrictName)
+	})
+}
+
+// Ported from Django: tests/many_to_one/tests.py::ManyToOneTests.test_add_after_prefetch
+func TestManyToOneAddAfterPrefetch(t *testing.T) {
+	djangotest.EachDB(t, m2oModels(), func(t *testing.T, db *orm.DB) {
+		d2 := create(t, db, &m2oDistrict{Name: "Ladidu"})
+		districts := m2oPrefetchedDistricts(t, db)
+		djangotest.AssertEqual(t, mustCount(t, districts.QuerySet()), int64(1))
+		if err := districts.Add(context.Background(), d2); err != nil {
+			t.Fatalf("Add: %v", err)
+		}
+		djangotest.AssertEqual(t, mustCount(t, districts.QuerySet()), int64(2))
+	})
+}
+
+// Ported from Django: tests/many_to_one/tests.py::ManyToOneTests.test_set_after_prefetch
+func TestManyToOneSetAfterPrefetch(t *testing.T) {
+	djangotest.EachDB(t, m2oModels(), func(t *testing.T, db *orm.DB) {
+		d2 := create(t, db, &m2oDistrict{Name: "Ladidu"})
+		districts := m2oPrefetchedDistricts(t, db)
+		djangotest.AssertEqual(t, mustCount(t, districts.QuerySet()), int64(1))
+		if err := districts.Set(context.Background(), []*m2oDistrict{d2}); err != nil {
+			t.Fatalf("Set: %v", err)
+		}
+		djangotest.AssertQuerySetEqual(t, districts.QuerySet(), []string{"Ladidu"}, m2oDistrictName)
+	})
+}
+
+// Ported from Django: tests/many_to_one/tests.py::ManyToOneTests.test_add_then_remove_after_prefetch
+func TestManyToOneAddThenRemoveAfterPrefetch(t *testing.T) {
+	djangotest.EachDB(t, m2oModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		d2 := create(t, db, &m2oDistrict{Name: "Ladidu"})
+		districts := m2oPrefetchedDistricts(t, db)
+		djangotest.AssertEqual(t, mustCount(t, districts.QuerySet()), int64(1))
+		if err := districts.Add(ctx, d2); err != nil {
+			t.Fatalf("Add: %v", err)
+		}
+		djangotest.AssertEqual(t, mustCount(t, districts.QuerySet()), int64(2))
+		if err := districts.Remove(ctx, d2); err != nil {
+			t.Fatalf("Remove: %v", err)
+		}
+		djangotest.AssertEqual(t, mustCount(t, districts.QuerySet()), int64(1))
+	})
+}
+
+// Ported from Django: tests/many_to_one/tests.py::ManyToOneTests.test_cached_relation_invalidated_on_save
+func TestManyToOneCachedRelationInvalidatedOnSave(t *testing.T) {
+	djangotest.EachDB(t, m2oModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		f := m2oSetUp(t, db)
+		r, err := f.a.Reporter.Fetch(ctx, db)
+		if err != nil {
+			t.Fatalf("Fetch: %v", err)
+		}
+		djangotest.AssertEqual(t, r.ID, f.r.ID)
+		f.a.Reporter.SetKey(f.r2.ID)
+		if err := orm.Query[m2oArticle](db).Save(ctx, f.a); err != nil {
+			t.Fatalf("Save: %v", err)
+		}
+		r, err = f.a.Reporter.Fetch(ctx, db)
+		if err != nil {
+			t.Fatalf("Fetch: %v", err)
+		}
+		djangotest.AssertEqual(t, r.ID, f.r2.ID)
+	})
+}
+
+// No Go counterpart: tests/many_to_one/tests.py::ManyToOneTests.test_reverse_assignment_deprecation
+//
+// Go: a reverse relation is no field of the struct, so nothing can be
+// assigned to it.
+
+// No Go counterpart: tests/many_to_one/tests.py::ManyToOneTests.test_deepcopy_and_circular_references
+//
+// Go: a model is a plain struct without deepcopy.
+
+// No Go counterpart: tests/many_to_one/tests.py::ManyToOneTests.test_manager_class_caching
+//
+// Go: RelatedSet returns a RelatedManager of the generic type of the child,
+// not a class made at run time.
+
+// No Go counterpart: tests/many_to_one/tests.py::ManyToOneTests.test_create_relation_with_gettext_lazy
+//
+// Go: there are no lazy translation strings; i18n is out of scope.
+
+// No Go counterpart: tests/many_to_one/tests.py::ManyToOneTests.test_fk_instantiation_outside_model
+//
+// Go: a foreign key is a field of a registered model struct only.
+
+// No Go counterpart: tests/many_to_one/tests.py::ManyToOneTests.test_add_remove_set_by_pk_raises
+//
+// Go: Add, Remove and Set take pointers to the child model, so a key does
+// not compile.
+
+// No Go counterpart: tests/many_to_one/tests.py::ManyToOneTests.test_get_prefetch_querysets_invalid_querysets_length
+// No Go counterpart: tests/many_to_one/tests.py::ManyToOneTests.test_get_prefetch_querysets_reverse_invalid_querysets_length
+//
+// Go: the descriptors of a relation and their get_prefetch_querysets are no
+// public API; Prefetch takes one queryset.

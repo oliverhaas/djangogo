@@ -35,13 +35,19 @@ type m2mtMembership struct {
 	ID           int64
 	Person       orm.FK[m2mtPerson] `orm:"on_delete=cascade"`
 	Group        orm.FK[m2mtGroup]  `orm:"on_delete=cascade"`
-	DateJoined   time.Time          `orm:"auto_now_add"`
-	InviteReason string             `orm:"max_length=64;null"`
+	DateJoined   time.Time
+	InviteReason string `orm:"max_length=64;null"`
 }
 
-// Meta sets default ordering as in Django's m2m_through.Membership.
+// Meta sets default ordering as in Django's m2m_through.Membership and
+// gives date_joined its default=datetime.now.
 func (m2mtMembership) Meta() orm.Meta {
-	return orm.Meta{Ordering: []string{"date_joined", "invite_reason", "group"}}
+	return orm.Meta{
+		Ordering: []string{"date_joined", "invite_reason", "group"},
+		DefaultFunc: map[string]orm.ValueFunc{
+			"date_joined": func(context.Context) (any, error) { return time.Now(), nil },
+		},
+	}
 }
 
 type m2mtCustomMembership struct {
@@ -114,13 +120,41 @@ type m2mtRelationship struct {
 	Source  orm.FK[m2mtEmployee] `orm:"on_delete=cascade;related_name=rel_source_set"`
 }
 
+// m2mtIngredient is tests/m2m_through/models.py::Ingredient.
+type m2mtIngredient struct {
+	ID    int64
+	Iname string `orm:"max_length=20;unique"`
+}
+
+// Meta orders ingredients by iname as in Django's Ingredient.
+func (m2mtIngredient) Meta() orm.Meta { return orm.Meta{Ordering: []string{"iname"}} }
+
+// m2mtRecipe is tests/m2m_through/models.py::Recipe.
+type m2mtRecipe struct {
+	ID          int64
+	Rname       string                  `orm:"max_length=20;unique"`
+	Ingredients orm.M2M[m2mtIngredient] `orm:"through=m2mtRecipeIngredient;related_name=recipes"`
+}
+
+// Meta orders recipes by rname as in Django's Recipe.
+func (m2mtRecipe) Meta() orm.Meta { return orm.Meta{Ordering: []string{"rname"}} }
+
+// m2mtRecipeIngredient is tests/m2m_through/models.py::RecipeIngredient,
+// whose foreign keys point at iname and rname.
+type m2mtRecipeIngredient struct {
+	ID         int64
+	Ingredient orm.FK[m2mtIngredient] `orm:"on_delete=cascade;to_field=iname"`
+	Recipe     orm.FK[m2mtRecipe]     `orm:"on_delete=cascade;to_field=rname"`
+}
+
 // m2mtModels returns the model list for the m2m_through test app.
 func m2mtModels() []any {
 	return []any{djangotest.App("m2m_through",
 		&m2mtPerson{}, &m2mtGroup{}, &m2mtMembership{}, &m2mtCustomMembership{},
 		&m2mtNoDefaultsOrNulls{}, &m2mtPersonSelfRef{}, &m2mtFriendship{},
 		&m2mtSymmetricalFriendship{}, &m2mtEvent{}, &m2mtInvitation{},
-		&m2mtEmployee{}, &m2mtRelationship{},
+		&m2mtEmployee{}, &m2mtRelationship{}, &m2mtIngredient{}, &m2mtRecipe{},
+		&m2mtRecipeIngredient{},
 	)}
 }
 
@@ -522,3 +556,499 @@ func TestM2MThroughSelfReferential(t *testing.T) {
 		djangotest.AssertSequenceEqual(t, subNames, []string{"peter", "mary", "harry"})
 	})
 }
+
+// Ported from Django: tests/m2m_through/tests.py::M2mThroughTests.test_get_on_intermediate_model
+//
+// Go: the test compares the keys of the relations in place of repr().
+func TestM2MThroughGetOnIntermediateModel(t *testing.T) {
+	djangotest.EachDB(t, m2mtModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		f := m2mtSetUp(t, db)
+		create(t, db, &m2mtMembership{Person: fkTo[m2mtPerson](f.jane.ID), Group: fkTo[m2mtGroup](f.rock.ID)})
+
+		got, err := orm.Query[m2mtMembership](db).Get(ctx, "person", f.jane, "group", f.rock)
+		if err != nil {
+			t.Fatalf("get membership: %v", err)
+		}
+		djangotest.AssertEqual(t, got.Person.Key(), any(f.jane.ID))
+		djangotest.AssertEqual(t, got.Group.Key(), any(f.rock.ID))
+	})
+}
+
+// Ported from Django: tests/m2m_through/tests.py::M2mThroughTests.test_filter_on_intermediate_model
+func TestM2MThroughFilterOnIntermediateModel(t *testing.T) {
+	djangotest.EachDB(t, m2mtModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		f := m2mtSetUp(t, db)
+		m1 := create(t, db, &m2mtMembership{Person: fkTo[m2mtPerson](f.jim.ID), Group: fkTo[m2mtGroup](f.rock.ID)})
+		m2 := create(t, db, &m2mtMembership{Person: fkTo[m2mtPerson](f.jane.ID), Group: fkTo[m2mtGroup](f.rock.ID)})
+
+		got, err := orm.Query[m2mtMembership](db).Filter("group", f.rock).All(ctx)
+		if err != nil {
+			t.Fatalf("filter memberships: %v", err)
+		}
+		ids := make([]int64, len(got))
+		for i, m := range got {
+			ids[i] = m.ID
+		}
+		djangotest.AssertSequenceEqual(t, ids, []int64{m1.ID, m2.ID})
+	})
+}
+
+// Ported from Django: tests/m2m_through/tests.py::M2mThroughTests.test_set_on_m2m_with_intermediate_model_callable_through_default
+func TestM2MThroughSetCallableThroughDefault(t *testing.T) {
+	djangotest.EachDB(t, m2mtModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		f := m2mtSetUp(t, db)
+
+		err := orm.Many[m2mtPerson](db, f.rock, "members").Set(ctx, []*m2mtPerson{f.bob, f.jane},
+			orm.ThroughDefaults(orm.Defaults{"invite_reason": func() any { return "Why not?" }}),
+		)
+		if err != nil {
+			t.Fatalf("Set: %v", err)
+		}
+		members, err := orm.Many[m2mtPerson](db, f.rock, "members").All(ctx)
+		if err != nil {
+			t.Fatalf("members: %v", err)
+		}
+		djangotest.AssertSequenceEqual(t, personNames(members), []string{"Bob", "Jane"})
+		n, err := orm.Related[m2mtMembership](db, f.rock, "m2mtmembership_set").
+			Filter("invite_reason__startswith", "Why not?").Count(ctx)
+		if err != nil {
+			t.Fatalf("count: %v", err)
+		}
+		djangotest.AssertEqual(t, n, int64(2))
+	})
+}
+
+// Ported from Django: tests/m2m_through/tests.py::M2mThroughTests.test_create_on_m2m_with_intermediate_model_callable_through_default
+func TestM2MThroughCreateCallableThroughDefault(t *testing.T) {
+	djangotest.EachDB(t, m2mtModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		f := m2mtSetUp(t, db)
+
+		annie := &m2mtPerson{Name: "Annie"}
+		err := orm.Many[m2mtPerson](db, f.rock, "members").Create(ctx, annie,
+			orm.ThroughDefaults(orm.Defaults{"invite_reason": func() any { return "She was just awesome." }}),
+		)
+		if err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+		members, err := orm.Many[m2mtPerson](db, f.rock, "members").All(ctx)
+		if err != nil {
+			t.Fatalf("members: %v", err)
+		}
+		djangotest.AssertEqual(t, len(members), 1)
+		djangotest.AssertEqual(t, members[0].ID, annie.ID)
+		ms, err := orm.Related[m2mtMembership](db, f.rock, "m2mtmembership_set").Get(ctx)
+		if err != nil {
+			t.Fatalf("membership get: %v", err)
+		}
+		djangotest.AssertEqual(t, ms.InviteReason, "She was just awesome.")
+	})
+}
+
+// Ported from Django: tests/m2m_through/tests.py::M2mThroughTests.test_get_or_create_on_m2m_with_intermediate_model_value_required_fails
+func TestM2MThroughGetOrCreateValueRequiredFails(t *testing.T) {
+	djangotest.EachDB(t, m2mtModels(), func(t *testing.T, db *orm.DB) {
+		f := m2mtSetUp(t, db)
+		_, _, err := orm.Many[m2mtPerson](db, f.rock, "no_defaults_no_nulls").GetOrCreate(context.Background(), nil, "name", "Test")
+		if !errors.Is(err, orm.ErrIntegrity) {
+			t.Fatalf("GetOrCreate error = %v, want ErrIntegrity", err)
+		}
+	})
+}
+
+// Ported from Django: tests/m2m_through/tests.py::M2mThroughTests.test_update_or_create_on_m2m_with_intermediate_model_value_required_fails
+func TestM2MThroughUpdateOrCreateValueRequiredFails(t *testing.T) {
+	djangotest.EachDB(t, m2mtModels(), func(t *testing.T, db *orm.DB) {
+		f := m2mtSetUp(t, db)
+		_, _, err := orm.Many[m2mtPerson](db, f.rock, "no_defaults_no_nulls").UpdateOrCreate(context.Background(), nil, "name", "Test")
+		if !errors.Is(err, orm.ErrIntegrity) {
+			t.Fatalf("UpdateOrCreate error = %v, want ErrIntegrity", err)
+		}
+	})
+}
+
+// Ported from Django: tests/m2m_through/tests.py::M2mThroughTests.test_set_on_m2m_with_intermediate_model
+func TestM2MThroughSetOnM2MWithIntermediateModel(t *testing.T) {
+	djangotest.EachDB(t, m2mtModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		f := m2mtSetUp(t, db)
+
+		people, err := orm.Query[m2mtPerson](db).Filter("name__in", []string{"Bob", "Jim"}).All(ctx)
+		if err != nil {
+			t.Fatalf("people: %v", err)
+		}
+		members := make([]*m2mtPerson, len(people))
+		for i := range people {
+			members[i] = &people[i]
+		}
+		if err := orm.Many[m2mtPerson](db, f.rock, "members").Set(ctx, members); err != nil {
+			t.Fatalf("Set: %v", err)
+		}
+		got, err := orm.Many[m2mtPerson](db, f.rock, "members").All(ctx)
+		if err != nil {
+			t.Fatalf("members: %v", err)
+		}
+		djangotest.AssertSequenceEqual(t, personNames(got), []string{"Bob", "Jim"})
+	})
+}
+
+// Ported from Django: tests/m2m_through/tests.py::M2mThroughTests.test_set_on_m2m_with_intermediate_model_value_required_fails
+func TestM2MThroughSetValueRequiredFails(t *testing.T) {
+	djangotest.EachDB(t, m2mtModels(), func(t *testing.T, db *orm.DB) {
+		f := m2mtSetUp(t, db)
+		err := orm.Many[m2mtPerson](db, f.rock, "no_defaults_no_nulls").Set(context.Background(), []*m2mtPerson{f.jim})
+		if !errors.Is(err, orm.ErrIntegrity) {
+			t.Fatalf("Set error = %v, want ErrIntegrity", err)
+		}
+	})
+}
+
+// m2mtGroupsOf returns the names of the groups of p through Membership.
+func m2mtGroupsOf(t *testing.T, db *orm.DB, p *m2mtPerson) []string {
+	t.Helper()
+	gs, err := orm.Many[m2mtGroup](db, p, "m2mtgroup_set").All(context.Background())
+	if err != nil {
+		t.Fatalf("%s.m2mtgroup_set: %v", p.Name, err)
+	}
+	return groupNames(gs)
+}
+
+// Ported from Django: tests/m2m_through/tests.py::M2mThroughTests.test_add_on_reverse_m2m_with_intermediate_model
+func TestM2MThroughAddOnReverse(t *testing.T) {
+	djangotest.EachDB(t, m2mtModels(), func(t *testing.T, db *orm.DB) {
+		f := m2mtSetUp(t, db)
+		if err := orm.Many[m2mtGroup](db, f.bob, "m2mtgroup_set").Add(context.Background(), f.rock); err != nil {
+			t.Fatalf("Add: %v", err)
+		}
+		djangotest.AssertSequenceEqual(t, m2mtGroupsOf(t, db, f.bob), []string{"Rock"})
+	})
+}
+
+// Ported from Django: tests/m2m_through/tests.py::M2mThroughTests.test_create_on_reverse_m2m_with_intermediate_model
+func TestM2MThroughCreateOnReverse(t *testing.T) {
+	djangotest.EachDB(t, m2mtModels(), func(t *testing.T, db *orm.DB) {
+		f := m2mtSetUp(t, db)
+		funk := &m2mtGroup{Name: "Funk"}
+		if err := orm.Many[m2mtGroup](db, f.bob, "m2mtgroup_set").Create(context.Background(), funk); err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+		djangotest.AssertSequenceEqual(t, m2mtGroupsOf(t, db, f.bob), []string{"Funk"})
+	})
+}
+
+// Ported from Django: tests/m2m_through/tests.py::M2mThroughTests.test_remove_on_reverse_m2m_with_intermediate_model
+func TestM2MThroughRemoveOnReverse(t *testing.T) {
+	djangotest.EachDB(t, m2mtModels(), func(t *testing.T, db *orm.DB) {
+		f := m2mtSetUp(t, db)
+		create(t, db, &m2mtMembership{Person: fkTo[m2mtPerson](f.bob.ID), Group: fkTo[m2mtGroup](f.rock.ID)})
+		if err := orm.Many[m2mtGroup](db, f.bob, "m2mtgroup_set").Remove(context.Background(), f.rock); err != nil {
+			t.Fatalf("Remove: %v", err)
+		}
+		djangotest.AssertSequenceEqual(t, m2mtGroupsOf(t, db, f.bob), []string{})
+	})
+}
+
+// Ported from Django: tests/m2m_through/tests.py::M2mThroughTests.test_set_on_reverse_m2m_with_intermediate_model
+func TestM2MThroughSetOnReverse(t *testing.T) {
+	djangotest.EachDB(t, m2mtModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		f := m2mtSetUp(t, db)
+		groups, err := orm.Query[m2mtGroup](db).Filter("name__in", []string{"Rock", "Roll"}).All(ctx)
+		if err != nil {
+			t.Fatalf("groups: %v", err)
+		}
+		ptrs := make([]*m2mtGroup, len(groups))
+		for i := range groups {
+			ptrs[i] = &groups[i]
+		}
+		if err := orm.Many[m2mtGroup](db, f.bob, "m2mtgroup_set").Set(ctx, ptrs); err != nil {
+			t.Fatalf("Set: %v", err)
+		}
+		djangotest.AssertSequenceEqual(t, m2mtGroupsOf(t, db, f.bob), []string{"Rock", "Roll"})
+	})
+}
+
+// Ported from Django: tests/m2m_through/tests.py::M2mThroughTests.test_clear_on_reverse_removes_all_the_m2m_relationships
+func TestM2MThroughClearOnReverse(t *testing.T) {
+	djangotest.EachDB(t, m2mtModels(), func(t *testing.T, db *orm.DB) {
+		f := m2mtSetUp(t, db)
+		create(t, db, &m2mtMembership{Person: fkTo[m2mtPerson](f.jim.ID), Group: fkTo[m2mtGroup](f.rock.ID)})
+		create(t, db, &m2mtMembership{Person: fkTo[m2mtPerson](f.jim.ID), Group: fkTo[m2mtGroup](f.roll.ID)})
+		if err := orm.Many[m2mtGroup](db, f.jim, "m2mtgroup_set").Clear(context.Background()); err != nil {
+			t.Fatalf("Clear: %v", err)
+		}
+		djangotest.AssertSequenceEqual(t, m2mtGroupsOf(t, db, f.jim), []string{})
+	})
+}
+
+// m2mtRollMemberships creates the memberships in Roll of the tests that
+// query by an attribute of Membership.
+func m2mtRollMemberships(t *testing.T, db *orm.DB, f m2mtFixture) {
+	t.Helper()
+	create(t, db, &m2mtMembership{Person: fkTo[m2mtPerson](f.jane.ID), Group: fkTo[m2mtGroup](f.roll.ID), InviteReason: "She was just awesome."})
+	create(t, db, &m2mtMembership{Person: fkTo[m2mtPerson](f.jim.ID), Group: fkTo[m2mtGroup](f.roll.ID), InviteReason: "He is good."})
+	create(t, db, &m2mtMembership{Person: fkTo[m2mtPerson](f.bob.ID), Group: fkTo[m2mtGroup](f.roll.ID)})
+}
+
+// Ported from Django: tests/m2m_through/tests.py::M2mThroughTests.test_query_first_model_by_intermediate_model_attribute
+func TestM2MThroughQueryFirstModelByIntermediateAttribute(t *testing.T) {
+	djangotest.EachDB(t, m2mtModels(), func(t *testing.T, db *orm.DB) {
+		f := m2mtSetUp(t, db)
+		m2mtRollMemberships(t, db, f)
+		gs, err := orm.Query[m2mtGroup](db).Filter("m2mtmembership__invite_reason", "She was just awesome.").All(context.Background())
+		if err != nil {
+			t.Fatalf("filter: %v", err)
+		}
+		djangotest.AssertSequenceEqual(t, groupNames(gs), []string{"Roll"})
+	})
+}
+
+// Ported from Django: tests/m2m_through/tests.py::M2mThroughTests.test_query_second_model_by_intermediate_model_attribute
+func TestM2MThroughQuerySecondModelByIntermediateAttribute(t *testing.T) {
+	djangotest.EachDB(t, m2mtModels(), func(t *testing.T, db *orm.DB) {
+		f := m2mtSetUp(t, db)
+		m2mtRollMemberships(t, db, f)
+		ps, err := orm.Query[m2mtPerson](db).Filter("m2mtmembership__invite_reason", "She was just awesome.").All(context.Background())
+		if err != nil {
+			t.Fatalf("filter: %v", err)
+		}
+		djangotest.AssertSequenceEqual(t, personNames(ps), []string{"Jane"})
+	})
+}
+
+// Ported from Django: tests/m2m_through/tests.py::M2mThroughTests.test_query_model_by_intermediate_can_return_non_unique_queryset
+func TestM2MThroughQueryByIntermediateNonUnique(t *testing.T) {
+	djangotest.EachDB(t, m2mtModels(), func(t *testing.T, db *orm.DB) {
+		f := m2mtSetUp(t, db)
+		jan2006 := time.Date(2006, 1, 1, 0, 0, 0, 0, time.UTC)
+		jan2004 := time.Date(2004, 1, 1, 0, 0, 0, 0, time.UTC)
+		create(t, db, &m2mtMembership{Person: fkTo[m2mtPerson](f.jim.ID), Group: fkTo[m2mtGroup](f.rock.ID)})
+		create(t, db, &m2mtMembership{Person: fkTo[m2mtPerson](f.jane.ID), Group: fkTo[m2mtGroup](f.rock.ID), DateJoined: jan2006})
+		create(t, db, &m2mtMembership{Person: fkTo[m2mtPerson](f.bob.ID), Group: fkTo[m2mtGroup](f.roll.ID), DateJoined: jan2004})
+		create(t, db, &m2mtMembership{Person: fkTo[m2mtPerson](f.jim.ID), Group: fkTo[m2mtGroup](f.roll.ID)})
+		create(t, db, &m2mtMembership{Person: fkTo[m2mtPerson](f.jane.ID), Group: fkTo[m2mtGroup](f.roll.ID), DateJoined: jan2004})
+
+		ps, err := orm.Query[m2mtPerson](db).Filter("m2mtmembership__date_joined__gt", jan2004).All(context.Background())
+		if err != nil {
+			t.Fatalf("filter: %v", err)
+		}
+		djangotest.AssertSequenceEqual(t, personNames(ps), []string{"Jane", "Jim", "Jim"})
+	})
+}
+
+// Ported from Django: tests/m2m_through/tests.py::M2mThroughTests.test_custom_related_name_forward_empty_qs
+// Ported from Django: tests/m2m_through/tests.py::M2mThroughTests.test_custom_related_name_reverse_empty_qs
+func TestM2MThroughCustomRelatedNameEmpty(t *testing.T) {
+	djangotest.EachDB(t, m2mtModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		f := m2mtSetUp(t, db)
+		members, err := orm.Many[m2mtPerson](db, f.rock, "custom_members").All(ctx)
+		if err != nil {
+			t.Fatalf("rock.custom_members: %v", err)
+		}
+		djangotest.AssertEqual(t, len(members), 0)
+		groups, err := orm.Many[m2mtGroup](db, f.bob, "custom").All(ctx)
+		if err != nil {
+			t.Fatalf("bob.custom: %v", err)
+		}
+		djangotest.AssertEqual(t, len(groups), 0)
+	})
+}
+
+// Ported from Django: tests/m2m_through/tests.py::M2mThroughTests.test_custom_related_name_forward_non_empty_qs
+// Ported from Django: tests/m2m_through/tests.py::M2mThroughTests.test_custom_related_name_reverse_non_empty_qs
+func TestM2MThroughCustomRelatedNameNonEmpty(t *testing.T) {
+	djangotest.EachDB(t, m2mtModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		f := m2mtSetUp(t, db)
+		create(t, db, &m2mtCustomMembership{Person: fkTo[m2mtPerson](f.bob.ID), Group: fkTo[m2mtGroup](f.rock.ID)})
+		create(t, db, &m2mtCustomMembership{Person: fkTo[m2mtPerson](f.jim.ID), Group: fkTo[m2mtGroup](f.rock.ID)})
+
+		members, err := orm.Many[m2mtPerson](db, f.rock, "custom_members").All(ctx)
+		if err != nil {
+			t.Fatalf("rock.custom_members: %v", err)
+		}
+		djangotest.AssertSequenceEqual(t, personNames(members), []string{"Bob", "Jim"})
+		groups, err := orm.Many[m2mtGroup](db, f.bob, "custom").All(ctx)
+		if err != nil {
+			t.Fatalf("bob.custom: %v", err)
+		}
+		djangotest.AssertSequenceEqual(t, groupNames(groups), []string{"Rock"})
+	})
+}
+
+// Ported from Django: tests/m2m_through/tests.py::M2mThroughTests.test_custom_related_name_doesnt_conflict_with_fky_related_name
+func TestM2MThroughCustomRelatedNameNoFKConflict(t *testing.T) {
+	djangotest.EachDB(t, m2mtModels(), func(t *testing.T, db *orm.DB) {
+		f := m2mtSetUp(t, db)
+		c := create(t, db, &m2mtCustomMembership{Person: fkTo[m2mtPerson](f.bob.ID), Group: fkTo[m2mtGroup](f.rock.ID)})
+		got, err := orm.Related[m2mtCustomMembership](db, f.bob, "custom_person_related_name").All(context.Background())
+		if err != nil {
+			t.Fatalf("bob.custom_person_related_name: %v", err)
+		}
+		djangotest.AssertEqual(t, len(got), 1)
+		djangotest.AssertEqual(t, got[0].ID, c.ID)
+	})
+}
+
+// selfRefNames returns the names of the friends of p through the relation
+// name.
+func selfRefNames(t *testing.T, db *orm.DB, p *m2mtPersonSelfRef, name string) []string {
+	t.Helper()
+	got, err := orm.Many[m2mtPersonSelfRef](db, p, name).All(context.Background())
+	if err != nil {
+		t.Fatalf("%s.%s: %v", p.Name, name, err)
+	}
+	out := make([]string, len(got))
+	for i, g := range got {
+		out[i] = g.Name
+	}
+	return out
+}
+
+// Ported from Django: tests/m2m_through/tests.py::M2mThroughReferentialTests.test_self_referential_empty_qs
+func TestM2MThroughSelfReferentialEmpty(t *testing.T) {
+	djangotest.EachDB(t, m2mtModels(), func(t *testing.T, db *orm.DB) {
+		tony := create(t, db, &m2mtPersonSelfRef{Name: "Tony"})
+		djangotest.AssertSequenceEqual(t, selfRefNames(t, db, tony, "friends"), []string{})
+	})
+}
+
+// Ported from Django: tests/m2m_through/tests.py::M2mThroughReferentialTests.test_self_referential_non_symmetrical_clear_first_side
+func TestM2MThroughSelfReferentialClearFirstSide(t *testing.T) {
+	djangotest.EachDB(t, m2mtModels(), func(t *testing.T, db *orm.DB) {
+		tony := create(t, db, &m2mtPersonSelfRef{Name: "Tony"})
+		chris := create(t, db, &m2mtPersonSelfRef{Name: "Chris"})
+		create(t, db, &m2mtFriendship{First: fkTo[m2mtPersonSelfRef](tony.ID), Second: fkTo[m2mtPersonSelfRef](chris.ID)})
+
+		if err := orm.Many[m2mtPersonSelfRef](db, chris, "friends").Clear(context.Background()); err != nil {
+			t.Fatalf("Clear: %v", err)
+		}
+		djangotest.AssertSequenceEqual(t, selfRefNames(t, db, chris, "friends"), []string{})
+		// The relation is not symmetrical, so the link of Tony stays.
+		djangotest.AssertSequenceEqual(t, selfRefNames(t, db, tony, "friends"), []string{"Chris"})
+	})
+}
+
+// Ported from Django: tests/m2m_through/tests.py::M2mThroughReferentialTests.test_self_referential_non_symmetrical_both
+func TestM2MThroughSelfReferentialBoth(t *testing.T) {
+	djangotest.EachDB(t, m2mtModels(), func(t *testing.T, db *orm.DB) {
+		tony := create(t, db, &m2mtPersonSelfRef{Name: "Tony"})
+		chris := create(t, db, &m2mtPersonSelfRef{Name: "Chris"})
+		create(t, db, &m2mtFriendship{First: fkTo[m2mtPersonSelfRef](tony.ID), Second: fkTo[m2mtPersonSelfRef](chris.ID)})
+		create(t, db, &m2mtFriendship{First: fkTo[m2mtPersonSelfRef](chris.ID), Second: fkTo[m2mtPersonSelfRef](tony.ID)})
+
+		djangotest.AssertSequenceEqual(t, selfRefNames(t, db, tony, "friends"), []string{"Chris"})
+		djangotest.AssertSequenceEqual(t, selfRefNames(t, db, chris, "friends"), []string{"Tony"})
+	})
+}
+
+// Ported from Django: tests/m2m_through/tests.py::M2mThroughReferentialTests.test_self_referential_symmetrical
+func TestM2MThroughSelfReferentialSymmetrical(t *testing.T) {
+	djangotest.EachDB(t, m2mtModels(), func(t *testing.T, db *orm.DB) {
+		today := orm.NewDate(2025, time.June, 15)
+		tony := create(t, db, &m2mtPersonSelfRef{Name: "Tony"})
+		chris := create(t, db, &m2mtPersonSelfRef{Name: "Chris"})
+		create(t, db, &m2mtSymmetricalFriendship{
+			First: fkTo[m2mtPersonSelfRef](tony.ID), Second: fkTo[m2mtPersonSelfRef](chris.ID), DateFriended: today,
+		})
+		djangotest.AssertSequenceEqual(t, selfRefNames(t, db, tony, "sym_friends"), []string{"Chris"})
+		// A through row created by hand gets no mirror row.
+		djangotest.AssertSequenceEqual(t, selfRefNames(t, db, chris, "sym_friends"), []string{})
+		create(t, db, &m2mtSymmetricalFriendship{
+			First: fkTo[m2mtPersonSelfRef](chris.ID), Second: fkTo[m2mtPersonSelfRef](tony.ID), DateFriended: today,
+		})
+		djangotest.AssertSequenceEqual(t, selfRefNames(t, db, chris, "sym_friends"), []string{"Tony"})
+	})
+}
+
+// m2mtCurry holds the objects of M2mThroughToFieldsTests.setUpTestData.
+type m2mtCurry struct {
+	pea, potato, tomato *m2mtIngredient
+	curry               *m2mtRecipe
+}
+
+// m2mtSetUpCurry creates a curry of three ingredients through
+// RecipeIngredient, whose foreign keys point at iname and rname.
+func m2mtSetUpCurry(t *testing.T, db *orm.DB) m2mtCurry {
+	t.Helper()
+	c := m2mtCurry{
+		pea:    create(t, db, &m2mtIngredient{Iname: "pea"}),
+		potato: create(t, db, &m2mtIngredient{Iname: "potato"}),
+		tomato: create(t, db, &m2mtIngredient{Iname: "tomato"}),
+		curry:  create(t, db, &m2mtRecipe{Rname: "curry"}),
+	}
+	for _, ing := range []*m2mtIngredient{c.potato, c.pea, c.tomato} {
+		create(t, db, &m2mtRecipeIngredient{Recipe: fkOf(c.curry), Ingredient: fkOf(ing)})
+	}
+	return c
+}
+
+// Ported from Django: tests/m2m_through/tests.py::M2mThroughToFieldsTests.test_retrieval
+func TestM2MThroughToFieldsRetrieval(t *testing.T) {
+	djangotest.EachDB(t, m2mtModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		c := m2mtSetUpCurry(t, db)
+
+		got, err := orm.Many[m2mtIngredient](db, c.curry, "ingredients").All(ctx)
+		if err != nil {
+			t.Fatalf("curry.ingredients: %v", err)
+		}
+		names := make([]string, len(got))
+		for i, ing := range got {
+			names[i] = ing.Iname
+		}
+		djangotest.AssertSequenceEqual(t, names, []string{"pea", "potato", "tomato"})
+
+		recipe, err := orm.Many[m2mtRecipe](db, c.tomato, "recipes").Get(ctx)
+		if err != nil {
+			t.Fatalf("tomato.recipes.get: %v", err)
+		}
+		djangotest.AssertEqual(t, recipe.ID, c.curry.ID)
+	})
+}
+
+// Ported from Django: tests/m2m_through/tests.py::M2mThroughToFieldsTests.test_count
+// Ported from Django: tests/m2m_through/tests.py::M2mThroughToFieldsTests.test_exists
+func TestM2MThroughToFieldsCountExists(t *testing.T) {
+	djangotest.EachDB(t, m2mtModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		c := m2mtSetUpCurry(t, db)
+
+		n, err := orm.Many[m2mtIngredient](db, c.curry, "ingredients").Count(ctx)
+		if err != nil {
+			t.Fatalf("count ingredients: %v", err)
+		}
+		djangotest.AssertEqual(t, n, int64(3))
+		n, err = orm.Many[m2mtRecipe](db, c.tomato, "recipes").Count(ctx)
+		if err != nil {
+			t.Fatalf("count recipes: %v", err)
+		}
+		djangotest.AssertEqual(t, n, int64(1))
+
+		ok, err := orm.Many[m2mtIngredient](db, c.curry, "ingredients").Exists(ctx)
+		if err != nil {
+			t.Fatalf("exists ingredients: %v", err)
+		}
+		djangotest.AssertEqual(t, ok, true)
+		ok, err = orm.Many[m2mtRecipe](db, c.tomato, "recipes").Exists(ctx)
+		if err != nil {
+			t.Fatalf("exists recipes: %v", err)
+		}
+		djangotest.AssertEqual(t, ok, true)
+	})
+}
+
+// No Go counterpart: tests/m2m_through/tests.py::M2mThroughTests.test_reverse_inherited_m2m_with_through_fields_list_hashable
+//
+// Go: the test checks that Python can hash the reverse relation of a child
+// model when through_fields is a list. A Go tag holds through_fields as a
+// string, and nothing hashes a relation.
+
+// No Go counterpart: tests/m2m_through/tests.py::M2mThroughToFieldsTests.test_choices
+//
+// Go: Field.GetChoices returns the choices of the field and reads no rows.
+// The admin reads the rows of a relation with orm.LabeledRowsWhere.
