@@ -64,11 +64,10 @@ func ContentTypeShortcut(db *orm.DB) HandlerFunc {
 		if err != nil {
 			return err
 		}
-		u, ok := obj.(AbsoluteURLer)
+		absURL, ok := orm.AbsoluteURL(obj)
 		if !ok {
 			return NotFound(fmt.Sprintf("%s objects don’t have a get_absolute_url() method", ct.Name()))
 		}
-		absURL := u.GetAbsoluteURL()
 		for _, prefix := range []string{"http://", "https://", "//"} {
 			if strings.HasPrefix(absURL, prefix) {
 				http.Redirect(w, r, absURL, http.StatusFound)

@@ -525,6 +525,14 @@ func (c converter) instance(m *orm.Model, rv reflect.Value, depth int) map[strin
 
 	c.cachedRelations(out, m, ptr.Interface(), childDepth)
 
+	// get_absolute_url takes an override of ABSOLUTE_URL_OVERRIDES first.
+	if _, taken := out["get_absolute_url"]; !taken && orm.HasAbsoluteURL(ptr.Type()) {
+		obj := ptr.Interface()
+		out["get_absolute_url"] = func() (any, error) {
+			u, _ := orm.AbsoluteURL(obj)
+			return u, nil
+		}
+	}
 	for _, meth := range methodsOf(ptr.Type()) {
 		if _, taken := out[meth.key]; !taken {
 			out[meth.key] = c.method(ptr, meth)

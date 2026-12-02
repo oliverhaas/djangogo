@@ -121,14 +121,10 @@ func (m modelFormView[T]) checkSuccessURL() error {
 	return errNoAbsoluteURL()
 }
 
-// absoluteURLerType is the type of the AbsoluteURLer interface.
-var absoluteURLerType = reflect.TypeFor[AbsoluteURLer]()
-
-// hasAbsoluteURL reports whether a value of T, or a pointer to one, has a
-// GetAbsoluteURL method.
+// hasAbsoluteURL reports whether a value of T has a URL for
+// orm.AbsoluteURL.
 func hasAbsoluteURL[T any]() bool {
-	t := reflect.TypeFor[T]()
-	return t.Implements(absoluteURLerType) || reflect.PointerTo(t).Implements(absoluteURLerType)
+	return orm.HasAbsoluteURL(reflect.TypeFor[T]())
 }
 
 // CreateView shows a form for a new object of model T and saves it, Django's

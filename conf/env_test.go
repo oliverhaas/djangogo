@@ -72,7 +72,9 @@ func TestApplyEnvSetsEveryTaggedField(t *testing.T) {
 			untagged = append(untagged, f.Name)
 		}
 	}
-	djangotest.AssertEqual(t, untagged, []string{"Database", "Databases", "DatabaseRouters", "Templates", "AuthPasswordValidators"})
+	djangotest.AssertEqual(t, untagged, []string{
+		"Database", "Databases", "DatabaseRouters", "AbsoluteURLOverrides", "Templates", "AuthPasswordValidators",
+	})
 }
 
 // A value is parsed by the type of its field.

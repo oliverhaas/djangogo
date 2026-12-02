@@ -309,8 +309,8 @@ func (f Feed[O, T]) contextData(item T, site sites.Current, obj O, r *http.Reque
 // absoluteURL returns the GetAbsoluteURL of item, or Django's
 // ImproperlyConfigured when item has none.
 func absoluteURL(item any) (string, error) {
-	if u, ok := item.(views.AbsoluteURLer); ok {
-		return u.GetAbsoluteURL(), nil
+	if u, ok := orm.AbsoluteURL(item); ok {
+		return u, nil
 	}
 	name := "nil"
 	if t := reflect.TypeOf(item); t != nil {

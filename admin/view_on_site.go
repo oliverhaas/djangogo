@@ -7,6 +7,7 @@ import (
 	"reflect"
 
 	"github.com/oliverhaas/djangogo/contenttypes"
+	"github.com/oliverhaas/djangogo/orm"
 	"github.com/oliverhaas/djangogo/views"
 )
 
@@ -35,7 +36,7 @@ func (s *AdminSite) viewOnSiteURL(ctx context.Context, e *entry, show *bool, cus
 	if custom != nil {
 		return custom(obj)
 	}
-	if _, ok := obj.(views.AbsoluteURLer); !ok {
+	if !orm.HasAbsoluteURL(reflect.TypeOf(obj)) {
 		return ""
 	}
 	ct, err := contenttypes.GetForModel(ctx, s.db, e.model, contenttypes.ForConcreteModel(false))

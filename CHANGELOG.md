@@ -2124,6 +2124,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - Forms: the JSON form field of a model field whose Go type is not
   `json.RawMessage` or an interface decodes into that type.
   `orm.Field.GoType` returns the Go type of a field.
+- The setting `AbsoluteURLOverrides` (ABSOLUTE_URL_OVERRIDES) gives a model
+  a URL, or replaces its `GetAbsoluteURL`, by its lowercase label, such as
+  `auth.user`. Redirects, the edit views, the admin "View on site" link,
+  sitemaps, feeds and `{{ obj.get_absolute_url }}` use it. `orm.AbsoluteURL`
+  returns the URL of an instance.
 
 ### Changed
 

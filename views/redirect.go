@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/oliverhaas/djangogo/internal/iri"
+	"github.com/oliverhaas/djangogo/orm"
 	"github.com/oliverhaas/djangogo/templates"
 )
 
@@ -22,7 +23,8 @@ var allowedRedirectSchemes = []string{"http", "https", "ftp"}
 
 // AbsoluteURLer is implemented by a model (or any value) that knows its own
 // URL, the counterpart of Django's get_absolute_url method. Redirects and the
-// success URL of the edit views use it.
+// success URL of the edit views read it through orm.AbsoluteURL, which takes
+// an override of ABSOLUTE_URL_OVERRIDES first.
 type AbsoluteURLer interface {
 	GetAbsoluteURL() string
 }
@@ -72,7 +74,7 @@ type Redirector struct {
 
 // Resolve returns the URL for "to", Django's resolve_url:
 //
-//   - a value with a GetAbsoluteURL method resolves to that URL
+//   - a model instance with a URL resolves to that URL (see orm.AbsoluteURL)
 //   - a string starting with "./" or "../" is a relative URL and returned as it is
 //   - any other string is first tried as a URL name, reversed with args
 //   - a string that is not a known name but contains "/" or "." is a URL and
@@ -81,10 +83,11 @@ type Redirector struct {
 // A *url.URL or fmt.Stringer is treated like its string. Any other value, and
 // a name that cannot be reversed, is an error.
 func (rd Redirector) Resolve(to any, args ...any) (string, error) {
+	if u, ok := orm.AbsoluteURL(to); ok {
+		return u, nil
+	}
 	var target string
 	switch v := to.(type) {
-	case AbsoluteURLer:
-		return v.GetAbsoluteURL(), nil
 	case string:
 		target = v
 	case fmt.Stringer:

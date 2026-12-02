@@ -281,8 +281,8 @@ func (s *Sitemap[T]) location(item T) (string, error) {
 	if s.Location != nil {
 		return s.Location(item)
 	}
-	if u, ok := any(&item).(views.AbsoluteURLer); ok {
-		return u.GetAbsoluteURL(), nil
+	if u, ok := orm.AbsoluteURL(item); ok {
+		return u, nil
 	}
 	return "", fmt.Errorf("sitemaps: %T has no GetAbsoluteURL method; set Sitemap.Location", item)
 }

@@ -80,11 +80,8 @@ func successURL[T any](db *orm.DB, explicit string, obj T) (string, error) {
 	if explicit != "" {
 		return objectURL(db, explicit, obj)
 	}
-	if u, ok := any(obj).(AbsoluteURLer); ok {
-		return u.GetAbsoluteURL(), nil
-	}
-	if u, ok := any(&obj).(AbsoluteURLer); ok {
-		return u.GetAbsoluteURL(), nil
+	if u, ok := orm.AbsoluteURL(obj); ok {
+		return u, nil
 	}
 	return "", errNoAbsoluteURL()
 }

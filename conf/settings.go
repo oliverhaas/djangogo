@@ -76,6 +76,12 @@ type Settings struct {
 	// (DATABASE_ROUTERS). Each value implements one or more of
 	// orm.ReadRouter, orm.WriteRouter and orm.MigrateRouter.
 	DatabaseRouters []any
+	// AbsoluteURLOverrides maps the lowercase label of a model, such as
+	// "auth.user", to the function that returns the URL of an instance
+	// (ABSOLUTE_URL_OVERRIDES). The function receives a pointer to the model
+	// struct and replaces the GetAbsoluteURL method of the model. See
+	// orm.Registry.OverrideAbsoluteURLs.
+	AbsoluteURLOverrides map[string]func(obj any) string
 
 	// Templates configures the template engine (the first entry of TEMPLATES).
 	Templates Templates
