@@ -566,13 +566,11 @@ func checkDBDefault(f *orm.Field, obj Option) []Message {
 	return []Message{Error(text+" cannot be used in db_default.", obj, ID("fields.E012"))}
 }
 
-// checkMaxLength reports a string field without max_length (fields.E120) or
-// with a negative one (fields.E121). MaxLength 0 is Django's None.
+// checkMaxLength reports a string field with a negative max_length
+// (fields.E121). MaxLength 0 is Django's None, which PostgreSQL and SQLite
+// support, so fields.E120 does not apply.
 func checkMaxLength(f *orm.Field, obj Option) []Message {
-	switch {
-	case f.MaxLength == 0:
-		return []Message{Error("CharFields must define a 'max_length' attribute.", obj, ID("fields.E120"))}
-	case f.MaxLength < 0:
+	if f.MaxLength < 0 {
 		return []Message{Error("'max_length' must be a positive integer.", obj, ID("fields.E121"))}
 	}
 	return nil

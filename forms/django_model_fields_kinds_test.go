@@ -70,12 +70,14 @@ func TestBooleanFieldNullBooleanFieldFormField(t *testing.T) {
 	}
 }
 
-// mfCharText has the fields models.TextField(), models.TextField(
-// max_length=2345) and models.TextField(choices=[("A", "A"), ("B", "B")]) of
-// Django's test_max_length_passed_to_formfield and
-// test_choices_generates_select_widget.
+// mfCharText has the fields models.CharField(), models.CharField(
+// max_length=1234), models.TextField(), models.TextField(max_length=2345) and
+// models.TextField(choices=[("A", "A"), ("B", "B")]) of Django's
+// test_max_length_passed_to_formfield and test_choices_generates_select_widget.
 type mfCharText struct {
 	ID          int64
+	Char        string `orm:"max_length=none"`
+	CharMax     string `orm:"max_length=1234"`
 	Text        string `orm:"type=text"`
 	TextMax     string `orm:"type=text;max_length=2345"`
 	TextChoices string `orm:"type=text"`
@@ -98,6 +100,15 @@ func mfMaxLength(t *testing.T, name string) int {
 		t.Fatalf("form field is %T, want *forms.CharField", f)
 	}
 	return char.MaxLength
+}
+
+// CharField passes its max_length to the form field. The tag max_length=none
+// is Django's None, a MaxLength of 0.
+//
+// Ported from Django: tests/model_fields/test_charfield.py::TestCharField.test_max_length_passed_to_formfield
+func TestCharFieldMaxLengthPassedToFormField(t *testing.T) {
+	djangotest.AssertEqual(t, mfMaxLength(t, "Char"), 0)
+	djangotest.AssertEqual(t, mfMaxLength(t, "CharMax"), 1234)
 }
 
 // TextField passes its max_length to the form field.

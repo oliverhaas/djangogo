@@ -618,7 +618,7 @@ func TestGeneratedFieldOutputFieldCheckError(t *testing.T) {
 type gfLPad struct {
 	ID    int64
 	Name  string `orm:"max_length=255"`
-	Field string `orm:"generated=stored"`
+	Field string `orm:"generated=stored;max_length=none"`
 }
 
 // Meta gives Field its expression.
@@ -626,21 +626,13 @@ func (gfLPad) Meta() orm.Meta {
 	return orm.Meta{Generated: map[string]orm.Expr{"Field": orm.LPad("name", 7, orm.Value("xy"))}}
 }
 
-// Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::GeneratedFieldTests.test_output_field_charfield_unlimited_error
+// PostgreSQL and SQLite support unlimited CharFields, so the check reports no
+// error.
 //
-// Go: a string field without a max_length tag has a length of 255, so the
-// port clears the length in the metadata, as
-// TestCharFieldMissingMaxLength does. No backend has unlimited string
-// fields, so the error is the one of Django's other backends.
+// Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::GeneratedFieldTests.test_output_field_charfield_unlimited_error
 func TestGeneratedFieldOutputFieldCharFieldUnlimitedError(t *testing.T) {
 	reg := modelRegistry(t, invalidModelsApp, &gfLPad{})
 	assertMessages(t, modelMessages(reg))
-	field(t, reg, &gfLPad{}, "Field").MaxLength = 0
-	assertMessages(t, modelMessages(reg), checks.Error(
-		"GeneratedField.output_field has errors:\n    CharFields must define a 'max_length' attribute. (fields.E120)",
-		checks.Obj("invalid_models_tests.gfLPad.field"),
-		checks.ID("fields.E223"),
-	))
 }
 
 // gfIntMaxLength is the Model of

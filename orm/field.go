@@ -21,7 +21,8 @@ const (
 	KindAuto Kind = iota
 	// KindInt maps to integer Go types.
 	KindInt
-	// KindChar maps to a string stored as VARCHAR(MaxLength).
+	// KindChar maps to a string stored as VARCHAR(MaxLength), or VARCHAR for
+	// a MaxLength of 0 (the tag max_length=none).
 	KindChar
 	// KindText maps to a string stored as TEXT.
 	KindText
@@ -546,6 +547,9 @@ func applyTagOption(f *Field, fieldName, token string) error {
 	switch {
 	case token == "pk":
 		f.PrimaryKey = true
+	case token == "max_length=none":
+		// Django's max_length=None: a CharField without a length limit.
+		f.MaxLength = 0
 	case strings.HasPrefix(token, "max_length="):
 		raw := token[len("max_length="):]
 		n, err := strconv.Atoi(raw)

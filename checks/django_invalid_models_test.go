@@ -80,24 +80,25 @@ func TestCharFieldValidField(t *testing.T) {
 	assertMessages(t, modelMessages(reg))
 }
 
-// TestCharFieldMissingMaxLength reports a string field without max_length. A
-// struct tag without max_length gets the default 255 from the registry, so the
-// port clears the length in the metadata.
+// TestCharFieldMissingMaxLength checks a string field without max_length.
+// PostgreSQL and SQLite support unlimited CharFields, so the check reports no
+// error.
+//
+// Go: a string field without a max_length tag has a length of 255; the tag
+// max_length=none is Django's max_length=None.
 //
 // Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::CharFieldTests.test_missing_max_length
 func TestCharFieldMissingMaxLength(t *testing.T) {
 	type Model struct {
 		ID    int64
-		Field string
+		Field string `orm:"max_length=none"`
 	}
 	reg := modelRegistry(t, invalidModelsApp, &Model{})
-	field(t, reg, &Model{}, "Field").MaxLength = 0
+	if got := field(t, reg, &Model{}, "Field").MaxLength; got != 0 {
+		t.Fatalf("MaxLength = %d, want 0", got)
+	}
 
-	assertMessages(t, modelMessages(reg), checks.Error(
-		"CharFields must define a 'max_length' attribute.",
-		checks.Obj("invalid_models_tests.Model.field"),
-		checks.ID("fields.E120"),
-	))
+	assertMessages(t, modelMessages(reg))
 }
 
 // TestCharFieldNegativeMaxLength reports a negative max_length. The registry

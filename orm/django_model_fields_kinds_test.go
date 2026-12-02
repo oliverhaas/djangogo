@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -245,5 +246,27 @@ func TestManyToManyFieldValueFromObject(t *testing.T) {
 		got, err = orm.ManyValues(ctx, db, &obj, f)
 		djangotest.AssertEqual(t, err, nil)
 		djangotest.AssertEqual(t, got, []any{related.ID})
+	})
+}
+
+// mfUnlimitedChar has the field models.CharField(), a CharField without
+// max_length.
+type mfUnlimitedChar struct {
+	ID    int64
+	Field string `orm:"max_length=none"`
+}
+
+// A CharField without max_length saves and loads a value longer than the
+// default length of 255.
+func TestCharFieldUnlimitedSaveLoad(t *testing.T) {
+	djangotest.EachDB(t, []any{&mfUnlimitedChar{}}, func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		long := strings.Repeat("x", 1000)
+		obj := mfUnlimitedChar{Field: long}
+		djangotest.AssertEqual(t, orm.FullClean(ctx, db, &obj), nil)
+		djangotest.AssertEqual(t, orm.Query[mfUnlimitedChar](db).Create(ctx, &obj), nil)
+		got, err := orm.Query[mfUnlimitedChar](db).Get(ctx, "pk", obj.ID)
+		djangotest.AssertEqual(t, err, nil)
+		djangotest.AssertEqual(t, got.Field, long)
 	})
 }

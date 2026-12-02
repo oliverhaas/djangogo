@@ -87,7 +87,7 @@
 // The model checks tagged models read the metadata of the model registry:
 // field names (fields.E001, E002, E003), a nullable primary key (fields.E007),
 // choices longer than max_length (fields.E009), the max_length of a string
-// field (fields.E120, E121), a relation to a model that is not registered
+// field (fields.E121), a relation to a model that is not registered
 // (fields.E300), on_delete=set_null on a field that is not nullable
 // (fields.E320), model names (models.E023, E024), two fields with one column
 // (models.E007) and two models with one table (models.E028). Context.Apps

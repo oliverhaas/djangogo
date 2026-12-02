@@ -33,6 +33,7 @@ func TestColumnType_AllNewKinds(t *testing.T) {
 		{"slug", &orm.Field{Column: "s", Kind: orm.KindSlug, MaxLength: 50}, "VARCHAR(50) NOT NULL"},
 		{"email", &orm.Field{Column: "e", Kind: orm.KindEmail, MaxLength: 254}, "VARCHAR(254) NOT NULL"},
 		{"url", &orm.Field{Column: "u", Kind: orm.KindURL, MaxLength: 200}, "VARCHAR(200) NOT NULL"},
+		{"unlimited char", &orm.Field{Column: "c", Kind: orm.KindChar}, "VARCHAR NOT NULL"},
 		{"ip", &orm.Field{Column: "ip", Kind: orm.KindGenericIPAddress, Null: true}, "INET"},
 	}
 	for _, tc := range tests {

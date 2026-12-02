@@ -2098,6 +2098,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   format of the submitted date, in place of a locale. `ComboField` cleans a
   value with each of its fields in turn. `ColorInput`, `SearchInput` and
   `TelInput` render the input types color, search and tel.
+- ORM: the tag `max_length=none` gives a string field no length limit, a
+  `VARCHAR` column, Django's `CharField()` on PostgreSQL and SQLite. The
+  check `fields.E120` no longer applies.
 
 ### Changed
 
