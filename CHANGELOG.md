@@ -2210,6 +2210,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   link goes back in the browser history.
 - djangotest: `NewDB` and `NewPostgresDB` create the tables in one
   transaction, which sets up a PostgreSQL test database faster.
+- djangotest: `NewPostgresDB` empties the schema of a passed test and reuses
+  it for the next test with the same tables, unless the test changed a table.
+  Its schemas are named `dtp_<tag>_<n>`.
 - Admin: when a `ModelAdmin` or an inline sets `ExcludeFields` or
   `GetExclude`, a `forms.WithExclude` in its `FormOptions` no longer applies.
   The admin's list replaces it, as `ModelAdmin.exclude` replaces the

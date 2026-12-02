@@ -156,12 +156,15 @@ func NewDB(t testing.TB, models ...any) *orm.DB {
 	return db
 }
 
-// NewPostgresDB returns a PostgreSQL database handle confined to a fresh,
-// private schema with a table created for every given model. Functions of
+// NewPostgresDB returns a PostgreSQL database handle confined to a private
+// schema with a table created for every given model. Functions of
 // extensions installed in public, such as pgcrypto, are visible through the
-// search path, as on PostgreSQL's default search path. The schema is dropped
-// when the test ends. The test is skipped when the PostgresDSNEnv environment
-// variable is unset.
+// search path, as on PostgreSQL's default search path. The test is skipped
+// when the PostgresDSNEnv environment variable is unset.
+//
+// When the test ends, the schema is emptied and kept for a later test whose
+// models create the same tables, if the test passed and left the definitions
+// of its tables unchanged; otherwise it is dropped.
 func NewPostgresDB(t testing.TB, models ...any) *orm.DB {
 	t.Helper()
 	dsn := os.Getenv(PostgresDSNEnv)
@@ -169,36 +172,30 @@ func NewPostgresDB(t testing.TB, models ...any) *orm.DB {
 		t.Skipf("%s not set; skipping PostgreSQL test", PostgresDSNEnv)
 	}
 	reg := NewRegistry(t, models...)
-	ctx := context.Background()
-
-	admin, err := postgres.Open(dsn)
+	opts := dbOptions(t, models)
+	pool, err := pgPoolFor(dsn)
 	if err != nil {
-		t.Fatalf("djangotest: open postgres: %v", err)
+		t.Fatalf("djangotest: %v", err)
 	}
-	schema := "dt_" + randomName(t)
-	if _, err := admin.ExecContext(ctx, `CREATE SCHEMA "`+schema+`"`); err != nil {
-		_ = admin.Close()
-		t.Fatalf("djangotest: create schema %s: %v", schema, err)
-	}
-	t.Cleanup(func() {
-		_, _ = admin.ExecContext(context.Background(), `DROP SCHEMA IF EXISTS "`+schema+`" CASCADE`)
-		_ = admin.Close()
-	})
+	schema := pool.acquire(t, reg, opts)
 
-	scoped, err := schemaDSN(dsn, schema)
+	scoped, err := schemaDSN(dsn, schema.name)
 	if err != nil {
 		t.Fatalf("djangotest: %v", err)
 	}
 	pdb, err := postgres.Open(scoped)
 	if err != nil {
-		t.Fatalf("djangotest: open postgres schema %s: %v", schema, err)
+		t.Fatalf("djangotest: open postgres schema %s: %v", schema.name, err)
 	}
-	// Registered after the schema cleanup, so it runs first: the pool is closed
-	// before the schema is dropped.
+	// Registered after the cleanup of acquire, so it runs first: the pool is
+	// closed before the schema is emptied or dropped.
 	t.Cleanup(func() { _ = pdb.Close() })
 
-	db := orm.NewDB(pdb, postgres.New(), reg, dbOptions(t, models)...)
-	createTables(t, db)
+	db := orm.NewDB(pdb, postgres.New(), reg, opts...)
+	if schema.fingerprint == "" {
+		createTables(t, db)
+		pool.created(schema)
+	}
 	return db
 }
 
