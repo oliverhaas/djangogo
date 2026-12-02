@@ -2069,6 +2069,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   option, and the optimizer folds the operation into `CreateModel` as Django
   does. The option can also name a `contenttypes.GenericForeignKey`, so the
   rows that refer to the same object keep their order.
+- `orm.SavedFields(ctx)` returns, inside a `PreSave` or `PostSave` handler,
+  the fields that the save is restricted to, Django's `update_fields`
+  argument of `pre_save` and `post_save`.
 
 ### Changed
 
@@ -2435,9 +2438,16 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - On PostgreSQL, the `GROUP BY` of an aggregate query lists the primary key
   of each grouped table without its other columns, as in Django. The tables
   of unmanaged models, which are often views, keep their columns.
+- **BREAKING**: `Save` with `orm.UpdateFields()` and no names no longer
+  saves every field. It skips the save, without a query and without
+  `PreSave` and `PostSave` handlers, as Django's `save(update_fields=[])`
+  does. Leave out `UpdateFields` to save every field.
 
 ### Fixed
 
+- ORM: saving a multi-table child loaded with `Defer` or `Only` ran a
+  `SELECT` for each table without a loaded field. The save now updates the
+  tables of the loaded fields only, as Django does.
 - ORM: `Annotate` on a `Values` queryset refused the name of a model field
   that the `Values` call did not select, such as `Values("pk")` and then
   `Annotate("num", ...)`. It now refuses only the keys of `Values`, as

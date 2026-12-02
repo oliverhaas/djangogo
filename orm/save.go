@@ -20,6 +20,21 @@ func Created(ctx context.Context) bool {
 	return created
 }
 
+// savedFieldsKey is the context key under which a save reports the fields it
+// is restricted to.
+type savedFieldsKey struct{}
+
+// SavedFields returns, inside a PreSave or PostSave handler, the fields that
+// the save is restricted to, like the update_fields argument of Django's
+// pre_save and post_save signals: the names given to UpdateFields, or for an
+// object loaded with Defer or Only the attribute names of the fields that
+// the save writes. It is nil when the save writes every field, and outside a
+// PreSave or PostSave handler.
+func SavedFields(ctx context.Context) []string {
+	names, _ := ctx.Value(savedFieldsKey{}).([]string)
+	return names
+}
+
 // BeforeSaver is implemented by a model that runs code at the start of each
 // Create and Save of one of its objects, as a Django model does in an
 // override of save before it calls super().save(). BeforeSave runs before the
@@ -57,6 +72,11 @@ func runAfterSave(ctx context.Context, v reflect.Value, created bool) error {
 	if err := fireSaveSignal(ctx, postSave, v); err != nil {
 		return err
 	}
+	return runAfterSaver(ctx, v)
+}
+
+// runAfterSaver calls the AfterSave of the struct v when its model has one.
+func runAfterSaver(ctx context.Context, v reflect.Value) error {
 	obj := v.Addr().Interface()
 	if s, ok := obj.(AfterSaver); ok {
 		return s.AfterSave(ctx, obj)
@@ -148,6 +168,8 @@ func insertFrom(ctx context.Context, db *DB, m *Model, v reflect.Value, from int
 // saveConfig collects the options of Save.
 type saveConfig struct {
 	updateFields []string
+	// updateFieldsSet is set by UpdateFields, also without names.
+	updateFieldsSet bool
 	// forceInsert is set by ForceInsert, and insertInto holds the models
 	// that it names.
 	forceInsert bool
@@ -167,10 +189,15 @@ type SaveOption func(*saveConfig)
 
 // UpdateFields restricts Save to an UPDATE of the named fields, like Django's
 // save(update_fields=[...]). An auto_now field is only stamped when it is
-// named. The object must already exist: saving nothing is an error that wraps
-// ErrNotUpdated.
+// named. The object must already exist: an UPDATE that matches no row is an
+// error that wraps ErrNotUpdated. Without names, Save writes nothing: it runs
+// no query and fires no PreSave or PostSave handler, as Django skips the save
+// for an empty update_fields.
 func UpdateFields(keys ...string) SaveOption {
-	return func(c *saveConfig) { c.updateFields = append(c.updateFields, keys...) }
+	return func(c *saveConfig) {
+		c.updateFields = append(c.updateFields, keys...)
+		c.updateFieldsSet = true
+	}
 }
 
 // Assign makes Save write the value of the expression value to the column
@@ -311,8 +338,10 @@ func forcedInserts(reg *Registry, m *Model, members []any) (map[*Model]bool, err
 // whose primary key is zero is inserted, exactly as by Create. Otherwise its
 // row is updated: auto_now fields are stamped and every field but the primary
 // key is written, after the new content of its file fields is stored. When
-// no row has that primary key, the object is inserted with it. PreSave and PostSave handlers are fired either way; Created tells a
-// PostSave handler which of the two happened.
+// no row has that primary key, the object is inserted with it. PreSave and
+// PostSave handlers are fired either way; Created tells a PostSave handler
+// which of the two happened, and SavedFields tells both handlers the fields
+// that the save is restricted to.
 //
 // An object loaded with Defer or Only is saved as with UpdateFields of its
 // loaded fields, as Django does. A deferred field is written as well when it
@@ -349,6 +378,9 @@ func saveObject(ctx context.Context, db *DB, m *Model, v reflect.Value, opts []S
 	if err := syncLoadedRelations(db.Registry(), m, v, "save"); err != nil {
 		return err
 	}
+	if cfg.updateFieldsSet && len(cfg.updateFields) == 0 {
+		return runAfterSaver(context.WithValue(ctx, createdKey{}, false), v)
+	}
 	if pk == nil || pkFieldIsZero(pk, v.FieldByIndex(pk.Index)) {
 		if len(cfg.updateFields) > 0 || cfg.forceUpdate {
 			return fmt.Errorf("orm: save %s: cannot force an update in save() with no primary key", m.Name())
@@ -371,11 +403,19 @@ func saveObject(ctx context.Context, db *DB, m *Model, v reflect.Value, opts []S
 		return err
 	}
 	forced := len(cfg.updateFields) > 0
+	if forced {
+		ctx = context.WithValue(ctx, savedFieldsKey{}, slices.Clone(cfg.updateFields))
+	}
 	if deferred := deferredStored(m, v); !forced && len(deferred) > 0 {
 		fields = slices.DeleteFunc(fields, func(f *Field) bool {
 			return slices.Contains(deferred, attname(f)) && v.FieldByIndex(f.Index).IsZero() && exprs[f] == nil
 		})
 		forced = true
+		names := make([]string, len(fields))
+		for i, f := range fields {
+			names[i] = attname(f)
+		}
+		ctx = context.WithValue(ctx, savedFieldsKey{}, names)
 	}
 	if err := fireSaveSignal(ctx, preSave, v); err != nil {
 		return err
@@ -397,14 +437,16 @@ func saveObject(ctx context.Context, db *DB, m *Model, v reflect.Value, opts []S
 	for i, part := range parts {
 		own := part.only(fields)
 		var updated bool
-		if len(own) > 0 || len(cfg.updateFields) == 0 {
+		if len(own) > 0 || !forced {
 			updated, err = db.updatePart(ctx, m, part, v, own, forced || cfg.forceUpdate, exprs)
 			if err != nil {
 				db.markForRollbackOnError(ctx, err)
 				return err
 			}
 		} else {
-			// UpdateFields names no field of this table.
+			// The save is restricted to fields of other tables, by
+			// UpdateFields or by the deferred fields, and Django's
+			// _do_update counts the row as updated without a query.
 			updated = true
 		}
 		if updated {
