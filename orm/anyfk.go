@@ -40,15 +40,26 @@ func (f AnyFK) PK() int64 {
 	return 0
 }
 
-// SetPK sets the related integer primary key and clears any loaded object.
+// SetPK sets the related integer primary key as SetKey does.
 func (f *AnyFK) SetPK(pk int64) { f.SetKey(pk) }
 
 // Key returns the related primary key, or nil when unset.
 func (f AnyFK) Key() any { return f.key }
 
-// SetKey sets the related primary key and clears any loaded object. A nil or
-// zero-valued key (0, "", zero UUID) marks the relation as unset.
+// SetKey sets the related primary key. A nil or zero-valued key (0, "", zero
+// UUID) marks the relation as unset. A nil key or a key other than the
+// current one clears the loaded object; the current key keeps it, as
+// Django's assignment of the same value to the _id attribute keeps the
+// cached instance.
 func (f *AnyFK) SetKey(key any) {
+	if key = normalizeKeyValue(key); !sameKeyValue(f.key, key) {
+		f.resetKey(key)
+	}
+}
+
+// resetKey sets the related primary key and clears any loaded object, also
+// for the same key.
+func (f *AnyFK) resetKey(key any) {
 	f.key = normalizeKeyValue(key)
 	f.obj = nil
 	f.loaded = false

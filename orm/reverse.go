@@ -441,7 +441,7 @@ type knownRelated struct {
 
 // sameKey reports whether k is the object of field with key.
 func (k *knownRelated) sameKey(field *Field, key any) bool {
-	return k.field == field && key != nil && reflect.TypeOf(key).Comparable() && key == k.key
+	return k.field == field && sameKeyValue(key, k.key)
 }
 
 // knownObjects are the objects that the rows of a query relate to, Django's

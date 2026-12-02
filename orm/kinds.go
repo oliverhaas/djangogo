@@ -1281,7 +1281,7 @@ func assignFieldScanned(d Dialect, f *Field, dst reflect.Value, v any) error {
 		}
 		if dst.CanAddr() {
 			if loader, ok := dst.Addr().Interface().(relationLoader); ok {
-				loader.SetKey(key)
+				loader.resetKey(key)
 				stampRelation(loader, f)
 				return nil
 			}

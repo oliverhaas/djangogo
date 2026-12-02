@@ -34,15 +34,26 @@ func (o O2O[T]) PK() int64 {
 	return 0
 }
 
-// SetPK sets the related integer primary key and clears any loaded object.
+// SetPK sets the related integer primary key as SetKey does.
 func (o *O2O[T]) SetPK(pk int64) { o.SetKey(pk) }
 
 // Key returns the related primary key, or nil when unset.
 func (o O2O[T]) Key() any { return o.key }
 
-// SetKey sets the related primary key and clears any loaded object. A nil or
-// zero-valued key (0, "", zero UUID) marks the relation as unset.
+// SetKey sets the related primary key. A nil or zero-valued key (0, "", zero
+// UUID) marks the relation as unset. A nil key or a key other than the
+// current one clears the loaded object; the current key keeps it, as
+// Django's assignment of the same value to the _id attribute keeps the
+// cached instance.
 func (o *O2O[T]) SetKey(key any) {
+	if key = normalizeKeyValue(key); !sameKeyValue(o.key, key) {
+		o.resetKey(key)
+	}
+}
+
+// resetKey sets the related primary key and clears any loaded object, also
+// for the same key.
+func (o *O2O[T]) resetKey(key any) {
 	o.key = normalizeKeyValue(key)
 	o.obj = nil
 	o.loaded = false
@@ -272,10 +283,10 @@ func shareWithCachedChildren(m *Model, sv reflect.Value) {
 	}
 }
 
-// relationLoader is implemented by *FK[T] and *O2O[T] to set a key or a loaded
-// object with a key of any type.
+// relationLoader is implemented by *FK[T], *O2O[T] and *AnyFK to set a key or
+// a loaded object with a key of any type.
 type relationLoader interface {
-	SetKey(key any)
+	resetKey(key any)
 	setLoadedObject(obj any, key any)
 	setKeyField(attr string)
 }
@@ -313,7 +324,7 @@ func keyFieldAttr(f *Field) string {
 // object.
 func setForwardKey(elem reflect.Value, f *Field, key any) {
 	if loader, ok := elem.FieldByIndex(f.Index).Addr().Interface().(relationLoader); ok {
-		loader.SetKey(key)
+		loader.resetKey(key)
 		stampRelation(loader, f)
 	}
 }

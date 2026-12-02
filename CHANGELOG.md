@@ -2097,6 +2097,12 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - **BREAKING**: `AdminSite.LoginConfirmAllowed` is removed. Set
   `AdminSite.LoginForm` to a form whose `ConfirmLoginAllowed` checks the
   user instead.
+- **BREAKING**: `SetKey` and `SetPK` of `orm.FK[T]`, `orm.O2O[T]` and
+  `orm.AnyFK` keep the loaded object when they set the key the relation
+  already holds, as Django keeps the cached instance when the same value is
+  assigned to the `_id` attribute. A nil key or a different key still clears
+  it. Code that sets the same key to force `Fetch` to query again calls
+  `SetKey(nil)` first.
 
 - **BREAKING**: `auth.LogoutRequest` returns the error of a receiver of
   `auth.UserLoggedOut`, and the user stays logged in. `LogoutView` answers
