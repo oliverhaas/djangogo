@@ -457,100 +457,91 @@ func TestExpressionsObjectUpdate(t *testing.T) {
 	})
 }
 
-// Django inserts name=Lower(Value("UPPER")). Func and Lower are out of scope
-// and a struct field cannot hold an expression, so the port saves the lower
-// cased Go string and checks it through a re-read.
-//
 // Ported from Django: tests/expressions/tests.py::BasicExpressionsTests.test_new_object_save
+//
+// Go: orm.Assign hands Save the expression that Django assigns to the
+// attribute.
 func TestExpressionsNewObjectSave(t *testing.T) {
 	djangotest.EachDB(t, expModels(), func(t *testing.T, db *orm.DB) {
 		fx := expSetUpBasic(t, db)
 		ctx := context.Background()
-		testCo := expCompany{
-			Name: strings.ToLower("UPPER"), NumEmployees: 32, NumChairs: 1, CEO: fkTo[expEmployee](fx.max.ID),
-		}
-		if err := orm.Query[expCompany](db).Save(ctx, &testCo); err != nil {
+		testCo := expCompany{NumEmployees: 32, NumChairs: 1, CEO: fkTo[expEmployee](fx.max.ID)}
+		err := orm.Query[expCompany](db).Save(ctx, &testCo, orm.Assign("name", orm.Lower(orm.Value("UPPER"))))
+		if err != nil {
 			t.Fatalf("Save: %v", err)
 		}
-		got, err := orm.Query[expCompany](db).Get(ctx, "pk", testCo.ID)
-		if err != nil {
-			t.Fatalf("Get: %v", err)
+		if err := orm.Query[expCompany](db).RefreshFromDB(ctx, &testCo); err != nil {
+			t.Fatalf("RefreshFromDB: %v", err)
 		}
-		djangotest.AssertEqual(t, got.Name, "upper")
+		djangotest.AssertEqual(t, testCo.Name, "upper")
 	})
 }
 
-// Django inserts name=Lower(Value("UPPER")). The port creates the object with
-// the lower cased Go string, for the reasons of test_new_object_save.
-//
 // Ported from Django: tests/expressions/tests.py::BasicExpressionsTests.test_new_object_create
+//
+// Go: orm.Assign hands Create the expression that Django passes to create.
 func TestExpressionsNewObjectCreate(t *testing.T) {
 	djangotest.EachDB(t, expModels(), func(t *testing.T, db *orm.DB) {
 		fx := expSetUpBasic(t, db)
-		testCo := create(t, db, &expCompany{
-			Name: strings.ToLower("UPPER"), NumEmployees: 32, NumChairs: 1, CEO: fkTo[expEmployee](fx.max.ID),
-		})
-		got, err := orm.Query[expCompany](db).Get(context.Background(), "pk", testCo.ID)
+		ctx := context.Background()
+		testCo := expCompany{NumEmployees: 32, NumChairs: 1, CEO: fkTo[expEmployee](fx.max.ID)}
+		err := orm.Query[expCompany](db).Create(ctx, &testCo, orm.Assign("name", orm.Lower(orm.Value("UPPER"))))
 		if err != nil {
-			t.Fatalf("Get: %v", err)
+			t.Fatalf("Create: %v", err)
 		}
-		djangotest.AssertEqual(t, got.Name, "upper")
+		if err := orm.Query[expCompany](db).RefreshFromDB(ctx, &testCo); err != nil {
+			t.Fatalf("RefreshFromDB: %v", err)
+		}
+		djangotest.AssertEqual(t, testCo.Name, "upper")
 	})
 }
 
-// Django creates a company with num_employees=Max(Value(1)). A struct field
-// cannot hold an aggregate, so the port assigns the aggregate in an Update,
-// which rejects it the same way.
-//
 // Ported from Django: tests/expressions/tests.py::BasicExpressionsTests.test_object_create_with_aggregate
 func TestExpressionsObjectCreateWithAggregate(t *testing.T) {
 	djangotest.EachDB(t, expModels(), func(t *testing.T, db *orm.DB) {
-		fx := expSetUpBasic(t, db)
-		_, err := orm.Query[expCompany](db).Filter("pk", fx.gmbh.ID).
-			Update(context.Background(), "num_employees", orm.Max(orm.Value(1)))
-		assertErrorContains(t, err, "ggregate functions are not allowed in this query")
+		ctx := context.Background()
+		ceo := create(t, db, &expEmployee{Firstname: "Just", Lastname: "Doit", Salary: 30})
+		company := expCompany{Name: "Company", NumChairs: 1, CEO: fkTo[expEmployee](ceo.ID)}
+		err := orm.Query[expCompany](db).Create(ctx, &company, orm.Assign("num_employees", orm.Max(orm.Value(1))))
+		assertFieldError(t, err, "ggregate functions are not allowed in this query")
 	})
 }
 
 // Django cannot assign F("ceo") to a foreign key attribute (a ValueError), and
-// the typed FK of Go cannot either, so that part has no port. The queryset
-// update of point_of_contact is checked in test_update_with_fk. The
-// name=F("ceo__lastname") assignment is an Update on the primary key.
+// the typed FK of Go cannot either, so that part has no port.
 //
 // Ported from Django: tests/expressions/tests.py::BasicExpressionsTests.test_object_update_fk
 func TestExpressionsObjectUpdateFK(t *testing.T) {
 	djangotest.EachDB(t, expModels(), func(t *testing.T, db *orm.DB) {
 		fx := expSetUpBasic(t, db)
 		ctx := context.Background()
-		testGmbh, err := orm.Query[expCompany](db).Get(ctx, "pk", fx.gmbh.ID)
+		qs := orm.Query[expCompany](db)
+		testGmbh, err := qs.Get(ctx, "pk", fx.gmbh.ID)
 		if err != nil {
 			t.Fatalf("Get: %v", err)
 		}
 		testGmbh.PointOfContact = fkTo[expEmployee](fx.max.ID)
-		if err := orm.Query[expCompany](db).Save(ctx, &testGmbh); err != nil {
+		if err := qs.Save(ctx, &testGmbh); err != nil {
 			t.Fatalf("Save: %v", err)
 		}
-		_, err = orm.Query[expCompany](db).Filter("pk", testGmbh.ID).Update(ctx, "name", orm.F("ceo__lastname"))
+		err = qs.Save(ctx, &testGmbh, orm.Assign("name", orm.F("ceo__lastname")))
 		assertFieldError(t, err, "oined field references are not permitted in this query")
 	})
 }
 
-// Django raises a ValueError when an unsaved object holds an F expression and
-// is saved: F() can only update, not insert. A struct field cannot hold an
-// expression, so no Go code can insert one. The port asserts what remains:
-// an Update with an F expression on the primary key of an unsaved object
-// (primary key 0) touches no row and inserts none.
-//
 // Ported from Django: tests/expressions/tests.py::BasicExpressionsTests.test_object_update_unsaved_objects
 func TestExpressionsObjectUpdateUnsavedObjects(t *testing.T) {
 	djangotest.EachDB(t, expModels(), func(t *testing.T, db *orm.DB) {
 		fx := expSetUpBasic(t, db)
+		ctx := context.Background()
+		qs := orm.Query[expCompany](db)
 		acme := expCompany{
 			Name: "The Acme Widget Co.", NumEmployees: 12, NumChairs: 5, CEO: fkTo[expEmployee](fx.max.ID),
 		}
-		expUpdate(t, orm.Query[expCompany](db).Filter("pk", acme.ID), 0,
-			"num_employees", orm.F("num_employees").Add(16))
-		djangotest.AssertEqual(t, mustCount(t, orm.Query[expCompany](db)), 3)
+		err := qs.Save(ctx, &acme, orm.Assign("num_employees", orm.F("num_employees").Add(16)))
+		assertErrorContains(t, err, `.num_employees: F() expressions can only be used to update, not to insert`)
+		err = qs.Save(ctx, &acme, orm.Assign("name", orm.Lower(orm.F("name"))))
+		assertErrorContains(t, err, `.name: F() expressions can only be used to update, not to insert`)
 	})
 }
 

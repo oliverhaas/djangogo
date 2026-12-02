@@ -923,32 +923,39 @@ func (subColNode) aggregate() bool { return false }
 // readsJoin reports whether n reads a column of a joined table, as opposed to
 // the base table of the query.
 func readsJoin(n sqlNode) bool {
+	return readsColumn(n, func(c colNode) bool { return c.join.parent != nil })
+}
+
+// readsColumn reports whether n reads a column that match accepts. A
+// subquery counts through the columns of the outer query that it reads.
+func readsColumn(n sqlNode, match func(colNode) bool) bool {
+	reads := func(x sqlNode) bool { return readsColumn(x, match) }
 	switch n := n.(type) {
 	case colNode:
-		return n.join.parent != nil
+		return match(n)
 	case binaryNode:
-		return readsJoin(n.left) || readsJoin(n.right)
+		return reads(n.left) || reads(n.right)
 	case aggNode:
-		return n.arg != nil && readsJoin(n.arg)
+		return n.arg != nil && reads(n.arg)
 	case transformNode:
-		return readsJoin(n.inner)
+		return reads(n.inner)
 	case funcNode:
-		return readsJoin(n.arg)
+		return reads(n.arg)
 	case callNode, concatNode, convertNode, caseNode, truncNode, jsonKeyNode:
-		return slices.ContainsFunc(nodeParts(n), readsJoin)
+		return slices.ContainsFunc(nodeParts(n), reads)
 	case condNode:
-		return slices.ContainsFunc(n.where.operands(), readsJoin)
+		return slices.ContainsFunc(n.where.operands(), reads)
 	case typedNode:
-		return readsJoin(n.node)
+		return reads(n.node)
 	case notNode:
-		return readsJoin(n.inner)
+		return reads(n.inner)
 	case subqueryNode:
-		return slices.ContainsFunc(n.refs, func(r outerRef) bool { return readsJoin(r.node) })
+		return slices.ContainsFunc(n.refs, func(r outerRef) bool { return reads(r.node) })
 	case windowNode:
-		return readsJoin(n.source) || slices.ContainsFunc(n.partition, readsJoin) ||
-			slices.ContainsFunc(n.order, func(o orderItem) bool { return readsJoin(o.node) })
+		return reads(n.source) || slices.ContainsFunc(n.partition, reads) ||
+			slices.ContainsFunc(n.order, func(o orderItem) bool { return reads(o.node) })
 	case windowFuncNode:
-		return slices.ContainsFunc(n.args, readsJoin)
+		return slices.ContainsFunc(n.args, reads)
 	default:
 		return false
 	}

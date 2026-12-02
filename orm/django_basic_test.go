@@ -523,6 +523,39 @@ func TestBasicTicket20278(t *testing.T) {
 // These two call the private method _is_pk_set. A Go object whose key holds
 // its zero value has no key, where Django sets the key 0.
 
+// Ported from Django: tests/basic/tests.py::ModelTest.test_save_expressions
+//
+// Go: a struct field cannot hold an expression, so orm.Assign hands Save the
+// expression of the field. Save writes the stored value into the struct.
+// PostgreSQL and SQLite return it from the INSERT and the UPDATE, so Save
+// runs one query each time and reading the field runs none.
+func TestBasicSaveExpressions(t *testing.T) {
+	djangotest.EachDB(t, basModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		qs := orm.Query[basArticle](db)
+		article := &basArticle{}
+		djangotest.AssertNumQueries(t, db, 1, func() {
+			if err := qs.Save(ctx, article, orm.Assign("pub_date", orm.Now())); err != nil {
+				t.Fatalf("Save: %v", err)
+			}
+		})
+		first := article.PubDate
+		if first.IsZero() {
+			t.Fatal("Save left pub_date zero")
+		}
+		// Sleep slightly to ensure a different database level NOW().
+		time.Sleep(100 * time.Millisecond)
+		djangotest.AssertNumQueries(t, db, 1, func() {
+			if err := qs.Save(ctx, article, orm.Assign("pub_date", orm.Now())); err != nil {
+				t.Fatalf("Save: %v", err)
+			}
+		})
+		if !article.PubDate.After(first) {
+			t.Errorf("pub_date %v is not after %v", article.PubDate, first)
+		}
+	})
+}
+
 // Ported from Django: tests/basic/tests.py::ModelLookupTest.test_all_lookup
 func TestBasicAllLookup(t *testing.T) {
 	djangotest.EachDB(t, basModels(), func(t *testing.T, db *orm.DB) {

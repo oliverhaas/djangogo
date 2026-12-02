@@ -70,12 +70,20 @@ func runAfterSave(ctx context.Context, v reflect.Value, created bool) error {
 // file fields is stored (see FieldFile). An auto primary key that is
 // zero is assigned by the database and written back into obj; a non-zero one
 // is inserted as given. PreSave and PostSave handlers are fired.
-func (qs *QuerySet[T]) Create(ctx context.Context, obj *T) error {
+//
+// Create saves with ForceInsert, as Django's create() saves with
+// force_insert, and takes the other options of Save that an insert allows:
+// ForceInsert with the ancestors to insert, and Assign.
+func (qs *QuerySet[T]) Create(ctx context.Context, obj *T, opts ...SaveOption) error {
 	qs = qs.forWrite()
 	if qs.q.err != nil {
 		return qs.q.err
 	}
-	return createObject(ctx, qs.q.db, qs.q.model, reflect.ValueOf(obj).Elem())
+	v := reflect.ValueOf(obj).Elem()
+	if len(opts) == 0 {
+		return createObject(ctx, qs.q.db, qs.q.model, v)
+	}
+	return saveObject(ctx, qs.q.db, qs.q.model, v, append([]SaveOption{ForceInsert()}, opts...))
 }
 
 // createObject is Create of the struct v, an instance of m.
@@ -83,24 +91,31 @@ func createObject(ctx context.Context, db *DB, m *Model, v reflect.Value) error 
 	if err := runBeforeSave(ctx, v); err != nil {
 		return err
 	}
-	return insertNew(ctx, db, m, v, nil)
+	return insertNew(ctx, db, m, v, saveExtras{})
+}
+
+// saveExtras holds what the options of Save add to the statements that write
+// the tables of an object: the ancestors that ForceInsert names, whose
+// tables get an INSERT without an UPDATE first, and the expressions of
+// Assign by field.
+type saveExtras struct {
+	insertInto map[*Model]bool
+	exprs      map[*Field]sqlNode
 }
 
 // insertNew is Create of the struct v, an instance of m, after BeforeSave.
-// forced holds the ancestors whose tables get an INSERT without an UPDATE
-// first (see ForceInsert).
-func insertNew(ctx context.Context, db *DB, m *Model, v reflect.Value, forced map[*Model]bool) error {
+func insertNew(ctx context.Context, db *DB, m *Model, v reflect.Value, x saveExtras) error {
 	// PreSave runs first, so that a handler can still change the object.
 	if err := fireSaveSignal(ctx, preSave, v); err != nil {
 		return err
 	}
-	return insertFrom(ctx, db, m, v, 0, true, forced)
+	return insertFrom(ctx, db, m, v, 0, true, x)
 }
 
 // insertFrom inserts the struct v, an instance of m, into the tables of m
 // from the one at index from of Model.tableParts on, with insertParts, and
 // runs PostSave and AfterSave with Created set.
-func insertFrom(ctx context.Context, db *DB, m *Model, v reflect.Value, from int, update bool, forced map[*Model]bool) error {
+func insertFrom(ctx context.Context, db *DB, m *Model, v reflect.Value, from int, update bool, x saveExtras) error {
 	if err := syncLoadedRelations(db.Registry(), m, v, "save"); err != nil {
 		return err
 	}
@@ -121,7 +136,7 @@ func insertFrom(ctx context.Context, db *DB, m *Model, v reflect.Value, from int
 			return err
 		}
 	}
-	if err := db.insertParts(ctx, m, v, from, update, forced); err != nil {
+	if err := db.insertParts(ctx, m, v, from, update, x); err != nil {
 		db.markForRollbackOnError(ctx, err)
 		return err
 	}
@@ -138,6 +153,13 @@ type saveConfig struct {
 	forceInsert bool
 	insertInto  []any
 	forceUpdate bool
+	assigned    []assignment
+}
+
+// assignment is an expression that Assign gives a field.
+type assignment struct {
+	key   string
+	value Expr
 }
 
 // SaveOption is an optional argument of Save.
@@ -149,6 +171,71 @@ type SaveOption func(*saveConfig)
 // ErrNotUpdated.
 func UpdateFields(keys ...string) SaveOption {
 	return func(c *saveConfig) { c.updateFields = append(c.updateFields, keys...) }
+}
+
+// Assign makes Save write the value of the expression value to the column
+// of the field key in place of the value of the struct field, as Django saves
+// an expression assigned to a model attribute:
+//
+//	qs.Save(ctx, &article, orm.Assign("pub_date", orm.Now()))
+//	qs.Save(ctx, &article, orm.Assign("views", orm.F("views").Add(1)))
+//
+// Save writes the stored value back into the struct field, which the INSERT
+// or UPDATE returns. An expression reads the columns of the table that holds
+// the field. An INSERT cannot read them: Save refuses F() for a new row, as
+// Django does. Aggregates and window expressions are refused, and so are
+// fields across a relation. The field must not be the primary key or a
+// generated field, and with UpdateFields it must be one of the named fields.
+func Assign(key string, value Expr) SaveOption {
+	return func(c *saveConfig) { c.assigned = append(c.assigned, assignment{key: key, value: value}) }
+}
+
+// assignedNodes resolves the expressions that Assign gives the fields of m,
+// each against the table that holds its field, as the UPDATE of that table
+// does. updateKeys are the keys of UpdateFields, which must name each
+// assigned field.
+func assignedNodes(db *DB, m *Model, assigned []assignment, updateKeys []string) (map[*Field]sqlNode, error) {
+	if len(assigned) == 0 {
+		return nil, nil
+	}
+	exprs := make(map[*Field]sqlNode, len(assigned))
+	compilers := make(map[*Model]*compiler)
+	for _, a := range assigned {
+		f, ok := lookupField(m, a.key)
+		if !ok || f.PrimaryKey || f.Generated != nil {
+			return nil, &FieldError{
+				Model:   m.Name(),
+				Message: "cannot assign an expression to " + a.key + ": Assign needs a concrete field that is not a primary key or generated",
+			}
+		}
+		if len(updateKeys) > 0 && !slices.ContainsFunc(updateKeys, func(key string) bool {
+			named, ok := lookupField(m, key)
+			return ok && named == f
+		}) {
+			return nil, &FieldError{
+				Model:   m.Name(),
+				Message: "cannot assign an expression to " + a.key + ": UpdateFields does not name it",
+			}
+		}
+		owner := m.ConcreteModel()
+		if f.inheritedFrom != nil {
+			owner = f.inheritedFrom
+		}
+		c := compilers[owner]
+		if c == nil {
+			var err error
+			if c, err = newQuery(db, owner).compile(); err != nil {
+				return nil, err
+			}
+			compilers[owner] = c
+		}
+		n, err := c.assignedValue(f, a.value)
+		if err != nil {
+			return nil, err
+		}
+		exprs[f] = n
+	}
+	return exprs, nil
 }
 
 // ForceInsert makes Save insert the object as a new row without an UPDATE
@@ -234,7 +321,7 @@ func forcedInserts(reg *Registry, m *Model, members []any) (map[*Model]bool, err
 //
 // The options ForceInsert, ForceUpdate and UpdateFields change this, and
 // Meta.SelectOnSave checks with a SELECT that the row exists before the
-// UPDATE.
+// UPDATE. Assign saves an expression in place of the value of a field.
 //
 // Save is the per-object path. Update on a queryset writes only the fields it
 // is given, to every matching row, without stamps or signals.
@@ -268,12 +355,16 @@ func saveObject(ctx context.Context, db *DB, m *Model, v reflect.Value, opts []S
 		}
 		cfg.forceInsert = true
 	}
+	exprs, err := assignedNodes(db, m, cfg.assigned, cfg.updateFields)
+	if err != nil {
+		return err
+	}
 	if cfg.forceInsert {
 		forced, err := forcedInserts(db.Registry(), m, cfg.insertInto)
 		if err != nil {
 			return err
 		}
-		return insertNew(ctx, db, m, v, forced)
+		return insertNew(ctx, db, m, v, saveExtras{insertInto: forced, exprs: exprs})
 	}
 	fields, err := saveFields(m, cfg.updateFields)
 	if err != nil {
@@ -282,7 +373,7 @@ func saveObject(ctx context.Context, db *DB, m *Model, v reflect.Value, opts []S
 	forced := len(cfg.updateFields) > 0
 	if deferred := deferredStored(m, v); !forced && len(deferred) > 0 {
 		fields = slices.DeleteFunc(fields, func(f *Field) bool {
-			return slices.Contains(deferred, attname(f)) && v.FieldByIndex(f.Index).IsZero()
+			return slices.Contains(deferred, attname(f)) && v.FieldByIndex(f.Index).IsZero() && exprs[f] == nil
 		})
 		forced = true
 	}
@@ -307,7 +398,7 @@ func saveObject(ctx context.Context, db *DB, m *Model, v reflect.Value, opts []S
 		own := part.only(fields)
 		var updated bool
 		if len(own) > 0 || len(cfg.updateFields) == 0 {
-			updated, err = db.updatePart(ctx, m, part, v, own, forced || cfg.forceUpdate)
+			updated, err = db.updatePart(ctx, m, part, v, own, forced || cfg.forceUpdate, exprs)
 			if err != nil {
 				db.markForRollbackOnError(ctx, err)
 				return err
@@ -328,7 +419,7 @@ func saveObject(ctx context.Context, db *DB, m *Model, v reflect.Value, opts []S
 			db.markForRollbackOnError(ctx, err)
 			return err
 		}
-		return insertFrom(ctx, db, m, v, i, false, nil)
+		return insertFrom(ctx, db, m, v, i, false, saveExtras{exprs: exprs})
 	}
 	markLoaded(m, v, fields)
 	return runAfterSave(ctx, v, false)
@@ -368,19 +459,21 @@ func saveFields(m *Model, keys []string) ([]*Field, error) {
 // there are no fields. It reports whether the row exists. With
 // Meta.SelectOnSave of m and an update that is not forced, Django's
 // _do_update checks that the row exists before the UPDATE, and again when
-// the UPDATE reports no row.
-func (db *DB) updatePart(ctx context.Context, m *Model, part tablePart, v reflect.Value, fields []*Field, forced bool) (bool, error) {
+// the UPDATE reports no row. exprs holds the expressions of Assign.
+func (db *DB) updatePart(ctx context.Context, m *Model, part tablePart, v reflect.Value, fields []*Field, forced bool,
+	exprs map[*Field]sqlNode,
+) (bool, error) {
 	fields = slices.DeleteFunc(slices.Clone(fields), (*Field).IsGenerated)
 	if len(fields) == 0 {
 		return db.rowExists(ctx, m, part, v)
 	}
 	if !m.selectOnSave || forced {
-		return db.updateRow(ctx, m, part, v, fields)
+		return db.updateRow(ctx, m, part, v, fields, exprs)
 	}
 	if exists, err := db.rowExists(ctx, m, part, v); err != nil || !exists {
 		return false, err
 	}
-	if updated, err := db.updateRow(ctx, m, part, v, fields); err != nil || updated {
+	if updated, err := db.updateRow(ctx, m, part, v, fields, exprs); err != nil || updated {
 		return updated, err
 	}
 	return db.rowExists(ctx, m, part, v)
@@ -389,17 +482,17 @@ func (db *DB) updatePart(ctx context.Context, m *Model, part tablePart, v reflec
 // insertParts inserts v into the tables of m from the one at index from of
 // Model.tableParts on. With update, the table of an ancestor whose key v
 // sets is updated instead when it has a row of that key, as Django's
-// _save_parents does for an object created with its key, unless forced
-// holds the ancestor or its key has a default: Django skips the UPDATE of
-// a new object whose key has a default. The tables after an INSERT get an
+// _save_parents does for an object created with its key, unless ForceInsert
+// names the ancestor or its key has a default: Django skips the UPDATE of a
+// new object whose key has a default. The tables after an INSERT get an
 // INSERT as well.
-func (db *DB) insertParts(ctx context.Context, m *Model, v reflect.Value, from int, update bool, forced map[*Model]bool) error {
+func (db *DB) insertParts(ctx context.Context, m *Model, v reflect.Value, from int, update bool, x saveExtras) error {
 	parts := m.tableParts()
 	for i := from; i < len(parts); i++ {
 		part := parts[i]
-		if update && i < len(parts)-1 && !forced[part.model] && !part.pk.HasDefault && part.pk.DBDefault == nil &&
+		if update && i < len(parts)-1 && !x.insertInto[part.model] && !part.pk.HasDefault && part.pk.DBDefault == nil &&
 			!pkFieldIsZero(part.pk, v.FieldByIndex(part.pk.Index)) {
-			updated, err := db.updatePart(ctx, m, part, v, part.nonKey(), false)
+			updated, err := db.updatePart(ctx, m, part, v, part.nonKey(), false, x.exprs)
 			if err != nil {
 				return err
 			}
@@ -408,7 +501,7 @@ func (db *DB) insertParts(ctx context.Context, m *Model, v reflect.Value, from i
 			}
 		}
 		update = false
-		if err := db.insert(ctx, m, part, []reflect.Value{v}, false); err != nil {
+		if err := db.insert(ctx, m, part, []reflect.Value{v}, false, x.exprs); err != nil {
 			return err
 		}
 	}
@@ -419,8 +512,11 @@ func (db *DB) insertParts(ctx context.Context, m *Model, v reflect.Value, from i
 // of part with v's key. It reports whether such a row exists. The generated
 // fields of the table whose expressions read one of fields get the values
 // that the database computes, where it can return them, as Django's
-// _save_table returns them.
-func (db *DB) updateRow(ctx context.Context, m *Model, part tablePart, v reflect.Value, fields []*Field) (bool, error) {
+// _save_table returns them. A field of exprs gets its expression, and its
+// stored value is returned the same way.
+func (db *DB) updateRow(ctx context.Context, m *Model, part tablePart, v reflect.Value, fields []*Field,
+	exprs map[*Field]sqlNode,
+) (bool, error) {
 	w := newSQLWriter(db.dialect)
 	w.write("UPDATE ")
 	w.ident(part.model.Table())
@@ -431,6 +527,10 @@ func (db *DB) updateRow(ctx context.Context, m *Model, part tablePart, v reflect
 		}
 		w.ident(f.Column)
 		w.write(" = ")
+		if n, ok := exprs[f]; ok {
+			n.render(w)
+			continue
+		}
 		arg, err := bindField(db.dialect, f, v.FieldByIndex(f.Index).Interface())
 		if err != nil {
 			return false, fmt.Errorf("orm: update %s: %w", m.Name(), err)
@@ -452,6 +552,11 @@ func (db *DB) updateRow(ctx context.Context, m *Model, part tablePart, v reflect
 	returning, err := generatedReading(part, fields)
 	if err != nil {
 		return false, fmt.Errorf("orm: update %s: %w", m.Name(), err)
+	}
+	for _, f := range fields {
+		if exprs[f] != nil {
+			returning = append(returning, f)
+		}
 	}
 	if len(returning) > 0 && db.dialect.SupportsReturning() {
 		return db.updateReturning(ctx, m, v, returning, w)
@@ -504,15 +609,25 @@ func (db *DB) updateReturning(ctx context.Context, m *Model, v reflect.Value, re
 // the generated keys are written back into the structs, where the dialect
 // can return them. A field that leaves its column to its database default
 // gets the returned value too. With ignoreConflicts a row that violates a
-// constraint is skipped and nothing is written back.
-func (db *DB) insert(ctx context.Context, m *Model, part tablePart, objs []reflect.Value, ignoreConflicts bool) error {
+// constraint is skipped and nothing is written back. A field of exprs, the
+// expressions of Assign for a single object, gets its expression and the
+// stored value.
+func (db *DB) insert(ctx context.Context, m *Model, part tablePart, objs []reflect.Value, ignoreConflicts bool,
+	exprs map[*Field]sqlNode,
+) error {
 	if len(objs) == 0 {
 		return nil
 	}
 	d := db.dialect
 	pk := part.pk
 	generated := pk != nil && pk.Kind == KindAuto && objs[0].FieldByIndex(pk.Index).IsZero()
-	fields := insertFields(part, objs, generated)
+	fields := insertFields(part, objs, generated, exprs)
+	for _, f := range fields {
+		if n, ok := exprs[f]; ok && readsColumn(n, func(colNode) bool { return true }) {
+			return fmt.Errorf("orm: failed to insert expression on %s.%s: F() expressions can only be used to update, not to insert",
+				m.Label(), f.Attr)
+		}
+	}
 
 	w := newSQLWriter(d)
 	w.write("INSERT INTO ")
@@ -522,7 +637,7 @@ func (db *DB) insert(ctx context.Context, m *Model, part tablePart, objs []refle
 			return fmt.Errorf("orm: insert %s: a model without columns to insert is created one row at a time", m.Name())
 		}
 		w.write(" DEFAULT VALUES")
-	} else if err := writeInsertValues(w, fields, objs); err != nil {
+	} else if err := writeInsertValues(w, fields, objs, exprs); err != nil {
 		return fmt.Errorf("orm: insert %s: %w", m.Name(), err)
 	}
 	// A row of defaults has no value that could conflict.
@@ -536,7 +651,7 @@ func (db *DB) insert(ctx context.Context, m *Model, part tablePart, objs []refle
 			returning = append(returning, pk)
 		}
 		for _, f := range part.fields {
-			if f.DBDefault != nil || f.Generated != nil {
+			if f.DBDefault != nil || f.Generated != nil || exprs[f] != nil && slices.Contains(fields, f) {
 				returning = append(returning, f)
 			}
 		}
@@ -570,8 +685,8 @@ func (db *DB) insert(ctx context.Context, m *Model, part tablePart, objs []refle
 // names: all but a generated key, the generated fields and a column that
 // every row leaves to its database default. Such a column stays when it is
 // the last one of an insert of several rows, which DEFAULT VALUES cannot
-// write.
-func insertFields(part tablePart, objs []reflect.Value, generated bool) []*Field {
+// write, and when exprs gives it an expression.
+func insertFields(part tablePart, objs []reflect.Value, generated bool, exprs map[*Field]sqlNode) []*Field {
 	all := make([]*Field, 0, len(part.fields))
 	for _, f := range part.fields {
 		if generated && f == part.pk || f.Generated != nil {
@@ -582,7 +697,7 @@ func insertFields(part tablePart, objs []reflect.Value, generated bool) []*Field
 	fields := make([]*Field, 0, len(all))
 	for i, f := range all {
 		others := len(fields) + len(all) - i - 1
-		if (len(objs) == 1 || others > 0) && allUseDBDefault(f, objs) {
+		if (len(objs) == 1 || others > 0) && exprs[f] == nil && allUseDBDefault(f, objs) {
 			continue
 		}
 		fields = append(fields, f)
@@ -607,8 +722,9 @@ func allUseDBDefault(f *Field, objs []reflect.Value) bool {
 // writeInsertValues writes the column list and the VALUES rows of an insert
 // of the fields of objs. A row that leaves a column to its database default
 // writes DEFAULT, or the default itself on a dialect without the keyword in
-// a VALUES list, as Django's DatabaseDefault does.
-func writeInsertValues(w *sqlWriter, fields []*Field, objs []reflect.Value) error {
+// a VALUES list, as Django's DatabaseDefault does. A field of exprs gets its
+// expression.
+func writeInsertValues(w *sqlWriter, fields []*Field, objs []reflect.Value, exprs map[*Field]sqlNode) error {
 	w.write(" (")
 	for i, f := range fields {
 		if i > 0 {
@@ -627,6 +743,10 @@ func writeInsertValues(w *sqlWriter, fields []*Field, objs []reflect.Value) erro
 		for i, f := range fields {
 			if i > 0 {
 				w.write(", ")
+			}
+			if n, ok := exprs[f]; ok {
+				n.render(w)
+				continue
 			}
 			fv := obj.FieldByIndex(f.Index)
 			if !f.usesDBDefault(fv) {

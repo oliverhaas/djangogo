@@ -2030,6 +2030,12 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   not report the rows it matched.
 - `orm.ErrNotUpdated`, Django's `NotUpdated`: the error of `Save` with
   `ForceUpdate` or `UpdateFields` that matches no row wraps it.
+- `orm.Assign(key, expr)`, a save option that writes an expression to a
+  field, as Django saves an expression assigned to a model attribute, such as
+  `Save(ctx, &article, orm.Assign("pub_date", orm.Now()))`. The INSERT or
+  UPDATE returns the stored value into the struct. An insert refuses `F()`,
+  as in Django. `QuerySet.Create` takes save options too, for `Assign` and
+  `ForceInsert`.
 
 ### Changed
 
