@@ -296,7 +296,9 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
   when the template compiles. An inclusion tag takes the name of its
   template, not a compiled template.
 - **Forms:** no localization and no custom
-  renderers. The widget options of `ModelChoiceField` and `ModelMultipleChoiceField` do
+  renderers; `SelectDateWidget.DateFormat` and `InputFormat` take the place
+  of the date formats of a locale. A `<legend>` has no `for` attribute, which
+  HTML does not allow on it. The widget options of `ModelChoiceField` and `ModelMultipleChoiceField` do
   not carry the model instance, and a `limit_choices_to` function runs on each
   query of the options, where Django runs it once per form.
 - **File uploads:** net/http parses multipart bodies. A request keeps up to

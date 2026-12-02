@@ -159,3 +159,18 @@ func TestHiddenInputFieldset(t *testing.T) {
 	assertHTMLEqual(t, widgetFieldHTML(forms.NewCharField(forms.UseWidget(w))),
 		`<input type="hidden" name="field" id="id_field">`)
 }
+
+// Ported from Django: tests/forms_tests/widget_tests/test_colorinput.py::ColorInputTest.test_render
+func TestColorInputRender(t *testing.T) {
+	widgetCheckHTML(t, forms.ColorInput{}, "color", "", nil, `<input type='color' name='color'>`)
+}
+
+// Ported from Django: tests/forms_tests/widget_tests/test_searchinput.py::SearchInputTest.test_render
+func TestSearchInputRender(t *testing.T) {
+	widgetCheckHTML(t, forms.SearchInput{}, "search", "", nil, `<input type="search" name="search">`)
+}
+
+// Ported from Django: tests/forms_tests/widget_tests/test_telinput.py::TelInputTest.test_render
+func TestTelInputRender(t *testing.T) {
+	widgetCheckHTML(t, forms.TelInput{}, "telephone", "", nil, `<input type="tel" name="telephone">`)
+}

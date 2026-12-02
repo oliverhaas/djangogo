@@ -522,3 +522,42 @@ func (f *UUIDField) ToGo(value any) (any, error) {
 	}
 	return hex[:8] + "-" + hex[8:12] + "-" + hex[12:16] + "-" + hex[16:20] + "-" + hex[20:], nil
 }
+
+// ComboField is a field whose value passes the Clean of each of its fields
+// in turn, Django's ComboField:
+//
+//	forms.NewComboField([]forms.Field{forms.NewCharField(forms.MaxLength(20)), forms.NewEmailField()})
+type ComboField struct {
+	BaseField
+	// Fields clean the value in turn; each gets the value that the one
+	// before returned.
+	Fields []Field
+}
+
+// NewComboField returns a ComboField over fields. The fields become
+// optional: the ComboField itself rejects an empty value when it is
+// required.
+func NewComboField(fields []Field, opts ...FieldOption) *ComboField {
+	f := &ComboField{Fields: fields}
+	f.Init(f, TextInput{}, nil, opts...)
+	for _, sub := range fields {
+		sub.Base().Required = false
+	}
+	return f
+}
+
+// Clean implements Field: the checks of the ComboField, then the Clean of
+// each of its fields.
+func (f *ComboField) Clean(value any) (any, error) {
+	if _, err := f.BaseField.Clean(value); err != nil {
+		return nil, err
+	}
+	for _, sub := range f.Fields {
+		v, err := sub.Clean(value)
+		if err != nil {
+			return nil, err
+		}
+		value = v
+	}
+	return value, nil
+}

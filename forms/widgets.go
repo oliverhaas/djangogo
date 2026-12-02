@@ -240,6 +240,51 @@ func (w URLInput) Render(name string, value any, attrs Attrs) string {
 // Attributes implements Widget.
 func (w URLInput) Attributes() Attrs { return w.Attrs }
 
+// ColorInput is <input type="color">.
+type ColorInput struct {
+	widgetDefaults
+	// Attrs are the widget's HTML attributes.
+	Attrs Attrs
+}
+
+// Render implements Widget.
+func (w ColorInput) Render(name string, value any, attrs Attrs) string {
+	return renderInput("color", name, value, w.Attrs, attrs)
+}
+
+// Attributes implements Widget.
+func (w ColorInput) Attributes() Attrs { return w.Attrs }
+
+// SearchInput is <input type="search">.
+type SearchInput struct {
+	widgetDefaults
+	// Attrs are the widget's HTML attributes.
+	Attrs Attrs
+}
+
+// Render implements Widget.
+func (w SearchInput) Render(name string, value any, attrs Attrs) string {
+	return renderInput("search", name, value, w.Attrs, attrs)
+}
+
+// Attributes implements Widget.
+func (w SearchInput) Attributes() Attrs { return w.Attrs }
+
+// TelInput is <input type="tel">.
+type TelInput struct {
+	widgetDefaults
+	// Attrs are the widget's HTML attributes.
+	Attrs Attrs
+}
+
+// Render implements Widget.
+func (w TelInput) Render(name string, value any, attrs Attrs) string {
+	return renderInput("tel", name, value, w.Attrs, attrs)
+}
+
+// Attributes implements Widget.
+func (w TelInput) Attributes() Attrs { return w.Attrs }
+
 // PasswordInput is <input type="password">. The value is not rendered back
 // unless RenderValue is set, so that a password never travels to the browser
 // again after a failed submission.

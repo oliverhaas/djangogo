@@ -2093,6 +2093,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   of a model field with choices with another constructor, such as
   `forms.NewTypedMultipleChoiceField`, Django's
   `Field.formfield(choices_form_class=)`.
+- Forms: `SelectDateWidget` renders a date as three selects for the month,
+  the day and the year. `DateFormat` sets their order and `InputFormat` the
+  format of the submitted date, in place of a locale. `ComboField` cleans a
+  value with each of its fields in turn. `ColorInput`, `SearchInput` and
+  `TelInput` render the input types color, search and tel.
 
 ### Changed
 
