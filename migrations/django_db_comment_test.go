@@ -185,10 +185,6 @@ func TestSchemaAddDBCommentCharfield(t *testing.T) {
 	})
 }
 
-// No Go counterpart: tests/schema/tests.py::SchemaTests.test_add_db_comment_generated_field
-//
-// Go: djangogo has no GeneratedField.
-
 // Ported from Django: tests/schema/tests.py::SchemaTests.test_add_db_comment_and_default_charfield
 func TestSchemaAddDBCommentAndDefaultCharfield(t *testing.T) {
 	djangotest.EachDB(t, nil, func(t *testing.T, db *orm.DB) {

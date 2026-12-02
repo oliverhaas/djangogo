@@ -159,7 +159,7 @@ func (e *SchemaEditor) alterM2MField(ctx context.Context, from, to *ProjectState
 // columns and unique-together constraint when its definition changed.
 func (e *SchemaEditor) syncThroughTable(ctx context.Context, state *ProjectState, oldTh, newTh *ModelState) error {
 	cur := oldTh.clone()
-	if cur.Table != newTh.Table {
+	if !e.sameTable(cur.Table, newTh.Table) {
 		if err := e.renameTableAndDerived(ctx, cur, newTh.Table); err != nil {
 			return err
 		}

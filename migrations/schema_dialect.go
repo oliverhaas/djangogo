@@ -19,7 +19,7 @@ import (
 // written into the new table from the state, and those of other tables keep
 // pointing to the table by name.
 func (e *SchemaEditor) remakeTable(ctx context.Context, state *ProjectState, oldMS, newMS *ModelState, exprs map[string]string) error {
-	tmp := "new__" + stripQuotes(newMS.Table)
+	tmp := "new__" + orm.StripQuotes(newMS.Table)
 	create, err := e.createTableSQL(state, newMS, tmp)
 	if err != nil {
 		return err
@@ -64,7 +64,7 @@ func (e *SchemaEditor) remakeTable(ctx context.Context, state *ProjectState, old
 // mode, and when the lookup finds nothing, the name PostgreSQL would give by
 // default is returned.
 func (e *SchemaEditor) constraintNames(ctx context.Context, table string, columns []string, contype string) ([]string, error) {
-	_, relname := splitIdentifier(table)
+	_, relname := orm.SplitIdentifier(table)
 	suffix := map[string]string{"u": "key", "f": "fkey", "c": "check"}[contype]
 	fallback := []string{relname + "_" + strings.Join(columns, "_") + "_" + suffix}
 	if contype == "p" {
@@ -123,11 +123,11 @@ func (e *SchemaEditor) dropAutoIncrement(ctx context.Context, table, column stri
 // BIGSERIAL column.
 func (e *SchemaEditor) serialSequence(ctx context.Context, table, column string) (string, error) {
 	if e.collecting {
-		_, relname := splitIdentifier(table)
-		return e.q(relname + "_" + stripQuotes(column) + "_seq"), nil
+		_, relname := orm.SplitIdentifier(table)
+		return e.q(relname + "_" + orm.StripQuotes(column) + "_seq"), nil
 	}
 	var seq sql.NullString
-	err := e.run.QueryRowContext(ctx, "SELECT pg_get_serial_sequence($1, $2)", e.q(table), stripQuotes(column)).Scan(&seq)
+	err := e.run.QueryRowContext(ctx, "SELECT pg_get_serial_sequence($1, $2)", e.q(table), orm.StripQuotes(column)).Scan(&seq)
 	return seq.String, err
 }
 
@@ -143,7 +143,7 @@ func (e *SchemaEditor) addAutoIncrement(ctx context.Context, table, column strin
 	if err != nil {
 		return err
 	}
-	columnLit, err := quoteValue(e.dialect, stripQuotes(column))
+	columnLit, err := quoteValue(e.dialect, orm.StripQuotes(column))
 	if err != nil {
 		return err
 	}
@@ -151,9 +151,19 @@ func (e *SchemaEditor) addAutoIncrement(ctx context.Context, table, column strin
 }
 
 // setConstraintsImmediate runs the deferred checks of the named constraints
-// now. PostgreSQL refuses to alter a table with pending checks.
-func (e *SchemaEditor) setConstraintsImmediate(ctx context.Context, names ...string) error {
-	return e.Execute(ctx, "SET CONSTRAINTS "+e.qAll(names)+" IMMEDIATE")
+// of table now. PostgreSQL refuses to alter a table with pending checks. The
+// names take the namespace of a qualified table, as in Django's
+// sql_create_column_inline_fk.
+func (e *SchemaEditor) setConstraintsImmediate(ctx context.Context, table string, names ...string) error {
+	namespace, _ := orm.SplitIdentifier(table)
+	qualified := make([]string, len(names))
+	for i, name := range names {
+		qualified[i] = e.q(name)
+		if namespace != "" {
+			qualified[i] = e.q(namespace) + "." + qualified[i]
+		}
+	}
+	return e.Execute(ctx, "SET CONSTRAINTS "+strings.Join(qualified, ", ")+" IMMEDIATE")
 }
 
 // dropConstraints drops every constraint of the given type on the column.
@@ -167,7 +177,7 @@ func (e *SchemaEditor) dropConstraints(ctx context.Context, table, column, conty
 			// The deferred checks of a foreign key run before it is
 			// dropped, so the same transaction can drop it after a change
 			// of its data, as Django's sql_delete_fk does.
-			if err := e.setConstraintsImmediate(ctx, name); err != nil {
+			if err := e.setConstraintsImmediate(ctx, table, name); err != nil {
 				return err
 			}
 		}
@@ -226,7 +236,7 @@ func (e *SchemaEditor) alterFieldPostgres(ctx context.Context, from, state *Proj
 		if err != nil {
 			return err
 		}
-		if err := e.setConstraintsImmediate(ctx, names...); err != nil {
+		if err := e.setConstraintsImmediate(ctx, table, names...); err != nil {
 			return err
 		}
 	}
@@ -310,13 +320,13 @@ func (e *SchemaEditor) alterFieldPostgres(ctx context.Context, from, state *Proj
 		}
 	}
 	if positiveCheck(newF) && !positiveCheck(oldF) {
-		name := createIndexName(table, []string{newF.Column}, "_check", maxNameLength(e.dialect))
+		name := orm.CreateIndexName(table, []string{newF.Column}, "_check", maxNameLength(e.dialect))
 		if err := e.Execute(ctx, alter+"ADD CONSTRAINT "+e.q(name)+" CHECK ("+col+" >= 0)"); err != nil {
 			return err
 		}
 	}
 	if newF.Unique && !newF.PrimaryKey && (!oldF.Unique || oldF.PrimaryKey) {
-		name := createIndexName(table, []string{newF.Column}, "_uniq", maxNameLength(e.dialect))
+		name := orm.CreateIndexName(table, []string{newF.Column}, "_uniq", maxNameLength(e.dialect))
 		if err := e.Execute(ctx, alter+"ADD CONSTRAINT "+e.q(name)+" UNIQUE ("+col+")"); err != nil {
 			return err
 		}
@@ -327,7 +337,7 @@ func (e *SchemaEditor) alterFieldPostgres(ctx context.Context, from, state *Proj
 		}
 	}
 	if becamePK {
-		name := createIndexName(table, []string{newF.Column}, "_pk", maxNameLength(e.dialect))
+		name := orm.CreateIndexName(table, []string{newF.Column}, "_pk", maxNameLength(e.dialect))
 		if err := e.Execute(ctx, alter+"ADD CONSTRAINT "+e.q(name)+" PRIMARY KEY ("+col+")"); err != nil {
 			return err
 		}
@@ -454,7 +464,7 @@ func (e *SchemaEditor) retypeColumn(ctx context.Context, table string, oldF, new
 		return err
 	}
 	if positiveCheck(newF) && !positiveCheck(oldF) {
-		name := createIndexName(table, []string{newF.Column}, "_check", maxNameLength(e.dialect))
+		name := orm.CreateIndexName(table, []string{newF.Column}, "_check", maxNameLength(e.dialect))
 		return e.Execute(ctx, alter+"ADD CONSTRAINT "+e.q(name)+" CHECK ("+col+" >= 0)")
 	}
 	return nil
@@ -491,8 +501,8 @@ func (e *SchemaEditor) addForeignKey(ctx context.Context, state *ProjectState, t
 // fkName returns the name of the FOREIGN KEY constraint of column of table
 // that refers to toTable(toColumn), Django's _fk_constraint_name.
 func fkName(d orm.Dialect, table, column, toTable, toColumn string) string {
-	_, toTable = splitIdentifier(toTable)
-	return createIndexName(table, []string{column}, "_fk_"+toTable+"_"+toColumn, maxNameLength(d))
+	_, toTable = orm.SplitIdentifier(toTable)
+	return orm.CreateIndexName(table, []string{column}, "_fk_"+toTable+"_"+toColumn, maxNameLength(d))
 }
 
 // fkConstraintName returns the name of the FOREIGN KEY constraint of the

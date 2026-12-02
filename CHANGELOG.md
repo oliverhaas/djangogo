@@ -1994,6 +1994,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   being it, and an integer key can become an auto key or the reverse. The
   next insert after the change to an auto key gets the largest existing key
   plus one.
+- `orm.SplitIdentifier` and `orm.StripQuotes`, Django's `split_identifier`
+  and `strip_quotes`, split a qualified table name such as
+  `"schema"."table"` and remove the quotes of a quoted one.
 
 ### Changed
 
@@ -2705,8 +2708,12 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - A table name that was already quoted, such as `"table_author"` or
   `"schema"."table"` in `Meta.Table`, got a second pair of quotes, so the
   database created a table whose name contained the quotes. Such a name is
-  now used as is, as Django's `quote_name` does, and index and constraint
-  names drop its quotes.
+  now used as is, as Django's `quote_name` does. Index and constraint names,
+  also those of `orm.CreateIndexName`, leave out its quotes and namespace.
+- On SQLite, an `AlterModelTable` that changed only the case of the table
+  name failed with "there is already another table or index with this
+  name". It now does nothing, as in Django, because SQLite ignores the case
+  of table names.
 
 ### Security
 

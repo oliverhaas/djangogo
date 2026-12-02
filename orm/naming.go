@@ -36,8 +36,10 @@ func truncate(s string, n int) string {
 
 // CreateIndexName builds the name of an index or constraint from the table,
 // columns, suffix, and maximum identifier length, matching Django's
-// BaseDatabaseSchemaEditor._create_index_name.
+// BaseDatabaseSchemaEditor._create_index_name. The namespace of a qualified
+// table is not part of the name.
 func CreateIndexName(table string, columns []string, suffix string, maxLen int) string {
+	_, table = SplitIdentifier(table)
 	args := make([]string, 0, len(columns)+1)
 	args = append(args, table)
 	args = append(args, columns...)
@@ -56,6 +58,26 @@ func CreateIndexName(table string, columns []string, suffix string, maxLen int) 
 		name = "D" + name[:len(name)-1]
 	}
 	return name
+}
+
+// SplitIdentifier splits an SQL identifier that a namespace can qualify, such
+// as `"schema"."table"`, into the namespace and the name without their quotes
+// (Django's split_identifier).
+func SplitIdentifier(identifier string) (namespace, name string) {
+	namespace, name, ok := strings.Cut(identifier, `"."`)
+	if !ok {
+		namespace, name = "", identifier
+	}
+	return strings.Trim(namespace, `"`), strings.Trim(name, `"`)
+}
+
+// StripQuotes removes the quotes of an already quoted table name, so that it
+// can be part of another name (Django's strip_quotes).
+func StripQuotes(table string) string {
+	if len(table) >= 2 && strings.HasPrefix(table, `"`) && strings.HasSuffix(table, `"`) {
+		return table[1 : len(table)-1]
+	}
+	return table
 }
 
 // IndexName returns the default 30-character name Django gives a model-level

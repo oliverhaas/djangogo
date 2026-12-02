@@ -125,6 +125,13 @@ func (e *SchemaEditor) qAll(idents []string) string {
 	return strings.Join(quoted, ", ")
 }
 
+// sameTable reports whether the table names a and b name the same table:
+// they are equal, or differ only in case on SQLite, which ignores the case of
+// table names (Django's ignores_table_name_case).
+func (e *SchemaEditor) sameTable(a, b string) bool {
+	return a == b || e.isSQLite() && strings.EqualFold(a, b)
+}
+
 // isSQLite reports whether the editor targets SQLite.
 func (e *SchemaEditor) isSQLite() bool { return e.dialect.Name() == "sqlite" }
 
@@ -290,12 +297,12 @@ func shouldIndex(f FieldState) bool {
 
 // fieldIndexName returns the name of the single-column index of a field.
 func (e *SchemaEditor) fieldIndexName(table, column string) string {
-	return createIndexName(table, []string{column}, "", maxNameLength(e.dialect))
+	return orm.CreateIndexName(table, []string{column}, "", maxNameLength(e.dialect))
 }
 
 // uniqueTogetherName returns the name of a unique-together constraint.
 func (e *SchemaEditor) uniqueTogetherName(table string, columns []string) string {
-	return createIndexName(table, columns, "_uniq", maxNameLength(e.dialect))
+	return orm.CreateIndexName(table, columns, "_uniq", maxNameLength(e.dialect))
 }
 
 // createIndexSQL renders CREATE INDEX.
@@ -537,7 +544,7 @@ func (e *SchemaEditor) addField(ctx context.Context, state *ProjectState, oldMS,
 			// The deferred check of the new constraint runs now, so that
 			// the same transaction can change the data of the column, as
 			// Django's sql_create_column_inline_fk does.
-			if err := e.setConstraintsImmediate(ctx, fkConstraint); err != nil {
+			if err := e.setConstraintsImmediate(ctx, newMS.Table, fkConstraint); err != nil {
 				return err
 			}
 		}
@@ -758,7 +765,7 @@ func (e *SchemaEditor) renameDerived(ctx context.Context, oldMS, newMS *ModelSta
 // two states, and updates any auto-created M2M join tables affected by a table
 // or model rename.
 func (e *SchemaEditor) alterTable(ctx context.Context, from, to *ProjectState, oldMS, newMS *ModelState) error {
-	if oldMS.Table != newMS.Table {
+	if !e.sameTable(oldMS.Table, newMS.Table) {
 		if err := e.Execute(ctx, "ALTER TABLE "+e.q(oldMS.Table)+" RENAME TO "+e.q(newMS.Table)); err != nil {
 			return err
 		}

@@ -481,9 +481,6 @@ func TestProxyNewFields(t *testing.T) {
 	}
 }
 
-// No Go counterpart: tests/proxy_models/tests.py::ProxyModelTests.test_swappable
-// proxies a swapped model; the ORM has no swappable models.
-
 // Ported from Django: tests/proxy_models/tests.py::ProxyModelTests.test_myperson_manager
 func TestProxyMyPersonManager(t *testing.T) {
 	djangotest.EachDB(t, pmModels(), func(t *testing.T, db *orm.DB) {

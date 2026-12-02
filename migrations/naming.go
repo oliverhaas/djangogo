@@ -28,48 +28,6 @@ func namesDigest(length int, args ...string) string {
 	return hex.EncodeToString(h.Sum(nil))[:length]
 }
 
-// createIndexName builds the name of an index or unique constraint from the
-// table, the columns and a digest, shortened to maxLen as Django's
-// _create_index_name does.
-func createIndexName(table string, columns []string, suffix string, maxLen int) string {
-	_, table = splitIdentifier(table)
-	hashPart := namesDigest(8, append([]string{table}, columns...)...) + suffix
-	joined := strings.Join(columns, "_")
-	name := table + "_" + joined + "_" + hashPart
-	if len(name) <= maxLen {
-		return name
-	}
-	if len(hashPart) > maxLen/3 {
-		hashPart = hashPart[:maxLen/3]
-	}
-	other := (maxLen-len(hashPart))/2 - 1
-	name = truncate(table, other) + "_" + truncate(joined, other) + "_" + hashPart
-	if name[0] == '_' || (name[0] >= '0' && name[0] <= '9') {
-		name = "D" + name[:len(name)-1]
-	}
-	return name
-}
-
-// splitIdentifier splits an SQL identifier that a namespace can qualify, such
-// as `"schema"."table"`, into the namespace and the name without their quotes
-// (Django's split_identifier).
-func splitIdentifier(identifier string) (namespace, name string) {
-	namespace, name, ok := strings.Cut(identifier, `"."`)
-	if !ok {
-		namespace, name = "", identifier
-	}
-	return strings.Trim(namespace, `"`), strings.Trim(name, `"`)
-}
-
-// stripQuotes removes the quotes of an already quoted table name, so that it
-// can be part of another name (Django's strip_quotes).
-func stripQuotes(table string) string {
-	if len(table) >= 2 && strings.HasPrefix(table, `"`) && strings.HasSuffix(table, `"`) {
-		return table[1 : len(table)-1]
-	}
-	return table
-}
-
 // truncate cuts s to at most n bytes.
 func truncate(s string, n int) string {
 	if len(s) <= n {
