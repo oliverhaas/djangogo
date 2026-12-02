@@ -87,6 +87,13 @@ type Features struct {
 	// can_use_chunked_reads with server-side cursors). Without it Iterator
 	// reads every row before it returns the first.
 	ServerSideCursors bool
+	// GroupBySelectedPKs reports that a GROUP BY of the primary key of a
+	// table covers its other columns, as on PostgreSQL (Django's
+	// allows_group_by_selected_pks): the GROUP BY of an aggregate query
+	// lists the primary key of each such table without its other columns.
+	// The tables of unmanaged models, which are often views, keep their
+	// columns.
+	GroupBySelectedPKs bool
 }
 
 // FeatureDialect is an optional capability of a Dialect: it reports the

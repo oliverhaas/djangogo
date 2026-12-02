@@ -2015,6 +2015,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   table by name as `djangotest.ConstraintInfo` values, Django's
   `get_constraints`. On SQLite it names the constraints without a name as
   Django does.
+- `ValuesQuerySet.ValuesList`, `ValuesListQuerySet.Values` and
+  `ValuesListQuerySet.ValuesList`, Django's `values_list()` after `values()`
+  and the reverse.
+- `orm.Features.GroupBySelectedPKs`, Django's
+  `allows_group_by_selected_pks`, set on PostgreSQL.
 
 ### Changed
 
@@ -2373,6 +2378,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   COLUMN` and no longer copies the whole table, as in Django. A primary key,
   a unique, indexed or foreign key column, and a model with indexes,
   constraints, `UniqueTogether` or generated fields still remake the table.
+- On PostgreSQL, the `GROUP BY` of an aggregate query lists the primary key
+  of each grouped table without its other columns, as in Django. The tables
+  of unmanaged models, which are often views, keep their columns.
 
 ### Fixed
 
@@ -2753,6 +2761,16 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   turned a positive integer field into another integer field, also dropped
   a unique or check constraint of `Meta.Constraints` on the same column. It
   now leaves the constraints of `Meta.Constraints` in place, as Django does.
+- An aggregate query whose filter mixed a condition on an aggregate with one
+  on a multi-valued relation, such as
+  `Q("authors__in", qs).Or(Q("authors__count__gt", 2))`, returned wrong rows,
+  because the `GROUP BY` left out the columns that the `HAVING` clause reads.
+  It now groups by them, as Django does.
+- `Annotate` with a bare aggregate and a named annotation of its default
+  name, such as `Annotate(orm.Avg("age"), "age__avg", orm.Avg("age"))`,
+  silently kept one of the two. It now fails with Django's error "the named
+  annotation 'age__avg' conflicts with the default name for another
+  annotation".
 
 ### Security
 

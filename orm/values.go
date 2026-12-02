@@ -214,6 +214,13 @@ func (vs *ValuesQuerySet) Values(keys ...string) *ValuesQuerySet {
 	return &ValuesQuerySet{q: vs.q.withValues(keys)}
 }
 
+// ValuesList returns a clone whose rows are slices of the given keys,
+// Django's values_list() on a values() queryset. An aggregate annotation
+// keeps the rows grouped by the keys of the earlier Values; see Values.
+func (vs *ValuesQuerySet) ValuesList(keys ...string) *ValuesListQuerySet {
+	return &ValuesListQuerySet{q: vs.q.withValues(keys)}
+}
+
 // Ordered reports whether the rows come in a defined order; see
 // QuerySet.Ordered.
 func (vs *ValuesQuerySet) Ordered() bool {
@@ -345,6 +352,18 @@ func (vl *ValuesListQuerySet) Annotate(args ...any) *ValuesListQuerySet {
 // select; see QuerySet.Alias.
 func (vl *ValuesListQuerySet) Alias(args ...any) *ValuesListQuerySet {
 	return &ValuesListQuerySet{q: vl.q.alias(args)}
+}
+
+// Values returns a clone whose rows are maps of the given keys, Django's
+// values() on a values_list() queryset; see ValuesQuerySet.Values.
+func (vl *ValuesListQuerySet) Values(keys ...string) *ValuesQuerySet {
+	return &ValuesQuerySet{q: vl.q.withValues(keys)}
+}
+
+// ValuesList returns a clone that selects the given keys instead; see
+// ValuesQuerySet.Values.
+func (vl *ValuesListQuerySet) ValuesList(keys ...string) *ValuesListQuerySet {
+	return &ValuesListQuerySet{q: vl.q.withValues(keys)}
 }
 
 // Ordered reports whether the rows come in a defined order; see

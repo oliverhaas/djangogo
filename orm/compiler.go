@@ -1149,8 +1149,14 @@ func (s *selectStmt) orderByPosition() {
 // groups by the values columns (Django's values().annotate() idiom), and by
 // the keys of an earlier Values that grouped (valuesSpec.groupKeys); any other
 // query groups by every column of its own table, so that each row stays one
-// group. The columns of the remaining selected and ordering expressions are
-// added because PostgreSQL requires them.
+// group. The columns of the remaining selected and ordering expressions, and
+// those that the HAVING clause reads outside its aggregates, are added
+// because PostgreSQL requires them.
+//
+// A database with Features.GroupBySelectedPKs groups a table by its primary
+// key alone, as Django's collapse_group_by does: the other columns of a
+// table whose primary key is grouped are left out, unless the HAVING clause
+// reads them or the table is that of an unmanaged model.
 //
 // An expression that is selected with an alias is grouped by its position in
 // the SELECT list, as Django does. PostgreSQL matches a grouped expression by
@@ -1160,29 +1166,14 @@ func (c *compiler) groupBy(items []selectItem, order []orderItem) []sqlNode {
 	if !c.q.hasAggregates() {
 		return nil
 	}
-	positions := make(map[string]int)
-	for i, it := range items {
-		if it.alias == "" {
-			continue
-		}
-		if key := nodeKey(c.d, it.node); positions[key] == 0 {
-			positions[key] = i + 1
-		}
-	}
-	var out []sqlNode
+	var exprs []sqlNode
 	seen := make(map[string]bool)
 	addCols := func(cols []sqlNode) {
 		for _, col := range cols {
-			key := nodeKey(c.d, col)
-			if seen[key] {
-				continue
+			if key := nodeKey(c.d, col); !seen[key] {
+				seen[key] = true
+				exprs = append(exprs, col)
 			}
-			seen[key] = true
-			if pos := positions[key]; pos > 0 {
-				out = append(out, rawNode{sql: strconv.Itoa(pos)})
-				continue
-			}
-			out = append(out, col)
 		}
 	}
 	grouped := c.q.values != nil && c.q.values.groups
@@ -1210,6 +1201,58 @@ func (c *compiler) groupBy(items []selectItem, order []orderItem) []sqlNode {
 		if !o.random {
 			add(o.node)
 		}
+	}
+	having := make(map[string]bool)
+	for _, n := range c.having.operands() {
+		for _, col := range columnsOf(n) {
+			having[nodeKey(c.d, col)] = true
+		}
+		add(n)
+	}
+	if dialectFeatures(c.d).GroupBySelectedPKs {
+		exprs = c.collapseGroupBy(exprs, having)
+	}
+	positions := make(map[string]int)
+	for i, it := range items {
+		if it.alias == "" {
+			continue
+		}
+		if key := nodeKey(c.d, it.node); positions[key] == 0 {
+			positions[key] = i + 1
+		}
+	}
+	out := make([]sqlNode, len(exprs))
+	for i, n := range exprs {
+		if pos := positions[nodeKey(c.d, n)]; pos > 0 {
+			out[i] = rawNode{sql: strconv.Itoa(pos)}
+			continue
+		}
+		out[i] = n
+	}
+	return out
+}
+
+// collapseGroupBy leaves out of the GROUP BY expressions exprs the columns
+// of each table whose primary key they hold, except the columns that the
+// HAVING clause reads, whose keys having holds, and the tables of unmanaged
+// models, as Django's collapse_group_by does.
+func (c *compiler) collapseGroupBy(exprs []sqlNode, having map[string]bool) []sqlNode {
+	tables := make(map[*join]bool)
+	for _, n := range exprs {
+		if col, ok := n.(colNode); ok && col.value == nil && col.field.PrimaryKey && col.join.model.Managed() {
+			tables[col.join] = true
+		}
+	}
+	if len(tables) == 0 {
+		return exprs
+	}
+	out := exprs[:0:0]
+	for _, n := range exprs {
+		col, ok := n.(colNode)
+		if ok && col.value == nil && tables[col.join] && !col.field.PrimaryKey && !having[nodeKey(c.d, n)] {
+			continue
+		}
+		out = append(out, n)
 	}
 	return out
 }

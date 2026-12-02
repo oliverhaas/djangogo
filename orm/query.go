@@ -485,8 +485,11 @@ func checkAlias(name string) error {
 // name followed by its Expr or a Cond, the boolean value of the condition,
 // or a bare aggregate that takes Django's default alias "<key>__<function>".
 // what names the arguments in an error: "annotations" or "aggregates".
+// Annotations refuse a name that is also the default alias of a bare
+// aggregate among them, as Django's annotate() does.
 func parseAnnotations(args []any, what string) ([]annotation, error) {
 	var out []annotation
+	var named, defaults []string
 	for i := 0; i < len(args); i++ {
 		switch a := args[i].(type) {
 		case string:
@@ -512,15 +515,24 @@ func parseAnnotations(args []any, what string) ([]annotation, error) {
 			if err := checkAlias(a); err != nil {
 				return nil, err
 			}
+			named = append(named, a)
 			out = append(out, annotation{name: a, expr: e})
 		case Expr:
 			name, ok := a.defaultAlias()
 			if !ok {
 				return nil, errors.New("orm: complex " + what + " require an alias")
 			}
+			defaults = append(defaults, name)
 			out = append(out, annotation{name: name, expr: a})
 		default:
 			return nil, fmt.Errorf("orm: annotations are names followed by an orm.Expr, got %T", args[i])
+		}
+	}
+	if what == "annotations" {
+		for _, name := range defaults {
+			if slices.Contains(named, name) {
+				return nil, fmt.Errorf("orm: the named annotation '%s' conflicts with the default name for another annotation", name)
+			}
 		}
 	}
 	return out, nil

@@ -31,7 +31,8 @@ const maxQueryParams = 65535
 // DISTINCT ON, DEFAULT in the rows of an INSERT, covering indexes and
 // operator classes in CREATE INDEX, deferrable unique constraints, comments
 // on tables and columns, the casts of the values of a CASE in an UPDATE,
-// EXPLAIN with its formats and options, and server-side cursors.
+// EXPLAIN with its formats and options, server-side cursors, and a GROUP
+// BY of the selected primary keys.
 func (Dialect) Features() orm.Features {
 	return orm.Features{
 		MaxQueryParams: maxQueryParams, SelectForUpdate: true, UniqueNullsNotDistinct: true, CastJoinColumns: true,
@@ -42,7 +43,7 @@ func (Dialect) Features() orm.Features {
 			"ANALYZE", "BUFFERS", "COSTS", "GENERIC_PLAN", "MEMORY", "SETTINGS", "SERIALIZE", "SUMMARY",
 			"TIMING", "VERBOSE", "WAL",
 		},
-		DisplayName: "PostgreSQL", ServerSideCursors: true,
+		DisplayName: "PostgreSQL", ServerSideCursors: true, GroupBySelectedPKs: true,
 	}
 }
 
