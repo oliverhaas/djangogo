@@ -45,9 +45,10 @@ func (Dialect) SupportsReturning() bool { return true }
 //
 // Rules:
 //   - KindAuto -> "INTEGER PRIMARY KEY AUTOINCREMENT"
-//   - Otherwise: base type + the database default of DBDefault + the
-//     generated clause of a generated field or NOT NULL + optional
-//     constraints (PRIMARY KEY, UNIQUE)
+//   - Otherwise: base type (DBType, or the type of the kind) + the
+//     database default of DBDefault + the generated clause of a
+//     generated field or NOT NULL + optional constraints (PRIMARY KEY,
+//     UNIQUE)
 func (d Dialect) ColumnType(f *orm.Field) string {
 	if f.Kind == orm.KindAuto {
 		return "INTEGER PRIMARY KEY AUTOINCREMENT"
@@ -112,6 +113,9 @@ func (d Dialect) ColumnType(f *orm.Field) string {
 		base = "CHAR(39)"
 	default:
 		base = "TEXT"
+	}
+	if f.DBType != "" {
+		base = f.DBType
 	}
 
 	var b strings.Builder

@@ -646,6 +646,9 @@ func validateFieldOptions(f *Field, fieldName string) error {
 	if f.UnpackIPv4 && f.Protocol != "" && f.Protocol != "both" {
 		return fmt.Errorf("orm: field %s: unpack_ipv4 requires protocol=both", fieldName)
 	}
+	if f.DBType != "" && f.Kind == KindAuto {
+		return fmt.Errorf("orm: field %s: db_type is not valid for an auto field", fieldName)
+	}
 	if f.DBCollation != "" && !isCollatableKind(f.Kind) {
 		return fmt.Errorf("orm: field %s: db_collation is only valid for char and text fields", fieldName)
 	}

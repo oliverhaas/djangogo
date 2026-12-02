@@ -15,7 +15,7 @@ func PatternOps(d Dialect, f *Field) string {
 	if d.Name() != "postgres" {
 		return ""
 	}
-	typ := strings.ToLower(d.ColumnType(&Field{Kind: f.Kind, MaxLength: f.MaxLength, Null: true}))
+	typ := strings.ToLower(d.ColumnType(&Field{Kind: f.Kind, MaxLength: f.MaxLength, DBType: f.DBType, Null: true}))
 	switch {
 	case strings.HasPrefix(typ, "varchar"):
 		return "varchar_pattern_ops"

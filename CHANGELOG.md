@@ -2118,6 +2118,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - Forms: a model form edits a field of a custom value type as its base field.
   `forms.FormFielder` on the type replaces the form field, or leaves the
   field out of the form, as Django's `formfield` of a field subclass.
+- ORM: the tag `db_type=` gives a column its own type, such as
+  `db_type=citext`, as Django's `db_type` of a field subclass. A foreign key
+  takes the type, and migrations create, alter and write it.
 
 ### Changed
 

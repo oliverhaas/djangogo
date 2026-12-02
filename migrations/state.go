@@ -55,6 +55,10 @@ type FieldState struct {
 	// "" for the default one. A foreign key carries the collation of the key
 	// it refers to, as it carries its kind and length.
 	DBCollation string
+	// DBType is the column type in place of the type of Kind, the tag
+	// db_type= (Django's db_type of a field subclass), or "" for the type of
+	// the kind. A foreign key carries the type of the key it refers to.
+	DBType string
 	// RelKind classifies a relation field; orm.RelNone for a scalar field.
 	RelKind orm.RelKind
 	// RelTo is the label of the referenced model, "app.Model", for a relation.
@@ -177,6 +181,7 @@ func fieldStateFromField(f *orm.Field) FieldState {
 		AutoNowAdd:    f.AutoNowAdd,
 		DBComment:     f.DBComment,
 		DBCollation:   f.DBCollation,
+		DBType:        f.DBType,
 		OrderWrt:      f.IsOrderWrt(),
 	}
 	if f.HasDefault {
@@ -498,12 +503,12 @@ func (ps *ProjectState) retypeReferringKeys(label string, key FieldState) {
 		f := ref.field
 		kind := fkKindForPK(&key)
 		if f.Kind == kind && f.MaxLength == key.MaxLength && f.MaxDigits == key.MaxDigits &&
-			f.DecimalPlaces == key.DecimalPlaces && f.DBCollation == key.DBCollation {
+			f.DecimalPlaces == key.DecimalPlaces && f.DBCollation == key.DBCollation && f.DBType == key.DBType {
 			continue
 		}
 		f.Kind = kind
 		f.MaxLength, f.MaxDigits, f.DecimalPlaces = key.MaxLength, key.MaxDigits, key.DecimalPlaces
-		f.DBCollation = key.DBCollation
+		f.DBCollation, f.DBType = key.DBCollation, key.DBType
 		if f.PrimaryKey || f.Unique {
 			ps.retypeReferringKeys(ref.model.Label(), *f)
 		}

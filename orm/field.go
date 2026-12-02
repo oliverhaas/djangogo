@@ -189,6 +189,12 @@ type Field struct {
 	// depend on the database, such as "nocase" on SQLite and "sv-x-icu" on
 	// PostgreSQL. A foreign key takes the collation of the key it refers to.
 	DBCollation string
+	// DBType is the column type of the field in place of the type of its
+	// kind (Django's db_type of a field subclass), set by the tag
+	// db_type=<type>, such as db_type=citext. Every database of the model
+	// must accept the type. The ORM reads and writes the values as values of
+	// the kind. A foreign key takes the type of the key it refers to.
+	DBType string
 	// UniqueForDate is the attribute name of the date field this field is
 	// unique for per day (Django's unique_for_date), or "". Model validation
 	// checks it; the database does not.
@@ -566,6 +572,12 @@ func applyTagOption(f *Field, fieldName, token string) error {
 			return fmt.Errorf("orm: field %s: db_collation must name a collation", fieldName)
 		}
 		f.DBCollation = name
+	case strings.HasPrefix(token, "db_type="):
+		typ := token[len("db_type="):]
+		if typ == "" {
+			return fmt.Errorf("orm: field %s: db_type must name a column type", fieldName)
+		}
+		f.DBType = typ
 	case token == "auto_now_add":
 		if !isTemporalAutoKind(f.Kind) {
 			return fmt.Errorf("orm: field %s: auto_now_add is only valid for date/time fields", fieldName)
@@ -712,7 +724,8 @@ func applyRelationTagOption(f *Field, fieldName, token string) error {
 	case token == "pk":
 		f.PrimaryKey = true
 	case token == "type=text" || strings.HasPrefix(token, "max_length="),
-		token == "auto_now", token == "auto_now_add", strings.HasPrefix(token, "db_collation="):
+		token == "auto_now", token == "auto_now_add", strings.HasPrefix(token, "db_collation="),
+		strings.HasPrefix(token, "db_type="):
 		return fmt.Errorf("orm: field %s: %q is not valid on a relation field", fieldName, token)
 	default:
 		return fmt.Errorf("orm: field %s: unknown tag option %q", fieldName, token)

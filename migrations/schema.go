@@ -142,7 +142,7 @@ func toOrmField(f FieldState) *orm.Field {
 		Name: f.Name, Column: f.Column, Kind: f.Kind, PrimaryKey: f.PrimaryKey,
 		Null: f.Null, Unique: f.Unique, MaxLength: f.MaxLength,
 		MaxDigits: f.MaxDigits, DecimalPlaces: f.DecimalPlaces, DBDefault: f.DBDefault,
-		DBCollation: f.DBCollation, Generated: f.Generated, DBPersist: f.DBPersist,
+		DBCollation: f.DBCollation, DBType: f.DBType, Generated: f.Generated, DBPersist: f.DBPersist,
 	}
 }
 
@@ -636,10 +636,10 @@ func schemaEqual(a, b FieldState) bool {
 }
 
 // sameColumnType reports whether two fields have the same column type: kind,
-// length, precision and collation.
+// length, precision, collation and db_type.
 func sameColumnType(a, b FieldState) bool {
 	return a.Kind == b.Kind && a.MaxLength == b.MaxLength && a.MaxDigits == b.MaxDigits &&
-		a.DecimalPlaces == b.DecimalPlaces && a.DBCollation == b.DBCollation
+		a.DecimalPlaces == b.DecimalPlaces && a.DBCollation == b.DBCollation && a.DBType == b.DBType
 }
 
 // alterField changes the column of oldF into the column of newF, or updates

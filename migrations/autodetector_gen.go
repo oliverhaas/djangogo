@@ -596,6 +596,7 @@ func (a *Autodetector) generateAlteredFields() error {
 			if !field.IsManyToMany() && !old.IsManyToMany() {
 				compared.Kind, compared.MaxLength = old.Kind, old.MaxLength
 				compared.MaxDigits, compared.DecimalPlaces = old.MaxDigits, old.DecimalPlaces
+				compared.DBType = old.DBType
 			}
 			if field.RelThrough != "" {
 				thApp, thName := splitLabel(field.RelThrough)
