@@ -3,6 +3,7 @@ package migrations
 import (
 	"context"
 	"database/sql"
+	"slices"
 	"strings"
 
 	"github.com/oliverhaas/djangogo/orm"
@@ -49,7 +50,7 @@ func (e *SchemaEditor) remakeTable(ctx context.Context, state *ProjectState, old
 			strings.Join(sources, ", ")+" FROM "+e.q(oldMS.Table))
 	}
 	stmts = append(stmts, "DROP TABLE "+e.q(oldMS.Table), "ALTER TABLE "+e.q(tmp)+" RENAME TO "+e.q(newMS.Table))
-	indexes, err := e.indexStatements(state, newMS)
+	indexes, err := e.indexStatements(ctx, state, newMS)
 	if err != nil {
 		return err
 	}
@@ -100,6 +101,100 @@ ORDER BY c.conname`
 		return fallback, nil
 	}
 	return names, nil
+}
+
+// likeIndexed reports whether the column of f gets a second index with a
+// pattern operator class on PostgreSQL, as in Django: f has db_index or is
+// unique, and its column is varchar or text. The collation is not checked.
+func (e *SchemaEditor) likeIndexed(f FieldState) bool {
+	return (indexedField(f) || uniqueField(f)) && orm.PatternOps(e.dialect, toOrmField(f)) != ""
+}
+
+// likeIndexSQL returns the statement that creates the index with a pattern
+// operator class of the column of f on table, Django's
+// _create_like_index_sql, or "" when the column gets none. A column with a
+// nondeterministic collation gets none, as PostgreSQL rejects such an index.
+// In collect mode, without a database to ask, a collation counts as
+// deterministic.
+func (e *SchemaEditor) likeIndexSQL(ctx context.Context, table string, f FieldState) (string, error) {
+	if !e.likeIndexed(f) {
+		return "", nil
+	}
+	if f.DBCollation != "" && !e.collecting {
+		ok, err := orm.DeterministicCollation(ctx, e.run, f.DBCollation)
+		if err != nil || !ok {
+			return "", err
+		}
+	}
+	name := orm.LikeIndexName(e.dialect, table, f.Column)
+	opclass := orm.PatternOps(e.dialect, toOrmField(f))
+	return "CREATE INDEX " + e.q(name) + " ON " + e.q(table) + " (" + e.q(f.Column) + " " + opclass + ")", nil
+}
+
+// createLikeIndex creates the index with a pattern operator class of the
+// column of f on table, when the column gets one.
+func (e *SchemaEditor) createLikeIndex(ctx context.Context, table string, f FieldState) error {
+	like, err := e.likeIndexSQL(ctx, table, f)
+	if err != nil || like == "" {
+		return err
+	}
+	return e.Execute(ctx, like)
+}
+
+// dropLikeIndex drops the index with a pattern operator class of column of
+// table.
+func (e *SchemaEditor) dropLikeIndex(ctx context.Context, table, column string) error {
+	return e.Execute(ctx, e.dropIndexSQL(orm.LikeIndexName(e.dialect, table, column)))
+}
+
+// changingIndexedTextType reports whether the column of an indexed or unique
+// varchar or text field changes to a type that its index with a pattern
+// operator class does not fit, Django's
+// _is_changing_type_of_indexed_text_column.
+func (e *SchemaEditor) changingIndexedTextType(oldF, newF FieldState) bool {
+	return e.likeIndexed(oldF) &&
+		orm.PatternOps(e.dialect, toOrmField(oldF)) != orm.PatternOps(e.dialect, toOrmField(newF))
+}
+
+// fieldIndexNames returns the names of the indexes that db_index gave the
+// column of f on the table of ms: the non-unique single-column b-tree indexes
+// of the column, without those of ms.Indexes, as Django's alter_field finds
+// them. The database is asked, so that an index of another name goes too,
+// the one with a pattern operator class among them. In collect mode the
+// derived names are returned.
+func (e *SchemaEditor) fieldIndexNames(ctx context.Context, ms *ModelState, f FieldState) ([]string, error) {
+	if e.collecting {
+		names := []string{e.fieldIndexName(ms.Table, f.Column)}
+		if e.likeIndexed(f) {
+			names = append(names, orm.LikeIndexName(e.dialect, ms.Table, f.Column))
+		}
+		return names, nil
+	}
+	_, relname := orm.SplitIdentifier(ms.Table)
+	const query = `SELECT i.relname FROM pg_index ix
+JOIN pg_class i ON i.oid = ix.indexrelid
+JOIN pg_class t ON t.oid = ix.indrelid
+JOIN pg_am am ON am.oid = i.relam
+JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = ix.indkey[0]
+WHERE t.relname = $1 AND pg_table_is_visible(t.oid) AND a.attname = $2
+AND am.amname = 'btree' AND ix.indnatts = 1 AND NOT ix.indisunique AND NOT ix.indisprimary
+ORDER BY i.relname`
+	rows, err := e.run.QueryContext(ctx, query, relname, f.Column)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var names []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		if !slices.ContainsFunc(ms.Indexes, func(idx Index) bool { return idx.Name == name }) {
+			names = append(names, name)
+		}
+	}
+	return names, rows.Err()
 }
 
 // dropAutoIncrement removes the generated key of the auto column of table:
@@ -240,10 +335,32 @@ func (e *SchemaEditor) alterFieldPostgres(ctx context.Context, from, state *Proj
 			return err
 		}
 	}
-	if shouldIndex(oldF) && (!shouldIndex(newF) || renamed) {
+	// likeDropped records that the index with a pattern operator class of
+	// the old column is gone.
+	likeDropped := false
+	switch {
+	case shouldIndex(oldF) && !shouldIndex(newF):
+		names, err := e.fieldIndexNames(ctx, oldMS, oldF)
+		if err != nil {
+			return err
+		}
+		for _, name := range names {
+			if err := e.Execute(ctx, e.dropIndexSQL(name)); err != nil {
+				return err
+			}
+		}
+		likeDropped = true
+	case shouldIndex(oldF) && renamed:
 		if err := e.Execute(ctx, e.dropIndexSQL(e.fieldIndexName(oldMS.Table, oldF.Column))); err != nil {
 			return err
 		}
+	}
+	if renamed && !likeDropped && e.likeIndexed(oldF) {
+		// The index takes the name of the new column below.
+		if err := e.dropLikeIndex(ctx, oldMS.Table, oldF.Column); err != nil {
+			return err
+		}
+		likeDropped = true
 	}
 	if oldF.Unique && (!newF.Unique || becamePK) {
 		if err := e.dropConstraints(ctx, table, oldF.Column, "u"); err != nil {
@@ -261,7 +378,14 @@ func (e *SchemaEditor) alterFieldPostgres(ctx context.Context, from, state *Proj
 			return err
 		}
 	}
+	changingText := e.changingIndexedTextType(oldF, newF)
 	if typeChanged {
+		if changingText && !likeDropped {
+			if err := e.dropLikeIndex(ctx, oldMS.Table, oldF.Column); err != nil {
+				return err
+			}
+			likeDropped = true
+		}
 		if err := e.Execute(ctx, alter+e.alterTypeSQL(col, oldF, newF)); err != nil {
 			return err
 		}
@@ -354,8 +478,30 @@ func (e *SchemaEditor) alterFieldPostgres(ctx context.Context, from, state *Proj
 			}
 		}
 	}
+	if err := e.alterLikeIndex(ctx, table, oldF, newF, changingText, likeDropped); err != nil {
+		return err
+	}
 	if renamed {
 		return e.renameUniqueTogether(ctx, oldMS, newMS)
+	}
+	return nil
+}
+
+// alterLikeIndex creates the index with a pattern operator class of the
+// column of newF on table when the column gains an index or a unique
+// constraint, changes its type or its name, and drops the one of oldF when
+// the column loses both, as Django's PostgreSQL alter_field does. changingText
+// reports a type change that the index does not fit, likeDropped that the
+// index of the old column is gone.
+func (e *SchemaEditor) alterLikeIndex(ctx context.Context, table string, oldF, newF FieldState, changingText, likeDropped bool) error {
+	gained := !indexedField(oldF) && !uniqueField(oldF) && indexedField(newF) || !uniqueField(oldF) && uniqueField(newF)
+	if gained || changingText || oldF.Column != newF.Column {
+		if err := e.createLikeIndex(ctx, table, newF); err != nil {
+			return err
+		}
+	}
+	if uniqueField(oldF) && !indexedField(newF) && !uniqueField(newF) && !likeDropped {
+		return e.dropLikeIndex(ctx, table, oldF.Column)
 	}
 	return nil
 }
@@ -459,9 +605,22 @@ func (e *SchemaEditor) retypeColumn(ctx context.Context, table string, oldF, new
 			return err
 		}
 	}
+	changingText := e.changingIndexedTextType(oldF, newF)
+	if changingText {
+		if err := e.dropLikeIndex(ctx, table, oldF.Column); err != nil {
+			return err
+		}
+	}
 	col := e.q(newF.Column)
 	if err := e.Execute(ctx, alter+e.alterTypeSQL(col, oldF, newF)); err != nil {
 		return err
+	}
+	if changingText {
+		// Django drops the index and leaves it out; the column gets the one
+		// that a new table would have.
+		if err := e.createLikeIndex(ctx, table, newF); err != nil {
+			return err
+		}
 	}
 	if positiveCheck(newF) && !positiveCheck(oldF) {
 		name := orm.CreateIndexName(table, []string{newF.Column}, "_check", maxNameLength(e.dialect))

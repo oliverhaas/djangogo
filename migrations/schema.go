@@ -295,6 +295,19 @@ func shouldIndex(f FieldState) bool {
 	return (f.DBIndex || f.IsRelation()) && !f.Unique && !f.PrimaryKey
 }
 
+// indexedField reports whether f has an index of its own or shares one, as
+// Django's Field.db_index: db_index is set or f is a foreign key or
+// one-to-one field.
+func indexedField(f FieldState) bool {
+	return !f.IsManyToMany() && (f.DBIndex || f.IsRelation())
+}
+
+// uniqueField reports whether the column of f is unique, as Django's
+// Field.unique: unique is set or f is the primary key.
+func uniqueField(f FieldState) bool {
+	return f.Unique || f.PrimaryKey
+}
+
 // fieldIndexName returns the name of the single-column index of a field.
 func (e *SchemaEditor) fieldIndexName(table, column string) string {
 	return orm.CreateIndexName(table, []string{column}, "", maxNameLength(e.dialect))
@@ -329,12 +342,20 @@ func (e *SchemaEditor) dropUniqueSQL(name, table string) string {
 
 // indexStatements returns the statements that create every index and
 // unique-together constraint of a model, and the unique indexes of its
-// constraints.
-func (e *SchemaEditor) indexStatements(state *ProjectState, ms *ModelState) ([]string, error) {
+// constraints. Each field index comes with the PostgreSQL index with a
+// pattern operator class of its column.
+func (e *SchemaEditor) indexStatements(ctx context.Context, state *ProjectState, ms *ModelState) ([]string, error) {
 	var out []string
 	for _, f := range ms.Fields {
 		if shouldIndex(f) {
 			out = append(out, e.createIndexSQL(e.fieldIndexName(ms.Table, f.Column), ms.Table, []string{f.Column}))
+		}
+		like, err := e.likeIndexSQL(ctx, ms.Table, f)
+		if err != nil {
+			return nil, err
+		}
+		if like != "" {
+			out = append(out, like)
 		}
 	}
 	var m *orm.Model
@@ -383,7 +404,7 @@ func (e *SchemaEditor) createModel(ctx context.Context, state *ProjectState, ms 
 	if err != nil {
 		return err
 	}
-	indexes, err := e.indexStatements(state, ms)
+	indexes, err := e.indexStatements(ctx, state, ms)
 	if err != nil {
 		return err
 	}
@@ -562,9 +583,11 @@ func (e *SchemaEditor) addField(ctx context.Context, state *ProjectState, oldMS,
 		}
 	}
 	if shouldIndex(f) {
-		return e.Execute(ctx, e.createIndexSQL(e.fieldIndexName(newMS.Table, f.Column), newMS.Table, []string{f.Column}))
+		if err := e.Execute(ctx, e.createIndexSQL(e.fieldIndexName(newMS.Table, f.Column), newMS.Table, []string{f.Column})); err != nil {
+			return err
+		}
 	}
-	return nil
+	return e.createLikeIndex(ctx, newMS.Table, f)
 }
 
 // removeField drops the column of f (or its auto-created M2M join table).
@@ -696,13 +719,17 @@ type derivedName struct {
 	name    string
 	columns []string
 	unique  bool
+	// like marks the PostgreSQL index with a pattern operator class, which
+	// a nondeterministic collation leaves out.
+	like bool
 }
 
-// derivedNames lists the computed names of a model in a fixed order: one per
-// concrete field (empty when the field has no index), then one per
-// unique-together set.
+// derivedNames lists the computed names of a model in a fixed order: two per
+// concrete field, its index and its PostgreSQL index with a pattern operator
+// class (each empty when the field has none), then one per unique-together
+// set.
 func (e *SchemaEditor) derivedNames(ms *ModelState) ([]derivedName, error) {
-	out := make([]derivedName, 0, len(ms.Fields)+len(ms.UniqueTogether))
+	out := make([]derivedName, 0, 2*len(ms.Fields)+len(ms.UniqueTogether))
 	for _, f := range ms.Fields {
 		if f.IsManyToMany() {
 			continue
@@ -711,7 +738,11 @@ func (e *SchemaEditor) derivedNames(ms *ModelState) ([]derivedName, error) {
 		if shouldIndex(f) {
 			d.name = e.fieldIndexName(ms.Table, f.Column)
 		}
-		out = append(out, d)
+		like := derivedName{columns: []string{f.Column}, like: true}
+		if e.likeIndexed(f) {
+			like.name = orm.LikeIndexName(e.dialect, ms.Table, f.Column)
+		}
+		out = append(out, d, like)
 	}
 	for _, set := range ms.UniqueTogether {
 		cols, err := ms.columns(set)
@@ -751,6 +782,8 @@ func (e *SchemaEditor) renameDerived(ctx context.Context, oldMS, newMS *ModelSta
 			stmts = []string{"DROP INDEX " + e.q(o.name), e.createIndexSQL(n.name, newMS.Table, n.columns)}
 		case n.unique:
 			stmts = []string{"ALTER TABLE " + e.q(newMS.Table) + " RENAME CONSTRAINT " + e.q(o.name) + " TO " + e.q(n.name)}
+		case n.like:
+			stmts = []string{"ALTER INDEX IF EXISTS " + e.q(o.name) + " RENAME TO " + e.q(n.name)}
 		default:
 			stmts = []string{"ALTER INDEX " + e.q(o.name) + " RENAME TO " + e.q(n.name)}
 		}

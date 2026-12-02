@@ -260,10 +260,45 @@ func TestIndexesCreateIndexIgnoresOpClasses(t *testing.T) {
 //
 // Go: SQLite and PostgreSQL both support partial indexes.
 
-// No Go counterpart: tests/indexes/tests.py::SchemaIndexesPostgreSQLTests.test_text_indexes
+// idxIndexedArticle mirrors Django's indexes.IndexedArticle.
+type idxIndexedArticle struct {
+	ID       int64
+	Headline string `orm:"max_length=100;index"`
+	Body     string `orm:"type=text;index"`
+	Slug     string `orm:"max_length=40;unique"`
+}
+
+// Meta pins the table name to Django's indexes_indexedarticle.
+func (idxIndexedArticle) Meta() orm.Meta { return orm.Meta{Table: "indexes_indexedarticle"} }
+
+// Ported from Django: tests/indexes/tests.py::SchemaIndexesPostgreSQLTests.test_text_indexes
 //
-// Go: djangogo creates no varchar_pattern_ops or text_pattern_ops index
-// next to the index of a CharField or TextField on PostgreSQL.
+// Go: CreateTable runs its index statements and returns none, so the test
+// reads the indexes of each column from the catalog.
+func TestIndexesTextIndexes(t *testing.T) {
+	models := []any{djangotest.App("indexes", &idxIndexedArticle{})}
+	djangotest.EachDB(t, models, func(t *testing.T, db *orm.DB) {
+		if db.Dialect().Name() != "postgres" {
+			t.Skip("PostgreSQL tests")
+		}
+		const table = "indexes_indexedarticle"
+		for _, c := range []struct{ column, opclass string }{
+			{"headline", "varchar_pattern_ops"},
+			{"body", "text_pattern_ops"},
+			// unique=True and db_index=True should only create the
+			// varchar-specific index (#19441).
+			{"slug", "varchar_pattern_ops"},
+		} {
+			names := djangotest.ConstraintsForColumn(t, db, table, c.column)
+			if len(names) != 2 {
+				t.Errorf("%s: got indexes %v, want the plain or unique one and the _like one", c.column, names)
+			}
+			like := orm.LikeIndexName(db.Dialect(), table, c.column)
+			djangotest.AssertIn(t, like, names)
+			djangotest.AssertEqual(t, djangotest.ConstraintOpclasses(t, db, like), []string{c.opclass})
+		}
+	})
+}
 
 // No Go counterpart: tests/indexes/tests.py::SchemaIndexesPostgreSQLTests.test_virtual_relation_indexes
 //

@@ -2,13 +2,61 @@ package orm
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 )
 
+// PatternOps returns the operator class that an index of the column of f
+// needs on PostgreSQL to serve LIKE queries outside the C locale:
+// varchar_pattern_ops for a varchar column, text_pattern_ops for a text
+// column. It returns "" for another column type and on another dialect.
+func PatternOps(d Dialect, f *Field) string {
+	if d.Name() != "postgres" {
+		return ""
+	}
+	typ := strings.ToLower(d.ColumnType(&Field{Kind: f.Kind, MaxLength: f.MaxLength, Null: true}))
+	switch {
+	case strings.HasPrefix(typ, "varchar"):
+		return "varchar_pattern_ops"
+	case strings.HasPrefix(typ, "text"):
+		return "text_pattern_ops"
+	}
+	return ""
+}
+
+// LikeIndexName returns the name of the index with the PatternOps operator
+// class of column of table, the name Django gives it with the suffix "_like".
+func LikeIndexName(d Dialect, table, column string) string {
+	return CreateIndexName(table, []string{column}, "_like", maxNameLength(d))
+}
+
+// DeterministicCollation reports whether the PostgreSQL collation is
+// deterministic, Django's _is_collation_deterministic. PostgreSQL rejects an
+// index with a pattern operator class on a column with a nondeterministic
+// collation. An unknown collation is not deterministic.
+func DeterministicCollation(ctx context.Context, q interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}, collation string,
+) (bool, error) {
+	rows, err := q.QueryContext(ctx, "SELECT collisdeterministic FROM pg_collation WHERE collname = $1", collation)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = rows.Close() }()
+	deterministic := false
+	if rows.Next() {
+		if err := rows.Scan(&deterministic); err != nil {
+			return false, err
+		}
+	}
+	return deterministic, rows.Err()
+}
+
 // createTableExtras executes the post-CREATE TABLE statements for m: field
-// indexes (db_index and foreign keys), model-level Meta.Indexes, and
-// Meta.UniqueTogether constraints.
+// indexes (db_index and foreign keys), the PostgreSQL indexes with a pattern
+// operator class of indexed and unique varchar and text columns,
+// model-level Meta.Indexes, and Meta.UniqueTogether constraints.
 func (db *DB) createTableExtras(ctx context.Context, m *Model) error {
 	d := db.dialect
 	maxLen := maxNameLength(d)
@@ -21,6 +69,9 @@ func (db *DB) createTableExtras(ctx context.Context, m *Model) error {
 			if _, err := db.conn(ctx).ExecContext(ctx, stmt); err != nil {
 				return fmt.Errorf("orm: create index %s on %s: %w", name, table, err)
 			}
+		}
+		if err := db.createLikeIndex(ctx, table, f); err != nil {
+			return err
 		}
 	}
 
@@ -57,6 +108,30 @@ func (db *DB) createTableExtras(ctx context.Context, m *Model) error {
 		}
 	}
 
+	return nil
+}
+
+// createLikeIndex creates the index with the PatternOps operator class of the
+// column of f on table when f has db_index, is a relation, is unique or is
+// the primary key, as Django's PostgreSQL schema editor does. A column with a
+// nondeterministic collation gets none.
+func (db *DB) createLikeIndex(ctx context.Context, table string, f *Field) error {
+	opclass := PatternOps(db.dialect, f)
+	if opclass == "" || !f.DBIndex && f.Rel == nil && !f.Unique && !f.PrimaryKey {
+		return nil
+	}
+	if f.DBCollation != "" {
+		ok, err := DeterministicCollation(ctx, db.conn(ctx), f.DBCollation)
+		if err != nil || !ok {
+			return err
+		}
+	}
+	d := db.dialect
+	name := LikeIndexName(d, table, f.Column)
+	stmt := "CREATE INDEX " + d.Quote(name) + " ON " + d.Quote(table) + " (" + d.Quote(f.Column) + " " + opclass + ")"
+	if _, err := db.conn(ctx).ExecContext(ctx, stmt); err != nil {
+		return fmt.Errorf("orm: create index %s on %s: %w", name, table, err)
+	}
 	return nil
 }
 

@@ -664,3 +664,59 @@ func CountConstraints(t TB, db *orm.DB, table, column, toTable, toColumn string)
 	}
 	return counts
 }
+
+// ConstraintsForColumn returns the sorted names of the constraints and
+// indexes of table whose only column is column (Django's
+// get_constraints_for_column). On SQLite it returns the named indexes, as
+// the constraints of a table there have no names.
+func ConstraintsForColumn(t TB, db *orm.DB, table, column string) []string {
+	t.Helper()
+	var names []string
+	if isPostgres(db) {
+		query := `SELECT c.conname FROM pg_constraint c ` +
+			`JOIN pg_class t ON t.oid = c.conrelid ` +
+			`JOIN pg_namespace n ON n.oid = t.relnamespace ` +
+			`WHERE n.nspname = current_schema() AND t.relname = $1 AND ARRAY(` +
+			`SELECT a.attname::text FROM unnest(c.conkey) WITH ORDINALITY AS k(attnum, ord) ` +
+			`JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum ORDER BY k.ord) = ARRAY[$2]`
+		schemaRows(t, db, query, []any{table, column}, func(rows *sql.Rows) error {
+			var name string
+			if err := rows.Scan(&name); err != nil {
+				return err
+			}
+			names = append(names, name)
+			return nil
+		})
+	}
+	for _, idx := range schemaIndexes(t, db, table) {
+		if len(idx.columns) == 1 && idx.columns[0] == column &&
+			!strings.HasPrefix(idx.name, "sqlite_autoindex_") && !slices.Contains(names, idx.name) {
+			names = append(names, idx.name)
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
+// ConstraintOpclasses returns the operator classes of the columns of the
+// PostgreSQL index named name in the current schema, in column order
+// (Django's get_constraint_opclasses).
+func ConstraintOpclasses(t TB, db *orm.DB, name string) []string {
+	t.Helper()
+	var out []string
+	query := `SELECT oc.opcname FROM pg_index i ` +
+		`JOIN pg_class c ON c.oid = i.indexrelid ` +
+		`JOIN pg_namespace n ON n.oid = c.relnamespace ` +
+		`CROSS JOIN LATERAL unnest(i.indclass::oid[]) WITH ORDINALITY AS k(opc, ord) ` +
+		`JOIN pg_opclass oc ON oc.oid = k.opc ` +
+		`WHERE n.nspname = current_schema() AND c.relname = $1 ORDER BY k.ord`
+	schemaRows(t, db, query, []any{name}, func(rows *sql.Rows) error {
+		var opcname string
+		if err := rows.Scan(&opcname); err != nil {
+			return err
+		}
+		out = append(out, opcname)
+		return nil
+	})
+	return out
+}

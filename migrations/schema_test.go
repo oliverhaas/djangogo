@@ -178,7 +178,8 @@ func TestAlterFieldPostgresAltersInPlace(t *testing.T) {
 		})
 	}
 
-	// An index and a unique constraint are added and dropped by name.
+	// An index and a unique constraint are added and dropped by name, each
+	// with the index with a pattern operator class of the varchar column.
 	t.Run("index and unique", func(t *testing.T) {
 		indexed := with(func(f *migrations.FieldState) { f.DBIndex = true })
 		unique := with(func(f *migrations.FieldState) { f.Unique = true })
@@ -188,7 +189,7 @@ func TestAlterFieldPostgresAltersInPlace(t *testing.T) {
 			collectAlter(t, postgres.New(), name, unique, nil),
 			collectAlter(t, postgres.New(), unique, name, nil),
 		} {
-			djangotest.AssertEqual(t, len(statements), 1)
+			djangotest.AssertEqual(t, len(statements), 2)
 			for _, statement := range statements {
 				if strings.Contains(statement, " TABLE \"new__") || strings.HasPrefix(statement, "DROP TABLE") {
 					t.Errorf("PostgreSQL rebuilds the table: %s", statement)
@@ -204,6 +205,10 @@ func TestAlterFieldPostgresAltersInPlace(t *testing.T) {
 		djangotest.AssertEqual(t, drop, "DROP INDEX IF EXISTS "+indexName+";")
 		djangotest.AssertEqual(t, collectAlter(t, postgres.New(), unique, name, nil)[0],
 			`ALTER TABLE "zoo_pony" DROP CONSTRAINT "zoo_pony_name_key";`)
+		like := indexName[:len(indexName)-1] + `_like"`
+		djangotest.AssertEqual(t, collectAlter(t, postgres.New(), name, indexed, nil)[1],
+			`CREATE INDEX `+like+` ON "zoo_pony" ("name" varchar_pattern_ops);`)
+		djangotest.AssertEqual(t, collectAlter(t, postgres.New(), unique, name, nil)[1], "DROP INDEX IF EXISTS "+like+";")
 	})
 
 	// SQLite has no ALTER COLUMN. The same change copies the rows into a new

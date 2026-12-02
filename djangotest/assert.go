@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -102,6 +103,15 @@ func AssertNotEqual[T any](t TB, got, want T) {
 	t.Helper()
 	if reflect.DeepEqual(got, want) {
 		t.Errorf("got %#v, which must differ", got)
+	}
+}
+
+// AssertIn asserts that container holds member (Django's assertIn on a
+// list).
+func AssertIn[T comparable](t TB, member T, container []T) {
+	t.Helper()
+	if !slices.Contains(container, member) {
+		t.Errorf("%#v not found in %#v", member, container)
 	}
 }
 

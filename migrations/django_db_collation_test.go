@@ -162,17 +162,19 @@ func TestSchemaUniqueWithCollationCharfield(t *testing.T) {
 }
 
 // Ported from Django: tests/schema/tests.py::SchemaTests.test_unique_with_deterministic_collation_charfield
-//
-// Go: djangogo creates no varchar_pattern_ops _like index, so the port
-// checks the collation and the unique constraint only.
 func TestSchemaUniqueWithDeterministicCollationCharfield(t *testing.T) {
 	djangotest.EachDB(t, nil, func(t *testing.T, db *orm.DB) {
+		skipUnlessPostgres(t, db)
 		collation := djangotest.CollationFor(db, "deterministic")
 		if collation == "" {
 			t.Skip("This backend does not support deterministic collations.")
 		}
 		createSchemaModel(t, db, "schema", "CharModel", idField,
 			unique(collatedField(charField("Field", "field", 255), collation)))
+		constraints := djangotest.ConstraintsForColumn(t, db, "schema_charmodel", "field")
+		djangotest.AssertIn(t, "schema_charmodel_field_8b338dea_like", constraints)
+		djangotest.AssertIn(t, "varchar_pattern_ops",
+			djangotest.ConstraintOpclasses(t, db, "schema_charmodel_field_8b338dea_like"))
 		djangotest.AssertColumnCollation(t, db, "schema_charmodel", "field", collation)
 		djangotest.AssertUniqueConstraintExists(t, db, "schema_charmodel", "field")
 	})
@@ -209,16 +211,22 @@ func TestSchemaRelationToCollationCharfield(t *testing.T) {
 }
 
 // Ported from Django: tests/schema/tests.py::SchemaTests.test_relation_to_deterministic_collation_charfield
-//
-// Go: djangogo creates no varchar_pattern_ops _like index, so the port
-// checks the collations and the unique constraint only.
 func TestSchemaRelationToDeterministicCollationCharfield(t *testing.T) {
 	djangotest.EachDB(t, nil, func(t *testing.T, db *orm.DB) {
+		skipUnlessPostgres(t, db)
 		collation := djangotest.CollationFor(db, "deterministic")
 		if collation == "" {
 			t.Skip("This backend does not support deterministic collations.")
 		}
 		relationToCollatedKey(t, db, "CharModel", collation)
+		constraints := djangotest.ConstraintsForColumn(t, db, "schema_charmodel", "field")
+		djangotest.AssertIn(t, "schema_charmodel_field_8b338dea_like", constraints)
+		djangotest.AssertIn(t, "varchar_pattern_ops",
+			djangotest.ConstraintOpclasses(t, db, "schema_charmodel_field_8b338dea_like"))
+		relConstraints := djangotest.ConstraintsForColumn(t, db, "schema_relationmodel", "field_id")
+		djangotest.AssertIn(t, "schema_relationmodel_field_id_395fbb08_like", relConstraints)
+		djangotest.AssertIn(t, "varchar_pattern_ops",
+			djangotest.ConstraintOpclasses(t, db, "schema_relationmodel_field_id_395fbb08_like"))
 		djangotest.AssertColumnCollation(t, db, "schema_relationmodel", "field_id", collation)
 		djangotest.AssertColumnCollation(t, db, "schema_charmodel", "field", collation)
 		djangotest.AssertUniqueConstraintExists(t, db, "schema_relationmodel", "field_id")

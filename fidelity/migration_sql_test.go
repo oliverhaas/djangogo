@@ -36,11 +36,11 @@ type migrationSQLGoldenCase struct {
 // table-rebuild cases are compared semantically via PRAGMA schema inspection
 // instead of textually. Full details live in fidelity/migration_sql_divergences.md.
 var migrationSQLDivergences = map[dialectCaseKey]string{
-	// CreateModel column types, PK syntax, implicit NULL, and PG _like indexes.
+	// CreateModel column types, PK syntax, and implicit NULL.
 	{dialect: "sqlite", name: "create_model_basic"}:       "SQLite CreateModel omits redundant NOT NULL on INTEGER PRIMARY KEY and implicit NULL on nullable columns, and writes BOOLEAN instead of bool",
 	{dialect: "sqlite", name: "create_model_all_kinds"}:   "SQLite CreateModel omits redundant NOT NULL on INTEGER PRIMARY KEY, writes BOOLEAN instead of bool, and uses single parens in JSON_VALID CHECK",
-	{dialect: "postgres", name: "create_model_basic"}:     "PostgreSQL CreateModel uses BIGSERIAL PRIMARY KEY, omits implicit NULL, and omits varchar_pattern_ops _like indexes",
-	{dialect: "postgres", name: "create_model_all_kinds"}: "PostgreSQL CreateModel uses BIGSERIAL PRIMARY KEY, BIGINT for KindInt, TIMESTAMPTZ synonym, and omits varchar_pattern_ops _like indexes",
+	{dialect: "postgres", name: "create_model_basic"}:     "PostgreSQL CreateModel uses BIGSERIAL PRIMARY KEY and omits implicit NULL",
+	{dialect: "postgres", name: "create_model_all_kinds"}: "PostgreSQL CreateModel uses BIGSERIAL PRIMARY KEY, BIGINT for KindInt, and TIMESTAMPTZ synonym",
 
 	// Foreign-key DDL style: Djan-Go-Go enforces ON DELETE in SQL (inline table
 	// FOREIGN KEY in CreateModel, inline REFERENCES in AddField); Django
@@ -58,15 +58,15 @@ var migrationSQLDivergences = map[dialectCaseKey]string{
 	{dialect: "postgres", name: "add_field_default_char"}: "PostgreSQL AddField emits NOT NULL DEFAULT 'draft' vs Django's DEFAULT 'draft' NOT NULL",
 	{dialect: "postgres", name: "add_field_default_bool"}: "PostgreSQL AddField emits NOT NULL DEFAULT true vs Django's DEFAULT true NOT NULL",
 
-	// PostgreSQL AlterField NULL -> NOT NULL backfill omits SET DEFAULT / SET CONSTRAINTS ALL IMMEDIATE / DROP DEFAULT.
-	{dialect: "postgres", name: "alter_field_null_to_not_null"}: "Djan-Go-Go backfills with UPDATE then SET NOT NULL; Django also emits SET DEFAULT, SET CONSTRAINTS ALL IMMEDIATE, and DROP DEFAULT",
+	// PostgreSQL AlterField NULL -> NOT NULL backfill omits SET DEFAULT / DROP DEFAULT.
+	{dialect: "postgres", name: "alter_field_null_to_not_null"}: "Djan-Go-Go backfills with UPDATE then SET NOT NULL; Django also sets and drops a column default around them",
 
-	// PostgreSQL varchar_pattern_ops (_like) indexes on unique CharField changes.
-	{dialect: "postgres", name: "alter_field_add_unique"}:    "Django PostgreSQL creates a companion varchar_pattern_ops _like index for unique varchar columns; Djan-Go-Go omits it",
-	{dialect: "postgres", name: "alter_field_remove_unique"}: "Django PostgreSQL drops the companion varchar_pattern_ops _like index when removing unique; Djan-Go-Go omits it",
-
-	// Derived index rename on RenameModel when the model has FK/field indexes.
-	{dialect: "*", name: "rename_model_with_fk"}: "Djan-Go-Go renames derived indexes when a table is renamed so later operations find them without introspection; Django leaves existing index names untouched",
+	// Derived index rename on RenameModel and AlterModelTable when the model
+	// has field indexes: FK indexes, and on PostgreSQL the _like index of a
+	// unique varchar column.
+	{dialect: "*", name: "rename_model_with_fk"}:     "Djan-Go-Go renames derived indexes when a table is renamed so later operations find them without introspection; Django leaves existing index names untouched",
+	{dialect: "postgres", name: "rename_model"}:      "Djan-Go-Go renames the _like index when a table is renamed so later operations find it by name; Django leaves existing index names untouched",
+	{dialect: "postgres", name: "alter_model_table"}: "Djan-Go-Go renames the _like index when a table is renamed so later operations find it by name; Django leaves existing index names untouched",
 }
 
 // loadMigrationSQLGolden reads and decodes golden/migration_sql/<dialect>.json.

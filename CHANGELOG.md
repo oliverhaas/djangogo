@@ -1997,6 +1997,19 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - `orm.SplitIdentifier` and `orm.StripQuotes`, Django's `split_identifier`
   and `strip_quotes`, split a qualified table name such as
   `"schema"."table"` and remove the quotes of a quoted one.
+- On PostgreSQL, a `varchar` or `text` column with `db_index`, `unique`, a
+  primary key or a foreign key now also gets an index with the
+  `varchar_pattern_ops` or `text_pattern_ops` operator class, named
+  `<table>_<column>_<hash>_like`, as in Django. `startswith` lookups on
+  such a column can use it. `CreateTable` and migrations create it, and
+  migrations drop, rename and recreate it with the column. A table created
+  before the upgrade gets it when a migration changes the index,
+  uniqueness, type or name of the column. A column with a nondeterministic
+  collation gets none. `orm.PatternOps`, `orm.LikeIndexName` and
+  `orm.DeterministicCollation` expose the rules.
+- `djangotest.AssertIn`, Django's `assertIn` on a list, and
+  `djangotest.ConstraintsForColumn` and `djangotest.ConstraintOpclasses`,
+  Django's `get_constraints_for_column` and `get_constraint_opclasses`.
 
 ### Changed
 
@@ -2714,6 +2727,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   name failed with "there is already another table or index with this
   name". It now does nothing, as in Django, because SQLite ignores the case
   of table names.
+- On PostgreSQL, a migration that removed `db_index` from a field left the
+  index of the column in place when its name differed from the derived one,
+  for example an index created by hand. The schema editor now drops every
+  plain single-column index of the column except those of `Meta.Indexes`,
+  as Django does.
 
 ### Security
 
