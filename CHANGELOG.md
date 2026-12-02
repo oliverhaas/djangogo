@@ -2108,6 +2108,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - ORM: `Enum` ports `TextChoices` and `IntegerChoices`: names and labels for
   the constants of a named type, and `Choices` for `Meta.Choices`.
   `WithEmpty` adds the `__empty__` choice.
+- `signing` ports `django.core.signing`: `Signer`, `TimestampSigner`, `Dumps`
+  and `Loads`, and signed cookies. A value that Django signs with the same key
+  passes `Unsign`.
 
 ### Changed
 
