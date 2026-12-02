@@ -1988,6 +1988,12 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   The query numbers the rows of each parent with `ROW_NUMBER()` in the
   ordering of the queryset. A sliced queryset on any other relation fails
   with Django's "cannot filter a query once a slice has been taken".
+- Migrations: `AlterField` can change the primary key on PostgreSQL, as in
+  Django. Before, it failed with "changing the primary key of a model is
+  not supported on PostgreSQL". A field can become the primary key or stop
+  being it, and an integer key can become an auto key or the reverse. The
+  next insert after the change to an auto key gets the largest existing key
+  plus one.
 
 ### Changed
 

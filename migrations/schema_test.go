@@ -287,3 +287,40 @@ func TestSQLiteForeignKeysCheckedBeforeCommit(t *testing.T) {
 	djangotest.AssertEqual(t, queryInt(t, db, "SELECT count(*) FROM test_fkcheck_pony"), int64(1))
 	djangotest.AssertEqual(t, queryInt(t, db, "PRAGMA foreign_keys"), int64(1))
 }
+
+// An integer primary key that becomes an auto key continues after the
+// largest existing key, so the next insert gets a new key. Django's identity
+// starts at 1 and fails on the duplicate.
+func TestAlterFieldToAutoContinuesAfterExistingKeys(t *testing.T) {
+	djangotest.EachDB(t, nil, func(t *testing.T, db *orm.DB) {
+		state := createSchemaIntegerPK(t, db)
+		mustExec(t, db, `INSERT INTO "INTEGERPK" (i, j) VALUES (1, 1), (7, 2)`)
+		newI := schemaIntegerPKI
+		newI.Kind = orm.KindAuto
+		alterSchemaField(t, db, "schema", state, "IntegerPK", newI)
+		i := insertReturning(t, db, `INSERT INTO "INTEGERPK" (j) VALUES (3) RETURNING i`)
+		djangotest.AssertEqual(t, i, any(int64(8)))
+	})
+}
+
+// An auto primary key that becomes an integer key loses its sequence, so an
+// insert must give the key.
+func TestAlterFieldFromAutoDropsSequence(t *testing.T) {
+	djangotest.EachDB(t, nil, func(t *testing.T, db *orm.DB) {
+		if db.Dialect().Name() == "sqlite" {
+			t.Skip("SQLite fills an INTEGER PRIMARY KEY from the row id")
+		}
+		state := createSchemaModel(t, db, "schema", "Author", schemaAuthorFields...)
+		alterSchemaField(t, db, "schema", state, "Author", migrations.FieldState{
+			Name: "ID", Column: "id", Kind: orm.KindInt, PrimaryKey: true,
+		})
+		var seq any
+		if err := db.SQL().QueryRowContext(context.Background(),
+			"SELECT pg_get_serial_sequence('schema_author', 'id')").Scan(&seq); err != nil {
+			t.Fatal(err)
+		}
+		if seq != nil {
+			t.Errorf("the column still has the sequence %v", seq)
+		}
+	})
+}

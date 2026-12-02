@@ -600,9 +600,9 @@ func AssertColumnCollation(t TB, db *orm.DB, table, column, collation string) {
 	}
 }
 
-// AssertPrimaryKey asserts that column is the primary key of table, as
-// Django's schema tests compare get_primary_key with it.
-func AssertPrimaryKey(t TB, db *orm.DB, table, column string) {
+// PrimaryKeyColumns returns the columns of the primary key of table, in key
+// order, or none when the table has no primary key.
+func PrimaryKeyColumns(t TB, db *orm.DB, table string) []string {
 	t.Helper()
 	query := `SELECT name FROM pragma_table_info(?) WHERE pk > 0 ORDER BY pk`
 	if isPostgres(db) {
@@ -621,7 +621,14 @@ func AssertPrimaryKey(t TB, db *orm.DB, table, column string) {
 		columns = append(columns, name)
 		return nil
 	})
-	if len(columns) != 1 || columns[0] != column {
+	return columns
+}
+
+// AssertPrimaryKey asserts that column is the primary key of table, as
+// Django's schema tests compare get_primary_key with it.
+func AssertPrimaryKey(t TB, db *orm.DB, table, column string) {
+	t.Helper()
+	if columns := PrimaryKeyColumns(t, db, table); len(columns) != 1 || columns[0] != column {
 		t.Errorf("table %q has the primary key %v, want %q", table, columns, column)
 	}
 }

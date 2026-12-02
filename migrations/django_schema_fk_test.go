@@ -60,9 +60,26 @@ func TestSchemaFKDBConstraint(t *testing.T) {
 }
 
 // Ported from Django: tests/schema/tests.py::SchemaTests.test_no_db_constraint_added_during_primary_key_change
+//
+// Go: orm.KindAuto is Django's BigAutoField, so the port changes a
+// SmallIntegerField key into an IntegerField key, which changes the type of
+// the foreign key column in the same way.
 func TestSchemaNoDBConstraintAddedDuringPrimaryKeyChange(t *testing.T) {
-	t.Skip("FIXME-PORT: needs an AutoField to BigAutoField change; the ORM has one auto primary key kind " +
-		"and does not alter a primary key on PostgreSQL")
+	djangotest.EachDB(t, nil, func(t *testing.T, db *orm.DB) {
+		oldField := migrations.FieldState{Name: "ID", Column: "id", Kind: orm.KindSmallInt, PrimaryKey: true}
+		state := applyOps(t, db, "schema", migrations.NewProjectState(),
+			migrations.CreateModel{Name: "Author", Fields: []migrations.FieldState{oldField}},
+			migrations.CreateModel{Name: "BookWeak", Fields: []migrations.FieldState{
+				idField, noDBConstraint(fkField("Author", "author_id", "schema.Author")),
+			}},
+		)
+		djangotest.AssertFKNotExists(t, db, "schema_bookweak", "author_id", "schema_author", "id")
+		newField := oldField
+		newField.Kind = orm.KindInt
+		alterSchemaField(t, db, "schema", state, "Author", newField)
+		djangotest.AssertEqual(t, columnType(t, db, "schema_bookweak", "author_id"), wantColumnType(db, "integer", "bigint"))
+		djangotest.AssertFKNotExists(t, db, "schema_bookweak", "author_id", "schema_author", "id")
+	})
 }
 
 // Ported from Django: tests/schema/tests.py::SchemaTests.test_m2m_db_constraint

@@ -416,10 +416,6 @@ func TestAlterField(t *testing.T) {
 }
 
 // Ported from Django: tests/migrations/test_operations.py::OperationTests.test_alter_field_pk
-//
-// SQLite rebuilds the table and so can change the primary key. PostgreSQL
-// would have to drop the identity of the column; the ORM gives every model an
-// auto primary key, so the alteration is refused there with a clear error.
 func TestAlterFieldPK(t *testing.T) {
 	djangotest.EachDB(t, nil, func(t *testing.T, db *orm.DB) {
 		projectState := setUpTestModel(t, db, "test_alflpk", testModelOptions{})
@@ -430,13 +426,6 @@ func TestAlterFieldPK(t *testing.T) {
 		newState := stateForwards(t, "test_alflpk", projectState, operation)
 		djangotest.AssertEqual(t, fieldOf(t, projectState, "test_alflpk", "Pony", "ID").Kind, orm.KindAuto)
 		djangotest.AssertEqual(t, fieldOf(t, newState, "test_alflpk", "Pony", "ID").Kind, orm.KindInt)
-		if db.Dialect().Name() == "postgres" {
-			_, err := tryApplyOps(db, "test_alflpk", projectState, operation)
-			if err == nil || !strings.Contains(err.Error(), "changing the primary key of a model is not supported") {
-				t.Errorf("got error %v, want the primary key error", err)
-			}
-			return
-		}
 		// Test the database alteration.
 		databaseForwards(t, db, "test_alflpk", operation, projectState, newState)
 		// And test reversal.

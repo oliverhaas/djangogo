@@ -218,6 +218,11 @@ func (e *SchemaEditor) checkGeneratedChange(from, to *ProjectState, oldMS, newMS
 
 // bareType returns the column type without NULL, UNIQUE, PRIMARY KEY, or CHECK.
 func (e *SchemaEditor) bareType(f FieldState) string {
+	if f.Kind == orm.KindAuto {
+		// An auto column is a bigint whose values come from a sequence,
+		// which the schema editor adds and drops apart from the type.
+		f.Kind = orm.KindBigInt
+	}
 	of := toOrmField(f)
 	of.Column, of.DBDefault, of.Generated = "", nil, nil
 	of.Null, of.Unique, of.PrimaryKey = true, false, false
