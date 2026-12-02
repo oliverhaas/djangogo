@@ -228,6 +228,7 @@ func applyModelMeta(m *Model, meta Meta, options []fieldOptions) error {
 		m.ordering = terms
 	}
 	m.getLatestBy = slices.Clone(meta.GetLatestBy)
+	m.selectOnSave = meta.SelectOnSave
 
 	if len(meta.UniqueTogether) > 0 {
 		m.uniqueTogether = make([][]string, len(meta.UniqueTogether))

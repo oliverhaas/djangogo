@@ -76,6 +76,14 @@ type Meta struct {
 	// A name with a leading "-" orders descending. A proxy or a child model
 	// that does not set it takes the one of the model it embeds.
 	GetLatestBy []string
+	// SelectOnSave makes Save check with a SELECT that the row of an object
+	// exists before the UPDATE of the row, and again when the UPDATE
+	// reports no row (Django's Meta.select_on_save). Set it for a table
+	// whose UPDATE does not report the rows it matched, such as a
+	// PostgreSQL table with a BEFORE UPDATE trigger that returns NULL. A
+	// forced update (ForceUpdate or UpdateFields) does not check. A proxy
+	// or a child model does not take it from the model it embeds.
+	SelectOnSave bool
 	// UniqueTogether declares sets of fields that must be unique together
 	// (Django's Meta.unique_together).
 	UniqueTogether [][]string

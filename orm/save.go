@@ -83,22 +83,24 @@ func createObject(ctx context.Context, db *DB, m *Model, v reflect.Value) error 
 	if err := runBeforeSave(ctx, v); err != nil {
 		return err
 	}
-	return insertNew(ctx, db, m, v)
+	return insertNew(ctx, db, m, v, nil)
 }
 
 // insertNew is Create of the struct v, an instance of m, after BeforeSave.
-func insertNew(ctx context.Context, db *DB, m *Model, v reflect.Value) error {
+// forced holds the ancestors whose tables get an INSERT without an UPDATE
+// first (see ForceInsert).
+func insertNew(ctx context.Context, db *DB, m *Model, v reflect.Value, forced map[*Model]bool) error {
 	// PreSave runs first, so that a handler can still change the object.
 	if err := fireSaveSignal(ctx, preSave, v); err != nil {
 		return err
 	}
-	return insertFrom(ctx, db, m, v, 0, true)
+	return insertFrom(ctx, db, m, v, 0, true, forced)
 }
 
 // insertFrom inserts the struct v, an instance of m, into the tables of m
 // from the one at index from of Model.tableParts on, with insertParts, and
 // runs PostSave and AfterSave with Created set.
-func insertFrom(ctx context.Context, db *DB, m *Model, v reflect.Value, from int, update bool) error {
+func insertFrom(ctx context.Context, db *DB, m *Model, v reflect.Value, from int, update bool, forced map[*Model]bool) error {
 	if err := syncLoadedRelations(db.Registry(), m, v, "save"); err != nil {
 		return err
 	}
@@ -119,7 +121,7 @@ func insertFrom(ctx context.Context, db *DB, m *Model, v reflect.Value, from int
 			return err
 		}
 	}
-	if err := db.insertParts(ctx, m, v, from, update); err != nil {
+	if err := db.insertParts(ctx, m, v, from, update, forced); err != nil {
 		db.markForRollbackOnError(ctx, err)
 		return err
 	}
@@ -131,6 +133,11 @@ func insertFrom(ctx context.Context, db *DB, m *Model, v reflect.Value, from int
 // saveConfig collects the options of Save.
 type saveConfig struct {
 	updateFields []string
+	// forceInsert is set by ForceInsert, and insertInto holds the models
+	// that it names.
+	forceInsert bool
+	insertInto  []any
+	forceUpdate bool
 }
 
 // SaveOption is an optional argument of Save.
@@ -139,9 +146,78 @@ type SaveOption func(*saveConfig)
 // UpdateFields restricts Save to an UPDATE of the named fields, like Django's
 // save(update_fields=[...]). An auto_now field is only stamped when it is
 // named. The object must already exist: saving nothing is an error that wraps
-// ErrDoesNotExist.
+// ErrNotUpdated.
 func UpdateFields(keys ...string) SaveOption {
 	return func(c *saveConfig) { c.updateFields = append(c.updateFields, keys...) }
+}
+
+// ForceInsert makes Save insert the object as a new row without an UPDATE
+// first, Django's save(force_insert=True): a row with the same primary key
+// is an integrity error. Under multi-table inheritance the table of an
+// ancestor still gets an UPDATE first when the object has a key, unless
+// parents names the ancestor or a model that it descends from, Django's
+// force_insert=(Parent,); AllParents names every ancestor. A value or a
+// pointer of the struct of a model names the model, such as Place{}. Each
+// one must be the saved model or one of its ancestors. ForceInsert cannot
+// be combined with ForceUpdate or UpdateFields.
+func ForceInsert(parents ...any) SaveOption {
+	return func(c *saveConfig) {
+		c.forceInsert = true
+		c.insertInto = append(c.insertInto, parents...)
+	}
+}
+
+// allParents is the type of AllParents.
+type allParents struct{}
+
+// AllParents passed to ForceInsert names every ancestor of the saved model,
+// Django's force_insert=(models.Model,).
+var AllParents = allParents{}
+
+// ForceUpdate makes Save update the row of the object and never insert it,
+// Django's save(force_update=True). When no row has the primary key of the
+// object, Save returns an error that wraps ErrNotUpdated. The tables of the
+// ancestors under multi-table inheritance are saved as without it, as in
+// Django.
+func ForceUpdate() SaveOption {
+	return func(c *saveConfig) { c.forceUpdate = true }
+}
+
+// forcedInserts returns the ancestors of m whose tables ForceInsert gives an
+// INSERT without an UPDATE first: the ones that are or descend from a model
+// that members names, Django's _validate_force_insert and the
+// issubclass(parent, force_insert) of _save_parents.
+func forcedInserts(reg *Registry, m *Model, members []any) (map[*Model]bool, error) {
+	if len(members) == 0 {
+		return nil, nil
+	}
+	forced := make(map[*Model]bool)
+	var bases []*Model
+	for _, member := range members {
+		if _, ok := member.(allParents); ok {
+			for _, part := range m.tableParts() {
+				forced[part.model] = true
+			}
+			continue
+		}
+		base, ok := reg.ModelOf(member)
+		if !ok {
+			return nil, fmt.Errorf("orm: save %s: invalid force_insert member: %s must be a model", m.Name(), nameOf(member))
+		}
+		if _, ok := m.structIndex(base); !ok {
+			return nil, fmt.Errorf("orm: save %s: invalid force_insert member: %s must be a base of %s",
+				m.Name(), base.Name(), m.Name())
+		}
+		bases = append(bases, base)
+	}
+	for _, part := range m.tableParts() {
+		for _, base := range bases {
+			if _, ok := part.model.structIndex(base); ok {
+				forced[part.model] = true
+			}
+		}
+	}
+	return forced, nil
 }
 
 // Save writes obj to the database, like Django's Model.save(). An object
@@ -155,6 +231,10 @@ func UpdateFields(keys ...string) SaveOption {
 // loaded fields, as Django does. A deferred field is written as well when it
 // no longer holds its zero value, which marks it as assigned; a deferred field
 // assigned its zero value keeps the stored value.
+//
+// The options ForceInsert, ForceUpdate and UpdateFields change this, and
+// Meta.SelectOnSave checks with a SELECT that the row exists before the
+// UPDATE.
 //
 // Save is the per-object path. Update on a queryset writes only the fields it
 // is given, to every matching row, without stamps or signals.
@@ -175,15 +255,25 @@ func saveObject(ctx context.Context, db *DB, m *Model, v reflect.Value, opts []S
 	if err := runBeforeSave(ctx, v); err != nil {
 		return err
 	}
+	if cfg.forceInsert && (cfg.forceUpdate || len(cfg.updateFields) > 0) {
+		return fmt.Errorf("orm: save %s: cannot force both insert and updating in model saving", m.Name())
+	}
 	pk := m.PrimaryKey()
 	if err := syncLoadedRelations(db.Registry(), m, v, "save"); err != nil {
 		return err
 	}
 	if pk == nil || pkFieldIsZero(pk, v.FieldByIndex(pk.Index)) {
-		if len(cfg.updateFields) > 0 {
+		if len(cfg.updateFields) > 0 || cfg.forceUpdate {
 			return fmt.Errorf("orm: save %s: cannot force an update in save() with no primary key", m.Name())
 		}
-		return insertNew(ctx, db, m, v)
+		cfg.forceInsert = true
+	}
+	if cfg.forceInsert {
+		forced, err := forcedInserts(db.Registry(), m, cfg.insertInto)
+		if err != nil {
+			return err
+		}
+		return insertNew(ctx, db, m, v, forced)
 	}
 	fields, err := saveFields(m, cfg.updateFields)
 	if err != nil {
@@ -210,12 +300,14 @@ func saveObject(ctx context.Context, db *DB, m *Model, v reflect.Value, opts []S
 	}
 	// Each table is updated, the ones of the ancestors first, as Django's
 	// _save_parents and _save_table do. The first table without a row of
-	// the key gets an INSERT, and so do the tables after it.
-	for i, part := range m.tableParts() {
+	// the key gets an INSERT, and so do the tables after it. ForceUpdate
+	// applies to the table of m alone.
+	parts := m.tableParts()
+	for i, part := range parts {
 		own := part.only(fields)
 		var updated bool
 		if len(own) > 0 || len(cfg.updateFields) == 0 {
-			updated, err = db.updatePart(ctx, m, part, v, own)
+			updated, err = db.updatePart(ctx, m, part, v, own, forced || cfg.forceUpdate)
 			if err != nil {
 				db.markForRollbackOnError(ctx, err)
 				return err
@@ -227,13 +319,16 @@ func saveObject(ctx context.Context, db *DB, m *Model, v reflect.Value, opts []S
 		if updated {
 			continue
 		}
-		if forced {
-			err := fmt.Errorf("orm: save %s: save with update_fields did not affect any rows: %w",
-				m.Name(), ErrDoesNotExist)
+		if forced || cfg.forceUpdate && i == len(parts)-1 {
+			msg := "save with update_fields did not affect any rows"
+			if cfg.forceUpdate && i == len(parts)-1 {
+				msg = "forced update did not affect any rows"
+			}
+			err := fmt.Errorf("orm: save %s: %s: %w", m.Name(), msg, ErrNotUpdated)
 			db.markForRollbackOnError(ctx, err)
 			return err
 		}
-		return insertFrom(ctx, db, m, v, i, false)
+		return insertFrom(ctx, db, m, v, i, false, nil)
 	}
 	markLoaded(m, v, fields)
 	return runAfterSave(ctx, v, false)
@@ -270,11 +365,23 @@ func saveFields(m *Model, keys []string) ([]*Field, error) {
 
 // updatePart writes fields of the struct v, the fields of part, to the row
 // of the table of part with v's key, or checks that the row exists when
-// there are no fields. It reports whether the row exists.
-func (db *DB) updatePart(ctx context.Context, m *Model, part tablePart, v reflect.Value, fields []*Field) (bool, error) {
+// there are no fields. It reports whether the row exists. With
+// Meta.SelectOnSave of m and an update that is not forced, Django's
+// _do_update checks that the row exists before the UPDATE, and again when
+// the UPDATE reports no row.
+func (db *DB) updatePart(ctx context.Context, m *Model, part tablePart, v reflect.Value, fields []*Field, forced bool) (bool, error) {
 	fields = slices.DeleteFunc(slices.Clone(fields), (*Field).IsGenerated)
-	if len(fields) > 0 {
+	if len(fields) == 0 {
+		return db.rowExists(ctx, m, part, v)
+	}
+	if !m.selectOnSave || forced {
 		return db.updateRow(ctx, m, part, v, fields)
+	}
+	if exists, err := db.rowExists(ctx, m, part, v); err != nil || !exists {
+		return false, err
+	}
+	if updated, err := db.updateRow(ctx, m, part, v, fields); err != nil || updated {
+		return updated, err
 	}
 	return db.rowExists(ctx, m, part, v)
 }
@@ -282,14 +389,17 @@ func (db *DB) updatePart(ctx context.Context, m *Model, part tablePart, v reflec
 // insertParts inserts v into the tables of m from the one at index from of
 // Model.tableParts on. With update, the table of an ancestor whose key v
 // sets is updated instead when it has a row of that key, as Django's
-// _save_parents does for an object created with its key. The tables after
-// an INSERT get an INSERT as well.
-func (db *DB) insertParts(ctx context.Context, m *Model, v reflect.Value, from int, update bool) error {
+// _save_parents does for an object created with its key, unless forced
+// holds the ancestor or its key has a default: Django skips the UPDATE of
+// a new object whose key has a default. The tables after an INSERT get an
+// INSERT as well.
+func (db *DB) insertParts(ctx context.Context, m *Model, v reflect.Value, from int, update bool, forced map[*Model]bool) error {
 	parts := m.tableParts()
 	for i := from; i < len(parts); i++ {
 		part := parts[i]
-		if update && i < len(parts)-1 && !pkFieldIsZero(part.pk, v.FieldByIndex(part.pk.Index)) {
-			updated, err := db.updatePart(ctx, m, part, v, part.nonKey())
+		if update && i < len(parts)-1 && !forced[part.model] && !part.pk.HasDefault && part.pk.DBDefault == nil &&
+			!pkFieldIsZero(part.pk, v.FieldByIndex(part.pk.Index)) {
+			updated, err := db.updatePart(ctx, m, part, v, part.nonKey(), false)
 			if err != nil {
 				return err
 			}

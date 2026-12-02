@@ -202,12 +202,17 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
   (`*int64`) for a nullable column: a plain field reads NULL as its zero value.
   A declared `default=` replaces an explicit Go zero value, where Django keeps
   the explicit value. A Go field name that ends in digits snake-cases without an
-  underscore (`Parent1` becomes `parent1`).
+  underscore (`Parent1` becomes `parent1`). An object does not record
+  whether it came from the database: `Save` of an object with a non-zero
+  primary key runs an UPDATE first, also when the key has a default, where
+  Django inserts a new instance whose key has a default without the UPDATE.
+  `Create` or `orm.ForceInsert()` skips the UPDATE.
 - **Model options:** `orm.Meta` has `ordering`, `unique_together`, `indexes`,
   verbose names, `db_table`, per-field choices, validators and error
   messages, `limit_choices_to`, `constraints`, managers, proxy models,
   unmanaged models (`Unmanaged`, Django's `managed=False`), table comments
-  (`TableComment`, Django's `db_table_comment`), abstract base
+  (`TableComment`, Django's `db_table_comment`), `SelectOnSave`
+  (Django's `select_on_save`), abstract base
   models and multi-table inheritance. A field takes a column comment with
   the tag `db_comment=`; PostgreSQL stores both comments, SQLite neither,
   and a changed comment alone does not rebuild a SQLite table. A char or

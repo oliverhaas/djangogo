@@ -191,6 +191,52 @@ type basPrimaryKeyWithFalseyDBDefault struct {
 	UUID int64 `orm:"pk;db_default=0"`
 }
 
+// basPrimaryKeyWithDefault is tests/basic/models.py::PrimaryKeyWithDefault.
+type basPrimaryKeyWithDefault struct {
+	UUID orm.UUID `orm:"pk;default=uuid4"`
+}
+
+// basPrimaryKeyWithFalseyDefault is
+// tests/basic/models.py::PrimaryKeyWithFalseyDefault.
+type basPrimaryKeyWithFalseyDefault struct {
+	UUID int64 `orm:"pk;type=int;default=0"`
+}
+
+// basChildPrimaryKeyWithDefault is
+// tests/basic/models.py::ChildPrimaryKeyWithDefault.
+type basChildPrimaryKeyWithDefault struct {
+	basPrimaryKeyWithDefault
+}
+
+// Ported from Django: tests/basic/tests.py::ModelInstanceCreationTests.test_save_primary_with_default
+func TestBasicSavePrimaryWithDefault(t *testing.T) {
+	models := []any{djangotest.App("basic", &basPrimaryKeyWithDefault{})}
+	djangotest.EachDB(t, models, func(t *testing.T, db *orm.DB) {
+		// An UPDATE attempt is skipped when a primary key has default.
+		djangotest.AssertNumQueries(t, db, 1, func() {
+			if err := orm.Query[basPrimaryKeyWithDefault](db).Save(context.Background(), &basPrimaryKeyWithDefault{}); err != nil {
+				t.Fatalf("Save: %v", err)
+			}
+		})
+	})
+}
+
+// Ported from Django: tests/basic/tests.py::ModelInstanceCreationTests.test_save_primary_with_default_force_update
+func TestBasicSavePrimaryWithDefaultForceUpdate(t *testing.T) {
+	models := []any{djangotest.App("basic", &basPrimaryKeyWithDefault{})}
+	djangotest.EachDB(t, models, func(t *testing.T, db *orm.DB) {
+		// An UPDATE attempt is made if explicitly requested.
+		obj := create(t, db, &basPrimaryKeyWithDefault{})
+		djangotest.AssertNumQueries(t, db, 1, func() {
+			err := orm.Query[basPrimaryKeyWithDefault](db).Save(context.Background(),
+				&basPrimaryKeyWithDefault{UUID: obj.UUID}, orm.ForceUpdate())
+			if err != nil {
+				t.Fatalf("Save: %v", err)
+			}
+		})
+	})
+}
+
 // Ported from Django: tests/basic/tests.py::ModelInstanceCreationTests.test_save_primary_with_db_default
 func TestBasicSavePrimaryWithDBDefault(t *testing.T) {
 	models := []any{djangotest.App("basic", &basPrimaryKeyWithDBDefault{})}
@@ -206,6 +252,32 @@ func TestBasicSavePrimaryWithDBDefault(t *testing.T) {
 	})
 }
 
+// Ported from Django: tests/basic/tests.py::ModelInstanceCreationTests.test_save_parent_primary_with_default
+func TestBasicSaveParentPrimaryWithDefault(t *testing.T) {
+	models := []any{djangotest.App("basic", &basPrimaryKeyWithDefault{}, &basChildPrimaryKeyWithDefault{})}
+	djangotest.EachDB(t, models, func(t *testing.T, db *orm.DB) {
+		// An UPDATE attempt is skipped when an inherited primary key has
+		// default.
+		djangotest.AssertNumQueries(t, db, 2, func() {
+			if err := orm.Query[basChildPrimaryKeyWithDefault](db).Save(context.Background(), &basChildPrimaryKeyWithDefault{}); err != nil {
+				t.Fatalf("Save: %v", err)
+			}
+		})
+	})
+}
+
+// Ported from Django: tests/basic/tests.py::ModelInstanceCreationTests.test_save_primary_with_falsey_default
+func TestBasicSavePrimaryWithFalseyDefault(t *testing.T) {
+	models := []any{djangotest.App("basic", &basPrimaryKeyWithFalseyDefault{})}
+	djangotest.EachDB(t, models, func(t *testing.T, db *orm.DB) {
+		djangotest.AssertNumQueries(t, db, 1, func() {
+			if err := orm.Query[basPrimaryKeyWithFalseyDefault](db).Save(context.Background(), &basPrimaryKeyWithFalseyDefault{}); err != nil {
+				t.Fatalf("Save: %v", err)
+			}
+		})
+	})
+}
+
 // Ported from Django: tests/basic/tests.py::ModelInstanceCreationTests.test_save_primary_with_falsey_db_default
 func TestBasicSavePrimaryWithFalseyDBDefault(t *testing.T) {
 	models := []any{djangotest.App("basic", &basPrimaryKeyWithFalseyDBDefault{})}
@@ -217,6 +289,22 @@ func TestBasicSavePrimaryWithFalseyDBDefault(t *testing.T) {
 		})
 	})
 }
+
+// No Go counterpart: tests/basic/tests.py::ModelInstanceCreationTests.test_auto_field_with_value_refreshed
+// creates an article with the key "123456", a string; the key of a Go
+// struct has the type of its field.
+
+// No Go counterpart: tests/basic/tests.py::ModelInstanceCreationTests.test_can_initialize_model_instance_using_positional_arguments
+// No Go counterpart: tests/basic/tests.py::ModelInstanceCreationTests.test_can_create_instance_using_kwargs
+// No Go counterpart: tests/basic/tests.py::ModelInstanceCreationTests.test_can_mix_and_match_position_and_kwargs
+// No Go counterpart: tests/basic/tests.py::ModelInstanceCreationTests.test_positional_and_keyword_args_for_the_same_field
+// No Go counterpart: tests/basic/tests.py::ModelInstanceCreationTests.test_cannot_create_instance_with_invalid_kwargs
+// These five check the positional and keyword arguments of a Python model
+// constructor; a Go model is a struct literal, which the compiler checks.
+
+// No Go counterpart: tests/basic/tests.py::ModelTest.test_objects_attribute_is_only_available_on_the_class_itself
+// checks the Python descriptor that hides the manager from instances; a Go
+// queryset starts from orm.Query, not from a model attribute.
 
 // Ported from Django: tests/basic/tests.py::ModelTest.test_queryset_delete_removes_all_items_in_that_queryset
 func TestBasicQuerysetDeleteRemovesAllItemsInThatQueryset(t *testing.T) {
@@ -232,6 +320,25 @@ func TestBasicQuerysetDeleteRemovesAllItemsInThatQueryset(t *testing.T) {
 			t.Fatalf("Delete: %v", err)
 		}
 		djangotest.AssertEqual(t, basGet(t, db).Headline, "Boring article")
+	})
+}
+
+// Ported from Django: tests/basic/tests.py::ModelTest.test_not_equal_and_equal_operators_behave_as_expected_on_instances
+//
+// Go: Django's == on two instances of a model compares their primary keys,
+// which the test compares.
+func TestBasicNotEqualAndEqualOperatorsBehaveAsExpectedOnInstances(t *testing.T) {
+	djangotest.EachDB(t, basModels(), func(t *testing.T, db *orm.DB) {
+		somePubDate := time.Date(2014, 5, 16, 12, 1, 0, 0, time.UTC)
+		a1 := create(t, db, &basArticle{Headline: "First", PubDate: somePubDate})
+		a2 := create(t, db, &basArticle{Headline: "Second", PubDate: somePubDate})
+		if a1.ID == a2.ID {
+			t.Errorf("a1 and a2 have the same key %d", a1.ID)
+		}
+		djangotest.AssertEqual(t, basGet(t, db, "id__exact", a1.ID).ID, a1.ID)
+		if basGet(t, db, "id__exact", a1.ID).ID == basGet(t, db, "id__exact", a2.ID).ID {
+			t.Error("the articles of a1 and a2 have the same key")
+		}
 	})
 }
 
@@ -264,6 +371,25 @@ func TestBasicCreateMethod(t *testing.T) {
 	})
 }
 
+// Ported from Django: tests/basic/tests.py::ModelTest.test_year_lookup_edge_case
+func TestBasicYearLookupEdgeCase(t *testing.T) {
+	djangotest.EachDB(t, basModels(), func(t *testing.T, db *orm.DB) {
+		// Edge-case test: A year lookup should retrieve all objects in
+		// the given year, including Jan. 1 and Dec. 31.
+		a11 := create(t, db, &basArticle{Headline: "Article 11", PubDate: day(2008, 1, 1)})
+		a12 := create(t, db, &basArticle{
+			Headline: "Article 12",
+			PubDate:  time.Date(2008, 12, 31, 23, 59, 59, 999999000, time.UTC),
+		})
+		got := mustAll(t, orm.Query[basArticle](db).Filter("pub_date__year", 2008).OrderBy("pub_date", "headline"))
+		if len(got) != 2 {
+			t.Fatalf("got %d articles, want 2", len(got))
+		}
+		basAssertSame(t, got[0], a11)
+		basAssertSame(t, got[1], a12)
+	})
+}
+
 // Ported from Django: tests/basic/tests.py::ModelTest.test_unicode_data
 func TestBasicUnicodeData(t *testing.T) {
 	djangotest.EachDB(t, basModels(), func(t *testing.T, db *orm.DB) {
@@ -272,6 +398,16 @@ func TestBasicUnicodeData(t *testing.T) {
 		djangotest.AssertEqual(t, basGet(t, db, "pk", a.ID).Headline, "林原 めぐみ")
 	})
 }
+
+// No Go counterpart: tests/basic/tests.py::ModelTest.test_hash_function
+// puts instances in a Python set, which hashes them by their primary key.
+
+// No Go counterpart: tests/basic/tests.py::ModelTest.test_extra_method_select_argument_with_dashes_and_values
+// No Go counterpart: tests/basic/tests.py::ModelTest.test_extra_method_select_argument_with_dashes
+// These two call extra(), which the ORM does not have.
+
+// No Go counterpart: tests/basic/tests.py::ModelTest.test_create_relation_with_gettext_lazy
+// saves lazy translation strings; djangogo has no translations.
 
 // Ported from Django: tests/basic/tests.py::ModelTest.test_multiple_objects_max_num_fetched
 func TestBasicMultipleObjectsMaxNumFetched(t *testing.T) {
@@ -359,6 +495,33 @@ func TestBasicEmptyQuerySetDistinct(t *testing.T) {
 		})
 	})
 }
+
+// Ported from Django: tests/basic/tests.py::ModelTest.test_ticket_20278
+func TestBasicTicket20278(t *testing.T) {
+	djangotest.EachDB(t, basModels(), func(t *testing.T, db *orm.DB) {
+		sr := create(t, db, &basSelfRef{})
+		_, err := orm.Query[basSelfRef](db).Get(context.Background(), "selfref", sr)
+		if !errors.Is(err, orm.ErrDoesNotExist) {
+			t.Errorf("got error %v, want ErrDoesNotExist", err)
+		}
+	})
+}
+
+// No Go counterpart: tests/basic/tests.py::ModelTest.test_eq
+// No Go counterpart: tests/basic/tests.py::ModelTest.test_hash
+// No Go counterpart: tests/basic/tests.py::ModelTest.test_missing_hash_not_inherited
+// No Go counterpart: tests/basic/tests.py::ModelTest.test_specified_parent_hash_inherited
+// These four check the __eq__ and __hash__ methods of Python model
+// instances; a Go struct has neither.
+
+// No Go counterpart: tests/basic/tests.py::ModelTest.test_delete_and_access_field
+// deletes an attribute of an instance with del, after which Django loads it
+// again on access; RefreshFromDB with field names reloads fields in Go.
+
+// No Go counterpart: tests/basic/tests.py::ModelTest.test_is_pk_unset
+// No Go counterpart: tests/basic/tests.py::ModelTest.test_is_pk_set
+// These two call the private method _is_pk_set. A Go object whose key holds
+// its zero value has no key, where Django sets the key 0.
 
 // Ported from Django: tests/basic/tests.py::ModelLookupTest.test_all_lookup
 func TestBasicAllLookup(t *testing.T) {
@@ -485,6 +648,51 @@ func TestBasicConcurrentDeleteWithSave(t *testing.T) {
 		djangotest.AssertEqual(t, basGet(t, db, "pk", a.ID).Headline, "foo")
 	})
 }
+
+// No Go counterpart: tests/basic/tests.py::ManagerTest.test_manager_methods
+// No Go counterpart: tests/basic/tests.py::ManagerTest.test_manager_method_attributes
+// No Go counterpart: tests/basic/tests.py::ManagerTest.test_manager_method_signature
+// These three check the QuerySet methods that Python copies onto Manager,
+// with their docstrings and signatures; a Go manager returns a queryset.
+
+// basArticleSelectOnSave is tests/basic/models.py::ArticleSelectOnSave.
+type basArticleSelectOnSave struct{ basArticle }
+
+// Meta makes basArticleSelectOnSave a proxy of basArticle with
+// select_on_save.
+func (basArticleSelectOnSave) Meta() orm.Meta { return orm.Meta{Proxy: true, SelectOnSave: true} }
+
+// Ported from Django: tests/basic/tests.py::SelectOnSaveTests.test_select_on_save
+func TestBasicSelectOnSave(t *testing.T) {
+	models := []any{djangotest.App("basic", &basArticle{}, &basArticleSelectOnSave{})}
+	djangotest.EachDB(t, models, func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		a1 := create(t, db, &basArticle{PubDate: time.Now()})
+		djangotest.AssertNumQueries(t, db, 1, func() { basSave(t, db, a1) })
+		asos := create(t, db, &basArticleSelectOnSave{basArticle{PubDate: time.Now()}})
+		qs := orm.Query[basArticleSelectOnSave](db)
+		djangotest.AssertNumQueries(t, db, 2, func() {
+			if err := qs.Save(ctx, asos); err != nil {
+				t.Fatalf("Save: %v", err)
+			}
+		})
+		djangotest.AssertNumQueries(t, db, 1, func() {
+			if err := qs.Save(ctx, asos, orm.ForceUpdate()); err != nil {
+				t.Fatalf("Save: %v", err)
+			}
+		})
+		if _, err := orm.Query[basArticle](db).Delete(ctx); err != nil {
+			t.Fatalf("Delete: %v", err)
+		}
+		djangotest.AssertNumQueries(t, db, 1, func() {
+			assertErrorContains(t, qs.Save(ctx, asos, orm.ForceUpdate()), "forced update did not affect any rows")
+		})
+	})
+}
+
+// No Go counterpart: tests/basic/tests.py::SelectOnSaveTests.test_select_on_save_lying_update
+// swaps the queryset class of the base manager for one whose UPDATE reports
+// no matched rows, which a Go queryset cannot.
 
 // A slice of the caller bounds the rows Get looks at, so the count in the
 // message is exact.

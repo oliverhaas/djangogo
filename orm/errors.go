@@ -13,6 +13,11 @@ var ErrDoesNotExist = errors.New("orm: object does not exist")
 // one row matches, like Django's MultipleObjectsReturned.
 var ErrMultipleObjectsReturned = errors.New("orm: multiple objects returned")
 
+// ErrNotUpdated is matched by the error of Save when ForceUpdate or
+// UpdateFields forces an UPDATE that matches no row, like Django's
+// Model.NotUpdated and ObjectNotUpdated.
+var ErrNotUpdated = errors.New("orm: object not updated")
+
 // lookupError is the error of a single-object lookup. It carries Django's
 // message for the model and is matched by its sentinel through errors.Is.
 type lookupError struct {

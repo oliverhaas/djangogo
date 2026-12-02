@@ -36,6 +36,7 @@ type Model struct {
 	byGenericQuery        map[string]*GenericRelation
 	ordering              []orderTerm
 	getLatestBy           []string
+	selectOnSave          bool
 	uniqueTogether        [][]string
 	indexes               []Index
 	constraints           []Constraint

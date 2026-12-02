@@ -2020,6 +2020,16 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   and the reverse.
 - `orm.Features.GroupBySelectedPKs`, Django's
   `allows_group_by_selected_pks`, set on PostgreSQL.
+- `orm.ForceInsert`, `orm.AllParents` and `orm.ForceUpdate` save options,
+  Django's `save(force_insert=...)` and `save(force_update=True)`.
+  `ForceInsert(Parent{})` also inserts the rows of the named ancestors under
+  multi-table inheritance without an UPDATE first. Combining an insert with
+  `ForceUpdate` or `UpdateFields` is an error, as in Django.
+- `orm.Meta.SelectOnSave`, Django's `select_on_save`: `Save` checks with a
+  SELECT that the row exists before the UPDATE, for tables whose UPDATE does
+  not report the rows it matched.
+- `orm.ErrNotUpdated`, Django's `NotUpdated`: the error of `Save` with
+  `ForceUpdate` or `UpdateFields` that matches no row wraps it.
 
 ### Changed
 
@@ -2771,6 +2781,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   silently kept one of the two. It now fails with Django's error "the named
   annotation 'age__avg' conflicts with the default name for another
   annotation".
+- Creating a child model under multi-table inheritance whose parent's
+  primary key has a default, such as a UUID key with `default=uuid4`, ran an
+  UPDATE of the parent table before the INSERT. It now inserts directly, as
+  Django does.
 
 ### Security
 

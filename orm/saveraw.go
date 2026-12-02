@@ -55,7 +55,7 @@ func SaveRaw(ctx context.Context, db *DB, obj any) error {
 	updated := false
 	if pk != nil && (!pkFieldIsZero(pk, v.FieldByIndex(pk.Index)) || rawPKAlwaysSet(pk)) {
 		var err error
-		updated, err = db.updatePart(ctx, m, own, v, own.nonKey())
+		updated, err = db.updatePart(ctx, m, own, v, own.nonKey(), false)
 		if err != nil {
 			db.markForRollbackOnError(ctx, err)
 			return err
