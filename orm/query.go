@@ -35,9 +35,10 @@ type query struct {
 	selectRelated   []string
 	prefetchRelated []Prefetch
 	prefetchedList  any
-	// known is the owner of a reverse manager, which each row it loads
-	// relates to, Django's _known_related_objects.
-	known       *knownRelated
+	// known holds the owner of a reverse manager, which each row it loads
+	// relates to, and those that And, Or and Xor merged in, Django's
+	// _known_related_objects.
+	known       knownObjects
 	annotations []annotation
 	values      *valuesSpec
 	limit       int // -1 means no limit

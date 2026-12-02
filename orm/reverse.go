@@ -418,7 +418,7 @@ func (m *RelatedManager[Child]) QuerySet() *QuerySet[Child] {
 	}
 	qs := m.managerSet().Filter(attname(m.rev.Field), m.ownerPK)
 	if m.ownerPtr.IsValid() {
-		qs.q.known = &knownRelated{field: m.rev.Field, key: m.ownerPK, ptr: m.ownerPtr}
+		qs.q.known = knownObjects{{field: m.rev.Field, key: m.ownerPK, ptr: m.ownerPtr}}
 	}
 	if m.named {
 		return qs
@@ -439,15 +439,48 @@ type knownRelated struct {
 	ptr   reflect.Value
 }
 
+// sameKey reports whether k is the object of field with key.
+func (k *knownRelated) sameKey(field *Field, key any) bool {
+	return k.field == field && key != nil && reflect.TypeOf(key).Comparable() && key == k.key
+}
+
+// knownObjects are the objects that the rows of a query relate to, Django's
+// _known_related_objects. And, Or and Xor merge those of both querysets, so
+// a field can have an object for each of several keys.
+type knownObjects []knownRelated
+
+// apply sets the known objects on row, a value of the model of their fields.
+func (ks knownObjects) apply(row reflect.Value) {
+	for i := range ks {
+		ks[i].apply(row)
+	}
+}
+
+// merged returns the known objects of ks and other. An object of other
+// replaces the one of ks with the same field and key, as Django's
+// _merge_known_related_objects updates the objects of each field.
+func (ks knownObjects) merged(other knownObjects) knownObjects {
+	if len(other) == 0 {
+		return ks
+	}
+	out := make(knownObjects, 0, len(ks)+len(other))
+	for _, k := range ks {
+		if !slices.ContainsFunc(other, func(o knownRelated) bool { return o.sameKey(k.field, k.key) }) {
+			out = append(out, k)
+		}
+	}
+	return append(out, other...)
+}
+
 // apply sets the known object on row, a value of the model of the field,
 // when the field holds the key and has no loaded object yet, such as one
-// that SelectRelated loaded.
+// that SelectRelated or another known object loaded.
 func (k *knownRelated) apply(row reflect.Value) {
-	if k == nil || isForwardLoaded(row, k.field) {
+	if isForwardLoaded(row, k.field) {
 		return
 	}
 	key, ok := extractForwardFKKey(row, k.field)
-	if !ok || !reflect.TypeOf(key).Comparable() || key != k.key {
+	if !ok || !k.sameKey(k.field, key) {
 		return
 	}
 	setForwardObject(row, k.field, k.ptr, k.key)

@@ -42,6 +42,9 @@ type filteredRelation struct {
 	// m2m and reverse describe the relation as relationPath does.
 	m2m     bool
 	reverse *ReverseRelation
+	// forward is the foreign key or one-to-one field that the relation ends
+	// on, nil for a reverse or many-to-many relation.
+	forward *Field
 }
 
 // target returns the related model of fr.
@@ -101,6 +104,9 @@ func (q *query) addFilteredRelation(name string, e Expr) error {
 		hops:    slices.Concat(p.hops, p.trimmed),
 		m2m:     p.m2m,
 		reverse: p.reverse,
+	}
+	if p.forwardKey() {
+		fr.forward = p.field
 	}
 	fr.hops[len(fr.hops)-1].filtered = fr
 	q.filtered = slices.DeleteFunc(q.filtered, func(o *filteredRelation) bool { return o.name == name })

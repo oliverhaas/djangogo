@@ -399,11 +399,10 @@ func (p *rowPlan) attach(elem reflect.Value, holders [][]any) error {
 		}
 		if r.filtered != nil {
 			// The owner holds the object under the name of the filtered
-			// relation, and the object of a reverse relation holds the owner
-			// on its foreign key, as Django's local_setter caches it.
+			// relation.
 			setReverseOneCacheModel(ownerModel, owner, r.filtered.name, obj.Interface(), target, false)
-			if rev := r.filtered.reverse; rev != nil && rev.Kind != RelM2M {
-				setBackReference(ownerModel, owner, rev, obj)
+			if len(r.filtered.hops) == 1 {
+				setFilteredBackReference(ownerModel, owner, r.filtered, obj)
 			}
 			objs[i] = obj
 			continue
@@ -437,6 +436,23 @@ func (p *rowPlan) attach(elem reflect.Value, holders [][]any) error {
 		shareParentRelations(sh.ownerModel, sh.owner, sh.child, sh.childVal)
 	}
 	return nil
+}
+
+// setFilteredBackReference gives obj, the related object of the filtered
+// relation fr of owner, the owner on the other side of the relation, as
+// Django's local_setter does for a filtered relation of one join: the object
+// of a reverse relation holds the owner on its foreign key, and the object
+// of a forward one-to-one relation holds the owner as its reverse one.
+func setFilteredBackReference(ownerModel *Model, owner reflect.Value, fr *filteredRelation, obj reflect.Value) {
+	switch {
+	case fr.reverse != nil && fr.reverse.Kind != RelM2M:
+		setBackReference(ownerModel, owner, fr.reverse, obj)
+	case fr.forward != nil && fr.forward.Rel.Kind == RelO2O:
+		target := fr.target()
+		if backRev := target.reverseForField(fr.forward); backRev != nil && !backRev.Hidden {
+			setReverseOneCacheModel(target, obj.Elem(), backRev.Name, owner.Addr().Interface(), ownerModel, false)
+		}
+	}
 }
 
 // setBackReference gives obj, the related object of the reverse relation rev

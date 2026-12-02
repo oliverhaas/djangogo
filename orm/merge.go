@@ -21,7 +21,8 @@ type filterMerge struct {
 // Filter call does: a multi-valued relation that both sides filter on is
 // joined once for each side. The result has the ordering of other, or of
 // the queryset when other has none. When one side is None, the result is
-// that side. A sliced side is an error.
+// that side. A sliced side is an error. A row holds the owner of the
+// RelatedSet manager of either side as the object of its foreign key.
 func (qs *QuerySet[T]) And(other *QuerySet[T]) *QuerySet[T] {
 	return qs.merge(other, connAnd)
 }
@@ -31,7 +32,8 @@ func (qs *QuerySet[T]) And(other *QuerySet[T]) *QuerySet[T] {
 // queryset once, so that one related row can meet the conditions of both
 // sides. The result has the ordering of other, or of the queryset when
 // other has none. When one side is None, the result is the other side. A
-// sliced side takes part through a pk__in subquery.
+// sliced side takes part through a pk__in subquery. A row holds the owner
+// of the RelatedSet manager of either side as the object of its foreign key.
 func (qs *QuerySet[T]) Or(other *QuerySet[T]) *QuerySet[T] {
 	return qs.merge(other, connOr)
 }
@@ -73,6 +75,9 @@ func (q *query) merge(rhs *query, conn connector) *query {
 	case q.combinator != "" || rhs.combinator != "":
 		return fail(fmt.Errorf("orm: cannot use %s with a combined queryset", mergeOps[conn]))
 	}
+	// The known objects of rhs come along even when a slice turns it into a
+	// pk__in subquery, as Django merges those of other before that.
+	rhsKnown := rhs.known
 	if conn == connAnd {
 		switch {
 		case rhs.none:
@@ -102,6 +107,7 @@ func (q *query) merge(rhs *query, conn connector) *query {
 		return fail(errors.New("orm: cannot combine queries with different distinct fields"))
 	}
 	cp := q.clone()
+	cp.known = cp.known.merged(rhsKnown)
 	cp.merges = append(cp.merges, filterMerge{at: len(q.filters), conn: conn, rhs: rhs})
 	if len(rhs.orders) > 0 {
 		cp.explicitOrder = true

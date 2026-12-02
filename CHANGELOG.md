@@ -2794,6 +2794,8 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   query when code read its foreign key back to the owner, and returned a
   copy of the owner. The row now holds the owner itself, so
   `child.Parent.Fetch` runs no query, as Django's known related objects do.
+  A row of `And`, `Or` or `Xor` of such querysets holds the owner of the
+  manager of either side.
 - A migration that added a non-null blank binary field to a table with rows
   failed with "cannot add the non-nullable field". The existing rows now get
   the empty byte string, as Django's effective default gives them.
