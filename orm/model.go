@@ -27,6 +27,7 @@ type Model struct {
 	byM2MName             map[string]*Field
 	byM2MAttr             map[string]*Field
 	reverseRels           []*ReverseRelation
+	hiddenReverseRels     []*ReverseRelation // hidden reverse relations, for GetFields
 	byReverseName         map[string]*ReverseRelation
 	byReverseQuery        map[string]*ReverseRelation
 	ambiguousReverseName  map[string]bool

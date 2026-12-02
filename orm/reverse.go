@@ -135,6 +135,7 @@ func (m *Model) reverseForField(f *Field) *ReverseRelation {
 func (r *Registry) resolveReverseRelations() {
 	for _, m := range r.models {
 		m.reverseRels = nil
+		m.hiddenReverseRels = nil
 		m.byReverseName = make(map[string]*ReverseRelation)
 		m.byReverseQuery = make(map[string]*ReverseRelation)
 		m.ambiguousReverseName = make(map[string]bool)
@@ -151,12 +152,17 @@ func (r *Registry) resolveReverseRelations() {
 			if f.Rel == nil || f.Rel.Target == nil {
 				return
 			}
+			target := f.Rel.Target.ConcreteModel()
 			// Symmetrical self-referential M2M fields expose no reverse accessor
-			// or reverse query name, matching Django's hidden internal reverse.
+			// or reverse query name, matching Django's hidden internal reverse
+			// named "<name>_rel_+".
 			if f.Rel.Kind == RelM2M && f.Rel.Symmetrical {
+				name := f.Attr + "_rel_+"
+				target.hiddenReverseRels = append(target.hiddenReverseRels, &ReverseRelation{
+					Name: name, QueryName: name, Kind: RelM2M, Source: src, Field: f, Hidden: true,
+				})
 				return
 			}
-			target := f.Rel.Target.ConcreteModel()
 			hidden := strings.HasSuffix(f.Rel.RelatedName, "+")
 
 			accessorName := f.Rel.RelatedName
@@ -173,6 +179,14 @@ func (r *Registry) resolveReverseRelations() {
 					queryName = f.Rel.RelatedName
 				} else {
 					queryName = lowerSrc
+				}
+			}
+			// Django names the hidden reverse relation of a many-to-many field
+			// "_<app>_<model>_<name>_+", unique per field.
+			if hidden && f.Rel.Kind == RelM2M {
+				accessorName = "_" + src.app + "_" + lowerSrc + "_" + f.Attr + "_+"
+				if f.Rel.RelatedQueryName == "" {
+					queryName = accessorName
 				}
 			}
 
@@ -193,6 +207,8 @@ func (r *Registry) resolveReverseRelations() {
 				} else {
 					target.byReverseName[accessorName] = rev
 				}
+			} else {
+				target.hiddenReverseRels = append(target.hiddenReverseRels, rev)
 			}
 
 			if !hidden || f.Rel.RelatedQueryName != "" {
@@ -217,9 +233,24 @@ func (r *Registry) resolveReverseRelations() {
 			}
 		}
 	}
+	// The foreign keys of an auto-created join table are hidden reverse
+	// relations named "<join model>+", as Django names them.
+	for _, through := range r.autoThroughModels {
+		for _, f := range through.fields {
+			if f.Rel == nil || f.Rel.Target == nil {
+				continue
+			}
+			target := f.Rel.Target.ConcreteModel()
+			target.hiddenReverseRels = append(target.hiddenReverseRels, &ReverseRelation{
+				Name: through.name + "+", QueryName: through.name + "+", Kind: RelFK,
+				Source: through, Field: f, Hidden: true,
+			})
+		}
+	}
 	for _, m := range r.models {
 		if c := m.ConcreteModel(); c != m {
 			m.reverseRels = c.reverseRels
+			m.hiddenReverseRels = c.hiddenReverseRels
 			m.byReverseName = c.byReverseName
 			m.byReverseQuery = c.byReverseQuery
 			m.ambiguousReverseName = c.ambiguousReverseName

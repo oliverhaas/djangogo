@@ -2101,6 +2101,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - ORM: the tag `max_length=none` gives a string field no length limit, a
   `VARCHAR` column, Django's `CharField()` on PostgreSQL and SQLite. The
   check `fields.E120` no longer applies.
+- ORM: `Model.GetFields` and `Model.GetField`, Django's `_meta.get_fields()`
+  and `get_field()`, list the fields, reverse relations and private fields of
+  a model, with `IncludeParents` and `IncludeHidden`. `MetaField.Flags`
+  returns Django's field attribute flags, such as `Concrete` and `ManyToOne`.
 
 ### Changed
 

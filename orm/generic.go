@@ -101,6 +101,9 @@ type PrivateField struct {
 	Tag string
 	// Type is the field's Go type.
 	Type reflect.Type
+
+	// owner is the model that holds the field, set by Registry.Resolve.
+	owner *Model
 }
 
 // GenericRelation describes a generic relation field of a model.
@@ -246,6 +249,7 @@ func (r *Registry) resolvePrivateFields() error {
 	}
 	for _, m := range r.models {
 		for _, pf := range m.privateFields {
+			pf.owner = m
 			res, ok := reflect.Zero(pf.Type).Interface().(PrivateFieldResolver)
 			if !ok {
 				continue

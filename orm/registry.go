@@ -305,7 +305,7 @@ func (r *Registry) RegisterApp(app string, model any) (*Model, error) {
 		privateFields: privateFields,
 		genericRels:   genericRels,
 	}
-	for _, f := range fields {
+	for _, f := range slices.Concat(fields, m2mFields) {
 		if f.inheritedFrom == nil {
 			f.owner = m
 		}

@@ -394,6 +394,9 @@ func synthesizeThroughModel(src *Model, f *Field, target *Model) (through *Model
 		verboseName:    src.name + "-" + target.name + " relationship",
 	}
 	through.verboseNamePlural = through.verboseName + "s"
+	for _, f := range fields {
+		f.owner = through
+	}
 	return through, srcField, dstField
 }
 
