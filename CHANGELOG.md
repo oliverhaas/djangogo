@@ -2067,7 +2067,8 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   or unsets the option: setting it adds the `_order` column with 0 for the
   existing rows, and unsetting it drops the column. `CreateModel` records the
   option, and the optimizer folds the operation into `CreateModel` as Django
-  does.
+  does. The option can also name a `contenttypes.GenericForeignKey`, so the
+  rows that refer to the same object keep their order.
 
 ### Changed
 

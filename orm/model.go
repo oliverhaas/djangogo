@@ -36,10 +36,12 @@ type Model struct {
 	byGenericQuery        map[string]*GenericRelation
 	ordering              []orderTerm
 	getLatestBy           []string
-	// orderWrt is the field of Meta.OrderWithRespectTo, and orderField the
-	// _order field that holds the order; orderingClash reports that Meta
-	// also set an ordering (models.E021).
+	// orderWrt is the field of Meta.OrderWithRespectTo, or orderWrtPrivate
+	// the private field it names, and orderField the _order field that
+	// holds the order; orderingClash reports that Meta also set an ordering
+	// (models.E021).
 	orderWrt          *Field
+	orderWrtPrivate   *PrivateField
 	orderField        *Field
 	orderingClash     bool
 	selectOnSave      bool

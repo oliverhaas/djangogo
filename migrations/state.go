@@ -559,6 +559,8 @@ func StateFromRegistry(r *orm.Registry) *ProjectState {
 		var orderWrt string
 		if f := m.OrderWithRespectTo(); f != nil {
 			orderWrt = f.Name
+		} else if pf := m.OrderWithRespectToPrivate(); pf != nil {
+			orderWrt = pf.Name
 		}
 		ps.AddModel(&ModelState{
 			App:                m.App(),

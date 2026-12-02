@@ -128,6 +128,38 @@ func GenericForeignKeyFields(m *orm.Model, pf *orm.PrivateField) (ct, fk *orm.Fi
 	return ct, fk, nil
 }
 
+// OrderWrtFields returns the object id field and the content type field of
+// the generic foreign key pf of m, the fields that Django's
+// GenericForeignKey.get_filter_kwargs_for_object filters on, for a model that
+// orders its rows with respect to pf.
+func (GenericForeignKey) OrderWrtFields(m *orm.Model, pf *orm.PrivateField) ([]*orm.Field, error) {
+	ct, fk, err := GenericForeignKeyFields(m, pf)
+	if err != nil {
+		return nil, err
+	}
+	return []*orm.Field{fk, ct}, nil
+}
+
+// OrderOwnerFilter returns the Filter arguments that select the rows of m
+// whose generic foreign key pf refers to the row of owner with the primary
+// key pk, Django's GenericForeignKey.get_forward_related_filter. The content
+// type is matched by its natural key, so no lookup query runs first.
+func (GenericForeignKey) OrderOwnerFilter(m *orm.Model, pf *orm.PrivateField, owner *orm.Model, pk any) ([]any, error) {
+	ct, fk, err := GenericForeignKeyFields(m, pf)
+	if err != nil {
+		return nil, err
+	}
+	tag, err := parseGFKTag(pf.Tag)
+	if err != nil {
+		return nil, err
+	}
+	if tag.forConcrete {
+		owner = owner.ConcreteModel()
+	}
+	key := keyOf(owner)
+	return []any{fk.Attr, pk, ct.Attr + "__app_label", key.appLabel, ct.Attr + "__model", key.model}, nil
+}
+
 // gfkTag holds the options of the tag of a generic foreign key.
 type gfkTag struct {
 	ctField, fkField string
@@ -212,6 +244,7 @@ var (
 	_ orm.PrivateFieldAssigner = GenericForeignKey{}
 	_ orm.PrivateFieldResolver = GenericForeignKey{}
 	_ orm.ObjectPrefetcher     = GenericForeignKey{}
+	_ orm.OrderWrtPrivateField = GenericForeignKey{}
 	_ orm.GenericRelationType  = GenericRelation[struct{}]{}
 )
 

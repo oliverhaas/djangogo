@@ -76,8 +76,9 @@ type Meta struct {
 	// A name with a leading "-" orders descending. A proxy or a child model
 	// that does not set it takes the one of the model it embeds.
 	GetLatestBy []string
-	// OrderWithRespectTo names a field, usually a foreign key, whose value
-	// orders the rows (Django's Meta.order_with_respect_to): the rows with
+	// OrderWithRespectTo names a field, usually a foreign key, or a private
+	// field such as a contenttypes.GenericForeignKey, whose value orders the
+	// rows (Django's Meta.order_with_respect_to): the rows with
 	// the same value keep the order in which they were created, and
 	// GetOrder and SetOrder read and change it. The struct declares the
 	// field of type OrderWrt that holds the order, and the rows are ordered

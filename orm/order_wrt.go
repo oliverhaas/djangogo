@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 )
 
 // OrderWrt is the type of the field that holds the order of a row among the
@@ -32,9 +33,31 @@ type OrderWrt int
 // orderWrtType is the reflect type of OrderWrt.
 var orderWrtType = reflect.TypeFor[OrderWrt]()
 
+// OrderWrtPrivateField is implemented by the type of a private field that
+// Meta.OrderWithRespectTo can name, such as contenttypes.GenericForeignKey.
+// The rows whose private fields refer to the same object then keep an order
+// of their own.
+type OrderWrtPrivateField interface {
+	PrivateFieldType
+	// OrderWrtFields returns the fields of m that hold the value of its
+	// private field pf, Django's get_filter_kwargs_for_object: for a generic
+	// foreign key its object id field and its content type field.
+	OrderWrtFields(m *Model, pf *PrivateField) ([]*Field, error)
+	// OrderOwnerFilter returns the Filter arguments that select the rows of
+	// m whose private field pf refers to the row of owner with the primary
+	// key pk, Django's get_forward_related_filter.
+	OrderOwnerFilter(m *Model, pf *PrivateField, owner *Model, pk any) ([]any, error)
+}
+
 // OrderWithRespectTo returns the field of Meta.OrderWithRespectTo, Django's
-// Options.order_with_respect_to, or nil when the model sets none.
+// Options.order_with_respect_to, or nil when the model sets none or names a
+// private field (see OrderWithRespectToPrivate).
 func (m *Model) OrderWithRespectTo() *Field { return m.orderWrt }
+
+// OrderWithRespectToPrivate returns the private field that
+// Meta.OrderWithRespectTo names, such as a generic foreign key, or nil when
+// the model sets none or names a field.
+func (m *Model) OrderWithRespectToPrivate() *PrivateField { return m.orderWrtPrivate }
 
 // IsOrderWrt reports whether f has the type OrderWrt: the _order field of a
 // model with Meta.OrderWithRespectTo.
@@ -68,7 +91,11 @@ func resolveOrderWrt(m *Model, meta Meta) error {
 		return fmt.Errorf("orm: model %s: Meta.OrderWithRespectTo needs a field of type orm.OrderWrt", m.name)
 	}
 	wrt, ok := lookupField(m, query)
-	if !ok || query == "pk" {
+	var private *PrivateField
+	if !ok {
+		private = orderWrtPrivateField(m, query)
+	}
+	if (wrt == nil && private == nil) || query == "pk" {
 		return fmt.Errorf("orm: %s has no field named '%s'", m.name, query)
 	}
 	terms, err := parseOrderArgs([]any{"_order"})
@@ -76,27 +103,94 @@ func resolveOrderWrt(m *Model, meta Meta) error {
 		return err
 	}
 	m.orderWrt = wrt
+	m.orderWrtPrivate = private
 	m.orderField = order
 	m.orderingClash = len(m.ordering) > 0
 	m.ordering = terms
 	return nil
 }
 
-// orderFieldsOf returns the field of Meta.OrderWithRespectTo of the concrete
-// model of om and its OrderWrt field, both as fields of m, the model of the
-// instance, or nil when om orders by no field. om is m, a model m proxies or
-// an ancestor of m.
-func orderFieldsOf(m, om *Model) (wrt, order *Field) {
+// orderWrtPrivateField returns the private field of m named name whose type
+// implements OrderWrtPrivateField, or nil.
+func orderWrtPrivateField(m *Model, name string) *PrivateField {
+	for _, pf := range m.privateFields {
+		if pf.Attr != name && pf.Name != name {
+			continue
+		}
+		if _, ok := reflect.Zero(pf.Type).Interface().(OrderWrtPrivateField); ok {
+			return pf
+		}
+	}
+	return nil
+}
+
+// orderKeys returns the fields that the rows of cm, a concrete model with
+// Meta.OrderWithRespectTo, share when they share an order, as fields of m,
+// the model of the instance: the field the option names, or the fields of
+// the private field it names. It returns nil when m lacks one of them. m is
+// cm, a proxy of cm or a descendant of cm.
+func orderKeys(m, cm *Model) ([]*Field, error) {
+	names := []string{}
+	if pf := cm.orderWrtPrivate; pf != nil {
+		fields, err := reflect.Zero(pf.Type).Interface().(OrderWrtPrivateField).OrderWrtFields(cm, pf)
+		if err != nil {
+			return nil, fmt.Errorf("orm: model %s field %s: %w", cm.name, pf.Name, err)
+		}
+		for _, f := range fields {
+			names = append(names, f.Attr)
+		}
+	} else {
+		names = append(names, cm.orderWrt.Attr)
+	}
+	keys := make([]*Field, len(names))
+	for i, name := range names {
+		f, ok := lookupField(m, name)
+		if !ok {
+			return nil, nil
+		}
+		keys[i] = f
+	}
+	return keys, nil
+}
+
+// orderFieldsOf returns the fields that the rows of the concrete model of om
+// share when they share an order (see orderKeys) and its OrderWrt field, all
+// as fields of m, the model of the instance, or nil when om orders by no
+// field. om is m, a model m proxies or an ancestor of m.
+func orderFieldsOf(m, om *Model) (keys []*Field, order *Field, err error) {
 	cm := om.ConcreteModel()
-	if cm.orderWrt == nil {
-		return nil, nil
+	if cm.orderField == nil {
+		return nil, nil, nil
 	}
-	wrt, okWrt := lookupField(m, cm.orderWrt.Attr)
-	order, okOrder := lookupField(m, cm.orderField.Attr)
-	if !okWrt || !okOrder {
-		return nil, nil
+	order, ok := lookupField(m, cm.orderField.Attr)
+	if !ok {
+		return nil, nil, nil
 	}
-	return wrt, order
+	keys, err = orderKeys(m, cm)
+	if keys == nil {
+		return nil, nil, err
+	}
+	return keys, order, nil
+}
+
+// orderFilter returns the Filter arguments that select the rows that share
+// the order of the struct v: each field of keys with its value in v.
+func orderFilter(keys []*Field, v reflect.Value) []any {
+	args := make([]any, 0, 2*len(keys))
+	for _, k := range keys {
+		args = append(args, attname(k), orderWrtValue(k, v))
+	}
+	return args
+}
+
+// orderGroup returns a comparable form of the values of the fields of keys,
+// as orderFilter selects them.
+func orderGroup(values []any) string {
+	parts := make([]string, len(values))
+	for i, v := range values {
+		parts[i] = fmt.Sprint(v)
+	}
+	return strings.Join(parts, "\x00")
 }
 
 // orderWrtValue returns the value of the field wrt of the struct v that
@@ -124,17 +218,20 @@ func orderWrtValue(wrt *Field, v reflect.Value) any {
 // from the base manager.
 func (db *DB) setNextOrder(ctx context.Context, m *Model, part tablePart, v reflect.Value) error {
 	pm := part.model
-	if pm.orderWrt == nil {
+	if pm.orderField == nil {
 		return nil
 	}
 	// The fields of part are indexed into the struct of m.
 	i := slices.IndexFunc(part.fields, func(f *Field) bool { return f.orderWrt })
-	wrt, ok := lookupField(m, pm.orderWrt.Attr)
-	if i < 0 || !ok {
+	if i < 0 {
 		return nil
 	}
+	keys, err := orderKeys(m, pm)
+	if keys == nil {
+		return err
+	}
 	order := part.fields[i]
-	q := managerQuery(db, pm, pm.BaseManager()).filter([]any{attname(wrt), orderWrtValue(wrt, v)}, false)
+	q := managerQuery(db, pm, pm.BaseManager()).filter(orderFilter(keys, v), false)
 	res, err := q.runAggregate(ctx, []any{"_order__max", Coalesce(Max("_order").Add(Value(1)), Value(0))})
 	if err != nil {
 		return err
@@ -153,40 +250,47 @@ func (db *DB) setNextOrder(ctx context.Context, m *Model, part tablePart, v refl
 // the highest order of the stored rows with that value, in the order of
 // rows. One query reads the highest orders.
 func (db *DB) assignBulkOrders(ctx context.Context, m *Model, rows []reflect.Value) error {
-	wrt, order := orderFieldsOf(m, m)
-	if wrt == nil || len(rows) == 0 {
-		return nil
+	keys, order, err := orderFieldsOf(m, m)
+	if keys == nil || len(rows) == 0 {
+		return err
 	}
-	key := attname(wrt)
+	names := make([]string, len(keys))
+	for i, k := range keys {
+		names[i] = attname(k)
+	}
 	next := make(map[string]int64)
 	groups := make([]string, len(rows))
 	var cond Cond
 	for i, v := range rows {
-		value := orderWrtValue(wrt, v)
-		group := fmt.Sprint(value)
+		args := orderFilter(keys, v)
+		values := make([]any, len(keys))
+		for j := range keys {
+			values[j] = args[2*j+1]
+		}
+		group := orderGroup(values)
 		groups[i] = group
 		if _, ok := next[group]; ok {
 			continue
 		}
 		next[group] = 0
 		if i == 0 {
-			cond = Q(key, value)
+			cond = Q(args...)
 		} else {
-			cond = cond.Or(Q(key, value))
+			cond = cond.Or(Q(args...))
 		}
 	}
 	cm := m.ConcreteModel()
-	q := managerQuery(db, cm, cm.BaseManager()).filter([]any{cond}, false).withValues([]string{key})
+	q := managerQuery(db, cm, cm.BaseManager()).filter([]any{cond}, false).withValues(names)
 	stored, err := (&ValuesListQuerySet{q: q}).Annotate("_order__max", Max("_order").Add(Value(1))).All(ctx)
 	if err != nil {
 		return err
 	}
 	for _, row := range stored {
-		n, err := toInt64(row[1])
+		n, err := toInt64(row[len(keys)])
 		if err != nil {
 			return err
 		}
-		next[fmt.Sprint(row[0])] = n
+		next[orderGroup(row[:len(keys)])] = n
 	}
 	for i, v := range rows {
 		fv := v.FieldByIndex(order.Index)
@@ -207,12 +311,19 @@ func orderOwnerFilter(db *DB, q *query, owner any) *query {
 		return q
 	}
 	m := q.model
-	wrt, _ := orderFieldsOf(m, m)
-	if wrt == nil || wrt.Rel == nil {
+	if pf := m.ConcreteModel().orderWrtPrivate; pf != nil {
+		return privateOrderOwnerFilter(db, q, pf, owner)
+	}
+	keys, _, err := orderFieldsOf(m, m)
+	if keys == nil || keys[0].Rel == nil {
+		if err == nil {
+			err = fmt.Errorf("orm: %s does not set Meta.OrderWithRespectTo to a relation", m.Name())
+		}
 		cp := q.clone()
-		cp.setErr(fmt.Errorf("orm: %s does not set Meta.OrderWithRespectTo to a relation", m.Name()))
+		cp.setErr(err)
 		return cp
 	}
+	wrt := keys[0]
 	ownerModel, ownerVal, _, err := inspectOwner(db.Registry(), owner)
 	target := wrt.Rel.Target.ConcreteModel()
 	if err == nil && ownerModel.ConcreteModel() != target && !slices.Contains(ownerModel.Parents(), target) {
@@ -225,6 +336,25 @@ func orderOwnerFilter(db *DB, q *query, owner any) *query {
 	}
 	key, _ := fieldKey(ownerModel.relatedKeyOf(wrt.Rel), ownerVal)
 	return q.filter([]any{attname(wrt), key}, false)
+}
+
+// privateOrderOwnerFilter is orderOwnerFilter for the private field pf that
+// Meta.OrderWithRespectTo of the model of q names: it restricts q to the
+// rows whose pf refers to owner, a row of any model.
+func privateOrderOwnerFilter(db *DB, q *query, pf *PrivateField, owner any) *query {
+	ownerModel, ownerVal, _, err := inspectOwner(db.Registry(), owner)
+	var args []any
+	if err == nil {
+		pk, _ := fieldKey(ownerModel.pk, ownerVal)
+		cm := q.model.ConcreteModel()
+		args, err = reflect.Zero(pf.Type).Interface().(OrderWrtPrivateField).OrderOwnerFilter(cm, pf, ownerModel, pk)
+	}
+	if err != nil {
+		cp := q.clone()
+		cp.setErr(err)
+		return cp
+	}
+	return q.filter(args, false)
 }
 
 // GetOrder returns the primary keys of the rows of T that relate to owner
@@ -252,7 +382,10 @@ func SetOrder[T any](ctx context.Context, db *DB, owner any, ids []any) error {
 		return q.err
 	}
 	m := q.model
-	_, order := orderFieldsOf(m, m)
+	_, order, err := orderFieldsOf(m, m)
+	if err != nil {
+		return err
+	}
 	objs := make([]*T, len(ids))
 	for i, id := range ids {
 		obj := new(T)
@@ -263,7 +396,7 @@ func SetOrder[T any](ctx context.Context, db *DB, owner any, ids []any) error {
 		elem.FieldByIndex(order.Index).SetInt(int64(i))
 		objs[i] = obj
 	}
-	_, err := (&QuerySet[T]{q: q}).BulkUpdate(ctx, objs, []string{"_order"})
+	_, err = (&QuerySet[T]{q: q}).BulkUpdate(ctx, objs, []string{"_order"})
 	return err
 }
 
@@ -292,8 +425,11 @@ func getNextOrPreviousInOrder[T any](ctx context.Context, db *DB, obj *T, isNext
 		return zero, qs.q.err
 	}
 	m := qs.q.model
-	wrt, _ := orderFieldsOf(m, m)
-	if wrt == nil {
+	keys, _, err := orderFieldsOf(m, m)
+	if err != nil {
+		return zero, err
+	}
+	if keys == nil {
 		return zero, fmt.Errorf("orm: %s does not set Meta.OrderWithRespectTo", m.Name())
 	}
 	pk, ok := m.PKOf(obj)
@@ -305,7 +441,7 @@ func getNextOrPreviousInOrder[T any](ctx context.Context, db *DB, obj *T, isNext
 		op, order = "lt", "-_order"
 	}
 	own := DefaultQuery[T](db).Filter("pk", pk).Values("_order")
-	value := orderWrtValue(wrt, reflect.ValueOf(obj).Elem())
-	next := qs.Filter(attname(wrt), value).Filter("_order__"+op, Subquery(own)).OrderBy().OrderBy(order)
+	next := qs.Filter(orderFilter(keys, reflect.ValueOf(obj).Elem())...).
+		Filter("_order__"+op, Subquery(own)).OrderBy().OrderBy(order)
 	return first[T](ctx, next.q)
 }

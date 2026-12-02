@@ -3,6 +3,7 @@ package migrations_test
 import (
 	"testing"
 
+	"github.com/oliverhaas/djangogo/contenttypes"
 	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/migrations"
 	"github.com/oliverhaas/djangogo/orm"
@@ -385,6 +386,44 @@ func TestIgnoreOrderWrt(t *testing.T) {
 	djangotest.AssertEqual(t, fieldNames(ms), []string{"ID", "Author", "Order"})
 	djangotest.AssertEqual(t, ms.OrderWithRespectTo, "Author")
 	djangotest.AssertEqual(t, fieldOf(t, state, "migrations", "orderWrtStateBook", "Order"), orderWrtField)
+}
+
+// privateFieldModel is the model PrivateFieldModel of
+// StateTests.test_order_with_respect_to_private_field: it orders its rows
+// with respect to a generic foreign key.
+type privateFieldModel struct {
+	ID          int64
+	ContentType orm.FK[contenttypes.ContentType] `orm:"on_delete=cascade"`
+	ObjectID    int64                            `orm:"type=positive_int"`
+	Private     contenttypes.GenericForeignKey
+	Order       orm.OrderWrt
+}
+
+// Meta orders the rows with respect to the generic foreign key.
+func (privateFieldModel) Meta() orm.Meta { return orm.Meta{OrderWithRespectTo: "private"} }
+
+// Ported from Django: tests/migrations/test_state.py::StateTests.test_order_with_respect_to_private_field
+//
+// Go: the state keeps the option, under the name of the struct field of the
+// generic foreign key, and the field of type orm.OrderWrt. Django drops the
+// option for a private field, so its migrations create no _order column for
+// a model that orders its rows with respect to a generic foreign key.
+func TestOrderWithRespectToPrivateField(t *testing.T) {
+	reg := djangotest.NewRegistry(t, contenttypes.App{}, djangotest.App("migrations", &privateFieldModel{}))
+	state := migrations.StateFromRegistry(reg)
+	ms := modelOf(t, state, "migrations", "privateFieldModel")
+	djangotest.AssertEqual(t, ms.OrderWithRespectTo, "Private")
+	djangotest.AssertEqual(t, fieldNames(ms), []string{"ID", "ContentType", "ObjectID", "Order"})
+
+	// No Django test exists: makemigrations creates the model with the
+	// option and the _order column.
+	changes, err := migrations.NewAutodetector(migrations.NewProjectState(), state, nil).DetectChanges(nil)
+	djangotest.AssertEqual(t, err, nil)
+	assertNumberMigrations(t, changes, "migrations", 1)
+	assertOperationTypes(t, changes, "migrations", 0, "CreateModel")
+	create := operationAt[migrations.CreateModel](t, changes, "migrations", 0, 0)
+	djangotest.AssertEqual(t, create.OrderWithRespectTo, "Private")
+	djangotest.AssertEqual(t, create.Fields[len(create.Fields)-1], orderWrtField)
 }
 
 // No Go counterpart: ModelStateTests.test_modelstate_get_field_order_wrt,

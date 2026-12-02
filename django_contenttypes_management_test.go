@@ -20,8 +20,8 @@ type Site struct {
 	Domain string `orm:"max_length=100"`
 }
 
-// Post is tests/contenttypes_tests/models.py::Post without
-// order_with_respect_to, which the orm does not have.
+// Post is tests/contenttypes_tests/models.py::Post: an ordered tag on an
+// item.
 type Post struct {
 	ID          int64
 	Title       string                           `orm:"max_length=200"`
@@ -29,7 +29,11 @@ type Post struct {
 	ObjectID    *int64                           `orm:"type=positive_int"`
 	Parent      contenttypes.GenericForeignKey
 	Children    contenttypes.GenericRelation[Post]
+	Order       orm.OrderWrt
 }
+
+// Meta orders posts with respect to their parent.
+func (Post) Meta() orm.Meta { return orm.Meta{OrderWithRespectTo: "parent"} }
 
 // ModelWithNullFKToSite is
 // tests/contenttypes_tests/models.py::ModelWithNullFKToSite.

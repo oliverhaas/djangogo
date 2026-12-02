@@ -363,7 +363,7 @@ func checkOrdering(m *orm.Model) []Message {
 			ID("models.E021"),
 		)}
 	}
-	if m.OrderWithRespectTo() != nil {
+	if m.OrderWithRespectTo() != nil || m.OrderWithRespectToPrivate() != nil {
 		return nil
 	}
 	keys := m.InvalidOrdering()
