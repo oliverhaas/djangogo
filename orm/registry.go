@@ -328,6 +328,11 @@ func (r *Registry) RegisterApp(app string, model any) (*Model, error) {
 		}
 		m.buildParts()
 	}
+	// After the ordering of a parent, which clashes with
+	// Meta.OrderWithRespectTo as in Django.
+	if err := resolveOrderWrt(m, meta); err != nil {
+		return nil, err
+	}
 	if err := resolveUniqueFor(m); err != nil {
 		return nil, err
 	}

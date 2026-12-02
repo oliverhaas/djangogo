@@ -11,8 +11,8 @@ import (
 
 // Defer returns a clone that does not load the named fields, Django's
 // defer(). A deferred field holds its zero value in the loaded objects;
-// DeferredFields names it, and RefreshFromDB loads it. A key is a field
-// attribute or column, and a double underscore names a field of a relation
+// DeferredFields names it, and RefreshFromDB loads it. A key is the attribute
+// name of a field or the attname of a relation, and a double underscore names a field of a relation
 // that SelectRelated loads ("author__bio"). Defer adds to the fields of an
 // earlier Defer, and removes the keys from the fields of an earlier Only.
 // Defer without keys loads every field again, Django's defer(None).

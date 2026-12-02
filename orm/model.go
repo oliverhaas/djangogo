@@ -36,17 +36,23 @@ type Model struct {
 	byGenericQuery        map[string]*GenericRelation
 	ordering              []orderTerm
 	getLatestBy           []string
-	selectOnSave          bool
-	uniqueTogether        [][]string
-	indexes               []Index
-	constraints           []Constraint
-	verboseName           string
-	verboseNamePlural     string
-	managers              []AnyManager
-	defaultManager        AnyManager
-	baseManager           AnyManager
-	proxyFor              *Model
-	concrete              *Model
+	// orderWrt is the field of Meta.OrderWithRespectTo, and orderField the
+	// _order field that holds the order; orderingClash reports that Meta
+	// also set an ordering (models.E021).
+	orderWrt          *Field
+	orderField        *Field
+	orderingClash     bool
+	selectOnSave      bool
+	uniqueTogether    [][]string
+	indexes           []Index
+	constraints       []Constraint
+	verboseName       string
+	verboseNamePlural string
+	managers          []AnyManager
+	defaultManager    AnyManager
+	baseManager       AnyManager
+	proxyFor          *Model
+	concrete          *Model
 	// parentLink is the field that links the model to its parent model
 	// under multi-table inheritance, or nil.
 	parentLink *Field

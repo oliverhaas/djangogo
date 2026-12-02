@@ -12,9 +12,10 @@ import (
 // SQL runs until a terminal method (All, Get, Count, ...) is called, and an
 // error made while building, such as an unknown field, is reported there.
 //
-// A field is named by a key: the attribute name (Field.Attr, "created_at"),
-// the column name, or "pk" for the primary key. A foreign key is addressed by
-// its attribute ("author") or its column ("author_id") alike. A key follows
+// A field is named by a key: the attribute name (Field.Attr, "created_at")
+// or "pk" for the primary key, as Django's get_field; a column name names no
+// field. A foreign key is addressed by its attribute ("author") or its
+// attname ("author_id") alike. A key follows
 // relations with a double underscore ("author__name"), and a filter key may
 // end with a lookup ("author__name__icontains").
 type QuerySet[T any] struct {

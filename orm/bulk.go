@@ -208,6 +208,8 @@ func (qs *QuerySet[T]) BulkCreate(ctx context.Context, objs []*T, opts ...BulkOp
 	// A statement either names the primary key column or leaves it out, so the
 	// objects that carry a key and those that do not are inserted separately.
 	var withPK, withoutPK []reflect.Value
+	// rows holds the objects in the order of objs, for assignBulkOrders.
+	rows := make([]reflect.Value, 0, len(objs))
 	for i, obj := range objs {
 		if obj == nil {
 			return fmt.Errorf("orm: bulk create %s: object %d is nil", m.Name(), i)
@@ -233,6 +235,7 @@ func (qs *QuerySet[T]) BulkCreate(ctx context.Context, objs []*T, opts ...BulkOp
 			}
 			rowExprs[any(obj)] = exprs
 		}
+		rows = append(rows, v)
 		if auto && v.FieldByIndex(pk.Index).IsZero() {
 			withoutPK = append(withoutPK, v)
 		} else {
@@ -254,6 +257,9 @@ func (qs *QuerySet[T]) BulkCreate(ctx context.Context, objs []*T, opts ...BulkOp
 		}
 	}
 	run := func(ctx context.Context) error {
+		if err := db.assignBulkOrders(ctx, m, rows); err != nil {
+			return err
+		}
 		for _, batch := range batches {
 			var exprs insertExprs
 			if len(rowExprs) > 0 {
@@ -270,7 +276,7 @@ func (qs *QuerySet[T]) BulkCreate(ctx context.Context, objs []*T, opts ...BulkOp
 	}
 	// One statement is atomic by itself. Inside a transaction a failure marks
 	// it for rollback, as with Django's atomic(savepoint=False).
-	if db.txState(ctx) == nil && len(batches) == 1 {
+	if db.txState(ctx) == nil && len(batches) == 1 && m.ConcreteModel().orderWrt == nil {
 		return run(ctx)
 	}
 	return db.Atomic(ctx, run, WithoutSavepoint())

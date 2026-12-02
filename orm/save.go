@@ -501,6 +501,9 @@ func (db *DB) insertParts(ctx context.Context, m *Model, v reflect.Value, from i
 			}
 		}
 		update = false
+		if err := db.setNextOrder(ctx, m, part, v); err != nil {
+			return err
+		}
 		if err := db.insert(ctx, m, part, []reflect.Value{v}, nil, insertExprs{x.exprs}); err != nil {
 			return err
 		}

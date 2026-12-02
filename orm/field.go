@@ -280,6 +280,9 @@ type Field struct {
 	// generatedTag reports whether a generated= tag made the field
 	// generated, before Meta.Generated gives its expression.
 	generatedTag bool
+	// orderWrt reports that the field has the type OrderWrt: the _order
+	// field of a model with Meta.OrderWithRespectTo.
+	orderWrt bool
 	// owner is the model whose table holds the column of the field, the
 	// model whose fields the expression of a generated field reads.
 	owner *Model
@@ -443,6 +446,16 @@ func parseStructField(sf reflect.StructField, index []int) (*Field, bool, error)
 		}
 		f.Editable = false
 		f.Blank = true
+	}
+	// The field of type OrderWrt is the _order field, which is not editable,
+	// as Django's OrderWrt.
+	if sf.Type == orderWrtType {
+		f.Attr = "_order"
+		if !f.dbColumn {
+			f.Column = "_order"
+		}
+		f.Editable = false
+		f.orderWrt = true
 	}
 
 	return f, true, nil

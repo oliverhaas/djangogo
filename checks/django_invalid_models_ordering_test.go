@@ -18,10 +18,54 @@ import (
 // Go: Meta.Ordering is a []string, which rules out other values at compile
 // time (models.E014).
 
-// No Go counterpart: tests/invalid_models_tests/test_models.py::OtherModelTests.test_just_order_with_respect_to_no_errors
-// No Go counterpart: tests/invalid_models_tests/test_models.py::OtherModelTests.test_ordering_with_order_with_respect_to
+// ordQuestion is the Question of the order_with_respect_to tests of
+// OtherModelTests.
+type ordQuestion struct {
+	ID int64
+}
+
+// ordAnswer is the Answer of
+// OtherModelTests.test_just_order_with_respect_to_no_errors.
+type ordAnswer struct {
+	ID       int64
+	Question orm.FK[ordQuestion] `orm:"on_delete=cascade"`
+	Order    orm.OrderWrt
+}
+
+// Meta orders answers with respect to their question.
+func (ordAnswer) Meta() orm.Meta { return orm.Meta{OrderWithRespectTo: "question"} }
+
+// Ported from Django: tests/invalid_models_tests/test_models.py::OtherModelTests.test_just_order_with_respect_to_no_errors
+func TestOrderingJustOrderWithRespectToNoErrors(t *testing.T) {
+	assertMessages(t, modelMessages(modelRegistry(t, invalidModelsApp, &ordQuestion{}, &ordAnswer{})))
+}
+
+// ordOrderedAnswer is the Answer of
+// OtherModelTests.test_ordering_with_order_with_respect_to.
+type ordOrderedAnswer struct {
+	ID       int64
+	Question orm.FK[ordQuestion] `orm:"on_delete=cascade"`
+	Order    int32
+	Sort     orm.OrderWrt
+}
+
+// Meta sets both an ordering and an order with respect to the question.
+func (ordOrderedAnswer) Meta() orm.Meta {
+	return orm.Meta{OrderWithRespectTo: "question", Ordering: []string{"order"}}
+}
+
+// Ported from Django: tests/invalid_models_tests/test_models.py::OtherModelTests.test_ordering_with_order_with_respect_to
 //
-// Go: djangogo has no Meta.order_with_respect_to (models.E021).
+// Go: the model declares the _order field that Django adds, under the Go
+// name Sort.
+func TestOrderingWithOrderWithRespectTo(t *testing.T) {
+	reg := modelRegistry(t, invalidModelsApp, &ordQuestion{}, &ordOrderedAnswer{})
+	assertMessages(t, modelMessages(reg), checks.Error(
+		"'ordering' and 'order_with_respect_to' cannot be used together.",
+		checks.Obj(model(t, reg, &ordOrderedAnswer{})),
+		checks.ID("models.E021"),
+	))
+}
 
 // orderingError returns Django's models.E015 message for key on m.
 func orderingError(m *orm.Model, key string) checks.Message {

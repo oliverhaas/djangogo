@@ -353,8 +353,19 @@ func checkIndexes(m *orm.Model, dbs checkDBs) []Message {
 
 // checkOrdering reports each key of Meta.Ordering that names no field,
 // related field or lookup (models.E015), as Django's Model._check_ordering
-// does.
+// does. A Meta with both an ordering and OrderWithRespectTo gets models.E021
+// only, and a model with OrderWithRespectTo alone gets no message.
 func checkOrdering(m *orm.Model) []Message {
+	if m.OrderingClash() {
+		return []Message{Error(
+			"'ordering' and 'order_with_respect_to' cannot be used together.",
+			Obj(m),
+			ID("models.E021"),
+		)}
+	}
+	if m.OrderWithRespectTo() != nil {
+		return nil
+	}
 	keys := m.InvalidOrdering()
 	messages := make([]Message, 0, len(keys))
 	for _, key := range keys {

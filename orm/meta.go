@@ -76,6 +76,19 @@ type Meta struct {
 	// A name with a leading "-" orders descending. A proxy or a child model
 	// that does not set it takes the one of the model it embeds.
 	GetLatestBy []string
+	// OrderWithRespectTo names a field, usually a foreign key, whose value
+	// orders the rows (Django's Meta.order_with_respect_to): the rows with
+	// the same value keep the order in which they were created, and
+	// GetOrder and SetOrder read and change it. The struct declares the
+	// field of type OrderWrt that holds the order, and the rows are ordered
+	// by it, so Ordering is not set as well (models.E021):
+	//	type Answer struct {
+	//		ID       int64
+	//		Question orm.FK[Question] `orm:"on_delete=cascade"`
+	//		Order    orm.OrderWrt
+	//	}
+	//	func (Answer) Meta() orm.Meta { return orm.Meta{OrderWithRespectTo: "question"} }
+	OrderWithRespectTo string
 	// SelectOnSave makes Save check with a SELECT that the row of an object
 	// exists before the UPDATE of the row, and again when the UPDATE
 	// reports no row (Django's Meta.select_on_save). Set it for a table

@@ -2053,6 +2053,16 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   expression assigned to a model attribute, such as
   `BulkUpdate(ctx, objs, []string{"views"}, orm.AssignTo(objs[0], "views", orm.F("views").Add(1)))`.
   `BulkCreate` returns the stored value into the struct and refuses `F()`.
+- `Meta.OrderWithRespectTo` with the field type `orm.OrderWrt`, Django's
+  `order_with_respect_to`: the rows that share the value of a field, usually
+  a foreign key, keep an order of their own in the `_order` column. A save
+  that inserts a row puts it last, `BulkCreate` numbers the objects whose
+  order is zero, and the queries of the model order by `_order`.
+  `orm.GetOrder` and `orm.SetOrder` read and set the order of the rows of an
+  owner (Django's `get_<model>_order` and `set_<model>_order`), and
+  `orm.GetNextInOrder` and `orm.GetPreviousInOrder` return the neighbors of
+  a row. The checks report a Meta that sets an ordering as well
+  (`models.E021`). Migrations treat `_order` as a plain integer field so far.
 
 ### Changed
 

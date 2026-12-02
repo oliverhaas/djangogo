@@ -26,8 +26,8 @@ var (
 //	UPDATE "note" SET "note" = CASE WHEN "id" = 1 THEN 'a' WHEN "id" = 2 THEN 'b' ELSE NULL END
 //	WHERE "id" IN (1, 2)
 //
-// A field is named as in Filter, by its attribute or column name, and a
-// relation also by its attname with "_id". Like Update, BulkUpdate stamps no
+// A field is named as in Filter, by its attribute name, and a relation also
+// by its attname with "_id". Like Update, BulkUpdate stamps no
 // auto_now field and fires no save signal, and a generated field is left to
 // the database. The filters of qs restrict the rows it writes.
 //
