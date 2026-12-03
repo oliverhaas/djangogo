@@ -2235,6 +2235,13 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   Django's `UnorderedObjectListWarning`, because its pages can repeat or
   skip rows. Order the queryset to remove it. An `ObjectList` with an
   `Ordered` method reports its order the same way.
+- Content negotiation on the `Accept` header: `middleware.Accepts`,
+  `middleware.PreferredType`, `middleware.AcceptedType` and
+  `middleware.AcceptedTypes`, Django's `request.accepts`,
+  `get_preferred_type`, `accepted_type` and `accepted_types`, with
+  `middleware.MediaType` for each entry.
+- `middleware.ParseHeaderParameters`, Django's `parse_header_parameters`. It
+  reads the loose header values that `mime.ParseMediaType` rejects.
 
 ### Changed
 

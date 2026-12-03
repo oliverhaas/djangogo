@@ -17,7 +17,14 @@
 //	HttpRequest.is_secure                    IsSecure
 //	HttpRequest.get_full_path                FullPath
 //	HttpRequest.build_absolute_uri           BuildAbsoluteURI
+//	HttpRequest.accepts                      Accepts
+//	HttpRequest.get_preferred_type           PreferredType
+//	HttpRequest.accepted_type                AcceptedType
+//	HttpRequest.accepted_types               AcceptedTypes, AcceptedTypesByPrecedence
+//	django.http.request.MediaType            MediaType, ParseMediaType
 //	django.utils.http.is_same_domain         IsSameDomain
+//	django.utils.http.parse_header_parameters
+//	                                         ParseHeaderParameters
 //	SecurityMiddleware                       Security
 //	XFrameOptionsMiddleware                  XFrameOptions
 //	the xframe_options_exempt decorator      ExemptXFrameOptions
