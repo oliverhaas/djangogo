@@ -115,6 +115,19 @@ type Settings struct {
 	// environment gives it in octal. Zero leaves the mode 0o777 less the
 	// umask.
 	FileUploadDirectoryPermissions fs.FileMode `env:"FILE_UPLOAD_DIRECTORY_PERMISSIONS"`
+	// DataUploadMaxMemorySize is the most bytes of form data, without the
+	// uploaded files, that files.ParseForm and files.ReadBody accept
+	// (DATA_UPLOAD_MAX_MEMORY_SIZE, default 2621440). Zero, set on the
+	// result of Defaults, sets no limit, Django's None.
+	DataUploadMaxMemorySize int64 `env:"DATA_UPLOAD_MAX_MEMORY_SIZE"`
+	// DataUploadMaxNumberFields is the most form fields that
+	// files.ParseForm accepts (DATA_UPLOAD_MAX_NUMBER_FIELDS, default 1000).
+	// Zero, set on the result of Defaults, sets no limit.
+	DataUploadMaxNumberFields int `env:"DATA_UPLOAD_MAX_NUMBER_FIELDS"`
+	// DataUploadMaxNumberFiles is the most uploaded files that
+	// files.ParseForm accepts (DATA_UPLOAD_MAX_NUMBER_FILES, default 100).
+	// Zero, set on the result of Defaults, sets no limit.
+	DataUploadMaxNumberFiles int `env:"DATA_UPLOAD_MAX_NUMBER_FILES"`
 	// FixtureDirs lists extra directories searched for fixtures after the
 	// apps' own (FIXTURE_DIRS).
 	FixtureDirs []string `env:"FIXTURE_DIRS"`

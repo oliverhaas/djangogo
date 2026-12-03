@@ -11,6 +11,7 @@ import (
 
 	"github.com/oliverhaas/djangogo/csrf"
 	"github.com/oliverhaas/djangogo/djangotest"
+	"github.com/oliverhaas/djangogo/files"
 	"github.com/oliverhaas/djangogo/orm"
 	"github.com/oliverhaas/djangogo/sessions"
 	"github.com/oliverhaas/djangogo/templates"
@@ -212,6 +213,9 @@ func TestServeErrorMapping(t *testing.T) {
 		{"bad request", views.BadRequest("Malformed request syntax"), 400, "<h1>Bad Request (400)</h1>"},
 		{"suspicious operation", views.SuspiciousOperation("dubious"), 400, "<h1>Bad Request (400)</h1>"},
 		{"disallowed redirect", views.ErrDisallowedRedirect, 400, "<h1>Bad Request (400)</h1>"},
+		{"request data too big", fmt.Errorf("form: %w", files.ErrRequestDataTooBig), 400, "<h1>Bad Request (400)</h1>"},
+		{"too many fields", files.ErrTooManyFieldsSent, 400, "<h1>Bad Request (400)</h1>"},
+		{"too many files", files.ErrTooManyFilesSent, 400, "<h1>Bad Request (400)</h1>"},
 		{"improperly configured", views.ErrImproperlyConfigured, 500, "<h1>Server Error (500)</h1>"},
 		{"other", errors.New("database is on fire"), 500, "<h1>Server Error (500)</h1>"},
 	}

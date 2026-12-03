@@ -36,6 +36,16 @@ type Config struct {
 	// NewTemporaryUploadedFile (FILE_UPLOAD_TEMP_DIR). Empty means
 	// os.TempDir.
 	FileUploadTempDir string
+	// DataUploadMaxMemorySize is the most bytes of form data, without the
+	// uploaded files, that ParseForm and ReadBody accept
+	// (DATA_UPLOAD_MAX_MEMORY_SIZE). Zero sets no limit.
+	DataUploadMaxMemorySize int64
+	// DataUploadMaxNumberFields is the most form fields that ParseForm
+	// accepts (DATA_UPLOAD_MAX_NUMBER_FIELDS). Zero sets no limit.
+	DataUploadMaxNumberFields int
+	// DataUploadMaxNumberFiles is the most uploaded files that ParseForm
+	// accepts (DATA_UPLOAD_MAX_NUMBER_FILES). Zero sets no limit.
+	DataUploadMaxNumberFiles int
 	// UseTZ makes the time methods of FileSystemStorage return UTC (USE_TZ).
 	// Without it they return times in Location.
 	UseTZ bool
@@ -54,9 +64,12 @@ var defaultStorage = &FileSystemStorage{}
 // FileSystemStorage as the default storage.
 func DefaultConfig() Config {
 	return Config{
-		FileUploadPermissions: 0o644,
-		UseTZ:                 true,
-		Storages:              map[string]Storage{DefaultStorageAlias: defaultStorage},
+		FileUploadPermissions:     0o644,
+		DataUploadMaxMemorySize:   2621440,
+		DataUploadMaxNumberFields: 1000,
+		DataUploadMaxNumberFiles:  100,
+		UseTZ:                     true,
+		Storages:                  map[string]Storage{DefaultStorageAlias: defaultStorage},
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/oliverhaas/djangogo/files"
 	"github.com/oliverhaas/djangogo/orm"
 	"github.com/oliverhaas/djangogo/templates"
 	"github.com/oliverhaas/djangogo/urls"
@@ -141,7 +142,9 @@ func NotFoundHandler(e *templates.Engine) http.Handler {
 
 // StatusCode returns the HTTP status an error maps to: 404 for ErrNotFound and
 // orm.ErrDoesNotExist, 403 for ErrPermissionDenied, 400 for ErrBadRequest and
-// its kinds (ErrSuspiciousOperation, ErrDisallowedRedirect), and 500 for
+// its kinds (ErrSuspiciousOperation, ErrDisallowedRedirect) and for the
+// request limits of the files package (files.ErrRequestDataTooBig,
+// files.ErrTooManyFieldsSent, files.ErrTooManyFilesSent), and 500 for
 // everything else.
 func StatusCode(err error) int {
 	switch {
@@ -149,7 +152,8 @@ func StatusCode(err error) int {
 		return http.StatusNotFound
 	case errors.Is(err, ErrPermissionDenied):
 		return http.StatusForbidden
-	case errors.Is(err, ErrBadRequest):
+	case errors.Is(err, ErrBadRequest), errors.Is(err, files.ErrRequestDataTooBig),
+		errors.Is(err, files.ErrTooManyFieldsSent), errors.Is(err, files.ErrTooManyFilesSent):
 		return http.StatusBadRequest
 	default:
 		return http.StatusInternalServerError

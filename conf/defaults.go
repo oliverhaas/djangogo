@@ -46,8 +46,11 @@ func Defaults() Settings {
 		TimeZone:  "UTC",
 		UseTZ:     true,
 
-		StaticURL:             "/static/",
-		FileUploadPermissions: 0o644,
+		StaticURL:                 "/static/",
+		FileUploadPermissions:     0o644,
+		DataUploadMaxMemorySize:   2621440,
+		DataUploadMaxNumberFields: 1000,
+		DataUploadMaxNumberFiles:  100,
 
 		AuthUserModel:        "auth.User",
 		LoginURL:             "/accounts/login/",

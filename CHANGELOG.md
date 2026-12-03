@@ -2242,6 +2242,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `middleware.MediaType` for each entry.
 - `middleware.ParseHeaderParameters`, Django's `parse_header_parameters`. It
   reads the loose header values that `mime.ParseMediaType` rejects.
+- `DATA_UPLOAD_MAX_MEMORY_SIZE`, `DATA_UPLOAD_MAX_NUMBER_FIELDS` and
+  `DATA_UPLOAD_MAX_NUMBER_FILES` (defaults 2621440, 1000 and 100).
+  `files.ParseForm` refuses a form over them with `files.ErrRequestDataTooBig`,
+  `ErrTooManyFieldsSent` or `ErrTooManyFilesSent`, which views answer with
+  400. New `files.ReadBody` is Django's `request.body` with the size limit.
 
 ### Changed
 
