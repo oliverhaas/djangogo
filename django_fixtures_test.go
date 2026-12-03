@@ -1836,15 +1836,17 @@ func TestCircularReferenceNaturalKey(t *testing.T) {
 }
 
 // TestFlushCommand checks interactive cancellation, interactive confirmation,
-// non-interactive flush, and post-migrate hooks of the flush command.
+// non-interactive flush, and the PostMigrate signal of the flush command.
 func TestFlushCommand(t *testing.T) {
 	eachFixtureApp(t, func(t *testing.T, h *fixtureHarness) {
 		ctx := context.Background()
 		h.loaddata("fixture1.json", "-v", "0")
 
 		hookRuns := 0
-		h.app.OnPostMigrate(func(_ context.Context, _ *orm.DB) error {
-			hookRuns++
+		h.app.PostMigrate.Connect(func(_ context.Context, ev MigrateEvent) error {
+			if ev.AppConfig.Name() == (fixturesTestApp{}).Name() {
+				hookRuns++
+			}
 			return nil
 		})
 

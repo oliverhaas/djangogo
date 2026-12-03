@@ -435,20 +435,20 @@ func TestContextProcessorsSetting(t *testing.T) {
 }
 
 // TestPostMigrateCreatesPermissions creates the content types and the default
-// permissions after migrate, once the migrations of contenttypes and auth are
-// applied, as Django's post_migrate receivers do.
+// permissions when PostMigrate goes out for the contenttypes app, once the
+// migrations of contenttypes and auth are applied, as Django's post_migrate
+// receivers do.
 func TestPostMigrateCreatesPermissions(t *testing.T) {
 	app := newWiredApp(t, conf.Settings{Database: memoryDB(t)}, contenttypes.App{}, auth.App{})
 	ctx := context.Background()
-	if len(app.postMigrate) != 1 {
-		t.Fatalf("%d post-migrate hooks, want 1", len(app.postMigrate))
+	send := func() error {
+		return app.PostMigrate.Send(ctx, MigrateEvent{AppConfig: contenttypes.App{}, DB: app.DB})
 	}
-	hook := app.postMigrate[0]
 
-	// Before the migrations are applied the tables are missing and the hook
-	// does nothing.
-	if err := hook(ctx, app.DB); err != nil {
-		t.Fatalf("hook before the migrations: %v", err)
+	// Before the migrations are applied the tables are missing and the
+	// receiver does nothing.
+	if err := send(); err != nil {
+		t.Fatalf("PostMigrate before the migrations: %v", err)
 	}
 
 	for _, m := range app.Models.Models() {
@@ -465,8 +465,8 @@ func TestPostMigrateCreatesPermissions(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := hook(ctx, app.DB); err != nil {
-		t.Fatalf("hook: %v", err)
+	if err := send(); err != nil {
+		t.Fatalf("PostMigrate: %v", err)
 	}
 	n, err := orm.Query[auth.Permission](app.DB).Filter("codename", "add_user").Count(ctx)
 	if err != nil {
@@ -475,22 +475,21 @@ func TestPostMigrateCreatesPermissions(t *testing.T) {
 	djangotest.AssertEqual(t, n, int64(1))
 }
 
-// Running the post-migrate hooks creates the default site (#23641), once the
-// migrations of the sites app are applied, with the SiteID of the settings.
+// Sending PostMigrate creates the default site (#23641), once the migrations
+// of the sites app are applied, with the SiteID of the settings.
 //
 // Ported from Django: tests/sites_tests/tests.py::CreateDefaultSiteTests.test_signal
 func TestPostMigrateCreatesDefaultSite(t *testing.T) {
 	app := newWiredApp(t, conf.Settings{Database: memoryDB(t), SiteID: 7}, sites.App{})
 	ctx := context.Background()
-	if len(app.postMigrate) != 1 {
-		t.Fatalf("%d post-migrate hooks, want 1", len(app.postMigrate))
+	send := func() error {
+		return app.PostMigrate.Send(ctx, MigrateEvent{AppConfig: sites.App{}, DB: app.DB})
 	}
-	hook := app.postMigrate[0]
 
-	// Before the migrations are applied the table is missing and the hook
-	// does nothing.
-	if err := hook(ctx, app.DB); err != nil {
-		t.Fatalf("hook before the migrations: %v", err)
+	// Before the migrations are applied the table is missing and the
+	// receiver does nothing.
+	if err := send(); err != nil {
+		t.Fatalf("PostMigrate before the migrations: %v", err)
 	}
 
 	for _, m := range app.Models.Models() {
@@ -505,8 +504,8 @@ func TestPostMigrateCreatesDefaultSite(t *testing.T) {
 	if err := rec.RecordApplied(ctx, migrations.Key{App: "sites", Name: "0001_initial"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := hook(ctx, app.DB); err != nil {
-		t.Fatalf("hook: %v", err)
+	if err := send(); err != nil {
+		t.Fatalf("PostMigrate: %v", err)
 	}
 	site, err := orm.Query[sites.Site](app.DB).Get(ctx)
 	if err != nil {

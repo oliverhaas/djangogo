@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/oliverhaas/djangogo"
 	"github.com/oliverhaas/djangogo/apps"
 	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/migrations"
@@ -268,23 +269,23 @@ func TestMigrateRollsBackFailedMigration(t *testing.T) {
 	})
 }
 
-// TestOnPostMigrate checks that the hooks run in the order of registration
-// after every migrate that touches the database, also when nothing was left
-// to apply, and not for --plan.
-func TestOnPostMigrate(t *testing.T) {
+// TestPostMigrateSignal checks that the receivers of PostMigrate run in the
+// order of their connection after every migrate that touches the database,
+// also when nothing was left to apply, and not for --plan.
+func TestPostMigrateSignal(t *testing.T) {
 	djangotest.EachDB(t, nil, func(t *testing.T, db *orm.DB) {
 		c := newCommand(t, db, testMigrations(), djangotest.App("migrations"))
 		var calls []string
-		c.app.OnPostMigrate(func(_ context.Context, got *orm.DB) error {
-			if got != db {
-				t.Error("the hook did not get the database of the application")
+		c.app.PostMigrate.Connect(func(_ context.Context, ev djangogo.MigrateEvent) error {
+			if ev.DB != db {
+				t.Error("the receiver did not get the database of the application")
 			}
-			// The hook sees the migrated schema.
-			djangotest.AssertTableExists(t, got, "migrations_book")
+			// The receiver sees the migrated schema.
+			djangotest.AssertTableExists(t, ev.DB, "migrations_book")
 			calls = append(calls, "first")
 			return nil
 		})
-		c.app.OnPostMigrate(func(context.Context, *orm.DB) error {
+		c.app.PostMigrate.Connect(func(context.Context, djangogo.MigrateEvent) error {
 			calls = append(calls, "second")
 			return nil
 		})
@@ -300,25 +301,42 @@ func TestOnPostMigrate(t *testing.T) {
 	})
 }
 
-// TestOnPostMigrateError checks that a failing hook fails the command and
-// stops the hooks after it, while the migrations stay applied.
-func TestOnPostMigrateError(t *testing.T) {
+// TestPostMigrateSignalError checks that a failing receiver fails the
+// command and stops the receivers after it, while the migrations stay
+// applied.
+func TestPostMigrateSignalError(t *testing.T) {
 	db := djangotest.NewDB(t)
 	c := newCommand(t, db, testMigrations(), djangotest.App("migrations"))
-	errHook := errors.New("no default data")
+	errReceiver := errors.New("no default data")
 	later := false
-	c.app.OnPostMigrate(func(context.Context, *orm.DB) error { return errHook })
-	c.app.OnPostMigrate(func(context.Context, *orm.DB) error {
+	c.app.PostMigrate.Connect(func(context.Context, djangogo.MigrateEvent) error { return errReceiver })
+	c.app.PostMigrate.Connect(func(context.Context, djangogo.MigrateEvent) error {
 		later = true
 		return nil
 	})
 
 	_, err := c.fail("migrate")
-	djangotest.AssertErrorIs(t, err, errHook)
+	djangotest.AssertErrorIs(t, err, errReceiver)
 	if later {
-		t.Error("a hook ran after the failing one")
+		t.Error("a receiver ran after the failing one")
 	}
 	djangotest.AssertTableExists(t, db, "migrations_book")
+}
+
+// No Django test exists: PreMigrate goes out before the plan runs, and the
+// error of a receiver stops the command before it applies a migration.
+func TestPreMigrateSignalError(t *testing.T) {
+	db := djangotest.NewDB(t)
+	c := newCommand(t, db, testMigrations(), djangotest.App("migrations"))
+	errReceiver := errors.New("no extension")
+	c.app.PreMigrate.Connect(func(_ context.Context, ev djangogo.MigrateEvent) error {
+		djangotest.AssertTableNotExists(t, ev.DB, "migrations_author")
+		return errReceiver
+	})
+
+	_, err := c.fail("migrate")
+	djangotest.AssertErrorIs(t, err, errReceiver)
+	djangotest.AssertTableNotExists(t, db, "migrations_author")
 }
 
 // TestMigrationCommandUsageErrors checks the errors for a wrong command line,

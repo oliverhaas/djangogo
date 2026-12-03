@@ -2174,9 +2174,16 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `get_changeform_initial_data`.
 - `middleware.FullPath` and `middleware.BuildAbsoluteURI`, Django's
   `HttpRequest.get_full_path` and `build_absolute_uri`.
+- `Application.PreMigrate` and `Application.PostMigrate`, Django's pre_migrate
+  and post_migrate signals, which `migrate` and `flush` send with a
+  `MigrateEvent`.
+- `migrate -v`/`--verbosity`, as in Django.
 
 ### Changed
 
+- **BREAKING**: `Application.OnPostMigrate` is removed. Connect a receiver to
+  `Application.PostMigrate` instead. It runs once for every installed app with
+  models; check `MigrateEvent.AppConfig` to act for one app only.
 - The `next` parameter that the login guards of `auth` add to the login URL
   uses the host that `AllowedHosts` validated, and escapes the path as Django
   does.

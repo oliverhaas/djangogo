@@ -148,6 +148,17 @@ func (x *Executor) appliedState(full []PlanStep) (*ProjectState, error) {
 	return state, nil
 }
 
+// AppliedState returns the migration state that the applied migrations
+// produce, the state before a plan runs (Django's _create_project_state with
+// with_applied_migrations).
+func (x *Executor) AppliedState() (*ProjectState, error) {
+	full, err := x.fullPlan()
+	if err != nil {
+		return nil, err
+	}
+	return x.appliedState(full)
+}
+
 // Migrate brings the database to the targets and returns the resulting
 // project state. With a nil plan it computes the plan from the targets;
 // passing a plan lets the caller show it first. A plan that mixes forward and

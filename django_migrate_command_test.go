@@ -16,9 +16,6 @@ import (
 	"github.com/oliverhaas/djangogo/orm"
 )
 
-// Go has no verbosity option. The lines Django prints only with verbosity 2
-// ("Running pre-migrate handlers ...") are not part of the output.
-//
 // Ported from Django: tests/migrations/test_commands.py::MigrateTests.test_migrate
 func TestMigrate(t *testing.T) {
 	djangotest.EachDB(t, nil, func(t *testing.T, db *orm.DB) {
@@ -28,23 +25,27 @@ func TestMigrate(t *testing.T) {
 		djangotest.AssertTableNotExists(t, db, "migrations_book")
 
 		// Run the migrations to 0001 only.
-		stdout := c.call("migrate", "migrations", "0001")
+		stdout := c.call("migrate", "migrations", "0001", "-v", "2")
 		assertIn(t, stdout, "Target specific migration: 0001_initial, from migrations")
 		assertIn(t, stdout, "Applying migrations.0001_initial... OK")
+		assertIn(t, stdout, "Running pre-migrate handlers for application migrations")
+		assertIn(t, stdout, "Running post-migrate handlers for application migrations")
 		djangotest.AssertTableExists(t, db, "migrations_author")
 		djangotest.AssertTableExists(t, db, "migrations_tribble")
 		djangotest.AssertTableNotExists(t, db, "migrations_book")
 
 		// Run migrations all the way.
-		c.call("migrate")
+		djangotest.AssertEqual(t, c.call("migrate", "-v", "0"), "")
 		djangotest.AssertTableExists(t, db, "migrations_author")
 		djangotest.AssertTableNotExists(t, db, "migrations_tribble")
 		djangotest.AssertTableExists(t, db, "migrations_book")
 
 		// Unmigrate everything.
-		stdout = c.call("migrate", "migrations", "zero")
+		stdout = c.call("migrate", "migrations", "zero", "-v", "2")
 		assertIn(t, stdout, "Unapply all migrations: migrations")
 		assertIn(t, stdout, "Unapplying migrations.0002_second... OK")
+		assertIn(t, stdout, "Running pre-migrate handlers for application migrations")
+		assertIn(t, stdout, "Running post-migrate handlers for application migrations")
 		djangotest.AssertTableNotExists(t, db, "migrations_author")
 		djangotest.AssertTableNotExists(t, db, "migrations_tribble")
 		djangotest.AssertTableNotExists(t, db, "migrations_book")

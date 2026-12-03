@@ -9,14 +9,13 @@ import (
 	"io"
 	"strings"
 
-	"github.com/oliverhaas/djangogo/apps"
 	"github.com/oliverhaas/djangogo/conf"
 	"github.com/oliverhaas/djangogo/manage"
 	"github.com/oliverhaas/djangogo/orm"
 )
 
-// flushCommand empties all tables of the installed models and runs the
-// post-migrate hooks (Django's flush).
+// flushCommand empties all tables of the installed models and sends the
+// PostMigrate signal (Django's flush).
 type flushCommand struct {
 	app       *Application
 	noInput   bool
@@ -50,7 +49,7 @@ func (c *flushCommand) Flags(fs *flag.FlagSet) {
 }
 
 // Run prompts for confirmation unless --noinput is set, flushes all model
-// tables, and runs the application's post-migrate hooks.
+// tables, and sends the PostMigrate signal of the application.
 func (c *flushCommand) Run(_ []string) error {
 	a := c.app
 	db, err := a.commandDB(c.database)
@@ -104,19 +103,9 @@ func (c *flushCommand) Run(_ []string) error {
 			)
 		}
 
-		if c.verbosity >= 2 {
-			for _, cfg := range a.Apps.Configs() {
-				if _, ok := cfg.(apps.ModelProvider); !ok {
-					continue
-				}
-				_, _ = fmt.Fprintf(a.out(), "Running post-migrate handlers for application %s\n", apps.Label(cfg))
-			}
-		}
-		for _, hook := range a.postMigrate {
-			if err := hook(ctx, db); err != nil {
-				return fmt.Errorf("djangogo: post-migrate hook: %w", err)
-			}
-		}
+		return a.emitMigrateSignal(ctx, &a.PostMigrate, "post", MigrateEvent{
+			Verbosity: int(c.verbosity), Interactive: !c.noInput, Using: c.database, DB: db, Stdout: a.out(),
+		})
 	}
 	return nil
 }

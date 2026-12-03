@@ -529,21 +529,19 @@ func TestSquashmigrationsNonexistentAppLabel(t *testing.T) {
 	assertCommandError(t, err, "No installed app with label 'nonexistent_app'.", 1)
 }
 
-// Go has no verbosity option for migrate, so Django's "Running pre-migrate
-// handlers" line and the timings are not part of the output.
-//
 // Ported from Django: tests/migrations/test_commands.py::MigrateTests.test_showmigrations_list_squashed
 func TestShowmigrationsListSquashed(t *testing.T) {
 	djangotest.EachDB(t, nil, func(t *testing.T, db *orm.DB) {
 		c := newCommand(t, db, squashedMigrations(), djangotest.App("migrations"))
 		djangotest.AssertEqual(t, c.call("showmigrations", "--list", "-v", "2"),
 			"migrations\n [ ] 0001_squashed_0002 (2 squashed migrations)\n")
-		out := c.call("migrate", "migrations", "0001_squashed_0002")
+		out := c.call("migrate", "migrations", "0001_squashed_0002", "-v", "2")
 		defer c.call("migrate", "migrations", "zero")
 		assertIn(t, out, "Operations to perform:\n"+
 			"  Target specific migration: 0001_squashed_0002, from migrations\n"+
+			"Running pre-migrate handlers for application migrations\n"+
 			"Running migrations:\n"+
-			"  Applying migrations.0001_squashed_0002... OK")
+			"  Applying migrations.0001_squashed_0002... OK (")
 		djangotest.AssertEqual(t, c.call("showmigrations", "--list", "-v", "2"),
 			"migrations\n [X] 0001_squashed_0002 (2 squashed migrations)\n")
 	})
@@ -725,14 +723,12 @@ func TestPruneDeletedSquashedMigrationsInReplaces(t *testing.T) {
 	})
 }
 
-// Go has no verbosity option for migrate, so the second half of the Django
-// test, which expects no output with verbosity 0, has no counterpart.
-//
 // Ported from Django: tests/migrations/test_commands.py::MigrateTests.test_prune_no_migrations_to_prune
 func TestPruneNoMigrationsToPrune(t *testing.T) {
 	c := newCommand(t, djangotest.NewDB(t), squashedMigrations(), djangotest.App("migrations"))
 	djangotest.AssertEqual(t, c.call("migrate", "migrations", "--prune"),
 		"Pruning migrations:\n  No migrations to prune.\n")
+	djangotest.AssertEqual(t, c.call("migrate", "migrations", "--prune", "-v", "0"), "")
 }
 
 // Ported from Django: tests/migrations/test_commands.py::MigrateTests.test_prune_no_app_label

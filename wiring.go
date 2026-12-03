@@ -22,7 +22,6 @@ import (
 	"github.com/oliverhaas/djangogo/messages"
 	"github.com/oliverhaas/djangogo/middleware"
 	"github.com/oliverhaas/djangogo/migrations"
-	"github.com/oliverhaas/djangogo/orm"
 	"github.com/oliverhaas/djangogo/sessions"
 	"github.com/oliverhaas/djangogo/sites"
 	"github.com/oliverhaas/djangogo/tasks"
@@ -32,7 +31,8 @@ import (
 // This file turns the settings into the configuration of the contrib
 // packages: the auth app, the mail and files packages, the session and CSRF
 // middleware, the context processors of the template engine and the
-// post-migrate hook that creates content types and permissions.
+// post-migrate receivers that create the content types, the permissions and
+// the default site.
 
 // configureAuth applies the auth settings to the auth package. It starts from
 // the active configuration, so the backends a project sets in code before New
@@ -536,12 +536,18 @@ func (a *Application) contextProcessors() ([]templates.ContextProcessor, error) 
 	return out, nil
 }
 
-// syncContentTypes is the post-migrate hook of the contenttypes and auth
-// apps: it creates the content type of every model and, with the auth app
-// installed, the default permissions of every model (Django's
-// create_contenttypes and create_permissions receivers). As in Django it does
-// nothing until the migrations of these apps are applied.
-func (a *Application) syncContentTypes(ctx context.Context, db *orm.DB) error {
+// syncContentTypes is the post-migrate receiver of the contenttypes and auth
+// apps: on the signal for the contenttypes app it creates the content type of
+// every model and, with the auth app installed, the default permissions of
+// every model (Django's create_contenttypes and create_permissions
+// receivers, which run for one app at a time). As in Django it does nothing
+// until the migrations of these apps are applied.
+func (a *Application) syncContentTypes(ctx context.Context, ev MigrateEvent) error {
+	ct, au := contenttypes.App{}.Name(), auth.App{}.Name()
+	if ev.AppConfig.Name() != ct {
+		return nil
+	}
+	db := ev.DB
 	applied, err := migrations.NewRecorder(db).AppliedMigrations(ctx)
 	if err != nil {
 		return err
@@ -554,7 +560,6 @@ func (a *Application) syncContentTypes(ctx context.Context, db *orm.DB) error {
 		}
 		return false
 	}
-	ct, au := contenttypes.App{}.Name(), auth.App{}.Name()
 	if !migrated(ct) {
 		return nil
 	}
@@ -566,18 +571,24 @@ func (a *Application) syncContentTypes(ctx context.Context, db *orm.DB) error {
 	return err
 }
 
-// createDefaultSite is the post-migrate hook of the sites app: it creates the
-// example.com site in an empty django_site table (Django's
-// create_default_site receiver). It does nothing until the migrations of the
-// sites app are applied.
-func (a *Application) createDefaultSite(ctx context.Context, db *orm.DB) error {
-	applied, err := migrations.NewRecorder(db).AppliedMigrations(ctx)
+// createDefaultSite is the post-migrate receiver of the sites app: on the
+// signal for the sites app it creates the example.com site in an empty
+// django_site table (Django's create_default_site receiver). It does nothing
+// until the migrations of the sites app are applied.
+func (a *Application) createDefaultSite(ctx context.Context, ev MigrateEvent) error {
+	label := sites.App{}.Name()
+	if ev.AppConfig.Name() != label {
+		return nil
+	}
+	applied, err := migrations.NewRecorder(ev.DB).AppliedMigrations(ctx)
 	if err != nil {
 		return err
 	}
 	for key := range applied {
-		if key.App == (sites.App{}).Name() {
-			return sites.CreateDefaultSite(ctx, db, sites.DefaultSiteOptions{SiteID: a.Settings.SiteID})
+		if key.App == label {
+			return sites.CreateDefaultSite(ctx, ev.DB, sites.DefaultSiteOptions{
+				SiteID: a.Settings.SiteID, Out: ev.Stdout, Verbosity: ev.Verbosity,
+			})
 		}
 	}
 	return nil

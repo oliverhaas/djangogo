@@ -18,6 +18,7 @@ import (
 	"github.com/oliverhaas/djangogo/conf"
 	"github.com/oliverhaas/djangogo/contenttypes"
 	"github.com/oliverhaas/djangogo/csrf"
+	"github.com/oliverhaas/djangogo/dispatch"
 	"github.com/oliverhaas/djangogo/manage"
 	"github.com/oliverhaas/djangogo/messages"
 	"github.com/oliverhaas/djangogo/middleware"
@@ -74,7 +75,15 @@ type Application struct {
 	Migrations    *migrations.Registry // known migrations, seeded from the default registry
 	MigrationsDir string               // base dir for generated migration files (default "migrations")
 
-	postMigrate []func(ctx context.Context, db *orm.DB) error // hooks run after a successful migrate
+	// PreMigrate goes out before the migrate command applies its plan, once
+	// for every installed app with models (Django's pre_migrate signal).
+	PreMigrate dispatch.Signal[MigrateEvent]
+	// PostMigrate goes out after the migrate command brought the database to
+	// its target and after flush emptied the tables, once for every
+	// installed app with models (Django's post_migrate signal). The
+	// receivers of contenttypes, auth and sites connect in New, so they run
+	// before the receivers of the project.
+	PostMigrate dispatch.Signal[MigrateEvent]
 
 	// cmdCtx is the context of the command that ExecuteContext runs.
 	cmdCtx context.Context
@@ -115,14 +124,6 @@ func (a *Application) commandDB(alias string) (*orm.DB, error) {
 	default:
 		return nil, fmt.Errorf("djangogo: no database configured for the alias %q (set its DSN in Settings.Databases)", alias)
 	}
-}
-
-// OnPostMigrate registers a hook that runs after the migrate command has
-// brought the database to its target, the counterpart of a receiver of
-// Django's post_migrate signal. Hooks run in the order of registration; the
-// first error stops the command.
-func (a *Application) OnPostMigrate(hook func(ctx context.Context, db *orm.DB) error) {
-	a.postMigrate = append(a.postMigrate, hook)
 }
 
 // New configures the settings, registers the apps, builds the model registry,
@@ -221,12 +222,12 @@ func New(settings conf.Settings, appConfigs ...apps.Config) (*Application, error
 	loc, _ := app.Settings.Location()
 	timezone.Configure(timezone.Config{Location: loc, UseTZ: app.Settings.UseTZ})
 	// The receivers of post_migrate that contenttypes, auth and sites connect
-	// when they are ready, so they run before the hooks of the project.
+	// when they are ready, so they run before the receivers of the project.
 	if appReg.IsInstalled(contenttypes.App{}.Name()) {
-		app.OnPostMigrate(app.syncContentTypes)
+		app.PostMigrate.Connect(app.syncContentTypes)
 	}
 	if appReg.IsInstalled(sites.App{}.Name()) {
-		app.OnPostMigrate(app.createDefaultSite)
+		app.PostMigrate.Connect(app.createDefaultSite)
 	}
 
 	if err := app.start(); err != nil {

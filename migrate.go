@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/oliverhaas/djangogo/conf"
 	"github.com/oliverhaas/djangogo/manage"
@@ -146,6 +147,7 @@ type migrateCommand struct {
 	checkUnapplied bool
 	prune          bool
 	noInput        bool
+	verbosity      verbosityValue
 }
 
 // Name returns the command name.
@@ -162,7 +164,7 @@ func (*migrateCommand) Usage() string { return "[app_label] [migration_name]" }
 // Flags declares Django's options of migrate. It resets the values of an
 // earlier run first.
 func (c *migrateCommand) Flags(fs *flag.FlagSet) {
-	*c = migrateCommand{app: c.app}
+	*c = migrateCommand{app: c.app, verbosity: 1}
 	const noInputHelp = "Tells Django to NOT prompt the user for input of any kind."
 	fs.BoolVar(&c.noInput, "noinput", false, noInputHelp)
 	fs.BoolVar(&c.noInput, "no-input", false, noInputHelp)
@@ -178,6 +180,7 @@ func (c *migrateCommand) Flags(fs *flag.FlagSet) {
 	fs.BoolVar(&c.checkUnapplied, "check", false,
 		"Exits with a non-zero status if unapplied migrations exist and does not actually apply migrations.")
 	fs.BoolVar(&c.prune, "prune", false, "Delete nonexistent migrations from the django_migrations table.")
+	c.verbosity.declare(fs)
 }
 
 // CheckDatabases returns the database that the system checks before migrate
@@ -255,15 +258,30 @@ func (c *migrateCommand) Run(pos []string) error {
 			syncLine = "  Synchronize unmigrated app: " + pos[0]
 		}
 	}
-	c.printTargets(targets, len(pos) == 2, syncLine)
+	if c.verbosity >= 1 {
+		c.printTargets(targets, len(pos) == 2, syncLine)
+	}
+
+	preState, err := executor.AppliedState()
+	if err != nil {
+		return err
+	}
+	event := MigrateEvent{
+		Verbosity: int(c.verbosity), Interactive: !c.noInput, Using: c.database, DB: db,
+		Stdout: app.out(), Plan: plan, State: preState,
+	}
+	if err := app.emitMigrateSignal(ctx, &app.PreMigrate, "pre", event); err != nil {
+		return err
+	}
+
 	if len(syncLabels) > 0 {
-		c.println("Synchronizing apps without migrations:")
+		c.info("Synchronizing apps without migrations:")
 		if err := c.syncApps(ctx, db, syncLabels); err != nil {
 			return err
 		}
 	}
-	c.println("Running migrations:")
-	if len(plan) == 0 {
+	c.info("Running migrations:")
+	if len(plan) == 0 && c.verbosity >= 1 {
 		c.println("  No migrations to apply.")
 		pending, err := app.pendingModelChanges(loader)
 		if err != nil {
@@ -285,19 +303,30 @@ func (c *migrateCommand) Run(pos []string) error {
 	}
 
 	open := false
+	var start time.Time
 	executor.Progress = func(event string, m *migrations.Migration, faked bool) {
+		if c.verbosity < 1 {
+			return
+		}
 		switch event {
 		case migrations.ApplyStart:
+			start = time.Now()
 			_, _ = fmt.Fprintf(app.Out, "  Applying %s...", m)
 			open = true
 		case migrations.UnapplyStart:
+			start = time.Now()
 			_, _ = fmt.Fprintf(app.Out, "  Unapplying %s...", m)
 			open = true
 		case migrations.ApplySuccess, migrations.UnapplySuccess:
+			// Verbosity 2 and more show how long the step took.
+			elapsed := ""
+			if c.verbosity > 1 {
+				elapsed = fmt.Sprintf(" (%.3fs)", time.Since(start).Seconds())
+			}
 			if faked {
-				c.println(" FAKED")
+				c.println(" FAKED" + elapsed)
 			} else {
-				c.println(" OK")
+				c.println(" OK" + elapsed)
 			}
 			open = false
 		}
@@ -305,25 +334,28 @@ func (c *migrateCommand) Run(pos []string) error {
 	// Migrate also runs without a plan: it records the squashed migrations
 	// whose replaced migrations are all applied.
 	executor.FakeInitial = c.fakeInitial
-	if _, err := executor.Migrate(ctx, targets, plan, c.fake && len(plan) > 0); err != nil {
+	postState, err := executor.Migrate(ctx, targets, plan, c.fake && len(plan) > 0)
+	if err != nil {
 		if open {
 			// End the "Applying ..." line the failed step left open.
 			c.println("")
 		}
 		return err
 	}
-
-	for _, hook := range app.postMigrate {
-		if err := hook(ctx, db); err != nil {
-			return fmt.Errorf("djangogo: post-migrate hook: %w", err)
-		}
-	}
-	return nil
+	event.State = postState
+	return app.emitMigrateSignal(ctx, &app.PostMigrate, "post", event)
 }
 
 // println writes one line to the command output.
 func (c *migrateCommand) println(line string) {
 	_, _ = fmt.Fprintln(c.app.Out, line)
+}
+
+// info writes one line to the command output at verbosity 1 and more.
+func (c *migrateCommand) info(line string) {
+	if c.verbosity >= 1 {
+		c.println(line)
+	}
 }
 
 // targets turns the positional arguments into migration targets: all leaf
@@ -370,7 +402,7 @@ func (c *migrateCommand) targets(loader *migrations.Loader, pos []string, syncdb
 // Replaces, since that one could then not be recorded as applied.
 func (c *migrateCommand) pruneMigrations(ctx context.Context, executor *migrations.Executor, app string) error {
 	loader := executor.Loader
-	c.println("Pruning migrations:")
+	c.info("Pruning migrations:")
 	var gone []migrations.Key
 	for key := range loader.Applied {
 		if _, ok := loader.Migration(key); !ok && key.App == app {
@@ -395,15 +427,17 @@ func (c *migrateCommand) pruneMigrations(ctx context.Context, executor *migratio
 		c.println("  Re-run '" + c.app.prog() + " migrate' if they are not marked as applied, and remove " +
 			"'replaces' attributes in their Migration classes.")
 	case len(gone) == 0:
-		c.println("  No migrations to prune.")
+		c.info("  No migrations to prune.")
 	default:
 		for _, key := range gone {
-			_, _ = fmt.Fprintf(c.app.Out, "  Pruning %s", key)
+			if c.verbosity > 0 {
+				_, _ = fmt.Fprintf(c.app.Out, "  Pruning %s", key)
+			}
 			if err := executor.Recorder.RecordUnapplied(ctx, key); err != nil {
-				c.println("")
+				c.info("")
 				return err
 			}
-			c.println(" OK")
+			c.info(" OK")
 		}
 	}
 	return nil
@@ -427,7 +461,7 @@ func (c *migrateCommand) syncApps(ctx context.Context, db *orm.DB, labels []stri
 			}
 		}
 	}
-	c.println("  Creating tables...")
+	c.info("  Creating tables...")
 	return db.Atomic(ctx, func(ctx context.Context) error {
 		var create []*orm.Model
 		for _, m := range models {
@@ -435,13 +469,16 @@ func (c *migrateCommand) syncApps(ctx context.Context, db *orm.DB, labels []stri
 			if m.Proxy() || !m.Managed() || m.Swapped() != "" {
 				continue
 			}
-			c.println("    Creating table " + m.Table())
+			if c.verbosity >= 3 {
+				c.println(fmt.Sprintf("    Processing %s.%s model", m.App(), m.Name()))
+			}
+			c.info("    Creating table " + m.Table())
 			create = append(create, m)
 		}
 		if err := db.CreateTables(ctx, create...); err != nil {
 			return err
 		}
-		c.println("    Running deferred SQL...")
+		c.info("    Running deferred SQL...")
 		return nil
 	})
 }
