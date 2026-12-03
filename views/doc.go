@@ -47,6 +47,8 @@
 //	get_object_or_404(qs, **lookups)    GetObjectOr404(ctx, qs, pairs...)
 //	get_list_or_404(qs, **lookups)      GetListOr404(ctx, qs, pairs...)
 //	JsonResponse(data, status=)         JSONResponse(w, data, WithStatus(n))
+//	FileResponse(f)                     FileResponse(w, f)
+//	FileResponse(f, as_attachment=True) FileResponder{AsAttachment: true}.Serve(w, f)
 //	HttpResponseNotAllowed(methods)     NotAllowed(w, r, methods...)
 //	@require_http_methods([...])        RequireMethods(methods...)
 //	@require_GET, @require_POST         RequireGET, RequirePOST

@@ -2159,6 +2159,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `LastModified`, `NeverCache`, `CacheControl`, `VaryOnHeaders` and
   `VaryOnCookie` decorators, and the `ConditionalGet` middleware.
 - `middleware.IsSameDomain`, Django's `is_same_domain`. The CSRF checks use it.
+- `views.FileResponse` and `views.FileResponder` serve a file with
+  Content-Length, Content-Type and Content-Disposition from the file, as
+  Django's `FileResponse`. `views.ContentDispositionHeader` builds that header.
 
 ### Changed
 
