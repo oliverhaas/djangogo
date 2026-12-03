@@ -529,72 +529,19 @@ func CollationFor(db *orm.DB, purpose string) string {
 }
 
 // schemaColumnCollation returns the collation of a column of the table, or
-// "" for the default one, as Django's introspection reports it: the name in
-// pg_collation on PostgreSQL and the name after COLLATE in the table
-// definition on SQLite.
+// "" for the default one, as DB.TableDescription reports it.
 func schemaColumnCollation(t TB, db *orm.DB, table, column string) string {
 	t.Helper()
-	if isPostgres(db) {
-		query := `SELECT CASE WHEN co.collname = 'default' THEN '' ELSE co.collname END FROM pg_attribute a ` +
-			`JOIN pg_class c ON c.oid = a.attrelid ` +
-			`JOIN pg_namespace n ON n.oid = c.relnamespace ` +
-			`LEFT JOIN pg_collation co ON co.oid = a.attcollation ` +
-			`WHERE n.nspname = current_schema() AND c.relname = $1 AND a.attname = $2`
-		var collation sql.NullString
-		schemaRows(t, db, query, []any{table, column}, func(rows *sql.Rows) error { return rows.Scan(&collation) })
-		return collation.String
+	columns, err := db.TableDescription(context.Background(), table)
+	if err != nil {
+		t.Fatalf("columns of %s: %v", table, err)
 	}
-	var definition string
-	schemaRows(t, db, `SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?`, []any{table},
-		func(rows *sql.Rows) error { return rows.Scan(&definition) })
-	return sqliteColumnCollation(definition, column)
-}
-
-// sqliteColumnCollation returns the collation after COLLATE in the
-// definition of column in the CREATE TABLE statement definition, or "".
-func sqliteColumnCollation(definition, column string) string {
-	open, closing := strings.IndexByte(definition, '('), strings.LastIndexByte(definition, ')')
-	if open < 0 || closing < open {
-		return ""
-	}
-	for _, def := range splitTopLevel(definition[open+1 : closing]) {
-		tokens := strings.Fields(def)
-		if len(tokens) == 0 || strings.Trim(tokens[0], "\"`[]") != column {
-			continue
+	for _, c := range columns {
+		if c.Name == column {
+			return c.Collation
 		}
-		for i, token := range tokens[:len(tokens)-1] {
-			if strings.EqualFold(token, "COLLATE") {
-				return strings.Trim(tokens[i+1], `"`)
-			}
-		}
-		return ""
 	}
 	return ""
-}
-
-// splitTopLevel splits s at the commas outside parentheses and quotes.
-func splitTopLevel(s string) []string {
-	var parts []string
-	depth, start := 0, 0
-	var quote rune
-	for i, r := range s {
-		switch {
-		case quote != 0:
-			if r == quote {
-				quote = 0
-			}
-		case r == '"' || r == '\'' || r == '`':
-			quote = r
-		case r == '(':
-			depth++
-		case r == ')':
-			depth--
-		case r == ',' && depth == 0:
-			parts = append(parts, s[start:i])
-			start = i + 1
-		}
-	}
-	return append(parts, s[start:])
 }
 
 // AssertColumnCollation asserts that column of table has the collation. An

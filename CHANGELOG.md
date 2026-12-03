@@ -2149,6 +2149,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - The `sqlflush`, `sqlsequencereset` and `diffsettings` commands, with
   `DB.SQLFlush`, `DB.SequenceResetSQL`, `Settings.Values` and
   `Settings.Namespace`. `flush` skips the tables that do not exist.
+- The database introspection API: `DB.TableList`, `DB.TableDescription`,
+  `DB.FieldType`, `DB.Relations`, `DB.PrimaryKeyColumns`, `DB.Sequences`,
+  `DB.SequenceList` and `DB.Constraints`.
 
 ### Changed
 
