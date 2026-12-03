@@ -465,7 +465,8 @@ func secretFallbacks(s *conf.Settings) [][]byte {
 
 // csrfOptions returns the options of the CSRF middleware from the CSRF_*
 // settings. resolve, when not nil, finds the view of a request so that a view
-// marked with csrf.Exempt is not checked.
+// marked with csrf.Exempt is not checked. A rejected request goes to
+// csrfFailure.
 func (a *Application) csrfOptions(resolve func(*http.Request) http.Handler) csrf.Options {
 	s := a.Settings
 	return csrf.Options{
@@ -481,6 +482,7 @@ func (a *Application) csrfOptions(resolve func(*http.Request) http.Handler) csrf
 		TrustedOrigins: s.CSRFTrustedOrigins,
 		IsSecure:       a.isSecure,
 		Resolve:        resolve,
+		FailureHandler: a.csrfFailure,
 	}
 }
 

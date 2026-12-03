@@ -54,6 +54,11 @@ type Application struct {
 	// Settings.Templates.Dirs first, then, with Settings.Templates.AppDirs,
 	// the template trees of the apps in INSTALLED_APPS order.
 	Templates *templates.Engine
+	// CSRFFailureView answers a request that the CSRF middleware rejected,
+	// with the reason of the rejection (Django's CSRF_FAILURE_VIEW). nil
+	// means views.CSRFFailurePage, which renders the 403_csrf.html of the
+	// project or Django's built-in page without one. Set it before serving.
+	CSRFFailureView func(w http.ResponseWriter, r *http.Request, reason string)
 	// Checks holds the system checks of the project: the built-in ones of
 	// checks.Default and those the apps contribute.
 	Checks *checks.Registry
@@ -534,6 +539,20 @@ func (a *Application) HandlerFor(r *http.Request) http.Handler {
 func (a *Application) notFound(w http.ResponseWriter, r *http.Request) {
 	if err := views.NotFoundPage(w, r, a.Templates, nil, ""); err != nil {
 		_, _ = fmt.Fprintf(a.errOut(), "djangogo: render the 404 page: %v\n", err)
+		http.Error(w, "Server Error (500)", http.StatusInternalServerError)
+	}
+}
+
+// csrfFailure answers a request that the CSRF middleware rejected with
+// CSRFFailureView, or with views.CSRFFailurePage without one. A 403_csrf.html
+// that fails to render is an error of the server, as in Django.
+func (a *Application) csrfFailure(w http.ResponseWriter, r *http.Request, reason string) {
+	if a.CSRFFailureView != nil {
+		a.CSRFFailureView(w, r, reason)
+		return
+	}
+	if err := views.CSRFFailurePage(w, r, a.Templates, reason, "", a.Settings.Debug); err != nil {
+		_, _ = fmt.Fprintf(a.errOut(), "djangogo: render the CSRF failure page: %v\n", err)
 		http.Error(w, "Server Error (500)", http.StatusInternalServerError)
 	}
 }

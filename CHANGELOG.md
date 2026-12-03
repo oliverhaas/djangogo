@@ -2201,6 +2201,12 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `middleware.XFrameOptionsSameOrigin` and `middleware.XFrameOptionsExempt`.
   `csrf.Middleware` around one handler is `csrf_protect`: under another CSRF
   middleware it checks only a request that the outer one did not accept.
+- Django's CSRF failure page. A request that the CSRF middleware rejects gets
+  the `403_csrf.html` of the project, or Django's built-in page without one,
+  with the help for a missing Referer header or CSRF cookie and, with
+  `Debug`, the reason. Before, the response was a plain-text 403.
+  `views.CSRFFailurePage` renders the page, and `Application.CSRFFailureView`
+  replaces it (`CSRF_FAILURE_VIEW`).
 
 ### Changed
 

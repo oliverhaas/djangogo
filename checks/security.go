@@ -70,8 +70,10 @@ func weakSecretKey(name, id string) Message {
 // variants of the cookie checks for a project without the session app or the
 // session middleware (W010, W011, W013, W014) are left out: the middleware
 // stack of a project always holds the security, clickjacking, session and CSRF
-// middleware. So are the checks of settings that do not exist here: the
-// content security policy (E026, W027) and CSRF_FAILURE_VIEW (E101, E102).
+// middleware. So are the checks that the types of the settings make
+// needless: SECURE_CSP and SECURE_CSP_REPORT_ONLY are maps (E026), and
+// Application.CSRFFailureView, Django's CSRF_FAILURE_VIEW, is a function of
+// the right signature (E101, E102).
 var securityChecks = []func(s *conf.Settings) []Message{
 	checkSTS,
 	checkSTSIncludeSubdomains,
