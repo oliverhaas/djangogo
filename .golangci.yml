@@ -17,6 +17,7 @@ linters:
       # Django's test names cited in the ports keep their spelling.
       ignore-rules:
         - overriden
+        - unkown
   exclusions:
     rules:
       # Tests may ignore errors and bend a few rules for brevity.

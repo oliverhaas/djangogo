@@ -49,6 +49,62 @@ func TestForceScriptName(t *testing.T) {
 	}
 }
 
+// staticAndMediaURL returns the StaticURL or the MediaURL (setting) of an
+// application with that URL set to u and ForceScriptName scriptName.
+func staticAndMediaURL(t *testing.T, setting, u, scriptName string) string {
+	t.Helper()
+	s := conf.Settings{ForceScriptName: scriptName}
+	if setting == "STATIC_URL" {
+		s.StaticURL = u
+		return newWiredApp(t, s).Settings.StaticURL
+	}
+	s.MediaURL = u
+	return newWiredApp(t, s).Settings.MediaURL
+}
+
+// Go: an empty setting is unset, Django's None. An empty StaticURL is the
+// default "/static/", so the row of None is MEDIA_URL's only.
+//
+// Ported from Django: tests/settings_tests/tests.py::MediaURLStaticURLPrefixTest.test_not_prefixed
+func TestMediaURLStaticURLNotPrefixed(t *testing.T) {
+	// Don't add SCRIPT_NAME prefix to absolute paths, URLs, or None.
+	tests := []string{"/path/", "http://myhost.com/path/", "http://myhost/path/", "https://myhost/path/"}
+	for _, setting := range []string{"MEDIA_URL", "STATIC_URL"} {
+		for _, path := range tests {
+			for _, scriptName := range []string{"/somesubpath", "/somesubpath/", "/", ""} {
+				if got := staticAndMediaURL(t, setting, path, scriptName); got != path {
+					t.Errorf("%s %q under %q: got %q", setting, path, scriptName, got)
+				}
+			}
+		}
+	}
+	if got := staticAndMediaURL(t, "MEDIA_URL", "", "/somesubpath/"); got != "" {
+		t.Errorf("empty MEDIA_URL: got %q", got)
+	}
+}
+
+// Go: the row of a blank setting is left out: an empty setting is unset (see
+// TestMediaURLStaticURLNotPrefixed).
+//
+// Ported from Django: tests/settings_tests/tests.py::MediaURLStaticURLPrefixTest.test_add_script_name_prefix
+func TestMediaURLStaticURLAddScriptNamePrefix(t *testing.T) {
+	tests := []struct{ scriptName, path, expected string }{
+		// Relative paths.
+		{"/somesubpath", "path/", "/somesubpath/path/"},
+		{"/somesubpath/", "path/", "/somesubpath/path/"},
+		{"/", "path/", "/path/"},
+		// Invalid URLs.
+		{"/somesubpath/", "htp://myhost.com/path/", "/somesubpath/htp://myhost.com/path/"},
+	}
+	for _, setting := range []string{"MEDIA_URL", "STATIC_URL"} {
+		for _, tc := range tests {
+			if got := staticAndMediaURL(t, setting, tc.path, tc.scriptName); got != tc.expected {
+				t.Errorf("%s %q under %q: got %q, want %q", setting, tc.path, tc.scriptName, got, tc.expected)
+			}
+		}
+	}
+}
+
 // reverseURLCommand prints the URL of the route "some_url".
 type reverseURLCommand struct{ out *bytes.Buffer }
 

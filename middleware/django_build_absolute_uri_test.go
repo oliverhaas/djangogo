@@ -12,14 +12,14 @@ import (
 
 // Ported from Django: tests/requests_tests/tests.py::RequestsTests.test_httprequest_full_path
 //
-// Go: a request carries one path, so get_full_path_info, the path without
-// the script prefix, has no counterpart.
+// Go: get_full_path_info, which Django itself does not call, has no
+// counterpart.
 func TestFullPath(t *testing.T) {
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
-	r.URL.Path = "/prefix/;some/?awful/=path/foo:bar/"
+	r.URL.Path = "/;some/?awful/=path/foo:bar/"
 	r.URL.RawQuery = ";some=query&+query=string"
 	djangotest.AssertEqual(t, middleware.FullPath(r, false),
-		"/prefix/%3Bsome/%3Fawful/%3Dpath/foo:bar/?;some=query&+query=string")
+		"/%3Bsome/%3Fawful/%3Dpath/foo:bar/?;some=query&+query=string")
 }
 
 // Ported from Django: tests/requests_tests/tests.py::RequestsTests.test_httprequest_full_path_with_query_string_and_fragment

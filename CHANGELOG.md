@@ -2286,6 +2286,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   request path. New `urls.SetScriptPrefix`, `urls.ScriptPrefix`,
   `urls.WithScriptName`, `urls.ScriptName` and `urls.RequestPath`
   (Django's `request.path`).
+- The contrib apps honor the script name in redirects, `site_url`, flat
+  page URLs and redirect lookups. A relative `StaticURL` or `MediaURL`
+  starts with the script prefix.
+- `urls.AppendSlash(r)` reports whether the router that served `r` appends
+  slashes.
 
 ### Changed
 
@@ -2697,6 +2702,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 
 ### Fixed
 
+- The admin catch-all view redirected a path without its trailing slash
+  even when the router had `AppendSlash` off. It now answers 404, as Django
+  does with `APPEND_SLASH = False`.
 - The 404 page of a path with invalid UTF-8, such as `/%E2%99%E2%99%A5/`,
   showed the broken bytes. It now shows them percent-encoded, as Django
   does: `/%25E2%2599%E2%99%A5/`.

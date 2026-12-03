@@ -12,9 +12,11 @@ import (
 	"github.com/oliverhaas/djangogo/files"
 	"github.com/oliverhaas/djangogo/forms"
 	"github.com/oliverhaas/djangogo/httpcache"
+	"github.com/oliverhaas/djangogo/middleware"
 	"github.com/oliverhaas/djangogo/orm"
 	"github.com/oliverhaas/djangogo/sites"
 	"github.com/oliverhaas/djangogo/templates"
+	"github.com/oliverhaas/djangogo/urls"
 )
 
 // Template names of the views, as in Django.
@@ -309,7 +311,7 @@ func (v *LoginView) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if u.IsAuthenticated() {
 			target := v.successURL(r)
-			if target == r.URL.Path {
+			if target == urls.RequestPath(r) {
 				// Django raises ValueError here: the configuration sends
 				// the user back to this page forever.
 				http.Error(w, msgRedirectLoop, http.StatusInternalServerError)
@@ -424,9 +426,9 @@ func (v *LogoutView) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		target = settings().LogoutRedirectURL
 	}
 	if target == "" {
-		target = r.URL.Path
+		target = urls.RequestPath(r)
 	}
-	if target != r.URL.RequestURI() {
+	if target != middleware.FullPath(r, false) {
 		redirect(w, target)
 		return
 	}
@@ -545,7 +547,7 @@ func (v *PasswordChangeView) successURL(r *http.Request) string {
 	if v.SuccessURL != "" {
 		return v.SuccessURL
 	}
-	return strings.TrimSuffix(r.URL.Path, "/") + "/done/"
+	return strings.TrimSuffix(urls.RequestPath(r), "/") + "/done/"
 }
 
 // PasswordChangeDoneView tells a logged-in user that the password was changed

@@ -75,6 +75,7 @@ import (
 	"github.com/oliverhaas/djangogo/orm"
 	"github.com/oliverhaas/djangogo/sites"
 	"github.com/oliverhaas/djangogo/templates"
+	"github.com/oliverhaas/djangogo/urls"
 	"github.com/oliverhaas/djangogo/views"
 )
 
@@ -216,7 +217,7 @@ func (f Feed[O, T]) GetFeed(obj O, r *http.Request) (*feedgenerator.SyndicationF
 	}
 	channel.Link = AddDomain(domain, channel.Link, secure)
 	channel.Language = cmp.Or(channel.Language, DefaultLanguage)
-	channel.FeedURL = AddDomain(domain, cmp.Or(channel.FeedURL, r.URL.Path), secure)
+	channel.FeedURL = AddDomain(domain, cmp.Or(channel.FeedURL, urls.RequestPath(r)), secure)
 	feed := feedgenerator.New(f.FeedType, channel)
 
 	titleTemplate, err := f.template(f.TitleTemplate)

@@ -8,6 +8,7 @@ import (
 	"github.com/oliverhaas/djangogo/auth"
 	"github.com/oliverhaas/djangogo/forms"
 	"github.com/oliverhaas/djangogo/messages"
+	"github.com/oliverhaas/djangogo/middleware"
 	"github.com/oliverhaas/djangogo/orm"
 	"github.com/oliverhaas/djangogo/urls"
 )
@@ -179,7 +180,7 @@ func (s *AdminSite) userChangePassword(w http.ResponseWriter, r *http.Request, e
 		if form.IsValid() {
 			if usable, _ := form.CleanedData()["set_usable_password"].(bool); !usable && !data.Has("unset-password") {
 				_ = messages.Error(r, "Conflicting form data submitted. Please try again.")
-				http.Redirect(w, r, r.URL.RequestURI(), http.StatusFound)
+				http.Redirect(w, r, middleware.FullPath(r, false), http.StatusFound)
 				return
 			}
 			if _, err := form.Save(r.Context(), s.db); err != nil {

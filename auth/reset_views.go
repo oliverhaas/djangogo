@@ -130,7 +130,7 @@ func (v *PasswordResetView) successURL(r *http.Request) string {
 	if v.SuccessURL != "" {
 		return v.SuccessURL
 	}
-	return strings.TrimSuffix(r.URL.Path, "/") + "/done/"
+	return strings.TrimSuffix(urls.RequestPath(r), "/") + "/done/"
 }
 
 // PasswordResetDoneView tells the user that the reset email is on its way
@@ -245,7 +245,7 @@ func (v *PasswordResetConfirmView) ServeHTTP(w http.ResponseWriter, r *http.Requ
 			}
 		} else if generator.CheckToken(db, user, token) {
 			sess.Set(InternalResetSessionToken, token)
-			redirect(w, strings.ReplaceAll(r.URL.Path, token, resetToken))
+			redirect(w, strings.ReplaceAll(urls.RequestPath(r), token, resetToken))
 			return
 		}
 	}
@@ -296,7 +296,7 @@ func (v *PasswordResetConfirmView) successURL(r *http.Request) string {
 	if v.SuccessURL != "" {
 		return v.SuccessURL
 	}
-	path := strings.TrimSuffix(r.URL.Path, "/")
+	path := strings.TrimSuffix(urls.RequestPath(r), "/")
 	for range 2 {
 		if i := strings.LastIndex(path, "/"); i >= 0 {
 			path = path[:i]

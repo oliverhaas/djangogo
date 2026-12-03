@@ -14,8 +14,10 @@ import (
 
 	"github.com/oliverhaas/djangogo/forms"
 	"github.com/oliverhaas/djangogo/messages"
+	"github.com/oliverhaas/djangogo/middleware"
 	"github.com/oliverhaas/djangogo/orm"
 	"github.com/oliverhaas/djangogo/templates"
+	"github.com/oliverhaas/djangogo/urls"
 	"github.com/oliverhaas/djangogo/views"
 )
 
@@ -1138,11 +1140,11 @@ func (s *AdminSite) changelist(w http.ResponseWriter, r *http.Request, e *entry)
 					if handled := s.responseAction(w, r, e, cl, actions); handled {
 						return
 					}
-					http.Redirect(w, r, r.URL.RequestURI(), http.StatusFound)
+					http.Redirect(w, r, middleware.FullPath(r, false), http.StatusFound)
 					return
 				}
 				_ = messages.Warning(r, "Items must be selected in order to perform actions on them. No items have been changed.")
-				http.Redirect(w, r, r.URL.RequestURI(), http.StatusFound)
+				http.Redirect(w, r, middleware.FullPath(r, false), http.StatusFound)
 				return
 			}
 			if r.PostForm.Has(ActionCheckboxName) {
@@ -1150,7 +1152,7 @@ func (s *AdminSite) changelist(w http.ResponseWriter, r *http.Request, e *entry)
 					if handled := s.responseAction(w, r, e, cl, actions); handled {
 						return
 					}
-					http.Redirect(w, r, r.URL.RequestURI(), http.StatusFound)
+					http.Redirect(w, r, middleware.FullPath(r, false), http.StatusFound)
 					return
 				}
 			}
@@ -1347,7 +1349,7 @@ func (s *AdminSite) handleChangeListError(w http.ResponseWriter, r *http.Request
 			s.render(w, r, "admin/invalid_setup.html", ctx)
 			return
 		}
-		http.Redirect(w, r, r.URL.Path+"?"+errorFlag+"=1", http.StatusFound)
+		http.Redirect(w, r, urls.RequestPath(r)+"?"+errorFlag+"=1", http.StatusFound)
 		return
 	}
 	http.Error(w, "failed to load rows", http.StatusInternalServerError)

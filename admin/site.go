@@ -16,6 +16,7 @@ import (
 	"github.com/oliverhaas/djangogo/csrf"
 	"github.com/oliverhaas/djangogo/httpcache"
 	"github.com/oliverhaas/djangogo/messages"
+	"github.com/oliverhaas/djangogo/middleware"
 	"github.com/oliverhaas/djangogo/orm"
 	"github.com/oliverhaas/djangogo/templates"
 	"github.com/oliverhaas/djangogo/urls"
@@ -351,11 +352,11 @@ func (s *AdminSite) adminView(fn http.HandlerFunc, cacheable bool) http.Handler 
 			httpcache.AddNeverCacheHeaders(w.Header())
 		}
 		if !s.HasPermission(r) {
-			if r.URL.Path == s.logoutURL() {
+			if urls.RequestPath(r) == s.logoutURL() {
 				http.Redirect(w, r, s.indexURL(), http.StatusFound)
 				return
 			}
-			auth.RedirectToLogin(w, r.URL.RequestURI(), s.loginURL())
+			auth.RedirectToLogin(w, middleware.FullPath(r, false), s.loginURL())
 			return
 		}
 		fn(w, r)
@@ -505,7 +506,7 @@ func (s *AdminSite) EachContext(r *http.Request) map[string]any {
 	return map[string]any{
 		"site_title":               s.siteTitle(),
 		"site_header":              s.siteHeader(),
-		"site_url":                 s.siteURL(),
+		"site_url":                 s.siteURL(r),
 		"has_permission":           s.HasPermission(r),
 		"available_apps":           s.GetAppList(r),
 		"is_popup":                 false,
@@ -645,8 +646,15 @@ func (s *AdminSite) indexTitle() string {
 	return defaultIndexTitle
 }
 
-// siteURL returns SiteURL (empty string disables the "View site" link).
-func (s *AdminSite) siteURL() string { return s.SiteURL }
+// siteURL returns the URL of the "View site" link for r: SiteURL, or the
+// script name of r (urls.ScriptName) in place of "/". An empty SiteURL
+// hides the link.
+func (s *AdminSite) siteURL(r *http.Request) string {
+	if name := urls.ScriptName(r); s.SiteURL == "/" && name != "" {
+		return name
+	}
+	return s.SiteURL
+}
 
 // indexURL returns the URL of the admin index.
 func (s *AdminSite) indexURL() string {

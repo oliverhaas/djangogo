@@ -7,6 +7,7 @@ import (
 
 	"github.com/oliverhaas/djangogo/auth"
 	"github.com/oliverhaas/djangogo/httpcache"
+	"github.com/oliverhaas/djangogo/middleware"
 	"github.com/oliverhaas/djangogo/orm"
 	"github.com/oliverhaas/djangogo/templates"
 	"github.com/oliverhaas/djangogo/urls"
@@ -95,12 +96,12 @@ func (s *AdminSite) renderLogin(w http.ResponseWriter, r *http.Request, form *au
 	u, _ := auth.RequestUser(r)
 	ctx["title"] = "Log in"
 	ctx["subtitle"] = ""
-	ctx["app_path"] = r.URL.RequestURI()
+	ctx["app_path"] = middleware.FullPath(r, false)
 	ctx["username"] = auth.GetUsername(u)
 	ctx["next"] = next
 	ctx["redirect_field_name"] = auth.DefaultRedirectFieldName
 	ctx["form"] = form
-	ctx["action"] = r.URL.RequestURI()
+	ctx["action"] = middleware.FullPath(r, false)
 	maps.Copy(ctx, s.extraContext(r, "login"))
 	s.render(w, r, cmp.Or(s.LoginTemplate, "admin/login.html"), ctx)
 }

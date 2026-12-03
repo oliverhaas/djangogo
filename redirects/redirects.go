@@ -37,8 +37,10 @@ import (
 	"github.com/oliverhaas/djangogo/apps"
 	"github.com/oliverhaas/djangogo/conf"
 	"github.com/oliverhaas/djangogo/internal/fallback"
+	"github.com/oliverhaas/djangogo/middleware"
 	"github.com/oliverhaas/djangogo/orm"
 	"github.com/oliverhaas/djangogo/sites"
+	"github.com/oliverhaas/djangogo/urls"
 	"github.com/oliverhaas/djangogo/views"
 )
 
@@ -143,10 +145,11 @@ func (o Options) lookup(r *http.Request) (*Redirect, error) {
 		// The request did not pass sites.Middleware.
 		return nil, &conf.ImproperlyConfigured{Msg: errSitesNotInstalled}
 	}
-	path := r.URL.EscapedPath()
-	paths := []string{withQuery(path, r)}
-	if o.AppendSlash && !strings.HasSuffix(path, "/") {
-		paths = append(paths, withQuery(path+"/", r))
+	// The old path is the full path of the request (Django's get_full_path),
+	// with the script name.
+	paths := []string{middleware.FullPath(r, false)}
+	if o.AppendSlash && !strings.HasSuffix(urls.RequestPath(r), "/") {
+		paths = append(paths, middleware.FullPath(r, true))
 	}
 	for _, p := range paths {
 		rd, err := orm.Query[Redirect](o.DB).Get(r.Context(), "site", site.ID, "old_path", p)
@@ -158,15 +161,6 @@ func (o Options) lookup(r *http.Request) (*Redirect, error) {
 		}
 	}
 	return nil, nil
-}
-
-// withQuery returns path with the query string of r, as Django's
-// get_full_path does.
-func withQuery(path string, r *http.Request) string {
-	if r.URL.RawQuery != "" {
-		return path + "?" + r.URL.RawQuery
-	}
-	return path
 }
 
 // answer writes the response of rd.

@@ -17,6 +17,7 @@ import (
 	"github.com/oliverhaas/djangogo/files"
 	"github.com/oliverhaas/djangogo/forms"
 	"github.com/oliverhaas/djangogo/messages"
+	"github.com/oliverhaas/djangogo/middleware"
 	"github.com/oliverhaas/djangogo/orm"
 	"github.com/oliverhaas/djangogo/templates"
 	"github.com/oliverhaas/djangogo/urls"
@@ -66,18 +67,16 @@ func (s *AdminSite) appIndex(w http.ResponseWriter, r *http.Request) {
 }
 
 // catchAllView runs for unmatched URLs under the admin prefix after
-// HasPermission passes. If appending a trailing slash matches a real admin
-// route, it redirects permanently; otherwise it responds 404.
+// HasPermission passes. With APPEND_SLASH (urls.AppendSlash), a path without
+// its trailing slash that matches an admin route once the slash is added
+// redirects permanently to the full path of the request with the slash;
+// otherwise it responds 404.
 func (s *AdminSite) catchAllView(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
-	if !strings.HasSuffix(path, "/") {
+	if urls.AppendSlash(r) && !strings.HasSuffix(path, "/") {
 		if m, err := s.reverseRouter().Resolve(path + "/"); err == nil {
 			if opt, ok := m.Handler.(urls.SlashOptOut); !ok || opt.ShouldAppendSlash() {
-				target := path + "/"
-				if r.URL.RawQuery != "" {
-					target += "?" + r.URL.RawQuery
-				}
-				http.Redirect(w, r, target, http.StatusMovedPermanently)
+				http.Redirect(w, r, middleware.FullPath(r, true), http.StatusMovedPermanently)
 				return
 			}
 		}
@@ -488,7 +487,7 @@ func (s *AdminSite) addForm(w http.ResponseWriter, r *http.Request, e *entry) {
 			if r.PostForm.Has("_addanother") {
 				_ = messages.AddSafe(r, messages.LevelSuccess,
 					fmt.Sprintf("%s You may add another %s below.", msg, forms.Escape(singular)))
-				http.Redirect(w, r, s.addPreservedFilters(e, r.URL.Path, preserved, qsl, false, ""), http.StatusFound)
+				http.Redirect(w, r, s.addPreservedFilters(e, urls.RequestPath(r), preserved, qsl, false, ""), http.StatusFound)
 				return
 			}
 			_ = messages.AddSafe(r, messages.LevelSuccess, msg)
@@ -639,13 +638,13 @@ func (s *AdminSite) change(w http.ResponseWriter, r *http.Request, e *entry) {
 				return
 			}
 			msg := fmt.Sprintf("The %s “%s” was changed successfully.",
-				forms.Escape(singular), objectHTML(displayLabel(e.model, obj), r.URL.Path))
+				forms.Escape(singular), objectHTML(displayLabel(e.model, obj), urls.RequestPath(r)))
 			// The next page keeps the query string of this one.
 			preserved := s.preservedFilters(r, e)
 			qsl := preservedQSL(r, preserved)
 			if r.PostForm.Has("_continue") {
 				_ = messages.AddSafe(r, messages.LevelSuccess, msg+" You may edit it again below.")
-				http.Redirect(w, r, s.addPreservedFilters(e, r.URL.Path, preserved, qsl, false, ""), http.StatusFound)
+				http.Redirect(w, r, s.addPreservedFilters(e, urls.RequestPath(r), preserved, qsl, false, ""), http.StatusFound)
 				return
 			}
 			if r.PostForm.Has("_addanother") && e.hasAddPermission(s, r) {

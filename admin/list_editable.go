@@ -14,6 +14,7 @@ import (
 	"github.com/oliverhaas/djangogo/files"
 	"github.com/oliverhaas/djangogo/forms"
 	"github.com/oliverhaas/djangogo/messages"
+	"github.com/oliverhaas/djangogo/middleware"
 	"github.com/oliverhaas/djangogo/orm"
 )
 
@@ -179,6 +180,6 @@ func (s *AdminSite) saveListEditable(w http.ResponseWriter, r *http.Request, e *
 		}
 		_ = messages.Success(r, fmt.Sprintf("%d %s %s changed successfully.", count, modelNgettext(e.model, count), verb))
 	}
-	http.Redirect(w, r, r.URL.RequestURI(), http.StatusFound)
+	http.Redirect(w, r, middleware.FullPath(r, false), http.StatusFound)
 	return nil, true
 }

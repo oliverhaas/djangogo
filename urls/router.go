@@ -170,6 +170,7 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	path := req.URL.Path
 	m, allowed := rt.lookupAllowed(req.Method, path)
 	if m != nil {
+		m.noAppendSlash = !rt.AppendSlash
 		req = req.WithContext(WithMatch(req.Context(), m))
 		for _, rv := range m.raw {
 			req.SetPathValue(rv.name, rv.value)

@@ -15,8 +15,9 @@ import (
 // variable request, a view of the current request with Django's attribute
 // names:
 //
-//	request.path             /articles/2024/
-//	request.path_info        the same (there is no script prefix)
+//	request.path             /articles/2024/, after the script name
+//	                         (urls.RequestPath)
+//	request.path_info        the path without the script name
 //	request.get_full_path    /articles/2024/?page=2
 //	request.method           GET
 //	request.scheme           http or https

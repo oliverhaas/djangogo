@@ -41,8 +41,14 @@ func TestGetAbsoluteURLUrlencodes(t *testing.T) {
 	djangotest.AssertEqual(t, page.GetAbsoluteURL(), "/caf%C3%A9/")
 }
 
-// No Go counterpart: tests/flatpages_tests/test_models.py::FlatpageModelTests.test_get_absolute_url_honors_script_prefix
-// sets a script prefix. The URL resolver of Djan-Go-Go has none.
+// Ported from Django: tests/flatpages_tests/test_models.py::FlatpageModelTests.test_get_absolute_url_honors_script_prefix
+func TestGetAbsoluteURLHonorsScriptPrefix(t *testing.T) {
+	useURLConf(t)
+	urls.SetScriptPrefix("/prefix/")
+	t.Cleanup(urls.ClearScriptPrefix)
+	page := cafe()
+	djangotest.AssertEqual(t, page.GetAbsoluteURL(), "/prefix/caf%C3%A9/")
+}
 
 // Ported from Django: tests/flatpages_tests/test_models.py::FlatpageModelTests.test_str
 func TestStr(t *testing.T) {

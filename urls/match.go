@@ -48,6 +48,9 @@ type ResolverMatch struct {
 
 	// raw holds the captured text of the named groups for PathValue.
 	raw []rawValue
+	// noAppendSlash records a Router whose AppendSlash is off, for
+	// AppendSlash.
+	noAppendSlash bool
 }
 
 // TriedPattern is one step on the way to a route: an include prefix or the
@@ -104,6 +107,15 @@ func Match(r *http.Request) *ResolverMatch {
 // Param to work.
 func WithMatch(ctx context.Context, m *ResolverMatch) context.Context {
 	return context.WithValue(ctx, matchKey{}, m)
+}
+
+// AppendSlash reports whether the Router that served r redirects a path
+// without its trailing slash (Router.AppendSlash), Django's
+// settings.APPEND_SLASH for the view. It is true outside a Router, Django's
+// default.
+func AppendSlash(r *http.Request) bool {
+	m := Match(r)
+	return m == nil || !m.noAppendSlash
 }
 
 // Param returns the converted value of a keyword argument of the request's

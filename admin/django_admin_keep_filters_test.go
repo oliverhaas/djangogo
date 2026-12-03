@@ -346,21 +346,21 @@ func TestKeepChangeListFiltersDeleteView(t *testing.T) {
 	})
 }
 
-// Go has no script prefix: the prefix of the site stands in for it.
-//
 // Ported from Django: tests/admin_views/tests.py::AdminKeepChangeListFiltersTests.test_url_prefix
 // Ported from Django: tests/admin_views/tests.py::NamespacedAdminKeepChangeListFiltersTests.test_url_prefix
 func TestKeepChangeListFiltersURLPrefix(t *testing.T) {
 	djangotest.EachDB(t, adminViewsModels(), func(t *testing.T, db *orm.DB) {
 		for _, siteName := range keepFiltersSites {
-			for _, prefix := range []string{"", "/prefix", "/後台"} {
+			for _, prefix := range []string{"", "/prefix/", "/後台/"} {
 				t.Run(siteName+prefix, func(t *testing.T) {
+					urls.SetScriptPrefix(prefix)
+					t.Cleanup(urls.ClearScriptPrefix)
 					site, err := admin.NewAdminSite(db)
 					if err != nil {
 						t.Fatalf("NewAdminSite: %v", err)
 					}
 					site.Name = siteName
-					site.Prefix = prefix + "/test_admin/admin"
+					site.Prefix = "/test_admin/admin"
 					admin.Register[auth.User](site, admin.UserAdmin(db))
 					router := urls.NewRouter(site.Routes()...)
 					changelist := mustReverse(t, router, siteName+":auth_user_changelist")

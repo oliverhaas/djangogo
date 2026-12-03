@@ -81,8 +81,8 @@ func (f FlatPage) String() string { return f.URL + " -- " + f.Title }
 
 // GetAbsoluteURL returns the URL of the page: the flat page route of the
 // project's URLconf (see templates.SetURLResolver) with the URL of the page,
-// or the URL of the page itself when no route fits. Characters outside ASCII
-// are percent-encoded.
+// or the URL of the page after the script prefix (urls.ScriptPrefix) when
+// no route fits. Characters outside ASCII are percent-encoded.
 func (f FlatPage) GetAbsoluteURL() string {
 	if reverse := templates.URLResolverFunc(); reverse != nil {
 		for _, u := range []string{strings.TrimLeft(f.URL, "/"), f.URL} {
@@ -91,7 +91,7 @@ func (f FlatPage) GetAbsoluteURL() string {
 			}
 		}
 	}
-	return iri.ToURI(f.URL)
+	return iri.ToURI(strings.TrimSuffix(urls.ScriptPrefix(), "/") + f.URL)
 }
 
 // App is the app config of the flatpages app, Django's
@@ -186,7 +186,7 @@ func (o Options) serve(w http.ResponseWriter, r *http.Request, url string) error
 		if _, err := o.get(r.Context(), url+"/", site.ID); err != nil {
 			return err
 		}
-		return views.Redirector{Permanent: true}.ToURL(w, r, r.URL.EscapedPath()+"/")
+		return views.Redirector{Permanent: true}.ToURL(w, r, iri.Quote(urls.RequestPath(r), "/:@&+$,!*'()")+"/")
 	}
 	if err != nil {
 		return err
@@ -216,7 +216,7 @@ func (o Options) render(w http.ResponseWriter, r *http.Request, f *FlatPage) err
 			return err
 		}
 		if !user.IsAuthenticated() {
-			auth.RedirectToLogin(w, r.URL.Path, o.LoginURL)
+			auth.RedirectToLogin(w, urls.RequestPath(r), o.LoginURL)
 			return nil
 		}
 	}

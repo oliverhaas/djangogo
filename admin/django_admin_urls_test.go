@@ -76,11 +76,12 @@ func adminViewsModels() []any {
 // adminTestEnv holds a wired admin site, router, middleware stack, test client,
 // and database for ported Django admin_views tests.
 type adminTestEnv struct {
-	db     *orm.DB
-	site   *admin.AdminSite
-	router *urls.Router
-	store  sessions.Store
-	client *djangotest.Client
+	db      *orm.DB
+	site    *admin.AdminSite
+	router  *urls.Router
+	store   sessions.Store
+	handler http.Handler
+	client  *djangotest.Client
 }
 
 // newAdminTestEnv builds an AdminSite registered with the given callback, mounts
@@ -116,11 +117,12 @@ func newAdminTestEnv(t *testing.T, db *orm.DB, configure func(site *admin.AdminS
 		djangotest.WithMessages(),
 	)
 	return &adminTestEnv{
-		db:     db,
-		site:   site,
-		router: router,
-		store:  store,
-		client: client,
+		db:      db,
+		site:    site,
+		router:  router,
+		store:   store,
+		handler: h,
+		client:  client,
 	}
 }
 
@@ -258,6 +260,25 @@ func TestCustomAdminTitles(t *testing.T) {
 		ctx := env.site.EachContext(req)
 		djangotest.AssertEqual(t, ctx["site_title"], any("Custom title"))
 		djangotest.AssertEqual(t, ctx["site_header"], any("Custom site"))
+	})
+}
+
+// Ported from Django: tests/admin_views/test_adminsite.py::SiteEachContextTest.test_each_context_site_url_with_script_name
+func TestEachContextSiteURLWithScriptName(t *testing.T) {
+	djangotest.EachDB(t, adminViewsModels(), func(t *testing.T, db *orm.DB) {
+		super := createTestUser(t, db, "super", "secret", true, true)
+		env := newAdminTestEnv(t, db, func(site *admin.AdminSite) {
+			site.Name = "test_adminsite"
+			site.Prefix = "/test_admin/admin"
+			admin.Register[auth.User](site, admin.ModelAdmin{})
+		})
+		req := httptest.NewRequest(http.MethodGet, mustReverse(t, env.router, "test_adminsite:index"), nil)
+		req = req.WithContext(auth.WithUser(req.Context(), super))
+		var ctx map[string]any
+		urls.WithScriptName("/my-script-name/")(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			ctx = env.site.EachContext(r)
+		})).ServeHTTP(httptest.NewRecorder(), req)
+		djangotest.AssertEqual(t, ctx["site_url"], any("/my-script-name/"))
 	})
 }
 
@@ -564,74 +585,6 @@ func TestClientLogoutURLCanBeUsedToLogin(t *testing.T) {
 		djangotest.AssertContains(t, resp, `<input type="hidden" name="next" value="`+mustReverse(t, env.router, "admin:index")+`">`)
 		djangotest.AssertTemplateUsed(t, resp, "admin/login.html")
 		djangotest.AssertEqual(t, resp.Request.URL.Path, mustReverse(t, env.router, "admin:login"))
-	})
-}
-
-// Ported from Django: tests/admin_views/tests.py::AdminSiteFinalCatchAllPatternTests.test_unknown_url_redirects_login_if_not_authenticated
-func TestUnknownURLRedirectsLoginIfNotAuthenticated(t *testing.T) {
-	djangotest.EachDB(t, adminViewsModels(), func(t *testing.T, db *orm.DB) {
-		env := newAdminTestEnv(t, db, registerBasicAdminModels(db))
-		resp := env.client.Get("/admin/unknown/")
-		djangotest.AssertRedirects(t, resp, "/admin/login/?next=/admin/unknown/")
-	})
-}
-
-// Ported from Django: tests/admin_views/tests.py::AdminSiteFinalCatchAllPatternTests.test_unknown_url_404_if_authenticated
-func TestUnknownURL404IfAuthenticated(t *testing.T) {
-	djangotest.EachDB(t, adminViewsModels(), func(t *testing.T, db *orm.DB) {
-		super := createTestUser(t, db, "super", "secret", true, true)
-		env := newAdminTestEnv(t, db, registerBasicAdminModels(db))
-		env.client.ForceLogin(super)
-
-		resp := env.client.Get("/admin/unknown/")
-		djangotest.AssertStatus(t, resp, http.StatusNotFound)
-	})
-}
-
-// Ported from Django: tests/admin_views/tests.py::AdminSiteFinalCatchAllPatternTests.test_known_url_redirects_login_if_not_authenticated
-func TestKnownURLRedirectsLoginIfNotAuthenticated(t *testing.T) {
-	djangotest.EachDB(t, adminViewsModels(), func(t *testing.T, db *orm.DB) {
-		env := newAdminTestEnv(t, db, registerBasicAdminModels(db))
-		changelistURL := mustReverse(t, env.router, "admin:admin_views_article_changelist")
-		resp := env.client.Get(changelistURL)
-		djangotest.AssertRedirects(t, resp, "/admin/login/?next="+changelistURL)
-	})
-}
-
-// Ported from Django: tests/admin_views/tests.py::AdminSiteFinalCatchAllPatternTests.test_known_url_missing_slash_redirects_login_if_not_authenticated
-func TestKnownURLMissingSlashRedirectsLoginIfNotAuthenticated(t *testing.T) {
-	djangotest.EachDB(t, adminViewsModels(), func(t *testing.T, db *orm.DB) {
-		env := newAdminTestEnv(t, db, registerBasicAdminModels(db))
-		changelistURL := mustReverse(t, env.router, "admin:admin_views_article_changelist")
-		noSlash := changelistURL[:len(changelistURL)-1]
-		resp := env.client.Get(noSlash)
-		djangotest.AssertRedirects(t, resp, "/admin/login/?next="+noSlash)
-	})
-}
-
-// Ported from Django: tests/admin_views/tests.py::AdminSiteFinalCatchAllPatternTests.test_unknown_url_404_if_not_authenticated_without_final_catch_all_view
-func TestUnknownURL404IfNotAuthenticatedWithoutFinalCatchAllView(t *testing.T) {
-	djangotest.EachDB(t, adminViewsModels(), func(t *testing.T, db *orm.DB) {
-		env := newAdminTestEnv(t, db, func(site *admin.AdminSite) {
-			site.FinalCatchAllView = false
-			registerBasicAdminModels(db)(site)
-		})
-		resp := env.client.Get("/admin/unknown/")
-		djangotest.AssertStatus(t, resp, http.StatusNotFound)
-	})
-}
-
-// Ported from Django: tests/admin_views/tests.py::AdminSiteFinalCatchAllPatternTests.test_non_admin_url_shares_url_prefix
-func TestNonAdminURLSharesURLPrefix(t *testing.T) {
-	djangotest.EachDB(t, adminViewsModels(), func(t *testing.T, db *orm.DB) {
-		nonAdmin := urls.PathFunc("admin/non_admin_view/", func(w http.ResponseWriter, _ *http.Request) {
-			_, _ = w.Write([]byte("non-admin-ok"))
-		}, "non_admin")
-		env := newAdminTestEnv(t, db, registerBasicAdminModels(db), nonAdmin)
-
-		resp := env.client.Get("/admin/non_admin_view/")
-		djangotest.AssertStatus(t, resp, http.StatusOK)
-		djangotest.AssertContains(t, resp, "non-admin-ok")
 	})
 }
 

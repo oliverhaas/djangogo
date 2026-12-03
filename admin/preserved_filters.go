@@ -84,12 +84,15 @@ func (s *AdminSite) addPreservedFilters(e *entry, u, preserved string, qsl []que
 	return out
 }
 
-// isChangelistURL reports whether path resolves to the changelist of e.
+// isChangelistURL reports whether path, a URL that Reverse built, resolves
+// to the changelist of e. The path loses the script prefix first, as Django
+// resolves the text after get_script_prefix().
 func (s *AdminSite) isChangelistURL(e *entry, path string) bool {
 	if unescaped, err := url.PathUnescape(path); err == nil {
 		path = unescaped
 	}
-	m, err := s.reverseRouter().Resolve(path)
+	_, path, _ = strings.Cut(path, urls.ScriptPrefix())
+	m, err := s.reverseRouter().Resolve("/" + path)
 	return err == nil && m.AppName()+":"+m.URLName == defaultSiteName+":"+e.urlName("changelist")
 }
 

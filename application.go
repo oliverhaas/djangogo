@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/oliverhaas/djangogo/admin"
 	"github.com/oliverhaas/djangogo/apps"
@@ -154,6 +155,8 @@ func New(settings conf.Settings, appConfigs ...apps.Config) (*Application, error
 	// Reverse puts the script prefix in front of every URL, in requests and in
 	// commands, as django.setup() sets it.
 	urls.SetScriptPrefix(cmp.Or(s.ForceScriptName, "/"))
+	s.StaticURL = addScriptPrefix(s.StaticURL)
+	s.MediaURL = addScriptPrefix(s.MediaURL)
 
 	appReg := apps.NewRegistry()
 	for _, c := range appConfigs {
@@ -282,6 +285,19 @@ func New(settings conf.Settings, appConfigs ...apps.Config) (*Application, error
 	app.registerCoreCommands()
 
 	return app, nil
+}
+
+// addScriptPrefix puts the script prefix in front of a relative StaticURL or
+// MediaURL, as Django's settings do when they read STATIC_URL and MEDIA_URL.
+// A URL that starts with "/", "http://" or "https://" stays as it is.
+//
+// Go: an empty URL is unset and stays empty. Django reads a blank MEDIA_URL
+// as the script prefix.
+func addScriptPrefix(u string) string {
+	if u == "" || strings.HasPrefix(u, "/") || strings.HasPrefix(u, "http://") || strings.HasPrefix(u, "https://") {
+		return u
+	}
+	return urls.ScriptPrefix() + u
 }
 
 // openDatabases opens the databases of the aliases of Settings.Databases
