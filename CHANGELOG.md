@@ -2152,6 +2152,8 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - The database introspection API: `DB.TableList`, `DB.TableDescription`,
   `DB.FieldType`, `DB.Relations`, `DB.PrimaryKeyColumns`, `DB.Sequences`,
   `DB.SequenceList` and `DB.Constraints`.
+- The `inspectdb` command prints Go models with orm tags for the tables of a
+  database, with `--include-views`, `--include-partitions` and `--package`.
 
 ### Changed
 

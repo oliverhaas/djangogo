@@ -253,6 +253,7 @@ func New(settings conf.Settings, appConfigs ...apps.Config) (*Application, error
 	_ = app.Commands.Register(&sqlflushCommand{app: app})
 	_ = app.Commands.Register(&sqlsequenceresetCommand{app: app})
 	_ = app.Commands.Register(&diffsettingsCommand{app: app})
+	_ = app.Commands.Register(&InspectDBCommand{app: app})
 	_ = app.Commands.Register(&startprojectCommand{app: app})
 	_ = app.Commands.Register(&startappCommand{app: app})
 	if appReg.IsInstalled(contenttypes.App{}.Name()) {
