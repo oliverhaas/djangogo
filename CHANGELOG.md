@@ -2576,6 +2576,8 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 
 ### Fixed
 
+- Templates: a `{{ }}` tag with a no-break space or other Unicode white space
+  next to its delimiters no longer fails to parse.
 - ORM: on PostgreSQL, `contains` and the other text lookups on an IP address
   field matched the subnet mask: `submitted_from__contains="32"` matched
   every IPv4 address. They read the address through `HOST()`, as in Django.

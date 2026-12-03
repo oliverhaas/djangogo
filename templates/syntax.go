@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // tagRe finds the tags of a template source like the lexer of Django
@@ -190,10 +191,15 @@ func (r *rewriter) token(tag []byte) {
 
 // variable rewrites a {{ }} tag.
 func (r *rewriter) variable(tag []byte) []byte {
-	inner := bytes.TrimRight(tag[2:len(tag)-2], " \t")
-	if len(bytes.TrimSpace(inner)) == 0 {
+	inner := bytes.TrimRightFunc(tag[2:len(tag)-2], unicode.IsSpace)
+	body := bytes.TrimLeftFunc(inner, unicode.IsSpace)
+	if len(body) == 0 {
 		return tag
 	}
+	// Django strips the contents of a tag with str.strip, which also removes
+	// Unicode white space such as a no-break space. pongo2 knows ASCII white
+	// space only, so the leading white space becomes plain spaces.
+	inner = append(bytes.Repeat([]byte{' '}, len(inner)-len(body)), body...)
 	inner = safeLiteral(r.expression(inner))
 	out := make([]byte, 0, len(inner)+len(outFilter)+8)
 	out = append(out, "{{"...)
