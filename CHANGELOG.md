@@ -2212,6 +2212,13 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `Application.BrokenLinkEmails` returns it with the settings `Debug`,
   `AppendSlash` and the new `Ignorable404URLs` (`IGNORABLE_404_URLS`); add it
   with `Use`.
+- The settings `PrependWWW` (`PREPEND_WWW`) and `DisallowedUserAgents`
+  (`DISALLOWED_USER_AGENTS`) of Django's `CommonMiddleware`, which
+  `middleware.Common` in the default middleware stack applies. A request for
+  a host without `www.` is redirected to the host with it, with the slash of
+  `APPEND_SLASH` in the same redirect. A request with a disallowed user agent
+  gets the 403 page. `urls.Router.RedirectStatus` sets the status of the
+  slash redirect, and `urls.Router.PathWithSlash` returns its target.
 
 ### Changed
 
@@ -3059,6 +3066,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   inner middleware now uses the state of the outer one and checks only a
   request that the outer one did not accept, as Django's
   `csrf_processing_done` does.
+- The `APPEND_SLASH` redirect of a URL whose query string holds non-ASCII
+  characters had the raw bytes in its `Location` header. The query string is
+  now percent-encoded, as in Django.
 
 ### Security
 

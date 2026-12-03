@@ -53,6 +53,7 @@ var djangoDefaults = map[string]any{
 	"PASSWORD_RESET_TIMEOUT": 259200 * time.Second,
 
 	"APPEND_SLASH":         true,
+	"PREPEND_WWW":          false,
 	"USE_X_FORWARDED_HOST": false,
 	"USE_X_FORWARDED_PORT": false,
 

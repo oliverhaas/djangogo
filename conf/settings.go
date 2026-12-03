@@ -149,6 +149,13 @@ type Settings struct {
 	// managers with Application.BrokenLinkEmails (IGNORABLE_404_URLS). A
 	// pattern matches anywhere in the path with the query string.
 	Ignorable404URLs []*regexp.Regexp
+	// PrependWWW redirects a request for a host that does not start with
+	// "www." to the same URL on the host with "www." in front (PREPEND_WWW,
+	// default false).
+	PrependWWW bool `env:"PREPEND_WWW"`
+	// DisallowedUserAgents refuses a request whose User-Agent header one of
+	// them matches with the 403 page (DISALLOWED_USER_AGENTS).
+	DisallowedUserAgents []*regexp.Regexp
 	// UseXForwardedHost trusts the X-Forwarded-Host header over Host
 	// (USE_X_FORWARDED_HOST, default false).
 	UseXForwardedHost bool `env:"USE_X_FORWARDED_HOST"`

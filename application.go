@@ -424,8 +424,8 @@ func (a *Application) compose() {
 // security, sessions, common, CSRF, authentication, messages, clickjacking.
 // Recover comes before all of them, so a panic anywhere below it becomes a
 // 500 response, and host validation follows it, because Django validates the
-// host when the first middleware reads it. The APPEND_SLASH redirect of
-// CommonMiddleware is done by the router. Django's
+// host when the first middleware reads it. middleware.Common is Django's
+// CommonMiddleware, whose APPEND_SLASH redirect the router makes. Django's
 // ContentSecurityPolicyMiddleware follows security; with the default empty
 // policies SECURE_CSP and SECURE_CSP_REPORT_ONLY it adds no header. With the
 // sites app installed,
@@ -468,6 +468,13 @@ func (a *Application) defaultMiddleware() ([]func(http.Handler) http.Handler, er
 		security,
 		csp.Middleware(csp.Options{Policy: s.SecureCSP, ReportOnly: s.SecureCSPReportOnly}),
 		sessions.MiddlewareWithOptions(a.sessions, a.sessionOptions()),
+		middleware.Common(middleware.CommonOptions{
+			DisallowedUserAgents: s.DisallowedUserAgents,
+			Forbidden:            http.HandlerFunc(a.forbiddenUserAgent),
+			PrependWWW:           s.PrependWWW,
+			ProxySSLHeader:       s.SecureProxySSLHeader,
+			PathWithSlash:        a.pathWithSlash,
+		}),
 		csrf.MiddlewareWithOptions(a.csrfOptions(a.HandlerFor)),
 	}
 	// With the sites app, GetCurrentSite finds the Site of a request.
@@ -518,6 +525,23 @@ func (a *Application) router() (http.Handler, error) {
 	// global resolver.
 	templates.SetURLResolver(router.Reverse)
 	return router, nil
+}
+
+// pathWithSlash is urls.Router.PathWithSlash of the router of the
+// application, for the PREPEND_WWW redirect of middleware.Common. Without a
+// router it appends no slash.
+func (a *Application) pathWithSlash(r *http.Request) (string, error) {
+	if router, ok := a.root.(*urls.Router); ok {
+		return router.PathWithSlash(r)
+	}
+	return "", nil
+}
+
+// forbiddenUserAgent answers a request with a user agent of
+// DisallowedUserAgents with the 403 page of PermissionDenied, as Django's
+// CommonMiddleware does.
+func (a *Application) forbiddenUserAgent(w http.ResponseWriter, r *http.Request) {
+	views.ServeError(w, r, a.Templates, views.PermissionDenied("Forbidden user agent"))
 }
 
 // HandlerFor returns the view that serves r, or nil when no route matches

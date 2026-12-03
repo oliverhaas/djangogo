@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/oliverhaas/djangogo/internal/iri"
 )
 
 // Router matches request paths against routes in declaration order and
@@ -30,6 +32,10 @@ type Router struct {
 	// body (POST, PUT, PATCH, DELETE) with Django's explanation instead of
 	// redirecting them, as Django does when DEBUG is on.
 	Debug bool
+	// RedirectStatus is the status of the slash redirect. 0 means 301 Moved
+	// Permanently, the response_redirect_class of Django's CommonMiddleware.
+	// 302 Found is the HttpResponseRedirect of a subclass.
+	RedirectStatus int
 
 	// root is the top of the URLconf tree, Django's resolver for "^/".
 	root *node
@@ -217,30 +223,57 @@ func (rt *Router) shouldAppendSlash(path string) bool {
 	return true
 }
 
-// redirectWithSlash answers with a permanent redirect to the request URL with
-// a slash appended to its path, as CommonMiddleware does. The target is built
-// from the path as the client sent it, and leading double slashes are escaped
-// so that the redirect cannot leave the site.
-func (rt *Router) redirectWithSlash(w http.ResponseWriter, req *http.Request) {
-	target := escapeLeadingSlashes(req.URL.EscapedPath() + "/")
-	if req.URL.RawQuery != "" {
-		target += "?" + req.URL.RawQuery
+// PathWithSlash returns the target of the slash redirect for r, or "" when
+// the redirect does not apply. With Debug, a POST, PUT, PATCH or DELETE gets
+// Django's error instead.
+func (rt *Router) PathWithSlash(r *http.Request) (string, error) {
+	path := r.URL.Path
+	if !rt.AppendSlash || strings.HasSuffix(path, "/") || rt.lookup("", path) != nil || !rt.shouldAppendSlash(path) {
+		return "", nil
 	}
-	if rt.Debug && slices.Contains([]string{"DELETE", "POST", "PUT", "PATCH"}, req.Method) {
-		msg := fmt.Sprintf(
+	return rt.fullPathWithSlash(r)
+}
+
+// fullPathWithSlash is get_full_path_with_slash of Django's CommonMiddleware:
+// the path of r with a slash appended and the query string of r, encoded as
+// middleware.FullPath encodes them. Leading double slashes are escaped so
+// that the redirect cannot leave the site. With Debug, a request that carries
+// a body gets an error instead.
+func (rt *Router) fullPathWithSlash(r *http.Request) (string, error) {
+	target := escapeLeadingSlashes(iri.Quote(r.URL.Path, "/:@&+$,!*'()") + "/")
+	if r.URL.RawQuery != "" {
+		target += "?" + iri.ToURI(r.URL.RawQuery)
+	}
+	if rt.Debug && slices.Contains([]string{"DELETE", "POST", "PUT", "PATCH"}, r.Method) {
+		return "", fmt.Errorf( //nolint:staticcheck // Django's message
 			"You called this URL via %[1]s, but the URL doesn't end in a slash and you have "+
 				"APPEND_SLASH set. Django can't redirect to the slash URL while maintaining %[1]s data. "+
 				"Change your form to point to %[2]s (note the trailing slash), or set "+
 				"APPEND_SLASH=False in your Django settings.",
-			req.Method, req.Host+target)
-		http.Error(w, msg, http.StatusInternalServerError)
+			r.Method, r.Host+target)
+	}
+	return target, nil
+}
+
+// redirectWithSlash answers with a redirect to the request URL with a slash
+// appended to its path, as CommonMiddleware does: permanent unless
+// RedirectStatus says otherwise. With Debug, a request that carries a body
+// gets a 500 with Django's explanation instead.
+func (rt *Router) redirectWithSlash(w http.ResponseWriter, req *http.Request) {
+	target, err := rt.fullPathWithSlash(req)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
+	}
+	status := rt.RedirectStatus
+	if status == 0 {
+		status = http.StatusMovedPermanently
 	}
 	// http.Redirect would resolve the target against the request path; the
 	// target is already absolute, so the header is written as is.
 	w.Header().Set("Location", target)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.WriteHeader(http.StatusMovedPermanently)
+	w.WriteHeader(status)
 }
 
 // methodNotAllowed answers a request whose path only matches routes for other
