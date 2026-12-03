@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/oliverhaas/djangogo/middleware"
 	"github.com/oliverhaas/djangogo/orm"
 )
 
@@ -124,20 +125,17 @@ func (g *guard) deny(w http.ResponseWriter, r *http.Request, u BaseUser) {
 	redirect(w, RedirectToLoginURL(nextFor(r, loginURL), loginURL, g.redirectField))
 }
 
-// nextFor returns the address of the request for the login page to return to:
-// the path and query when the login page is on the same scheme and host, and
-// the absolute URL otherwise.
+// nextFor returns the address of the request for the login page to return to,
+// as Django's user_passes_test computes it: the full path when the login page
+// is on the same scheme and host, and the absolute URL otherwise.
 func nextFor(r *http.Request, loginURL string) string {
-	scheme := "http"
-	if requestIsSecure(r) {
-		scheme = "https"
-	}
-	full := r.URL.RequestURI()
+	path := middleware.BuildAbsoluteURI(r, "", requestIsSecure(r))
 	loginScheme, loginHost, err := splitURL(loginURL)
-	if err == nil && (loginScheme == "" || loginScheme == scheme) && (loginHost == "" || loginHost == r.Host) {
-		return full
+	currentScheme, currentHost, _ := splitURL(path)
+	if err == nil && (loginScheme == "" || loginScheme == currentScheme) && (loginHost == "" || loginHost == currentHost) {
+		return middleware.FullPath(r, false)
 	}
-	return scheme + "://" + r.Host + full
+	return path
 }
 
 // wrap returns middleware that lets a request through when test passes for

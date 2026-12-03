@@ -2172,9 +2172,14 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - The add page of the admin takes initial values from the query string, as in
   Django. `ModelAdmin.GetChangeformInitialData` replaces them, Django's
   `get_changeform_initial_data`.
+- `middleware.FullPath` and `middleware.BuildAbsoluteURI`, Django's
+  `HttpRequest.get_full_path` and `build_absolute_uri`.
 
 ### Changed
 
+- The `next` parameter that the login guards of `auth` add to the login URL
+  uses the host that `AllowedHosts` validated, and escapes the path as Django
+  does.
 - **BREAKING**: `admin.Register` panics with an `*admin.AlreadyRegistered` for
   a model that the site has already, instead of replacing its `ModelAdmin`, as
   Django's `AdminSite.register` does. Call `admin.Unregister` first to replace

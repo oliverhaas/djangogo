@@ -15,6 +15,9 @@
 //	HttpRequest.get_host and ALLOWED_HOSTS   AllowedHosts, GetHost, ValidateHost, SplitDomainPort
 //	HttpRequest.get_port                     GetPort
 //	HttpRequest.is_secure                    IsSecure
+//	HttpRequest.get_full_path                FullPath
+//	HttpRequest.build_absolute_uri           BuildAbsoluteURI
+//	django.utils.http.is_same_domain         IsSameDomain
 //	SecurityMiddleware                       Security
 //	XFrameOptionsMiddleware                  XFrameOptions
 //	the xframe_options_exempt decorator      ExemptXFrameOptions
