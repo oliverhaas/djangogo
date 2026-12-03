@@ -2265,6 +2265,8 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   500 page names the view ("Raised during", the new `RecoverOptions.ViewName`,
   which `New` sets), and a client that prefers `text/plain` gets it as plain
   text.
+- The CSRF middleware logged nothing when it rejected a request. It now logs
+  a warning "Forbidden (reason): path" with the status, as Django does.
 
 ### Changed
 
@@ -2670,6 +2672,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   over the `DATA_UPLOAD_*` limits gets 400 before the view, and the view can
   still read the body with `files.ReadBody`. `files.ParseForm` no longer
   parses a multipart body of a GET or DELETE request.
+- Log messages of responses (403, 405, 410, 412, 500) escape the request
+  values as Django does: "café" is logged as `caf\xe9`, not `café`. The
+  500 log of the password reset views escapes the path too.
 
 ### Fixed
 

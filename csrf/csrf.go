@@ -87,7 +87,9 @@ type Options struct {
 	TrustedOrigins []string
 	// FailureHandler answers a rejected request (CSRF_FAILURE_VIEW). The
 	// default writes a 403 without the reason. The reason quotes headers of
-	// the request, so a handler that shows it must escape it.
+	// the request, so a handler that shows it must escape it. The middleware
+	// logs the rejection with the default slog logger after the handler
+	// returns: "Forbidden (reason): path", a warning for a 403.
 	FailureHandler func(w http.ResponseWriter, r *http.Request, reason string)
 	// IsSecure reports whether the browser reached the site over HTTPS
 	// (Django's request.is_secure). The default looks at the TLS state of the

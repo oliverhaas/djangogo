@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/oliverhaas/djangogo/internal/reqlog"
 )
 
 // requestLogTimeLayout is the server time of a log line, Django's
@@ -75,11 +77,11 @@ func requestLogLine(now time.Time, r *http.Request, status int, size int64) stri
 	b = append(b, '[')
 	b = now.AppendFormat(b, requestLogTimeLayout)
 	b = append(b, `] "`...)
-	b = append(b, unicodeEscape(r.Method)...)
+	b = append(b, reqlog.Escape(r.Method)...)
 	b = append(b, ' ')
-	b = append(b, unicodeEscape(target)...)
+	b = append(b, reqlog.Escape(target)...)
 	b = append(b, ' ')
-	b = append(b, unicodeEscape(r.Proto)...)
+	b = append(b, reqlog.Escape(r.Proto)...)
 	b = append(b, `" `...)
 	b = strconv.AppendInt(b, int64(status), 10)
 	b = append(b, ' ')

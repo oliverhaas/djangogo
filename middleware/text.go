@@ -2,11 +2,12 @@ package middleware
 
 import (
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/oliverhaas/djangogo/internal/reqlog"
 )
 
 // htmlContentType is the content type of the pages this package writes, which
@@ -55,61 +56,6 @@ func writeErrorPage(w http.ResponseWriter, status int, title, details string) {
 	_, _ = fmt.Fprintf(w, errorPageFormat, title, title, details)
 }
 
-// writeEscapedRune writes r as the escape sequence Python uses for a character
-// it does not print: \xhh, \uhhhh, or \Uhhhhhhhh, depending on the code point.
-func writeEscapedRune(w io.Writer, r rune) {
-	switch {
-	case r <= 0xff:
-		_, _ = fmt.Fprintf(w, `\x%02x`, r)
-	case r <= 0xffff:
-		_, _ = fmt.Fprintf(w, `\u%04x`, r)
-	default:
-		_, _ = fmt.Fprintf(w, `\U%08x`, r)
-	}
-}
-
-// unicodeEscape is Python's s.encode("unicode_escape").decode("ascii"), which
-// Django applies to the arguments of its request log messages: printable ASCII
-// is kept, a backslash is doubled, and everything else becomes an escape
-// sequence. A request cannot forge log lines or send terminal control
-// sequences through a string escaped this way. A byte that is not valid UTF-8
-// is written as \xhh.
-func unicodeEscape(s string) string {
-	clean := true
-	for i := range len(s) {
-		if c := s[i]; c < ' ' || c >= 0x7f || c == '\\' {
-			clean = false
-			break
-		}
-	}
-	if clean {
-		return s
-	}
-
-	var b strings.Builder
-	for i := 0; i < len(s); {
-		r, size := utf8.DecodeRuneInString(s[i:])
-		switch {
-		case r == utf8.RuneError && size == 1:
-			_, _ = fmt.Fprintf(&b, `\x%02x`, s[i])
-		case r == '\\':
-			b.WriteString(`\\`)
-		case r == '\n':
-			b.WriteString(`\n`)
-		case r == '\r':
-			b.WriteString(`\r`)
-		case r == '\t':
-			b.WriteString(`\t`)
-		case r >= ' ' && r < 0x7f:
-			b.WriteRune(r)
-		default:
-			writeEscapedRune(&b, r)
-		}
-		i += size
-	}
-	return b.String()
-}
-
 // pyRepr formats s the way Python's repr formats a str. Django shows request
 // data on the debug page with repr and quotes the host in the DisallowedHost
 // message with it, and both are reproduced verbatim. The string is put in
@@ -141,7 +87,7 @@ func pyRepr(s string) string {
 		case unicode.IsPrint(r):
 			b.WriteRune(r)
 		default:
-			writeEscapedRune(&b, r)
+			reqlog.WriteEscapedRune(&b, r)
 		}
 		i += size
 	}

@@ -8,6 +8,7 @@ import (
 
 	"github.com/oliverhaas/djangogo/files"
 	"github.com/oliverhaas/djangogo/httpcache"
+	"github.com/oliverhaas/djangogo/internal/reqlog"
 	"github.com/oliverhaas/djangogo/orm"
 	"github.com/oliverhaas/djangogo/sessions"
 )
@@ -365,6 +366,5 @@ func templateOr(name, fallback string) string {
 // logServerError logs err, the cause of a 500 response, as Django's
 // django.request logger does for an exception in a view.
 func logServerError(r *http.Request, err error) {
-	slog.ErrorContext(r.Context(), "Internal Server Error: "+r.URL.Path,
-		"status", http.StatusInternalServerError, "method", r.Method, "error", err)
+	reqlog.Response(r, http.StatusInternalServerError, err, "Internal Server Error: %s", r.URL.Path)
 }

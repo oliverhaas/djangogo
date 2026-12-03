@@ -127,9 +127,6 @@ func TestGetTokenForRequiresCSRFTokenView(t *testing.T) {
 	})
 }
 
-// Go: the middleware logs nothing, and Django logs a rejection, so the test
-// checks that ensure_csrf_cookie rejects no request.
-//
 // Ported from Django: tests/csrf_tests/tests.py::CsrfViewMiddlewareTestMixin.test_ensures_csrf_cookie_no_logging
 //
 // ensure_csrf_cookie() doesn't log warnings (#19436).
@@ -139,6 +136,9 @@ func TestEnsuresCSRFCookieNoLogging(t *testing.T) {
 		res := h.do(q, csrf.EnsureCookie(postFormView))
 		if res.rec.Code != http.StatusOK || res.rec.Body.String() != "OK" {
 			t.Errorf("%s: status = %d, body = %q, want 200 OK", q.method, res.rec.Code, res.rec.Body.String())
+		}
+		if len(res.logs) != 0 {
+			t.Errorf("%s: logged %d records, want none", q.method, len(res.logs))
 		}
 	}
 }

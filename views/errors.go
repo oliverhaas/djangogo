@@ -3,14 +3,13 @@ package views
 import (
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"reflect"
 	"runtime"
-	"strconv"
 	"strings"
 
 	"github.com/oliverhaas/djangogo/files"
+	"github.com/oliverhaas/djangogo/internal/reqlog"
 	"github.com/oliverhaas/djangogo/orm"
 	"github.com/oliverhaas/djangogo/templates"
 	"github.com/oliverhaas/djangogo/urls"
@@ -216,7 +215,7 @@ func ServeError(w http.ResponseWriter, r *http.Request, e *templates.Engine, err
 			pageErr = NotFoundPage(w, r, e, err, "")
 		}
 	case http.StatusForbidden:
-		logResponse(r, http.StatusForbidden, "Forbidden (Permission denied): "+escapeLogValue(r.URL.Path))
+		reqlog.Response(r, http.StatusForbidden, err, "Forbidden (Permission denied): %s", r.URL.Path)
 		pageErr = PermissionDeniedPage(w, r, e, err, "")
 	case http.StatusBadRequest:
 		logBadRequest(r, err)
@@ -244,21 +243,5 @@ func ServeError(w http.ResponseWriter, r *http.Request, e *templates.Engine, err
 // logServerError logs the cause of a 500 response. The client only sees the
 // generic page, so the log is the one place the cause is recorded.
 func logServerError(r *http.Request, err error) {
-	slog.ErrorContext(r.Context(), "Internal Server Error: "+escapeLogValue(r.URL.Path),
-		"status", http.StatusInternalServerError, "method", r.Method, "error", err)
-}
-
-// logResponse logs a client error response the way Django's log_response does
-// for 405 and 410 answers: a warning with the status code attached.
-func logResponse(r *http.Request, status int, msg string) {
-	slog.WarnContext(r.Context(), msg, "status", status, "method", r.Method)
-}
-
-// escapeLogValue escapes control and non-ASCII characters of a request value
-// before it goes into a log message, so a crafted URL cannot forge log lines
-// or inject terminal escape sequences.
-func escapeLogValue(s string) string {
-	q := strconv.QuoteToASCII(s)
-	q = q[1 : len(q)-1]
-	return strings.ReplaceAll(q, `\"`, `"`)
+	reqlog.Response(r, http.StatusInternalServerError, err, "Internal Server Error: %s", r.URL.Path)
 }

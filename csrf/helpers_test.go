@@ -5,11 +5,13 @@ import (
 	"crypto/tls"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/oliverhaas/djangogo/csrf"
@@ -114,7 +116,29 @@ type result struct {
 	// that the response changed or renewed it.
 	secret string
 	sent   bool
+	// logs are the records logged while the request was served.
+	logs []slog.Record
 }
+
+// logRecorder is a slog.Handler that keeps the records, the counterpart of
+// Django's assertLogs.
+type logRecorder struct {
+	mu      sync.Mutex
+	records []slog.Record
+}
+
+func (*logRecorder) Enabled(context.Context, slog.Level) bool { return true }
+
+func (l *logRecorder) Handle(_ context.Context, r slog.Record) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.records = append(l.records, r.Clone())
+	return nil
+}
+
+func (l *logRecorder) WithAttrs([]slog.Attr) slog.Handler { return l }
+
+func (l *logRecorder) WithGroup(string) slog.Handler { return l }
 
 // failingReader fails every read.
 type failingReader struct{}
@@ -187,7 +211,12 @@ func (h *harness) do(q request, view http.Handler) *result {
 		req.Header.Add("Cookie", h.secretCookie(*q.secret))
 	}
 
+	logs := &logRecorder{}
+	previous := slog.Default()
+	slog.SetDefault(slog.New(logs))
 	handler.ServeHTTP(res.rec, req)
+	slog.SetDefault(previous)
+	res.logs = logs.records
 	h.readSecret(res)
 	return res
 }
@@ -300,10 +329,29 @@ func assertAccepted(t *testing.T, res *result) {
 	}
 }
 
-// assertForbiddenReason is Django's assertForbiddenReason without the log
-// record, which Go does not write.
+// assertForbiddenReason is Django's assertForbiddenReason: the request was
+// rejected with reason and answered with 403, and one warning was logged with
+// the status. The path of the requests of the tests is "/", where Django's is
+// empty.
 func assertForbiddenReason(t *testing.T, res *result, reason string) {
 	t.Helper()
+	if len(res.logs) != 1 {
+		t.Errorf("got %d log records, want 1", len(res.logs))
+	} else {
+		record := res.logs[0]
+		if want := "Forbidden (" + reason + "): /"; record.Message != want {
+			t.Errorf("log message = %q, want %q", record.Message, want)
+		}
+		if record.Level != slog.LevelWarn {
+			t.Errorf("log level = %v, want WARN", record.Level)
+		}
+		record.Attrs(func(a slog.Attr) bool {
+			if a.Key == "status" && a.Value.Int64() != http.StatusForbidden {
+				t.Errorf("log status = %v, want 403", a.Value)
+			}
+			return true
+		})
+	}
 	if res.reason != reason {
 		t.Errorf("reason = %q, want %q", res.reason, reason)
 	}

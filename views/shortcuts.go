@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/oliverhaas/djangogo/internal/reqlog"
 	"github.com/oliverhaas/djangogo/orm"
 )
 
@@ -62,8 +63,7 @@ func GetListOr404[T any](ctx context.Context, qs *orm.QuerySet[T], pairs ...any)
 // the permitted methods, Django's HttpResponseNotAllowed. The rejected request
 // is logged as a warning, as Django does.
 func NotAllowed(w http.ResponseWriter, r *http.Request, permitted ...string) {
-	logResponse(r, http.StatusMethodNotAllowed,
-		fmt.Sprintf("Method Not Allowed (%s): %s", escapeLogValue(r.Method), escapeLogValue(r.URL.Path)))
+	reqlog.Response(r, http.StatusMethodNotAllowed, nil, "Method Not Allowed (%s): %s", r.Method, r.URL.Path)
 	w.Header().Set("Allow", strings.Join(permitted, ", "))
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusMethodNotAllowed)

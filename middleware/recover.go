@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/oliverhaas/djangogo/internal/reqlog"
 )
 
 // RecoverOptions configures the Recover middleware.
@@ -243,7 +245,7 @@ func (rc *recoverer) log(r *http.Request, what string, report *panicReport) {
 	b.WriteString("Internal Server Error: ")
 	// The path is under the control of the client. Escaped, it cannot forge
 	// log lines or send control sequences to a terminal.
-	b.WriteString(unicodeEscape(path))
+	b.WriteString(reqlog.Escape(path))
 	b.WriteString("\n" + what + ": " + report.typ + ": " + report.value + "\n\n")
 	b.Write(report.stack)
 	if !bytes.HasSuffix(report.stack, []byte("\n")) {

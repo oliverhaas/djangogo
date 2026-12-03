@@ -1,11 +1,11 @@
 package httpcache
 
 import (
-	"log/slog"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
+
+	"github.com/oliverhaas/djangogo/internal/reqlog"
 )
 
 // CheckPreconditions evaluates the preconditions of r against the ETag and the
@@ -148,8 +148,5 @@ func replaceHeader(h, base http.Header, keep []string) {
 // logPreconditionFailed logs a 412 response the way Django's log_response
 // does: a warning with the status attached.
 func logPreconditionFailed(r *http.Request) {
-	path := strconv.QuoteToASCII(r.URL.Path)
-	path = strings.ReplaceAll(path[1:len(path)-1], `\"`, `"`)
-	slog.WarnContext(r.Context(), "Precondition Failed: "+path,
-		"status", http.StatusPreconditionFailed, "method", r.Method)
+	reqlog.Response(r, http.StatusPreconditionFailed, nil, "Precondition Failed: %s", r.URL.Path)
 }

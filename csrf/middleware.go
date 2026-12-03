@@ -9,6 +9,7 @@ import (
 
 	"github.com/oliverhaas/djangogo/files"
 	"github.com/oliverhaas/djangogo/httpcache"
+	"github.com/oliverhaas/djangogo/internal/reqlog"
 	"github.com/oliverhaas/djangogo/sessions"
 )
 
@@ -173,6 +174,9 @@ func (c *config) middleware(reject bool) func(http.Handler) http.Handler {
 
 // serve checks r unless a CSRF middleware accepted it already, and passes it
 // on to next or, with reject, to the FailureHandler (Django's process_view).
+// A rejection is logged as Django's _reject logs it: "Forbidden (reason):
+// path", at the level of the status the FailureHandler answers with, a
+// warning for a 403.
 // A handler marked with Exempt passes without being marked as accepted. Form
 // data that files.ParseForm refuses, such as a form over the DATA_UPLOAD_*
 // limits, is answered with 400, as Django answers the error that
@@ -188,7 +192,13 @@ func (c *config) serve(w http.ResponseWriter, r *http.Request, next http.Handler
 		case reason == "":
 			st.done = true
 		case reject:
-			c.FailureHandler(w, r, reason)
+			sw := &statusWriter{ResponseWriter: w}
+			c.FailureHandler(sw, r, reason)
+			status := sw.status
+			if status == 0 {
+				status = http.StatusOK
+			}
+			reqlog.Response(r, status, nil, "Forbidden (%s): %s", reason, r.URL.Path)
 			return
 		}
 	}
@@ -289,6 +299,32 @@ func (c *config) checkToken(r *http.Request, secret, formatReason string) (strin
 		return "CSRF token from " + source + " incorrect.", nil
 	}
 	return "", nil
+}
+
+// statusWriter remembers the status the FailureHandler answers with, which
+// sets the level of the log record of a rejection.
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+// Unwrap returns the wrapped writer for http.ResponseController.
+func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// WriteHeader remembers the first status and writes it.
+func (w *statusWriter) WriteHeader(status int) {
+	if w.status == 0 {
+		w.status = status
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+
+// Write remembers the implicit 200 of a body without a status.
+func (w *statusWriter) Write(b []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	return w.ResponseWriter.Write(b)
 }
 
 // responseWriter sends the secret to the browser before the response headers

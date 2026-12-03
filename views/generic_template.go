@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 
+	"github.com/oliverhaas/djangogo/internal/reqlog"
 	"github.com/oliverhaas/djangogo/templates"
 )
 
@@ -104,7 +105,7 @@ func (v RedirectView) redirect(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if target == "" {
-		logResponse(r, http.StatusGone, "Gone: "+escapeLogValue(r.URL.Path))
+		reqlog.Response(r, http.StatusGone, nil, "Gone: %s", r.URL.Path)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(http.StatusGone)
 		return nil

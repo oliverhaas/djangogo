@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/oliverhaas/djangogo/files"
+	"github.com/oliverhaas/djangogo/internal/reqlog"
 	"github.com/oliverhaas/djangogo/middleware"
 	"github.com/oliverhaas/djangogo/templates"
 	"github.com/oliverhaas/djangogo/urls"
@@ -53,12 +54,12 @@ func isSuspicious(err error) bool {
 // does: a suspicious operation as an error with its message, and any other
 // error as a warning with its message and the path.
 func logBadRequest(r *http.Request, err error) {
-	msg := escapeLogValue(err.Error())
 	if isSuspicious(err) {
-		slog.ErrorContext(r.Context(), msg, "status", http.StatusBadRequest, "method", r.Method)
+		slog.ErrorContext(r.Context(), reqlog.Escape(err.Error()),
+			"status", http.StatusBadRequest, "method", r.Method, "error", err)
 		return
 	}
-	logResponse(r, http.StatusBadRequest, msg+": "+escapeLogValue(r.URL.Path))
+	reqlog.Response(r, http.StatusBadRequest, err, "%s: %s", err.Error(), r.URL.Path)
 }
 
 // technicalErrorPage writes the technical 500 page for err with status, for
