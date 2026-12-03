@@ -11,7 +11,6 @@ import (
 	"reflect"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/flosch/pongo2/v6"
 
@@ -1194,16 +1193,6 @@ func forbidden(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusForbidden)
 	_, _ = w.Write([]byte("<h1>403 Forbidden</h1>"))
-}
-
-// neverCache sets response headers that prevent caching of admin pages,
-// matching Django's never_cache decorator.
-func neverCache(w http.ResponseWriter) {
-	h := w.Header()
-	if h.Get("Expires") == "" {
-		h.Set("Expires", time.Now().UTC().Format(http.TimeFormat))
-	}
-	h.Set("Cache-Control", "max-age=0, no-cache, no-store, must-revalidate, private")
 }
 
 // templateNames returns the names of the template page of e, Django's search

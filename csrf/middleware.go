@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oliverhaas/djangogo/httpcache"
 	"github.com/oliverhaas/djangogo/sessions"
 )
 
@@ -292,19 +293,5 @@ func (w *responseWriter) finish() {
 		cookie.Expires = time.Now().Add(w.cfg.CookieAge)
 	}
 	http.SetCookie(w.ResponseWriter, cookie)
-	patchVary(w.Header(), "Cookie")
-}
-
-// patchVary adds name to the Vary header unless it is listed already (Django's
-// patch_vary_headers).
-func patchVary(h http.Header, name string) {
-	for _, line := range h.Values("Vary") {
-		for part := range strings.SplitSeq(line, ",") {
-			part = strings.TrimSpace(part)
-			if part == "*" || strings.EqualFold(part, name) {
-				return
-			}
-		}
-	}
-	h.Add("Vary", name)
+	httpcache.PatchVaryHeaders(w.Header(), "Cookie")
 }

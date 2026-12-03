@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/oliverhaas/djangogo/auth"
+	"github.com/oliverhaas/djangogo/httpcache"
 	"github.com/oliverhaas/djangogo/orm"
 	"github.com/oliverhaas/djangogo/templates"
 	"github.com/oliverhaas/djangogo/urls"
@@ -55,7 +56,7 @@ func confirmStaffLogin(f *auth.AuthenticationForm, u auth.BaseUser) error {
 // next target or the admin index. POST logs in the user of a valid form and
 // redirects; otherwise it renders the form with its errors.
 func (s *AdminSite) login(w http.ResponseWriter, r *http.Request) {
-	neverCache(w)
+	httpcache.AddNeverCacheHeaders(w.Header())
 	if r.Method == http.MethodPost {
 		if err := r.ParseForm(); err != nil {
 			http.Error(w, "bad form", http.StatusBadRequest)

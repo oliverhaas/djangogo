@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/oliverhaas/djangogo/httpcache"
 )
 
 // DefaultCookieName is Django's SESSION_COOKIE_NAME.
@@ -188,11 +190,11 @@ func (w *sessionWriter) finish(status int) {
 	if w.hadCookie && sess.IsEmpty() {
 		w.dropStale()
 		w.deleteCookie()
-		patchVary(header, "Cookie")
+		httpcache.PatchVaryHeaders(header, "Cookie")
 		return
 	}
 	if sess.Accessed() {
-		patchVary(header, "Cookie")
+		httpcache.PatchVaryHeaders(header, "Cookie")
 	}
 	if !sess.Modified() && !w.opts.SaveEveryRequest || sess.IsEmpty() {
 		return
@@ -211,7 +213,7 @@ func (w *sessionWriter) finish(status int) {
 		return
 	}
 	http.SetCookie(w.ResponseWriter, w.cookie(value))
-	patchVary(header, "Cookie")
+	httpcache.PatchVaryHeaders(header, "Cookie")
 }
 
 // cookie builds the session cookie for a saved session.
@@ -270,18 +272,4 @@ func (w *sessionWriter) dropStale() {
 	}
 	_ = w.store.Delete(context.WithoutCancel(w.ctx), &Session{stale: w.sess.stale})
 	w.sess.stale = nil
-}
-
-// patchVary adds name to the Vary header unless it is listed already (Django's
-// patch_vary_headers).
-func patchVary(h http.Header, name string) {
-	for _, line := range h.Values("Vary") {
-		for part := range strings.SplitSeq(line, ",") {
-			part = strings.TrimSpace(part)
-			if part == "*" || strings.EqualFold(part, name) {
-				return
-			}
-		}
-	}
-	h.Add("Vary", name)
 }

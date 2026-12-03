@@ -155,6 +155,7 @@ go run . startproject --template https://example.com/blog_template.tgz blog
 | `tasks`           | Background tasks, their results, and the immediate and dummy backends.     |
 | `files`           | File storages on disk or in memory, uploaded files and `STORAGES` aliases. |
 | `middleware`      | Host validation, security headers, X-Frame-Options, gzip, error pages.     |
+| `httpcache`       | Cache-Control, Vary and ETag headers, conditional GET and its decorators.  |
 | `staticfiles`     | Static file finders, `collectstatic`, `findstatic` and debug serving.      |
 | `checks`          | The system check framework behind the `check` command.                     |
 | `djangotest`      | Django's test client, assertions and per-test databases.                   |

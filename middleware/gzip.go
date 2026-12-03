@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/oliverhaas/djangogo/httpcache"
 )
 
 const (
@@ -303,7 +305,7 @@ func (w *gzipWriter) shouldCompress(streaming bool) bool {
 	case w.status == http.StatusPartialContent || len(h.Values("Content-Range")) > 0:
 		return false
 	}
-	patchVaryHeader(h, "Accept-Encoding")
+	httpcache.PatchVaryHeaders(h, "Accept-Encoding")
 	return w.acceptsGzip
 }
 
@@ -326,31 +328,4 @@ func (w *gzipWriter) compress(body []byte) []byte {
 	_ = zw.Close()
 	gzipWriterPool.Put(zw)
 	return out.Bytes()
-}
-
-// patchVaryHeader is django.utils.cache.patch_vary_headers for one header: it
-// adds name to the Vary header unless it is there already, in any case. A "*"
-// in the header stands for everything and is all that is kept.
-func patchVaryHeader(h http.Header, name string) {
-	var vary []string
-	for field := range strings.SplitSeq(strings.Join(h.Values("Vary"), ","), ",") {
-		if field = strings.TrimSpace(field); field != "" {
-			vary = append(vary, field)
-		}
-	}
-
-	present := false
-	for _, field := range vary {
-		if field == "*" {
-			h.Set("Vary", "*")
-			return
-		}
-		if strings.EqualFold(field, name) {
-			present = true
-		}
-	}
-	if !present {
-		vary = append(vary, name)
-	}
-	h.Set("Vary", strings.Join(vary, ", "))
 }

@@ -7,10 +7,10 @@ import (
 	"net/http"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/oliverhaas/djangogo/csrf"
 	"github.com/oliverhaas/djangogo/forms"
+	"github.com/oliverhaas/djangogo/httpcache"
 	"github.com/oliverhaas/djangogo/orm"
 	"github.com/oliverhaas/djangogo/sites"
 	"github.com/oliverhaas/djangogo/templates"
@@ -94,16 +94,6 @@ func render(w http.ResponseWriter, r *http.Request, renderer Renderer, name stri
 // visitor must not see.
 func serverError(w http.ResponseWriter) {
 	http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
-}
-
-// neverCache marks the response as not to be stored by any cache (Django's
-// never_cache). A login or logout page must not be served from a cache.
-func neverCache(w http.ResponseWriter) {
-	h := w.Header()
-	if h.Get("Expires") == "" {
-		h.Set("Expires", time.Now().UTC().Format(http.TimeFormat))
-	}
-	h.Set("Cache-Control", "max-age=0, no-cache, no-store, must-revalidate, private")
 }
 
 // allowMethods answers a request whose method the view does not serve: 200
@@ -302,7 +292,7 @@ func (*LoginView) LoginRequired() bool { return false }
 
 // ServeHTTP implements http.Handler.
 func (v *LoginView) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	neverCache(w)
+	httpcache.AddNeverCacheHeaders(w.Header())
 	if allowMethods(w, r, http.MethodGet, http.MethodPost, http.MethodPut, http.MethodHead) {
 		return
 	}
@@ -413,7 +403,7 @@ type LogoutView struct {
 
 // ServeHTTP implements http.Handler.
 func (v *LogoutView) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	neverCache(w)
+	httpcache.AddNeverCacheHeaders(w.Header())
 	if allowMethods(w, r, http.MethodPost) {
 		return
 	}

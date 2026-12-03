@@ -2154,9 +2154,16 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `DB.SequenceList` and `DB.Constraints`.
 - The `inspectdb` command prints Go models with orm tags for the tables of a
   database, with `--include-views`, `--include-partitions` and `--package`.
+- The `httpcache` package: the Cache-Control, Vary and ETag helpers of
+  `django.utils.cache`, HTTP dates and ETags, the `Condition`, `ETag`,
+  `LastModified`, `NeverCache`, `CacheControl`, `VaryOnHeaders` and
+  `VaryOnCookie` decorators, and the `ConditionalGet` middleware.
 
 ### Changed
 
+- The never-cache headers of the admin and the auth views keep the
+  Cache-Control directives already on the response, and the CSRF and session
+  middleware join `Cookie` into an existing Vary header, as in Django.
 - The registration error for a `to_field` that the target model inherits
   from its parent has Django's text: "'app.Model.field' refers to field
   'key' which is not local to model 'app.Target'.".

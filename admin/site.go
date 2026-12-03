@@ -14,6 +14,7 @@ import (
 	"github.com/oliverhaas/djangogo/apps"
 	"github.com/oliverhaas/djangogo/auth"
 	"github.com/oliverhaas/djangogo/csrf"
+	"github.com/oliverhaas/djangogo/httpcache"
 	"github.com/oliverhaas/djangogo/messages"
 	"github.com/oliverhaas/djangogo/orm"
 	"github.com/oliverhaas/djangogo/templates"
@@ -348,7 +349,7 @@ func (s *AdminSite) AdminView(h http.Handler) http.Handler {
 func (s *AdminSite) adminView(fn http.HandlerFunc, cacheable bool) http.Handler {
 	return adminViewHandler{site: s, HandlerFunc: func(w http.ResponseWriter, r *http.Request) {
 		if !cacheable {
-			neverCache(w)
+			httpcache.AddNeverCacheHeaders(w.Header())
 		}
 		if !s.HasPermission(r) {
 			if r.URL.Path == s.logoutURL() {

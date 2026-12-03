@@ -19,6 +19,7 @@
 //	XFrameOptionsMiddleware                  XFrameOptions
 //	the xframe_options_exempt decorator      ExemptXFrameOptions
 //	GZipMiddleware                           GZip
+//	ConditionalGetMiddleware                 httpcache.ConditionalGet
 //	the request log of runserver             RequestLog
 //
 // # Order
