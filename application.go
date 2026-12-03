@@ -90,6 +90,14 @@ type Application struct {
 	// receivers of contenttypes, auth and sites connect in New, so they run
 	// before the receivers of the project.
 	PostMigrate dispatch.Signal[MigrateEvent]
+	// RequestStarted goes out before Handler serves a request, with the
+	// request (Django's request_started signal). The error of a receiver
+	// answers the request with a 500; the request is not served.
+	RequestStarted dispatch.Signal[*http.Request]
+	// RequestFinished goes out after Handler wrote the response to a
+	// request, also after a panic, with the request (Django's
+	// request_finished signal). The error of a receiver is logged.
+	RequestFinished dispatch.Signal[*http.Request]
 
 	// cmdCtx is the context of the command that ExecuteContext runs.
 	cmdCtx context.Context
@@ -414,15 +422,16 @@ func (a *Application) buildHandler() error {
 }
 
 // compose sets Handler to the default stack and the project middleware
-// around the root handler. With ATOMIC_REQUESTS the views run in their
-// transactions inside all middleware, as in Django.
+// around the root handler, and the request signals around everything. With
+// ATOMIC_REQUESTS the views run in their transactions inside all
+// middleware, as in Django.
 func (a *Application) compose() {
 	mws := append(slices.Clone(a.stack), a.project...)
 	root := a.root
 	if atomic := a.atomicViews(); atomic != nil {
 		root = atomic(root)
 	}
-	a.Handler = middleware.Chain(mws...)(root)
+	a.Handler = a.requestSignals(middleware.Chain(mws...)(root))
 }
 
 // defaultMiddleware returns the default middleware stack, outermost first, in

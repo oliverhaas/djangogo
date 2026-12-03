@@ -9,9 +9,9 @@ import (
 	"github.com/oliverhaas/djangogo/middleware"
 )
 
-// The test in this file is a port from Django's tests/handlers/tests.py. Most
-// tests there are about WSGI, ASGI, transactions, or signals and have no
-// counterpart in a net/http middleware package.
+// The test in this file is a port from Django's tests/handlers/tests.py. The
+// other tests of that file are in django_handlers_test.go of the djangogo
+// package and in django_defaults_test.go of the views package.
 
 // fullChain wraps view in every middleware of the package, in the order the
 // package documentation recommends, with all logs discarded.

@@ -279,3 +279,24 @@ func TestNotFoundPageQuotesPath(t *testing.T) {
 	djangotest.AssertEqual(t, views.NotFoundPage(rec, req, eng, views.ErrNotFound, ""), nil)
 	djangotest.AssertEqual(t, rec.Body.String(), "path: /%3Cb%3Ebold%3C/b%3E/%20%22x%22/")
 }
+
+// Ported from Django: tests/handlers/tests.py::HandlerRequestTests.test_invalid_urls
+//
+// Go: the paths are those of Django's request.path. The test client of
+// Django drops the first slash of a path without a leading one, here the
+// trailing slash of the second path.
+func TestNotFoundPageInvalidURLs(t *testing.T) {
+	eng := memEngine(t, map[string]string{"404.html": "{{ request_path }}"})
+	for _, tc := range []struct{ target, want string }{
+		{"/~%A9helloworld", "/~%25A9helloworld"},
+		{"/d%aao%aaw%aan%aal%aao%aaa%aad%aa", "/d%25AAo%25AAw%25AAn%25AAl%25AAo%25AAa%25AAd%25AA"},
+		{"/%E2%99%E2%99%A5/", "/%25E2%2599%E2%99%A5/"},
+		{"/%E2%98%8E%E2%A9%E2%99%A5/", "/%E2%98%8E%25E2%25A9%E2%99%A5/"},
+	} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, tc.target, nil)
+		djangotest.AssertEqual(t, views.NotFoundPage(rec, req, eng, views.ErrNotFound, ""), nil)
+		djangotest.AssertEqual(t, rec.Code, http.StatusNotFound)
+		djangotest.AssertEqual(t, rec.Body.String(), tc.want)
+	}
+}

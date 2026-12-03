@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/oliverhaas/djangogo/templates"
 	"github.com/oliverhaas/djangogo/urls"
@@ -159,21 +160,40 @@ func ServerErrorPage(w http.ResponseWriter, r *http.Request, e *templates.Engine
 
 // quotePath percent-encodes a URL path like Python's urllib.parse.quote with
 // its default safe set: ASCII letters, digits and "_.-~/" stay, every other
-// byte becomes %XX.
+// byte becomes %XX. A byte that is not part of valid UTF-8 is first the text
+// %XX, as Django's request.path has it (repercent_broken_unicode), so it
+// becomes %25XX.
 func quotePath(p string) string {
-	const upperHex = "0123456789ABCDEF"
 	var b strings.Builder
-	for i := 0; i < len(p); i++ {
-		c := p[i]
-		switch {
-		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9',
-			c == '_', c == '.', c == '-', c == '~', c == '/':
-			b.WriteByte(c)
-		default:
-			b.WriteByte('%')
-			b.WriteByte(upperHex[c>>4])
-			b.WriteByte(upperHex[c&0x0f])
+	for i := 0; i < len(p); {
+		size := 1
+		if p[i] >= utf8.RuneSelf {
+			var r rune
+			if r, size = utf8.DecodeRuneInString(p[i:]); r == utf8.RuneError && size == 1 {
+				b.WriteString("%25")
+				writeHexByte(&b, p[i])
+				i++
+				continue
+			}
 		}
+		for _, c := range []byte(p[i : i+size]) {
+			switch {
+			case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9',
+				c == '_', c == '.', c == '-', c == '~', c == '/':
+				b.WriteByte(c)
+			default:
+				b.WriteByte('%')
+				writeHexByte(&b, c)
+			}
+		}
+		i += size
 	}
 	return b.String()
+}
+
+// writeHexByte writes c as two upper-case hex digits.
+func writeHexByte(b *strings.Builder, c byte) {
+	const upperHex = "0123456789ABCDEF"
+	b.WriteByte(upperHex[c>>4])
+	b.WriteByte(upperHex[c&0x0f])
 }

@@ -2277,6 +2277,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   gives a 500. `orm.NonAtomicRequests` exempts a view. Also new:
   `orm.DB.InAtomicBlock`, `urls.WrapViews`, `views.TrackErrors`.
   `DATABASE_URL` keeps the other options of the database in code.
+- `Application.RequestStarted` and `Application.RequestFinished`, Django's
+  request_started and request_finished signals. An error of a
+  request_started receiver gives a 500; one of a request_finished receiver
+  is logged.
 
 ### Changed
 
@@ -2688,6 +2692,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 
 ### Fixed
 
+- The 404 page of a path with invalid UTF-8, such as `/%E2%99%E2%99%A5/`,
+  showed the broken bytes. It now shows them percent-encoded, as Django
+  does: `/%25E2%2599%E2%99%A5/`.
 - With Debug, the technical 500 page of a multipart request showed no POST
   data when the view had not parsed the form, and had no FILES section. It
   now shows the form values and a FILES section with the name and content
