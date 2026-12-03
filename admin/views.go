@@ -349,6 +349,26 @@ func (s *AdminSite) add(w http.ResponseWriter, r *http.Request, e *entry) {
 	s.addForm(w, r, e)
 }
 
+// changeformInitialData returns the initial values of the unbound form of the
+// add page for r, Django's ModelAdmin.get_changeform_initial_data:
+// GetChangeformInitialData, else the query string, the last value of each
+// parameter, with the value of a many-to-many field split at commas.
+func (e *entry) changeformInitialData(r *http.Request) map[string]any {
+	if e.admin.GetChangeformInitialData != nil {
+		return e.admin.GetChangeformInitialData(r)
+	}
+	initial := map[string]any{}
+	for name, values := range r.URL.Query() {
+		value := values[len(values)-1]
+		if f, err := e.model.GetField(name); err == nil && f.Flags().ManyToMany {
+			initial[name] = strings.Split(value, ",")
+			continue
+		}
+		initial[name] = value
+	}
+	return initial
+}
+
 // saveAsNewVar is the name of the "Save as new" button.
 const saveAsNewVar = "_saveasnew"
 
@@ -384,6 +404,12 @@ func (s *AdminSite) addForm(w http.ResponseWriter, r *http.Request, e *entry) {
 	data, uploaded, ok := postData(w, r)
 	if !ok {
 		return
+	}
+	if data == nil {
+		if af.form.Initial == nil {
+			af.form.Initial = map[string]any{}
+		}
+		maps.Copy(af.form.Initial, e.changeformInitialData(r))
 	}
 	saveAsNew := data.Has(saveAsNewVar)
 	inlines, err := s.inlineFormSets(r, e, obj, nil, data, uploaded)
@@ -449,7 +475,11 @@ func (s *AdminSite) addForm(w http.ResponseWriter, r *http.Request, e *entry) {
 					msg += " You may edit it again below."
 				}
 				_ = messages.AddSafe(r, messages.LevelSuccess, msg)
-				http.Redirect(w, r, s.addPreservedFilters(e, s.changeURL(e, pk), preserved, qsl, false, ""), http.StatusFound)
+				continueURL := s.changeURL(e, pk)
+				if e.admin.PostURLContinue != nil {
+					continueURL = e.admin.PostURLContinue(r, obj)
+				}
+				http.Redirect(w, r, s.addPreservedFilters(e, continueURL, preserved, qsl, false, ""), http.StatusFound)
 				return
 			}
 			if r.PostForm.Has("_addanother") {
@@ -459,6 +489,10 @@ func (s *AdminSite) addForm(w http.ResponseWriter, r *http.Request, e *entry) {
 				return
 			}
 			_ = messages.AddSafe(r, messages.LevelSuccess, msg)
+			if e.admin.ResponsePostSaveAdd != nil {
+				e.admin.ResponsePostSaveAdd(w, r, obj)
+				return
+			}
 			s.redirectPostSave(w, r, e)
 			return
 		}
@@ -615,6 +649,10 @@ func (s *AdminSite) change(w http.ResponseWriter, r *http.Request, e *entry) {
 				return
 			}
 			_ = messages.AddSafe(r, messages.LevelSuccess, msg)
+			if e.admin.ResponsePostSaveChange != nil {
+				e.admin.ResponsePostSaveChange(w, r, obj)
+				return
+			}
 			s.redirectPostSave(w, r, e)
 			return
 		}

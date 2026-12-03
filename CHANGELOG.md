@@ -2164,6 +2164,14 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   Django's `FileResponse`. `views.ContentDispositionHeader` builds that header.
 - `admin.Unregister`, `admin.IsRegistered` and `admin.GetModelAdmin`, Django's
   `AdminSite.unregister`, `is_registered` and `get_model_admin`.
+- `ModelAdmin.GetURLs` adds, changes or removes the routes of the pages of a
+  model, Django's `get_urls`. `ModelAdmin.PostURLContinue`,
+  `ResponsePostSaveAdd` and `ResponsePostSaveChange` change where the add and
+  change pages go after a save, Django's `post_url_continue`,
+  `response_post_save_add` and `response_post_save_change`.
+- The add page of the admin takes initial values from the query string, as in
+  Django. `ModelAdmin.GetChangeformInitialData` replaces them, Django's
+  `get_changeform_initial_data`.
 
 ### Changed
 

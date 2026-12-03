@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
 	"testing"
 
 	"github.com/oliverhaas/djangogo/admin"
@@ -114,6 +115,9 @@ func registerViewOnSiteAdmins(site *admin.AdminSite) {
 	}})
 	admin.Register[Restaurant](site, admin.ModelAdmin{
 		ViewOnSite: &no,
+		GetChangeformInitialData: func(*http.Request) map[string]any {
+			return map[string]any{"name": "overridden_value"}
+		},
 		Inlines: []admin.Inline{
 			admin.TabularInline[Restaurant, Worker](admin.InlineModelAdmin{ViewOnSiteURL: func(obj any) string {
 				w := obj.(*Worker)
@@ -276,5 +280,18 @@ func TestFormsetKwargsCanBeOverridden(t *testing.T) {
 		env, _ := viewOnSiteEnv(t, db)
 		resp := env.client.Get(mustReverse(t, env.router, "admin:admin_views_city_add"))
 		djangotest.AssertContains(t, resp, "overridden_name")
+	})
+}
+
+// Ported from Django: tests/admin_views/tests.py::AdminViewFormUrlTest.test_initial_data_can_be_overridden
+func TestInitialDataCanBeOverridden(t *testing.T) {
+	djangotest.EachDB(t, adminViewsModels(), func(t *testing.T, db *orm.DB) {
+		env, _ := viewOnSiteEnv(t, db)
+		resp := env.client.Get(mustReverse(t, env.router, "admin:admin_views_restaurant_add"),
+			djangotest.Query(url.Values{"name": {"test_value"}}))
+		// The query string would give the usual initial value.
+		djangotest.AssertNotContains(t, resp, `value="test_value"`)
+		// GetChangeformInitialData overrides it.
+		djangotest.AssertContains(t, resp, `value="overridden_value"`)
 	})
 }

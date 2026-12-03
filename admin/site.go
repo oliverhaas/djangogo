@@ -407,18 +407,23 @@ func (s *AdminSite) buildRoutes() []urls.Route {
 	var validApps []string
 	seenApp := make(map[string]bool)
 	for _, e := range s.entries {
-		mp := e.routePrefix()
 		if e.admin.hooks != nil && e.admin.hooks.routes != nil {
 			inner = append(inner, e.admin.hooks.routes(s, e)...)
 		}
-		inner = append(inner,
-			urls.Path(mp, s.adminView(s.makeChangelistHandler(e), false), e.urlName("changelist")),
-			urls.Path(mp+"add/", s.adminView(s.makeAddHandler(e), false), e.urlName("add")),
-			urls.Path(mp+"<path:object_id>/history/", s.adminView(s.makeHistoryHandler(e), false), e.urlName("history")),
-			urls.Path(mp+"<path:object_id>/delete/", s.adminView(s.makeDeleteHandler(e), false), e.urlName("delete")),
-			urls.Path(mp+"<path:object_id>/change/", s.adminView(s.makeChangeHandler(e), false), e.urlName("change")),
-			urls.Path(mp+"<path:object_id>/", s.adminView(s.makeOldChangeRedirect(e), false), ""),
-		)
+		modelRoutes := []urls.Route{
+			urls.Path("", s.adminView(s.makeChangelistHandler(e), false), e.urlName("changelist")),
+			urls.Path("add/", s.adminView(s.makeAddHandler(e), false), e.urlName("add")),
+			urls.Path("<path:object_id>/history/", s.adminView(s.makeHistoryHandler(e), false), e.urlName("history")),
+			urls.Path("<path:object_id>/delete/", s.adminView(s.makeDeleteHandler(e), false), e.urlName("delete")),
+			urls.Path("<path:object_id>/change/", s.adminView(s.makeChangeHandler(e), false), e.urlName("change")),
+			urls.Path("<path:object_id>/", s.adminView(s.makeOldChangeRedirect(e), false), ""),
+		}
+		if e.admin.GetURLs != nil {
+			modelRoutes = e.admin.GetURLs(s, modelRoutes)
+		}
+		// The routes of the model come through a plain include, as Django's
+		// AdminSite.get_urls includes ModelAdmin.urls.
+		inner = append(inner, urls.Include(e.routePrefix(), "", modelRoutes...)...)
 		if e.app != "" && !seenApp[e.app] {
 			seenApp[e.app] = true
 			validApps = append(validApps, regexp.QuoteMeta(e.app))

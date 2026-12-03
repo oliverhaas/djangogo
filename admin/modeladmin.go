@@ -10,6 +10,7 @@ import (
 
 	"github.com/oliverhaas/djangogo/forms"
 	"github.com/oliverhaas/djangogo/orm"
+	"github.com/oliverhaas/djangogo/urls"
 )
 
 // ActionCheckboxName is the HTML input name of the per-row selection checkbox
@@ -677,6 +678,32 @@ type ModelAdmin struct {
 	// "show_save_and_add_another" or "show_delete" hides that button of the
 	// add and change pages.
 	ExtraContext func(r *http.Request, view string) map[string]any
+	// GetURLs returns the routes of the pages of the model, Django's
+	// ModelAdmin.get_urls. defaults holds the routes of the default pages,
+	// relative to "<app>/<model>/" and with their handlers wrapped by the
+	// admin view of site: "" named "<app>_<model>_changelist", "add/" named
+	// "<app>_<model>_add", and so on. The result takes their place, so a
+	// route can be added in front of them, changed or left out. Wrap the
+	// handler of a new page with site.AdminView.
+	GetURLs func(site *AdminSite, defaults []urls.Route) []urls.Route
+	// GetChangeformInitialData returns the initial values of the form of the
+	// add page by field name, Django's get_changeform_initial_data. nil takes
+	// them from the query string: the last value of each parameter, split at
+	// commas for a many-to-many field.
+	GetChangeformInitialData func(r *http.Request) map[string]any
+	// PostURLContinue returns the URL that "Save and continue editing" on the
+	// add page redirects to after it saved obj, Django's post_url_continue
+	// argument of response_add. The redirect keeps the preserved filters of
+	// the page. nil redirects to the change page of obj.
+	PostURLContinue func(r *http.Request, obj any) string
+	// ResponsePostSaveAdd answers the request after the "Save" button of the
+	// add page saved obj, Django's response_post_save_add. The success
+	// message is already added. nil redirects to the changelist, or to the
+	// index for a user who may not view the changelist.
+	ResponsePostSaveAdd func(w http.ResponseWriter, r *http.Request, obj any)
+	// ResponsePostSaveChange is ResponsePostSaveAdd for the change page,
+	// Django's response_post_save_change.
+	ResponsePostSaveChange func(w http.ResponseWriter, r *http.Request, obj any)
 
 	// HasAddPermission overrides the default "<app>.add_<model>" check
 	// (Django's ModelAdmin.has_add_permission).

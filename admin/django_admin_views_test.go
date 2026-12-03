@@ -741,6 +741,17 @@ func saveAsSectionEnv(t *testing.T, db *orm.DB) (*adminTestEnv, *Section, url.Va
 	return env, s1, data
 }
 
+// Ported from Django: tests/admin_views/tests.py::AdminViewBasicTest.test_add_with_GET_args
+func TestAddWithGETArgs(t *testing.T) {
+	models := append(adminViewsModels(), djangotest.App("blog", &SectionedPost{}))
+	djangotest.EachDB(t, models, func(t *testing.T, db *orm.DB) {
+		env, _, _ := saveAsSectionEnv(t, db)
+		resp := env.client.Get(mustReverse(t, env.router, "admin:admin_views_section_add"),
+			djangotest.Query(url.Values{"name": {"My Section"}}))
+		djangotest.AssertContains(t, resp, `value="My Section"`)
+	})
+}
+
 // Ported from Django: tests/admin_views/tests.py::AdminViewBasicTest.test_edit_save_as
 func TestEditSaveAs(t *testing.T) {
 	models := append(adminViewsModels(), djangotest.App("blog", &SectionedPost{}))
