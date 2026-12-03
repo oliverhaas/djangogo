@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/oliverhaas/djangogo/files"
+	"github.com/oliverhaas/djangogo/middleware"
 	"github.com/oliverhaas/djangogo/timezone"
 	"github.com/oliverhaas/djangogo/urls"
 )
@@ -19,8 +20,10 @@ import (
 //	request.get_full_path    /articles/2024/?page=2
 //	request.method           GET
 //	request.scheme           http or https
-//	request.is_secure        whether the request came over TLS
-//	request.get_host         the Host header
+//	request.is_secure        whether the request came over HTTPS
+//	                         (middleware.RequestIsSecure)
+//	request.get_host         the host the AllowedHosts middleware validated,
+//	                         else the Host header
 //	request.GET.page         a query parameter (the last value given)
 //	request.POST.title       a form parameter (the last value given)
 //	request.COOKIES.name     a cookie value
@@ -36,7 +39,7 @@ func RequestProcessor(r *http.Request) map[string]any {
 // requestView builds the template view of r. The parts that cost something to
 // compute are functions, which a template calls by naming them.
 func requestView(r *http.Request) map[string]any {
-	secure := r.TLS != nil
+	secure := middleware.RequestIsSecure(r)
 	scheme := "http"
 	if secure {
 		scheme = "https"
@@ -47,8 +50,8 @@ func requestView(r *http.Request) map[string]any {
 		"method":        r.Method,
 		"scheme":        scheme,
 		"is_secure":     secure,
-		"get_host":      r.Host,
-		"get_full_path": func() string { return fullPath(r) },
+		"get_host":      requestHost(r),
+		"get_full_path": func() string { return middleware.FullPath(r, false) },
 		"GET":           func() map[string]string { return lastValues(r.URL.Query()) },
 		"POST":          func() map[string]string { return postValues(r) },
 		"COOKIES":       func() map[string]string { return cookieValues(r) },
@@ -59,13 +62,13 @@ func requestView(r *http.Request) map[string]any {
 	}
 }
 
-// fullPath returns the path with the query string, Django's get_full_path.
-func fullPath(r *http.Request) string {
-	path := r.URL.EscapedPath()
-	if r.URL.RawQuery != "" {
-		path += "?" + r.URL.RawQuery
+// requestHost returns the host of r, Django's get_host: the host the
+// AllowedHosts middleware validated, else the Host header.
+func requestHost(r *http.Request) string {
+	if host, ok := middleware.ValidatedHost(r); ok {
+		return host
 	}
-	return path
+	return r.Host
 }
 
 // lastValues flattens a multi-value map to the last value of each key, which

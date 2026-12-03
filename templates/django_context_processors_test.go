@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/oliverhaas/djangogo/middleware"
 	"github.com/oliverhaas/djangogo/templates"
 	"github.com/oliverhaas/djangogo/urls"
 )
@@ -124,6 +125,51 @@ func TestRequestProcessorWithoutRouter(t *testing.T) {
 	}
 	if out != "[]" {
 		t.Errorf("got %q, want %q", out, "[]")
+	}
+}
+
+// TestRequestProcessorBehindProxy checks a request that a proxy forwarded:
+// request.scheme and request.is_secure follow the proxy header of the
+// Security middleware, request.get_host is the forwarded host that
+// AllowedHosts validated, and request.get_full_path escapes the path as
+// Django's escape_uri_path does.
+//
+// No Django test exists: Django's template gets the HttpRequest, whose
+// methods the request tests cover.
+func TestRequestProcessorBehindProxy(t *testing.T) {
+	const src = `{{ request.scheme }}|{% if request.is_secure %}secure{% endif %}|` +
+		`{{ request.get_host }}|{{ request.get_full_path }}`
+	engine := templates.New(templates.MapSource("app", map[string]string{"r.html": src}))
+	engine.AddContextProcessor(templates.RequestProcessor)
+	security, err := middleware.Security(middleware.SecurityOptions{
+		ProxySSLHeader: []string{"HTTP_X_FORWARDED_PROTO", "https"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var out string
+	handler := middleware.Chain(
+		middleware.AllowedHosts(middleware.AllowedHostsOptions{
+			AllowedHosts:      []string{"example.com"},
+			UseXForwardedHost: true,
+		}),
+		security,
+	)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		var renderErr error
+		if out, renderErr = engine.RenderRequest(r, "r.html", nil); renderErr != nil {
+			t.Errorf("render: %v", renderErr)
+		}
+	}))
+	r := httptest.NewRequest(http.MethodGet, "/caf%C3%A9/;x?q=1", nil)
+	r.Host = "internal:8000"
+	r.Header.Set("X-Forwarded-Host", "example.com")
+	r.Header.Set("X-Forwarded-Proto", "https")
+	handler.ServeHTTP(httptest.NewRecorder(), r)
+
+	want := "https|secure|example.com|/caf%C3%A9/%3Bx?q=1"
+	if out != want {
+		t.Errorf("got  %q\nwant %q", out, want)
 	}
 }
 

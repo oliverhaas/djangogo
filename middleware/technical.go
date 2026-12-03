@@ -26,6 +26,7 @@ type technicalKey struct{}
 type technicalState struct {
 	body              *bodyRecorder
 	sessionCookieName string
+	useXForwardedHost bool
 }
 
 // TechnicalError describes an error for TechnicalErrorPage.
@@ -40,6 +41,9 @@ type TechnicalError struct {
 	// ViewName names the view that returned Err, the row "Raised during".
 	// Empty leaves the row out.
 	ViewName string
+	// Secure reports whether the request reached the site over HTTPS (see
+	// IsSecure), which makes the scheme of the URL of the request "https".
+	Secure bool
 }
 
 // TechnicalErrorPage writes the technical 500 page for an error that a view
@@ -73,9 +77,11 @@ func TechnicalErrorPage(w http.ResponseWriter, r *http.Request, te TechnicalErro
 		sessionCookieName: "sessionid",
 		viewName:          te.ViewName,
 		now:               time.Now(),
+		secure:            te.Secure,
 	}
 	if state, ok := r.Context().Value(technicalKey{}).(*technicalState); ok {
 		rep.body, rep.sessionCookieName = state.body, state.sessionCookieName
+		rep.useXForwardedHost = state.useXForwardedHost
 	}
 	status := te.Status
 	if status == 0 {
@@ -140,7 +146,7 @@ func renderDebugText(rep *debugReport) string {
 	b.WriteString(p.typ + " at " + path + "\n")
 	b.WriteString(value + "\n\n")
 	b.WriteString("Request Method: " + r.Method + "\n")
-	b.WriteString("Request URL: " + requestURL(r) + "\n")
+	b.WriteString("Request URL: " + requestURL(r, rep.secure, rep.useXForwardedHost) + "\n")
 	b.WriteString("Go Version: " + runtime.Version() + "\n")
 	b.WriteString("Server time: " + rep.now.Format(time.RFC1123Z) + "\n\n")
 
@@ -160,7 +166,9 @@ func renderDebugText(rep *debugReport) string {
 
 	b.WriteString("\nRequest information:\n")
 	writeVarsText(&b, "GET", "No GET data", formVars(query))
-	writeVarsText(&b, "POST", "No POST data", formVars(rep.postData()))
+	post, uploads := rep.formData()
+	writeVarsText(&b, "POST", "No POST data", formVars(post))
+	writeVarsText(&b, "FILES", "No FILES data", fileVars(uploads))
 	writeVarsText(&b, "COOKIES", "No cookie data", rep.cookieVars())
 	writeVarsText(&b, "Request headers", "No request headers", rep.headerVars())
 

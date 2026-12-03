@@ -2683,6 +2683,19 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 
 ### Fixed
 
+- With Debug, the technical 500 page of a multipart request showed no POST
+  data when the view had not parsed the form, and had no FILES section. It
+  now shows the form values and a FILES section with the name and content
+  type of each file. A JSON body gives no POST data.
+- With Debug, the Request URL on the technical 500 page ignored
+  SECURE_PROXY_SSL_HEADER and USE_X_FORWARDED_HOST. It now has the scheme
+  and the host that Django shows behind a proxy. New
+  `RecoverOptions.IsSecure` and `UseXForwardedHost`.
+- Behind a proxy, `request.is_secure` and `request.scheme` in templates
+  ignored SECURE_PROXY_SSL_HEADER, and `get_host` showed the Host header in
+  place of the validated X-Forwarded-Host. They now follow both, and
+  `get_full_path` escapes the path as Django does. New
+  `middleware.RequestIsSecure`.
 - Templates: a `{{ }}` tag with a no-break space or other Unicode white space
   next to its delimiters no longer fails to parse.
 - ORM: on PostgreSQL, `contains` and the other text lookups on an IP address

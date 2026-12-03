@@ -462,6 +462,8 @@ func (a *Application) defaultMiddleware() ([]func(http.Handler) http.Handler, er
 			Log:               errWriter{a},
 			SessionCookieName: s.SessionCookieName,
 			ViewName:          a.viewName,
+			IsSecure:          a.isSecure,
+			UseXForwardedHost: s.UseXForwardedHost,
 		}),
 		middleware.AllowedHosts(middleware.AllowedHostsOptions{
 			AllowedHosts:      s.AllowedHosts,

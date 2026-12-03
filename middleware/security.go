@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -68,6 +69,7 @@ type security struct {
 // the handler already set is left as it is.
 //
 // Whether a request is secure is decided by IsSecure with opts.ProxySSLHeader.
+// RequestIsSecure gives that decision to the handlers inside Security.
 //
 // The redirect goes to opts.SSLHost. When that is empty it goes to the host the
 // AllowedHosts middleware validated, provided that middleware is outside this
@@ -130,7 +132,7 @@ func (s *security) wrap(next http.Handler) http.Handler {
 		// A handler that returns or panics without writing still gets the
 		// headers: its response is sent later, by net/http or by Recover.
 		defer rw.runBeforeHeader()
-		next.ServeHTTP(rw, r)
+		next.ServeHTTP(rw, r.WithContext(context.WithValue(r.Context(), secureKey{}, secure)))
 	})
 }
 
@@ -231,6 +233,21 @@ func IsSecure(r *http.Request, proxySSLHeader []string) bool {
 			first, _, _ := strings.Cut(values[0], ",")
 			return strings.TrimSpace(first) == proxySSLHeader[1]
 		}
+	}
+	return r.TLS != nil
+}
+
+// secureKey is the context key of the decision of the Security middleware
+// whether a request is secure.
+type secureKey struct{}
+
+// RequestIsSecure reports whether r reached the site over HTTPS, Django's
+// request.is_secure: the decision of the Security middleware, which follows
+// its ProxySSLHeader. A request that did not pass Security is secure when it
+// came over TLS.
+func RequestIsSecure(r *http.Request) bool {
+	if secure, ok := r.Context().Value(secureKey{}).(bool); ok {
+		return secure
 	}
 	return r.TLS != nil
 }

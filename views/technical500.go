@@ -81,5 +81,6 @@ func technicalErrorPage(w http.ResponseWriter, r *http.Request, err error, statu
 		Type:     exceptionName(err),
 		Status:   status,
 		ViewName: viewName,
+		Secure:   CurrentConfig().isSecure(r),
 	})
 }

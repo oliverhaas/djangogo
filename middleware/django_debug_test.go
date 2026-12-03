@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/oliverhaas/djangogo/djangotest"
+	"github.com/oliverhaas/djangogo/files"
 	"github.com/oliverhaas/djangogo/middleware"
 )
 
@@ -39,6 +40,85 @@ func technical500(view http.Handler) http.Handler {
 // repr of its value, as Django's template renders it.
 func debugRow(name, value string) string {
 	return "<td>" + name + `</td><td class="code"><pre>&#x27;` + value + "&#x27;</pre></td>"
+}
+
+// fileData is the upload of DebugViewTests.test_files.
+func fileData() djangotest.Multipart {
+	return djangotest.Multipart{
+		Values: url.Values{"name": {"Ringo"}},
+		Files: files.UploadedFiles{
+			"file_data.txt": {files.NewSimpleUploadedFile("file_data.txt", []byte("haha"), "text/plain")},
+		},
+	}
+}
+
+// Go: the values of the form come along, to show the POST section of a
+// multipart body.
+//
+// Ported from Django: tests/view_tests/tests/test_debug.py::DebugViewTests.test_files
+func TestFiles(t *testing.T) {
+	c := djangotest.NewClient(t, technical500(raises500(errors.New("boom"))))
+	resp := c.Get("/raises/")
+	djangotest.AssertStatus(t, resp, http.StatusInternalServerError)
+
+	resp = c.Post("/raises/", fileData())
+	djangotest.AssertContains(t, resp, "file_data.txt", djangotest.StatusCode(500))
+	djangotest.AssertNotContains(t, resp, "haha", djangotest.StatusCode(500))
+}
+
+// No Django test exists: the FILES section names each file with its content
+// type, on the HTML and on the plain text page, whether the view parsed the
+// form or not, and a body of another type gives no POST data.
+func TestFilesSection(t *testing.T) {
+	parsing := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		if err := r.ParseMultipartForm(1 << 20); err != nil {
+			t.Errorf("ParseMultipartForm: %v", err)
+		}
+		panic("boom")
+	})
+	row := `<tr><td>file_data.txt</td><td class="code"><pre>&lt;UploadedFile: file_data.txt (text/plain)&gt;</pre></td></tr>`
+	for _, view := range []http.Handler{raises500("boom"), parsing} {
+		c := djangotest.NewClient(t, technical500(view))
+		resp := c.Post("/raises/", fileData())
+		djangotest.AssertContains(t, resp, `<h3 id="files-info">FILES</h3>`, djangotest.StatusCode(500))
+		djangotest.AssertContains(t, resp, row, djangotest.StatusCode(500), djangotest.HTML())
+		djangotest.AssertContains(t, resp, debugRow("name", "Ringo"), djangotest.StatusCode(500), djangotest.HTML())
+		resp = c.Post("/raises/", fileData(), plainText)
+		djangotest.AssertContains(t, resp,
+			"\nFILES:\nfile_data.txt = <UploadedFile: file_data.txt (text/plain)>\n", djangotest.StatusCode(500))
+	}
+
+	c := djangotest.NewClient(t, technical500(raises500("boom")))
+	resp := c.Post("/raises/", `{"name": "Ringo"}`, djangotest.ContentType("application/json"))
+	djangotest.AssertContains(t, resp, "<p>No POST data</p>", djangotest.StatusCode(500))
+	djangotest.AssertContains(t, resp, "<p>No FILES data</p>", djangotest.StatusCode(500))
+}
+
+// No Django test exists: the URL of the request on the technical 500 page has
+// the scheme that IsSecure reports, as Django's request.scheme follows
+// SECURE_PROXY_SSL_HEADER, and the host of the X-Forwarded-Host header with
+// UseXForwardedHost, as Django's _get_raw_host does with
+// USE_X_FORWARDED_HOST.
+func TestTechnical500RequestURLBehindProxy(t *testing.T) {
+	proxy := []string{"HTTP_X_FORWARDED_PROTO", "https"}
+	handler := middleware.Recover(middleware.RecoverOptions{
+		Debug:    true,
+		Log:      io.Discard,
+		IsSecure: func(r *http.Request) bool { return middleware.IsSecure(r, proxy) },
+		// Recover is outside AllowedHosts, as in the default stack.
+		UseXForwardedHost: true,
+	})(middleware.AllowedHosts(middleware.AllowedHostsOptions{
+		AllowedHosts:      []string{"example.com"},
+		UseXForwardedHost: true,
+	})(raises500("boom")))
+	c := djangotest.NewClient(t, handler)
+	proto := djangotest.Header("X-Forwarded-Proto", "https")
+	host := djangotest.Header("X-Forwarded-Host", "example.com")
+	resp := c.Get("/raises/?a=1", proto, host)
+	djangotest.AssertContains(t, resp, `<th scope="row">Request URL:</th><td>https://example.com/raises/?a=1</td>`,
+		djangotest.StatusCode(500), djangotest.HTML())
+	resp = c.Get("/raises/?a=1", proto, host, plainText)
+	djangotest.AssertContains(t, resp, "\nRequest URL: https://example.com/raises/?a=1\n", djangotest.StatusCode(500))
 }
 
 // TestTechnical500 checks the three landmarks of the technical 500 page and

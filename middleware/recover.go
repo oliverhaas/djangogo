@@ -39,6 +39,16 @@ type RecoverOptions struct {
 	// shows as "Raised during". Django resolves the path of the request for
 	// it. Nil, or an empty name, leaves the row out.
 	ViewName func(r *http.Request) string
+	// IsSecure reports whether a request reached the site over HTTPS,
+	// Django's request.is_secure with SECURE_PROXY_SSL_HEADER. The technical
+	// 500 page builds the URL of the request with it. Nil means
+	// r.TLS != nil.
+	IsSecure func(r *http.Request) bool
+	// UseXForwardedHost makes the URL of the request on the technical 500
+	// page show the X-Forwarded-Host header over Host, as Django's
+	// USE_X_FORWARDED_HOST does, where no AllowedHosts middleware inside
+	// Recover validated the host yet.
+	UseXForwardedHost bool
 }
 
 // staleHeaders are the response headers that describe the body the handler
@@ -95,12 +105,14 @@ type panicReport struct {
 //
 // With opts.Debug the response is the technical 500 page: the type and the
 // value of the panic, the method and the URL of the request, the view
-// (opts.ViewName), the stack trace, the GET and POST data, the cookies, and
-// the request headers. Everything is HTML-escaped. A client that prefers
-// text/plain to text/html, or accepts neither, gets the page as plain text. Values whose name hints at a secret (it contains API, AUTH,
-// TOKEN, KEY, SECRET, PASS, or SIGNATURE in any case) are replaced by
-// asterisks, and so are the Cookie header and the session cookie. To show the
-// POST data of a form the page reads the body of the request, up to 1 MiB.
+// (opts.ViewName), the stack trace, the GET and POST data, the name and the
+// content type of each uploaded file, the cookies, and the request headers.
+// Everything is HTML-escaped. A client that prefers text/plain to text/html,
+// or accepts neither, gets the page as plain text. Values whose name hints at
+// a secret (it contains API, AUTH, TOKEN, KEY, SECRET, PASS, or SIGNATURE in
+// any case) are replaced by asterisks, and so are the Cookie header and the
+// session cookie. To show the POST data of a form the page reads the body of
+// the request, up to 1 MiB.
 //
 // Without opts.Debug the response comes from opts.Handler500, and it is
 // Django's plain "Server Error (500)" page when that is nil or panics as well.
@@ -140,7 +152,11 @@ func (rc *recoverer) wrap(next http.Handler) http.Handler {
 		if rc.opts.Debug {
 			inner, body = recordBody(r)
 			inner = inner.WithContext(context.WithValue(inner.Context(), technicalKey{},
-				&technicalState{body: body, sessionCookieName: rc.opts.SessionCookieName}))
+				&technicalState{
+					body:              body,
+					sessionCookieName: rc.opts.SessionCookieName,
+					useXForwardedHost: rc.opts.UseXForwardedHost,
+				}))
 		}
 
 		defer func() {
@@ -162,6 +178,8 @@ func (rc *recoverer) wrap(next http.Handler) http.Handler {
 				panic:             report,
 				sessionCookieName: rc.opts.SessionCookieName,
 				viewName:          rc.viewName(inner),
+				secure:            rc.isSecure(inner),
+				useXForwardedHost: rc.opts.UseXForwardedHost,
 				now:               time.Now(),
 			})
 		}()
@@ -177,6 +195,15 @@ func (rc *recoverer) viewName(r *http.Request) string {
 		return ""
 	}
 	return rc.opts.ViewName(r)
+}
+
+// isSecure reports whether r reached the site over HTTPS, for the URL of the
+// request on the technical 500 page.
+func (rc *recoverer) isSecure(r *http.Request) bool {
+	if rc.opts.IsSecure != nil {
+		return rc.opts.IsSecure(r)
+	}
+	return r.TLS != nil
 }
 
 // isAbort reports whether a panic value is http.ErrAbortHandler, with which a

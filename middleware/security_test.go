@@ -175,3 +175,24 @@ func TestIsSecureHeaderSpelling(t *testing.T) {
 	overTLS.TLS = &tls.ConnectionState{}
 	djangotest.AssertEqual(t, middleware.IsSecure(overTLS, []string{"X-Forwarded-Proto"}), true)
 }
+
+// TestRequestIsSecure checks that a handler inside Security reads the
+// decision of Security, which follows the proxy header, and that a request
+// that did not pass Security is secure only over TLS.
+//
+// No Django test exists: Django's request.is_secure reads the setting itself.
+func TestRequestIsSecure(t *testing.T) {
+	var got bool
+	handler := mustSecurity(t, middleware.SecurityOptions{ProxySSLHeader: []string{"X-Forwarded-Proto", "https"}})(
+		http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { got = middleware.RequestIsSecure(r) }))
+
+	handler.ServeHTTP(httptest.NewRecorder(), plainRequest("X-Forwarded-Proto", "https"))
+	djangotest.AssertEqual(t, got, true)
+	handler.ServeHTTP(httptest.NewRecorder(), plainRequest("X-Forwarded-Proto", "http"))
+	djangotest.AssertEqual(t, got, false)
+
+	djangotest.AssertEqual(t, middleware.RequestIsSecure(plainRequest("X-Forwarded-Proto", "https")), false)
+	overTLS := plainRequest()
+	overTLS.TLS = &tls.ConnectionState{}
+	djangotest.AssertEqual(t, middleware.RequestIsSecure(overTLS), true)
+}

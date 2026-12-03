@@ -1,9 +1,11 @@
 package middleware
 
 import (
+	"bytes"
 	"io"
 	"maps"
 	"mime"
+	"mime/multipart"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -42,6 +44,12 @@ type debugReport struct {
 	viewName string
 	// now is the server time shown on the page.
 	now time.Time
+	// secure reports whether the request reached the site over HTTPS, which
+	// makes the scheme of the URL of the request "https".
+	secure bool
+	// useXForwardedHost makes the URL of the request show the X-Forwarded-Host
+	// header over Host when no AllowedHosts middleware validated the host.
+	useXForwardedHost bool
 }
 
 // debugVar is one row of a table of the page: a name and the text shown as its
@@ -69,14 +77,14 @@ func (b *bodyRecorder) Read(p []byte) (int, error) {
 }
 
 // recordBody returns a copy of the request whose body is recorded, and the
-// recorder. A request without a URL-encoded form as its body is returned as it
-// is, with a nil recorder.
+// recorder. A request without a URL-encoded or multipart form as its body is
+// returned as it is, with a nil recorder.
 func recordBody(r *http.Request) (*http.Request, *bodyRecorder) {
 	if r.Body == nil || r.Body == http.NoBody {
 		return r, nil
 	}
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if err != nil || mediaType != "application/x-www-form-urlencoded" {
+	if err != nil || (mediaType != "application/x-www-form-urlencoded" && mediaType != "multipart/form-data") {
 		return r, nil
 	}
 	recorder := &bodyRecorder{ReadCloser: r.Body}
@@ -87,23 +95,100 @@ func recordBody(r *http.Request) (*http.Request, *bodyRecorder) {
 	return inner, recorder
 }
 
-// postData returns the POST data of the request: the form the handler parsed,
-// or else the form in the recorded body. The part of the body the handler did
-// not read is read first, as far as the limit allows.
-func (rep *debugReport) postData() url.Values {
-	if rep.request.PostForm != nil {
-		return rep.request.PostForm
+// formData returns the POST data and the uploaded files of the request,
+// Django's request.POST and request.FILES: the form the handler parsed, or
+// else the form in the recorded body. The recorded body is parsed when its
+// Content-Type is application/x-www-form-urlencoded or multipart/form-data,
+// as Django parses it, and the part of it the handler did not read is read
+// first, as far as the limit allows. A file is described by its name and
+// content type; its content is never shown.
+func (rep *debugReport) formData() (values url.Values, uploads map[string][]string) {
+	r := rep.request
+	if r.PostForm != nil {
+		return r.PostForm, uploadedFiles(r.MultipartForm)
 	}
 	if rep.body == nil {
-		return nil
+		return nil, nil
 	}
 	if room := int64(debugBodyLimit - len(rep.body.data)); room > 0 {
 		// An error leaves the form incomplete, which is all it can do.
 		_, _ = io.Copy(io.Discard, io.LimitReader(rep.body, room))
 	}
-	// A form cut off at the limit gives an error and the values before it.
-	values, _ := url.ParseQuery(string(rep.body.data))
-	return values
+	mediaType, params, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	switch mediaType {
+	case "application/x-www-form-urlencoded":
+		// A form cut off at the limit gives an error and the values before
+		// it.
+		values, _ = url.ParseQuery(string(rep.body.data))
+		return values, nil
+	case "multipart/form-data":
+		return parseMultipart(rep.body.data, params["boundary"])
+	}
+	return nil, nil
+}
+
+// uploadedFiles describes the files of a parsed multipart form.
+func uploadedFiles(form *multipart.Form) map[string][]string {
+	if form == nil || len(form.File) == 0 {
+		return nil
+	}
+	uploads := make(map[string][]string, len(form.File))
+	for name, headers := range form.File {
+		for _, h := range headers {
+			uploads[name] = append(uploads[name], uploadedFileRepr(h.Filename, h.Header.Get("Content-Type")))
+		}
+	}
+	return uploads
+}
+
+// parseMultipart parses a recorded multipart body into its values and the
+// descriptions of its files. A body cut off at the limit gives the parts
+// before the cut.
+func parseMultipart(data []byte, boundary string) (url.Values, map[string][]string) {
+	if boundary == "" {
+		return nil, nil
+	}
+	values := url.Values{}
+	uploads := map[string][]string{}
+	mr := multipart.NewReader(bytes.NewReader(data), boundary)
+	for {
+		part, err := mr.NextPart()
+		if err != nil {
+			return values, uploads
+		}
+		name := part.FormName()
+		switch {
+		case name == "":
+		case part.FileName() != "":
+			uploads[name] = append(uploads[name], uploadedFileRepr(part.FileName(), part.Header.Get("Content-Type")))
+		default:
+			value, err := io.ReadAll(part)
+			if err != nil {
+				return values, uploads
+			}
+			values[name] = append(values[name], string(value))
+		}
+	}
+}
+
+// uploadedFileRepr is the Python repr of Django's UploadedFile, which the
+// FILES section shows: "<UploadedFile: name (content type)>".
+func uploadedFileRepr(name, contentType string) string {
+	return "<UploadedFile: " + name + " (" + contentType + ")>"
+}
+
+// fileVars returns the rows of the FILES section, sorted by name. A field
+// with more than one file shows the list of them.
+func fileVars(uploads map[string][]string) []debugVar {
+	vars := make([]debugVar, 0, len(uploads))
+	for _, name := range slices.Sorted(maps.Keys(uploads)) {
+		value := uploads[name][0]
+		if len(uploads[name]) > 1 {
+			value = "[" + strings.Join(uploads[name], ", ") + "]"
+		}
+		vars = append(vars, debugVar{name, value})
+	}
+	return vars
 }
 
 // isHiddenName reports whether a name hints at a secret.
@@ -175,10 +260,13 @@ func (rep *debugReport) headerVars() []debugVar {
 	return vars
 }
 
-// requestURL returns the URL of the request for the page: the scheme, the host
-// as the client sent it, and the request target. Nothing in it is validated.
-// The values of sensitive query parameters are replaced.
-func requestURL(r *http.Request) string {
+// requestURL returns the URL of the request for the page, Django's
+// _get_raw_insecure_uri: the scheme, "https" when secure is set, the host, and
+// the request target. The host is the one AllowedHosts validated, else the
+// host as the client or the proxy sent it: the X-Forwarded-Host header with
+// useXForwardedHost, else the Host header. The values of sensitive query
+// parameters are replaced.
+func requestURL(r *http.Request, secure, useXForwardedHost bool) string {
 	target := r.RequestURI
 	if target == "" && r.URL != nil {
 		// A request that was not read from a connection has no RequestURI.
@@ -192,10 +280,14 @@ func requestURL(r *http.Request) string {
 		return target
 	}
 	scheme := "http"
-	if r.TLS != nil {
+	if secure {
 		scheme = "https"
 	}
-	return scheme + "://" + r.Host + target
+	host, ok := ValidatedHost(r)
+	if !ok {
+		host = rawHost(r, useXForwardedHost)
+	}
+	return scheme + "://" + host + target
 }
 
 // cleanseRawQuery replaces the values of the sensitive parameters of a raw
@@ -242,7 +334,7 @@ func renderDebugPage(rep *debugReport) string {
 
 	b.WriteString("  <table class=\"meta\">\n")
 	writeMetaRow(&b, "Request Method:", escapeHTML(r.Method))
-	writeMetaRow(&b, "Request URL:", escapeHTML(requestURL(r)))
+	writeMetaRow(&b, "Request URL:", escapeHTML(requestURL(r, rep.secure, rep.useXForwardedHost)))
 	writeMetaRow(&b, "Exception Type:", escapeHTML(p.typ))
 	if value != "" {
 		writeMetaRow(&b, "Exception Value:", "<pre>"+value+"</pre>")
@@ -265,7 +357,9 @@ func renderDebugPage(rep *debugReport) string {
 
 	b.WriteString("<div id=\"requestinfo\">\n  <h2>Request information</h2>\n\n")
 	writeVarsSection(&b, "get-info", "GET", "No GET data", formVars(query))
-	writeVarsSection(&b, "post-info", "POST", "No POST data", formVars(rep.postData()))
+	post, uploads := rep.formData()
+	writeVarsSection(&b, "post-info", "POST", "No POST data", formVars(post))
+	writeVarsSection(&b, "files-info", "FILES", "No FILES data", fileVars(uploads))
 	writeVarsSection(&b, "cookie-info", "COOKIES", "No cookie data", rep.cookieVars())
 	writeVarsSection(&b, "meta-info", "Request headers", "No request headers", rep.headerVars())
 	b.WriteString("</div>\n</main>\n\n")
