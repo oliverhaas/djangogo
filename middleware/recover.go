@@ -119,7 +119,7 @@ type panicReport struct {
 // cookie name of the request.
 //
 // Put Recover outside every middleware and handler whose panics it should
-// catch, and inside RequestLog.
+// catch, and inside RequestLog and LogResponses.
 func Recover(opts RecoverOptions) func(http.Handler) http.Handler {
 	rc := &recoverer{opts: opts, out: opts.Log}
 	if rc.out == nil {
@@ -236,6 +236,8 @@ func trimStack(stack []byte) []byte {
 // log writes the record of a panic in one piece. what names the panic on the
 // second line of the record.
 func (rc *recoverer) log(r *http.Request, what string, report *panicReport) {
+	// LogResponses does not log the response a second time.
+	reqlog.MarkLogged(r)
 	path := ""
 	if r.URL != nil {
 		path = r.URL.Path

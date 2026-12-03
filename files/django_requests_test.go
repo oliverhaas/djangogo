@@ -405,21 +405,21 @@ func TestRequestPostAfterBodyReadAndStreamReadMultipart(t *testing.T) {
 
 // Ported from Django: tests/requests_tests/tests.py::RequestsTests.test_multipart_without_boundary
 //
-// Go: the error is net/http's http.ErrMissingBoundary.
+// Go: the error wraps net/http's http.ErrMissingBoundary.
 func TestRequestMultipartWithoutBoundary(t *testing.T) {
 	r := postRequest("multipart/form-data;", "")
-	if _, _, err := files.ParseForm(r); !errors.Is(err, http.ErrMissingBoundary) {
-		t.Fatalf("ParseForm: error %v, want http.ErrMissingBoundary", err)
+	if _, _, err := files.ParseForm(r); !errors.Is(err, files.ErrMultiPartParser) || !errors.Is(err, http.ErrMissingBoundary) {
+		t.Fatalf("ParseForm: error %v, want ErrMultiPartParser wrapping http.ErrMissingBoundary", err)
 	}
 }
 
 // Ported from Django: tests/requests_tests/tests.py::RequestsTests.test_multipart_non_ascii_content_type
 //
-// Go: the error is that of mime.ParseMediaType.
+// Go: the error wraps that of mime.ParseMediaType.
 func TestRequestMultipartNonASCIIContentType(t *testing.T) {
 	r := postRequest("multipart/form-data; boundary = \xe0", "")
-	if _, _, err := files.ParseForm(r); err == nil {
-		t.Fatal("ParseForm accepted a non-ASCII Content-Type")
+	if _, _, err := files.ParseForm(r); !errors.Is(err, files.ErrMultiPartParser) {
+		t.Fatalf("ParseForm: error %v, want ErrMultiPartParser", err)
 	}
 }
 

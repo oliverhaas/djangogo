@@ -164,7 +164,8 @@ func NotFoundHandler(e *templates.Engine) http.Handler {
 // its kinds (ErrSuspiciousOperation, ErrDisallowedRedirect) and for the
 // form errors of the files package (files.ErrRequestDataTooBig,
 // files.ErrTooManyFieldsSent, files.ErrTooManyFilesSent,
-// files.ErrNonUTF8Form), and 500 for everything else.
+// files.ErrNonUTF8Form, files.ErrMultiPartParser), and 500 for everything
+// else.
 func StatusCode(err error) int {
 	switch {
 	case errors.Is(err, ErrNotFound), errors.Is(err, orm.ErrDoesNotExist), errors.Is(err, urls.ErrResolver404):
@@ -173,7 +174,7 @@ func StatusCode(err error) int {
 		return http.StatusForbidden
 	case errors.Is(err, ErrBadRequest), errors.Is(err, files.ErrRequestDataTooBig),
 		errors.Is(err, files.ErrTooManyFieldsSent), errors.Is(err, files.ErrTooManyFilesSent),
-		errors.Is(err, files.ErrNonUTF8Form):
+		errors.Is(err, files.ErrNonUTF8Form), errors.Is(err, files.ErrMultiPartParser):
 		return http.StatusBadRequest
 	default:
 		return http.StatusInternalServerError
@@ -193,7 +194,7 @@ func StatusCode(err error) int {
 // engine may be nil. With Config.Debug a 404 gets the technical 404 page
 // (TechnicalNotFoundPage) instead of 404.html, and a 400 and a 500 get the
 // technical 500 page of the error (middleware.TechnicalErrorPage), as in
-// Django.
+// Django, except a 400 for files.ErrMultiPartParser.
 //
 // In a view of a urls.Router, the hooks of urls.ProcessException get err
 // first, and the page is written only when none of them writes the response.
@@ -219,7 +220,9 @@ func ServeError(w http.ResponseWriter, r *http.Request, e *templates.Engine, err
 		pageErr = PermissionDeniedPage(w, r, e, err, "")
 	case http.StatusBadRequest:
 		logBadRequest(r, err)
-		if CurrentConfig().Debug {
+		// Django answers a MultiPartParserError with the 400 page, even
+		// with DEBUG.
+		if CurrentConfig().Debug && !errors.Is(err, files.ErrMultiPartParser) {
 			technicalErrorPage(w, r, err, http.StatusBadRequest)
 		} else {
 			pageErr = BadRequestPage(w, r, e, err, "")
@@ -235,7 +238,7 @@ func ServeError(w http.ResponseWriter, r *http.Request, e *templates.Engine, err
 	if pageErr != nil {
 		// The error template itself is broken. Answer with the plain 500 body
 		// instead of leaving the response empty.
-		logServerError(r, pageErr)
+		reqlog.Log(r, http.StatusInternalServerError, pageErr, "Internal Server Error: %s", r.URL.Path)
 		writeHTML(w, http.StatusInternalServerError, defaultErrorPage("Server Error (500)", ""))
 	}
 }

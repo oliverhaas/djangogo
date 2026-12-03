@@ -52,12 +52,10 @@ func TestUncaughtException(t *testing.T) {
 	}
 }
 
-// TestControlCharsEscaped checks that control characters of the path are
-// escaped in the log message. Django's test requests a path that does not
-// exist and reads the "Not Found" message. The 404 is not answered by this
-// package, so the path panics and the message is that of the 500.
-//
-// Ported from Django: tests/logging_tests/tests.py::HandlerLoggingTests.test_control_chars_escaped
+// No Django test exists: control characters of the path are escaped in the
+// record of a panic. Django's test_control_chars_escaped reads the "Not
+// Found" message, which TestPageNotFoundControlCharsEscaped of the djangogo
+// package ports.
 func TestControlCharsEscaped(t *testing.T) {
 	var log bytes.Buffer
 	handler := middleware.Recover(middleware.RecoverOptions{Log: &log})(raises500("boom"))

@@ -10,8 +10,44 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"unicode/utf8"
 )
+
+// trackKey is the context key of the tracker of a request.
+type trackKey struct{}
+
+// tracker records whether the response to a request has been logged.
+type tracker struct{ logged atomic.Bool }
+
+// Track returns r with a tracker that records whether the response to r has
+// been logged, the place of Django's response._has_been_logged. Response logs
+// the response to a tracked request once, and the requests derived from r
+// share its tracker. A request that has a tracker is returned unchanged.
+func Track(r *http.Request) *http.Request {
+	if trackerOf(r) != nil {
+		return r
+	}
+	return r.WithContext(context.WithValue(r.Context(), trackKey{}, &tracker{}))
+}
+
+// MarkLogged records that the response to r was logged in some other way, so
+// that Response does not log it again. It does nothing for a request without
+// a tracker.
+func MarkLogged(r *http.Request) {
+	if t := trackerOf(r); t != nil {
+		t.logged.Store(true)
+	}
+}
+
+// trackerOf returns the tracker of r, or nil.
+func trackerOf(r *http.Request) *tracker {
+	if r == nil {
+		return nil
+	}
+	t, _ := r.Context().Value(trackKey{}).(*tracker)
+	return t
+}
 
 // Response logs a response to r with the default slog logger, Django's
 // log_response: a 5xx status is logged as an error, a 4xx status as a
@@ -19,8 +55,19 @@ import (
 // argument that is a string is escaped with Escape first, so a request value
 // in the message cannot forge log lines. The record has the attributes
 // "status" and "method", and "error" with err when err is not nil. r can be
-// nil, for a response without a request.
+// nil, for a response without a request. The response to a request with a
+// tracker (Track) is logged once: a second call does nothing.
 func Response(r *http.Request, status int, err error, format string, args ...any) {
+	if t := trackerOf(r); t != nil && t.logged.Swap(true) {
+		return
+	}
+	Log(r, status, err, format, args...)
+}
+
+// Log writes the record of Response whether or not the response to r was
+// logged already. Use it for a second failure while answering a request, such
+// as an error page that cannot be rendered.
+func Log(r *http.Request, status int, err error, format string, args ...any) {
 	level := slog.LevelInfo
 	switch {
 	case status >= http.StatusInternalServerError:

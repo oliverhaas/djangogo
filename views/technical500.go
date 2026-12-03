@@ -51,12 +51,18 @@ func isSuspicious(err error) bool {
 }
 
 // logBadRequest logs a 400 response the way Django's response_for_exception
-// does: a suspicious operation as an error with its message, and any other
-// error as a warning with its message and the path.
+// does: a suspicious operation as an error with its message, a multipart
+// body that cannot be parsed as a warning "Bad request (Unable to parse
+// request body): path", and any other error as a warning with its message and
+// the path.
 func logBadRequest(r *http.Request, err error) {
 	if isSuspicious(err) {
 		slog.ErrorContext(r.Context(), reqlog.Escape(err.Error()),
 			"status", http.StatusBadRequest, "method", r.Method, "error", err)
+		return
+	}
+	if errors.Is(err, files.ErrMultiPartParser) {
+		reqlog.Response(r, http.StatusBadRequest, err, "Bad request (Unable to parse request body): %s", r.URL.Path)
 		return
 	}
 	reqlog.Response(r, http.StatusBadRequest, err, "%s: %s", err.Error(), r.URL.Path)

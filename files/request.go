@@ -41,6 +41,11 @@ var (
 	// failed, as when the client drops the connection. ReadBody and
 	// ParseForm wrap the error of the read in it.
 	ErrUnreadablePost = errors.New("unreadable request body")
+	// ErrMultiPartParser is Django's MultiPartParserError: a multipart body
+	// cannot be parsed, as when its Content-Type has no boundary. ParseForm
+	// wraps the error of net/http in it, and the views package answers it
+	// with 400.
+	ErrMultiPartParser = errors.New("unable to parse the multipart body")
 )
 
 // cachedBody is a body that ReadBody read: the bytes, and a reader over
@@ -75,8 +80,8 @@ func (u unreadable) Read(p []byte) (int, error) {
 // writes the rest to temporary files; such a file is an UploadedFile with a
 // TemporaryFilePath, which a FileSystemStorage moves into place. An empty or
 // truncated multipart body gives no values and no files, as Django's
-// MultiPartParser handles it gracefully; another body that cannot be parsed
-// gives an error. Files whose names are empty once cleaned are left out, as
+// MultiPartParser handles it gracefully; another multipart body that cannot
+// be parsed gives an error that wraps ErrMultiPartParser. Files whose names are empty once cleaned are left out, as
 // NewUploadedFiles leaves them out. Other bodies, such as JSON, give no
 // values and stay readable with ReadBody.
 //
@@ -128,6 +133,9 @@ func ParseForm(r *http.Request) (url.Values, UploadedFiles, error) {
 	if err == nil && hasBody {
 		err = r.ParseMultipartForm(maxFormMemory)
 	}
+	if hasBody && mediaType == "multipart/form-data" {
+		err = multipartError(err)
+	}
 	if cached != nil {
 		r.Body = newCachedBody(cached.data)
 	} else if u, ok := r.Body.(unreadable); ok {
@@ -143,6 +151,19 @@ func ParseForm(r *http.Request) (url.Values, UploadedFiles, error) {
 		return nil, nil, err
 	}
 	return r.PostForm, NewUploadedFiles(r.MultipartForm), nil
+}
+
+// multipartError wraps an error of parsing a multipart body in
+// ErrMultiPartParser. It keeps the errors that are not about the content of
+// the body: http.ErrNotMultipart, the end of a truncated body, which ParseForm
+// accepts, and a failed read (ErrUnreadablePost).
+func multipartError(err error) error {
+	switch {
+	case err == nil, errors.Is(err, http.ErrNotMultipart), errors.Is(err, io.EOF),
+		errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, ErrUnreadablePost):
+		return err
+	}
+	return fmt.Errorf("%w: %w", ErrMultiPartParser, err)
 }
 
 // formMethod reports whether net/http parses a form body of a request with

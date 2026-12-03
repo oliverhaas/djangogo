@@ -116,10 +116,45 @@ func TestLogs2xxAsInfo(t *testing.T) {
 	assertLogRecord(t, logs, "OK response", slog.LevelInfo, http.StatusCreated, true)
 }
 
-// No Go counterpart: tests/logging_tests/tests.py::LogResponseRealLoggerTests.test_custom_log_level,
-// test_logs_only_once_per_response and test_logs_with_custom_logger. The
-// level follows the status, Response knows no response to mark as logged,
-// and the logger is slog's default logger, which slog.SetDefault replaces.
+// No Go counterpart: tests/logging_tests/tests.py::LogResponseRealLoggerTests.test_custom_log_level
+// and test_logs_with_custom_logger. The level follows the status, and the
+// logger is slog's default logger, which slog.SetDefault replaces.
+
+// Go: the request carries the mark of the logged response (Track), where
+// Django sets it on the response.
+//
+// Ported from Django: tests/logging_tests/tests.py::LogResponseRealLoggerTests.test_logs_only_once_per_response
+func TestLogsOnlyOncePerResponse(t *testing.T) {
+	logs := captureLogs(t)
+	r := reqlog.Track(testRequest())
+	reqlog.Response(r, http.StatusInternalServerError, nil, "First log")
+	reqlog.Response(r, http.StatusInternalServerError, nil, "Second log")
+	assertLogRecord(t, logs, "First log", slog.LevelError, http.StatusInternalServerError, true)
+}
+
+// otherKey is a context key of TestTrackAndMarkLogged.
+type otherKey struct{}
+
+// No Django test exists: MarkLogged stops Response, a derived request shares
+// the tracker, Log writes regardless, and a request without a tracker is
+// logged every time.
+func TestTrackAndMarkLogged(t *testing.T) {
+	logs := captureLogs(t)
+	r := reqlog.Track(testRequest())
+	if reqlog.Track(r) != r {
+		t.Error("Track replaced the tracker of a tracked request")
+	}
+	reqlog.MarkLogged(r.WithContext(context.WithValue(r.Context(), otherKey{}, 1)))
+	reqlog.Response(r, http.StatusNotFound, nil, "Not Found: /")
+	reqlog.Log(r, http.StatusInternalServerError, nil, "Internal Server Error: /")
+	assertLogRecord(t, logs, "Internal Server Error: /", slog.LevelError, http.StatusInternalServerError, true)
+
+	logs = captureLogs(t)
+	plain := testRequest()
+	reqlog.MarkLogged(plain)
+	reqlog.Response(plain, http.StatusNotFound, nil, "Not Found: /")
+	assertLogRecord(t, logs, "Not Found: /", slog.LevelWarn, http.StatusNotFound, true)
+}
 
 // Go: the error is the "error" attribute of the record, where Django adds the
 // traceback of the exception.

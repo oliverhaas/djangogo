@@ -2267,6 +2267,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   text.
 - The CSRF middleware logged nothing when it rejected a request. It now logs
   a warning "Forbidden (reason): path" with the status, as Django does.
+- A 404 for an unknown URL, or a 4xx or 5xx response that a view wrote
+  itself, left no log record. Each such response is now logged once with
+  the default slog logger: "Not Found: /path" as a warning, "Internal Server
+  Error: /path" as an error. `middleware.LogResponses`, the outermost
+  middleware of the default stack, does this.
 
 ### Changed
 
@@ -3143,6 +3148,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   without the CSRF middleware. The add, change and delete views now answer
   a form that `files.ParseForm` refuses with 400 before anything else, and
   read the last `_to_field` value, as Django does.
+- A multipart body without a boundary or with a broken Content-Type gave a
+  500 response. It now gives a 400 response, logged as "Bad request (Unable
+  to parse request body): path". The error wraps the new
+  `files.ErrMultiPartParser`.
 
 ### Security
 

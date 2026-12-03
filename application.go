@@ -423,8 +423,9 @@ func (a *Application) compose() {
 // defaultMiddleware returns the default middleware stack, outermost first, in
 // the order of the MIDDLEWARE setting of Django's project template:
 // security, sessions, common, CSRF, authentication, messages, clickjacking.
-// Recover comes before all of them, so a panic anywhere below it becomes a
-// 500 response, and host validation follows it, because Django validates the
+// LogResponses comes first and logs every 4xx and 5xx response, as Django's
+// request handler does. Recover follows it, so a panic anywhere below it
+// becomes a 500 response, and host validation follows Recover, because Django validates the
 // host when the first middleware reads it. middleware.Common is Django's
 // CommonMiddleware, whose APPEND_SLASH redirect the router makes. Django's
 // ContentSecurityPolicyMiddleware follows security; with the default empty
@@ -455,6 +456,7 @@ func (a *Application) defaultMiddleware() ([]func(http.Handler) http.Handler, er
 		return nil, err
 	}
 	stack := []func(http.Handler) http.Handler{
+		middleware.LogResponses(),
 		middleware.Recover(middleware.RecoverOptions{
 			Debug:             s.Debug,
 			Log:               errWriter{a},
