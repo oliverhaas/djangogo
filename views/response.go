@@ -60,6 +60,7 @@ type ResponseOption func(*responseConfig)
 type responseConfig struct {
 	status      int
 	contentType string
+	jsonIndent  string
 }
 
 // WithStatus sets the HTTP status of the response (default 200).
@@ -70,6 +71,12 @@ func WithStatus(code int) ResponseOption {
 // WithContentType sets the Content-Type header of the response.
 func WithContentType(contentType string) ResponseOption {
 	return func(c *responseConfig) { c.contentType = contentType }
+}
+
+// WithJSONIndent makes JSONResponse indent the JSON by indent for each
+// level, the indent of Django's json_dumps_params. Other responses ignore it.
+func WithJSONIndent(indent string) ResponseOption {
+	return func(c *responseConfig) { c.jsonIndent = indent }
 }
 
 // newResponseConfig applies opts on top of the given defaults.
@@ -180,15 +187,21 @@ func JSON(w http.ResponseWriter, status int, v any) error {
 
 // JSONResponse writes v as JSON with status 200 and the content type
 // application/json, the counterpart of Django's JsonResponse. Pass WithStatus
-// or WithContentType to change either. Unlike JsonResponse it has no "safe"
+// or WithContentType to change either, and WithJSONIndent to indent the JSON. Unlike JsonResponse it has no "safe"
 // switch: any value encoding/json can marshal is accepted. Nothing is written
 // when marshaling fails, so a HandlerFunc can return the error.
 func JSONResponse(w http.ResponseWriter, v any, opts ...ResponseOption) error {
-	body, err := json.Marshal(v)
+	cfg := newResponseConfig("application/json", opts)
+	var body []byte
+	var err error
+	if cfg.jsonIndent != "" {
+		body, err = json.MarshalIndent(v, "", cfg.jsonIndent)
+	} else {
+		body, err = json.Marshal(v)
+	}
 	if err != nil {
 		return fmt.Errorf("views: marshal JSON response: %w", err)
 	}
-	cfg := newResponseConfig("application/json", opts)
 	w.Header().Set("Content-Type", cfg.contentType)
 	w.WriteHeader(cfg.status)
 	if _, err = w.Write(body); err != nil {

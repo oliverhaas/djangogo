@@ -2178,6 +2178,8 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   and post_migrate signals, which `migrate` and `flush` send with a
   `MigrateEvent`.
 - `migrate -v`/`--verbosity`, as in Django.
+- `views.WithJSONIndent`, the indent of Django's JsonResponse
+  `json_dumps_params`.
 
 ### Changed
 
