@@ -3072,6 +3072,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - The `APPEND_SLASH` redirect of a URL whose query string holds non-ASCII
   characters had the raw bytes in its `Location` header. The query string is
   now percent-encoded, as in Django.
+- `orm.Field.Clean` of a boolean or float field passed text through
+  unchecked, so `Clean("fõo", nil)` gave no error. The text is now converted
+  as Django's `to_python` does, and text that is no boolean or float gives
+  Django's `invalid` (or `invalid_nullable`) message.
 
 ### Security
 

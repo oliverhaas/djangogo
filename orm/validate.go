@@ -345,7 +345,7 @@ func (f *Field) toCleanValue(value any) (any, error) {
 		if _, ok := unwrapped.(Decimal); !ok {
 			return toPythonDecimal(f, unwrapped)
 		}
-	case KindDate, KindDateTime, KindTime, KindDuration:
+	case KindBool, KindDate, KindDateTime, KindTime, KindDuration:
 		// Parse text as Django's to_python does before the field validates
 		// the value.
 		if s, ok := unwrapped.(string); ok {
@@ -386,6 +386,13 @@ func (f *Field) toCleanValue(value any) (any, error) {
 			}
 		}
 	case KindFloat:
+		if s, ok := unwrapped.(string); ok {
+			cleaned, err := f.ToPython(s)
+			if err != nil {
+				return nil, err
+			}
+			unwrapped, value = cleaned, cleaned
+		}
 		if fl, ok := asFloat64(unwrapped); ok && (math.IsNaN(fl) || math.IsInf(fl, 0)) {
 			msg := f.ErrorMessage("invalid")
 			if msg == "" {

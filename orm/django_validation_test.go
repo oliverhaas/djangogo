@@ -35,16 +35,17 @@ func validateAnswerToUniverse(v any) error {
 
 // modelToValidate mirrors Django's tests/validation/models.py::ModelToValidate.
 type modelToValidate struct {
-	ID                   int64
-	Name                 string                    `orm:"max_length=100"`
-	Created              time.Time                 `orm:"blank"`
-	Number               *int                      `orm:"column=number_val"`
-	Parent               orm.FK[modelToValidate]   `orm:"null;blank;on_delete=set_null"`
-	Ufm                  orm.FK[uniqueFieldsModel] `orm:"null;blank;on_delete=set_null;to_field=unique_charfield"`
-	Email                string                    `orm:"type=email;blank"`
-	URL                  string                    `orm:"type=url;blank"`
-	FWithCustomValidator *int                      `orm:"null;blank"`
-	Slug                 string                    `orm:"type=slug;blank"`
+	ID                        int64
+	Name                      string                    `orm:"max_length=100"`
+	Created                   time.Time                 `orm:"blank"`
+	Number                    *int                      `orm:"column=number_val"`
+	Parent                    orm.FK[modelToValidate]   `orm:"null;blank;on_delete=set_null"`
+	Ufm                       orm.FK[uniqueFieldsModel] `orm:"null;blank;on_delete=set_null;to_field=unique_charfield"`
+	Email                     string                    `orm:"type=email;blank"`
+	URL                       string                    `orm:"type=url;blank"`
+	FWithCustomValidator      *int                      `orm:"null;blank"`
+	FWithIterableOfValidators *int                      `orm:"null;blank"`
+	Slug                      string                    `orm:"type=slug;blank"`
 }
 
 // Meta attaches the custom validator, verbose name and limit_choices_to
@@ -53,7 +54,8 @@ func (modelToValidate) Meta() orm.Meta {
 	return orm.Meta{
 		VerboseName: "model to validate",
 		Validators: map[string][]orm.Validator{
-			"FWithCustomValidator": {validateAnswerToUniverse},
+			"FWithCustomValidator":      {validateAnswerToUniverse},
+			"FWithIterableOfValidators": {validateAnswerToUniverse},
 		},
 		LimitChoicesTo: map[string]orm.Cond{"Parent": orm.Q("number", 10)},
 	}
@@ -71,7 +73,7 @@ func (m *modelToValidate) Clean() error {
 type uniqueFieldsModel struct {
 	ID                 int64
 	UniqueCharfield    string `orm:"max_length=100;unique"`
-	UniqueIntegerfield int    `orm:"unique;default=42"`
+	UniqueIntegerfield int    `orm:"unique;db_default=42"`
 	NonUniqueField     int
 }
 
@@ -344,6 +346,25 @@ func TestModelsWithValidators(t *testing.T) {
 		[]string{"This is not the answer to life, universe and everything!"})
 }
 
+// Go: the validators of a field are a slice. The test checks a second field
+// with the validator.
+//
+// Ported from Django: tests/validation/test_validators.py::TestModelsWithValidators.test_field_validators_can_be_any_iterable
+func TestModelsWithValidatorsFieldValidatorsCanBeAnyIterable(t *testing.T) {
+	reg := djangotest.NewRegistry(t, djangotest.App("validation", &modelToValidate{}, &uniqueFieldsModel{}))
+	m, _ := reg.ModelOf(&modelToValidate{})
+	mtv := &modelToValidate{
+		Number:                    valIntPtr(10),
+		Name:                      "Some Name",
+		FWithCustomValidator:      valIntPtr(42),
+		FWithIterableOfValidators: valIntPtr(12),
+	}
+	err := m.FullClean(context.Background(), nil, mtv, orm.WithValidateUnique(false))
+	assertFailsValidation(t, err, []string{"f_with_iterable_of_validators"})
+	assertFieldFailsWithMessage(t, err, "f_with_iterable_of_validators",
+		[]string{"This is not the answer to life, universe and everything!"})
+}
+
 // Ported from Django: tests/validation/test_custom_messages.py::CustomMessagesTests.test_custom_simple_validator_message
 // Ported from Django: tests/validation/test_custom_messages.py::CustomMessagesTests.test_custom_null_message
 func TestCustomMessages(t *testing.T) {
@@ -385,6 +406,48 @@ func TestGetUniqueChecks(t *testing.T) {
 	cpk, _ := reg.ModelOf(&customPKModel{})
 	djangotest.AssertEqual(t, cpk.UniqueChecks(), [][]string{
 		{"my_pk_field"},
+	})
+}
+
+// No Go counterpart: tests/validation/test_unique.py::GetUniqueCheckTests.test_unique_together_normalization
+// gives unique_together as a tuple, a list and a set. Meta.UniqueTogether is a
+// [][]string, which needs no normalization.
+
+// No Go counterpart: tests/validation/test_picklable.py::PickableValidationErrorTestCase.test_validationerror_is_picklable
+// pickles a ValidationError. Go has no pickle.
+
+// valUniqueFuncConstraintModel is
+// tests/validation/models.py::UniqueFuncConstraintModel.
+type valUniqueFuncConstraintModel struct {
+	ID    int64
+	Field string `orm:"max_length=255"`
+}
+
+// Meta holds the expression constraint that the unique checks skip.
+func (valUniqueFuncConstraintModel) Meta() orm.Meta {
+	return orm.Meta{Constraints: []orm.Constraint{
+		orm.UniqueConstraint{Expressions: []orm.Expr{orm.Lower("field")}, Name: "func_lower_field_uq"},
+	}}
+}
+
+// Ported from Django: tests/validation/test_unique.py::GetUniqueCheckTests.test_func_unique_constraint_ignored
+func TestGetUniqueChecksFuncUniqueConstraintIgnored(t *testing.T) {
+	reg := djangotest.NewRegistry(t, djangotest.App("validation", &valUniqueFuncConstraintModel{}))
+	m, _ := reg.ModelOf(&valUniqueFuncConstraintModel{})
+	djangotest.AssertEqual(t, m.UniqueChecks(), [][]string{{"id"}})
+}
+
+// Ported from Django: tests/validation/test_unique.py::PerformUniqueChecksTest.test_unique_db_default
+func TestPerformUniqueChecksUniqueDBDefault(t *testing.T) {
+	djangotest.EachDB(t, []any{djangotest.App("validation", &uniqueFieldsModel{})}, func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		if err := orm.Query[uniqueFieldsModel](db).Create(ctx, &uniqueFieldsModel{UniqueCharfield: "foo", NonUniqueField: 42}); err != nil {
+			t.Fatal(err)
+		}
+		um := &uniqueFieldsModel{UniqueCharfield: "bar", NonUniqueField: 42}
+		assertMessageDict(t, orm.FullClean(ctx, db, um), map[string][]string{
+			"unique_integerfield": {"Unique fields model with this Unique integerfield already exists."},
+		})
 	})
 }
 
