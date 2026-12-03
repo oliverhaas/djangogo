@@ -175,17 +175,18 @@ func GetPort(r *http.Request, opts AllowedHostsOptions) string {
 // are compared ignoring their case.
 func ValidateHost(host string, allowedHosts []string) bool {
 	for _, pattern := range allowedHosts {
-		if pattern == "*" || isSameDomain(host, pattern) {
+		if pattern == "*" || IsSameDomain(host, pattern) {
 			return true
 		}
 	}
 	return false
 }
 
-// isSameDomain is django.utils.http.is_same_domain: it reports whether host is
+// IsSameDomain is django.utils.http.is_same_domain: it reports whether host is
 // an exact match of pattern or, for a pattern that starts with a dot, the
-// domain after the dot or a subdomain of it.
-func isSameDomain(host, pattern string) bool {
+// domain after the dot or a subdomain of it. The pattern is compared ignoring
+// its case and the host as it is, so lower-case a host taken from a URL first.
+func IsSameDomain(host, pattern string) bool {
 	if pattern == "" {
 		return false
 	}

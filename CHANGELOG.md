@@ -2158,6 +2158,7 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `django.utils.cache`, HTTP dates and ETags, the `Condition`, `ETag`,
   `LastModified`, `NeverCache`, `CacheControl`, `VaryOnHeaders` and
   `VaryOnCookie` decorators, and the `ConditionalGet` middleware.
+- `middleware.IsSameDomain`, Django's `is_same_domain`. The CSRF checks use it.
 
 ### Changed
 

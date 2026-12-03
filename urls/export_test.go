@@ -1,5 +1,9 @@
 package urls
 
+// EscapeLeadingSlashes exposes the port of
+// django.utils.http.escape_leading_slashes.
+func EscapeLeadingSlashes(u string) string { return escapeLeadingSlashes(u) }
+
 // UnregisterConverter removes a converter added with RegisterConverter, so
 // that a test leaves the process-wide registry as it found it.
 func UnregisterConverter(name string) { unregisterConverter(name) }

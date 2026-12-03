@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/oliverhaas/djangogo/middleware"
 )
 
 // checkOrigin verifies the Origin header (Django's _origin_verified). It
@@ -25,7 +27,7 @@ func (c *config) checkOrigin(r *http.Request) string {
 	parsed, err := url.Parse(origin)
 	if err == nil {
 		for _, suffix := range c.trustedSubdomains[parsed.Scheme] {
-			if isSameDomain(parsed.Host, suffix) {
+			if middleware.IsSameDomain(strings.ToLower(parsed.Host), suffix) {
 				return ""
 			}
 		}
@@ -52,7 +54,7 @@ func (c *config) checkReferer(r *http.Request) string {
 	// matches such a Referer. Browsers do not send one.
 	if referer.User == nil {
 		for _, host := range c.trustedHosts {
-			if isSameDomain(referer.Host, host) {
+			if middleware.IsSameDomain(strings.ToLower(referer.Host), host) {
 				return ""
 			}
 		}
@@ -63,7 +65,7 @@ func (c *config) checkReferer(r *http.Request) string {
 				good += ":" + port
 			}
 		}
-		if isSameDomain(referer.Host, good) {
+		if middleware.IsSameDomain(strings.ToLower(referer.Host), good) {
 			return ""
 		}
 	}
@@ -80,19 +82,4 @@ func requestPort(r *http.Request, secure bool) string {
 		return "443"
 	}
 	return "80"
-}
-
-// isSameDomain reports whether host matches pattern (Django's
-// is_same_domain). A pattern that starts with a dot matches the domain behind
-// the dot and all its subdomains. Any other pattern must equal the host. The
-// comparison ignores case.
-func isSameDomain(host, pattern string) bool {
-	if pattern == "" {
-		return false
-	}
-	host, pattern = strings.ToLower(host), strings.ToLower(pattern)
-	if pattern[0] == '.' {
-		return strings.HasSuffix(host, pattern) || host == pattern[1:]
-	}
-	return pattern == host
 }
