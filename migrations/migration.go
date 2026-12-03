@@ -39,6 +39,13 @@ type Migration struct {
 	// migration without Initial and NotInitial counts as initial when it
 	// depends on no migration of its own app.
 	NotInitial bool
+	// NonAtomic runs the migration outside a transaction, Django's
+	// atomic = False. Each statement commits on its own, so a failure keeps
+	// the work of the operations before it. Use it for statements that
+	// cannot run in a transaction, such as CREATE INDEX CONCURRENTLY on
+	// PostgreSQL, or to commit a large data migration in parts. A RunGo
+	// operation with Atomic set runs in a transaction of its own.
+	NonAtomic bool
 	// Operations are applied in order, and unapplied in reverse order.
 	Operations []Operation
 }
@@ -81,7 +88,10 @@ func (m *Migration) apply(ctx context.Context, state *ProjectState, e *SchemaEdi
 		if err := op.StateForwards(m.App, state); err != nil {
 			return fmt.Errorf("migrations: %s: %s: %w", m, op.Describe(), err)
 		}
-		if err := op.DatabaseForwards(ctx, m.App, e, old, state); err != nil {
+		err := e.runOperation(ctx, op, func(sub *SchemaEditor) error {
+			return op.DatabaseForwards(ctx, m.App, sub, old, state)
+		})
+		if err != nil {
 			return fmt.Errorf("migrations: %s: %s: %w", m, op.Describe(), err)
 		}
 		if e.collecting && before == len(e.collected) {
@@ -123,7 +133,10 @@ func (m *Migration) unapply(ctx context.Context, state *ProjectState, e *SchemaE
 			}
 			before = len(e.collected)
 		}
-		if err := s.op.DatabaseBackwards(ctx, m.App, e, s.new, s.old); err != nil {
+		err := e.runOperation(ctx, s.op, func(sub *SchemaEditor) error {
+			return s.op.DatabaseBackwards(ctx, m.App, sub, s.new, s.old)
+		})
+		if err != nil {
 			return fmt.Errorf("migrations: %s: undo %s: %w", m, s.op.Describe(), err)
 		}
 		if e.collecting && before == len(e.collected) {

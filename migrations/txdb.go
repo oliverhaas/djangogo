@@ -17,8 +17,11 @@ import (
 // *sql.Tx, so this file adapts the transaction to a database/sql driver: the
 // *sql.DB inside the returned handle forwards statements to the transaction,
 // and a nested transaction (orm.DB.Atomic) becomes a savepoint.
-func newTxBoundDB(base *orm.DB, run sqlRunner) *orm.DB {
-	db := orm.NewDB(sql.OpenDB(&txConnector{run: run}), base.Dialect(), base.Registry(), orm.WithAlias(base.Alias()), orm.WithRouter(base.Router()))
+//
+// With autocommit set, run is the connection of a non-atomic migration and
+// no transaction is open: the outermost transaction of the handle begins one.
+func newTxBoundDB(base *orm.DB, run sqlRunner, autocommit bool) *orm.DB {
+	db := orm.NewDB(sql.OpenDB(&txConnector{run: run, autocommit: autocommit}), base.Dialect(), base.Registry(), orm.WithAlias(base.Alias()), orm.WithRouter(base.Router()))
 	db.Now = base.Now
 	return db
 }
@@ -27,6 +30,10 @@ func newTxBoundDB(base *orm.DB, run sqlRunner) *orm.DB {
 type txConnector struct {
 	run        sqlRunner
 	savepoints atomic.Int64
+	// autocommit is set when run is a connection outside a transaction.
+	autocommit bool
+	// inBlock is set while a transaction begun on that connection is open.
+	inBlock atomic.Bool
 }
 
 // Connect returns a connection bound to the transaction.
@@ -64,8 +71,16 @@ func (c *txConn) Begin() (driver.Tx, error) {
 	return c.BeginTx(context.Background(), driver.TxOptions{})
 }
 
-// BeginTx starts a savepoint, the nested form of a transaction.
+// BeginTx starts a savepoint, the nested form of a transaction. On a
+// connection outside a transaction it begins a transaction.
 func (c *txConn) BeginTx(ctx context.Context, _ driver.TxOptions) (driver.Tx, error) {
+	if c.connector.autocommit && c.connector.inBlock.CompareAndSwap(false, true) {
+		if _, err := c.connector.run.ExecContext(ctx, "BEGIN"); err != nil {
+			c.connector.inBlock.Store(false)
+			return nil, err
+		}
+		return &txBlock{connector: c.connector}, nil
+	}
 	name := fmt.Sprintf("djangogo_migration_%d", c.connector.savepoints.Add(1))
 	if _, err := c.connector.run.ExecContext(ctx, "SAVEPOINT "+name); err != nil {
 		return nil, err
@@ -123,6 +138,24 @@ func (s *txSavepoint) Rollback() error {
 		return err
 	}
 	_, err := s.run.ExecContext(context.Background(), "RELEASE SAVEPOINT "+s.name)
+	return err
+}
+
+// txBlock is a transaction begun on the connection of a non-atomic migration.
+type txBlock struct {
+	connector *txConnector
+}
+
+// Commit commits the transaction.
+func (b *txBlock) Commit() error { return b.end("COMMIT") }
+
+// Rollback rolls the transaction back.
+func (b *txBlock) Rollback() error { return b.end("ROLLBACK") }
+
+// end runs stmt, which ends the transaction.
+func (b *txBlock) end(stmt string) error {
+	defer b.connector.inBlock.Store(false)
+	_, err := b.connector.run.ExecContext(context.Background(), stmt)
 	return err
 }
 

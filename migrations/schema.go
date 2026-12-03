@@ -26,8 +26,11 @@ type sqlRunner interface {
 // Identifiers are always quoted by the dialect. Values (defaults) are written
 // as escaped literals, because DDL statements take no bind parameters.
 type SchemaEditor struct {
-	dialect    orm.Dialect
-	run        sqlRunner
+	dialect orm.Dialect
+	run     sqlRunner
+	// conn is the connection of a non-atomic migration, whose statements run
+	// outside a transaction. It is nil inside a transaction.
+	conn       *sql.Conn
 	base       *orm.DB
 	txDB       *orm.DB
 	collecting bool
@@ -63,13 +66,15 @@ func (e *SchemaEditor) Execute(ctx context.Context, query string, args ...any) e
 }
 
 // DB returns a database handle bound to the migration transaction, for data
-// migrations. It fails in collect mode, where no transaction exists.
+// migrations. In a non-atomic migration the handle runs outside a
+// transaction, and its Atomic method begins one. DB fails in collect mode,
+// where no database is used.
 func (e *SchemaEditor) DB() (*orm.DB, error) {
 	if e.collecting || e.base == nil {
 		return nil, errors.New("migrations: no database is available while collecting SQL")
 	}
 	if e.txDB == nil {
-		e.txDB = newTxBoundDB(e.base, e.run)
+		e.txDB = newTxBoundDB(e.base, e.run, e.conn != nil)
 	}
 	return e.txDB, nil
 }

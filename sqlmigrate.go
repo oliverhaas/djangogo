@@ -76,7 +76,12 @@ func (c *sqlmigrateCommand) Run(args []string) error {
 		_, _ = fmt.Fprintln(app.Out, "No operations found.")
 		return nil
 	}
-	// Both dialects roll back DDL, so a migration runs in a transaction.
-	_, _ = fmt.Fprintf(app.Out, "BEGIN;\n%s\nCOMMIT;\n", strings.Join(statements, "\n"))
+	out := strings.Join(statements, "\n")
+	// Both dialects roll back DDL, so an atomic migration runs in a
+	// transaction.
+	if !m.NonAtomic {
+		out = "BEGIN;\n" + out + "\nCOMMIT;"
+	}
+	_, _ = fmt.Fprintln(app.Out, out)
 	return nil
 }

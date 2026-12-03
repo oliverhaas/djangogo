@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"slices"
 	"strings"
 	"testing"
 
@@ -333,6 +334,49 @@ func TestSqlmigrateForwards(t *testing.T) {
 		// Printing the SQL runs nothing.
 		djangotest.AssertTableNotExists(t, db, "migrations_author")
 	})
+}
+
+// nonAtomicMigrations mirrors Django's migrations.test_migrations_non_atomic.
+func nonAtomicMigrations() []migrations.Migration {
+	abort := func(context.Context, *orm.DB, *migrations.ProjectState) error {
+		return errors.New("abort migration")
+	}
+	nameField := migrations.FieldState{Name: "Name", Column: "name", Kind: orm.KindChar, MaxLength: 255, PrimaryKey: true}
+	titleField := migrations.FieldState{Name: "Title", Column: "title", Kind: orm.KindChar, MaxLength: 255, PrimaryKey: true}
+	publisherField := migrations.FieldState{
+		Name: "Publisher", Column: "publisher_id", Kind: orm.KindChar, MaxLength: 255, Null: true,
+		RelKind: orm.RelFK, RelTo: "migrations.Publisher", RelOnDelete: orm.OnDeleteSetNull,
+	}
+	return []migrations.Migration{{
+		App: "migrations", Name: "0001_initial", NonAtomic: true,
+		Operations: []migrations.Operation{
+			migrations.CreateModel{Name: "Publisher", Fields: []migrations.FieldState{nameField}},
+			migrations.RunGo{Forward: abort},
+			migrations.CreateModel{Name: "Book", Fields: []migrations.FieldState{titleField, publisherField}},
+		},
+	}}
+}
+
+// Ported from Django: tests/migrations/test_commands.py::MigrateTests.test_sqlmigrate_for_non_atomic_migration
+func TestSqlmigrateForNonAtomicMigration(t *testing.T) {
+	djangotest.EachDB(t, nil, func(t *testing.T, db *orm.DB) {
+		c := newCommand(t, db, nonAtomicMigrations(), djangotest.App("migrations"))
+		output := strings.ToLower(c.call("sqlmigrate", "migrations", "0001"))
+		var queries []string
+		for line := range strings.SplitSeq(output, "\n") {
+			queries = append(queries, strings.TrimSpace(line))
+		}
+		for _, stmt := range []string{"begin;", "commit;"} {
+			if slices.Contains(queries, stmt) {
+				t.Errorf("the output has %q:\n%s", stmt, output)
+			}
+		}
+	})
+}
+
+// Ported from Django: tests/migrations/test_commands.py::MigrateTests.test_sqlmigrate_for_non_transactional_databases
+func TestSqlmigrateForNonTransactionalDatabases(t *testing.T) {
+	t.Skip("both dialects roll back DDL; there is no can_rollback_ddl feature to switch off")
 }
 
 // Ported from Django: tests/migrations/test_commands.py::MigrateTests.test_sqlmigrate_backwards

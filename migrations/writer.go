@@ -181,6 +181,9 @@ func (w *writer) migration(m Migration) (string, error) {
 	if m.Initial {
 		b.WriteString("Initial: true,\n")
 	}
+	if m.NonAtomic {
+		b.WriteString("NonAtomic: true,\n")
+	}
 	writeKeys(&b, "Dependencies", m.Dependencies)
 	writeKeys(&b, "RunBefore", m.RunBefore)
 	ops, err := w.operations(m.Operations)
@@ -394,6 +397,9 @@ func (w *writer) operation(op Operation) (string, error) {
 				return "", err
 			}
 			fmt.Fprintf(&b, "%s: %s,\n", part.name, src)
+		}
+		if o.Atomic {
+			b.WriteString("Atomic: true,\n")
 		}
 		if err := w.hints(&b, o.Hints); err != nil {
 			return "", err

@@ -21,7 +21,14 @@ import (
 // the editor (Execute, DB) and not through the original handle; on a
 // single-connection database, such as SQLite in memory, a query on the
 // original handle would wait forever.
-func WithSchemaEditor(ctx context.Context, db *orm.DB, fn func(e *SchemaEditor) error) (err error) {
+func WithSchemaEditor(ctx context.Context, db *orm.DB, fn func(e *SchemaEditor) error) error {
+	return withSchemaEditor(ctx, db, true, fn)
+}
+
+// withSchemaEditor is WithSchemaEditor. With atomic false the editor runs its
+// statements outside a transaction, for a non-atomic migration; the foreign
+// keys are still checked on SQLite at the end.
+func withSchemaEditor(ctx context.Context, db *orm.DB, atomic bool, fn func(e *SchemaEditor) error) (err error) {
 	conn, err := db.SQL().Conn(ctx)
 	if err != nil {
 		return err
@@ -44,6 +51,18 @@ func WithSchemaEditor(ctx context.Context, db *orm.DB, fn func(e *SchemaEditor) 
 				err = errors.Join(err, restoreErr)
 			}()
 		}
+	}
+
+	if !atomic {
+		e := &SchemaEditor{dialect: db.Dialect(), run: conn, conn: conn, base: db, alias: db.Alias(), router: db.Router()}
+		defer e.close()
+		if err := fn(e); err != nil {
+			return err
+		}
+		if enforce {
+			return checkForeignKeys(ctx, conn)
+		}
+		return nil
 	}
 
 	tx, err := conn.BeginTx(ctx, nil)
@@ -74,9 +93,33 @@ func WithSchemaEditor(ctx context.Context, db *orm.DB, fn func(e *SchemaEditor) 
 	return nil
 }
 
+// runOperation runs fn, the database step of op, with e. In a non-atomic
+// migration an atomic operation (RunGo with Atomic) runs in a transaction of
+// its own, as Django wraps it in atomic().
+func (e *SchemaEditor) runOperation(ctx context.Context, op Operation, fn func(e *SchemaEditor) error) error {
+	if e.conn == nil {
+		return fn(e)
+	}
+	if o, ok := op.(RunGo); !ok || !o.Atomic {
+		return fn(e)
+	}
+	tx, err := e.conn.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	sub := &SchemaEditor{dialect: e.dialect, run: tx, base: e.base, alias: e.alias, router: e.router}
+	err = fn(sub)
+	sub.close()
+	if err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	return tx.Commit()
+}
+
 // checkForeignKeys fails when a row violates a foreign key (SQLite only).
-func checkForeignKeys(ctx context.Context, tx *sql.Tx) error {
-	rows, err := tx.QueryContext(ctx, "PRAGMA foreign_key_check")
+func checkForeignKeys(ctx context.Context, run sqlRunner) error {
+	rows, err := run.QueryContext(ctx, "PRAGMA foreign_key_check")
 	if err != nil {
 		return err
 	}

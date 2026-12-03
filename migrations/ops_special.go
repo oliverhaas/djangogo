@@ -96,6 +96,10 @@ type GoFunc func(ctx context.Context, db *orm.DB, state *ProjectState) error
 type RunGo struct {
 	Forward GoFunc
 	Reverse GoFunc
+	// Atomic runs the functions in a transaction of their own when the
+	// migration is non-atomic, Django's RunPython(atomic=True). In an atomic
+	// migration they run in its transaction anyway.
+	Atomic bool
 	// Hints are passed to the AllowMigrate method of the database routers,
 	// which decide whether the code runs on a database.
 	Hints orm.Hints

@@ -3,6 +3,7 @@ package migrations_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -35,6 +36,80 @@ func TestRun(t *testing.T) {
 		migrate(t, x, zero("migrations"))
 		djangotest.AssertTableNotExists(t, db, "migrations_author")
 		djangotest.AssertTableNotExists(t, db, "migrations_book")
+	})
+}
+
+// Ported from Django: tests/migrations/test_executor.py::ExecutorTests.test_non_atomic_migration
+func TestNonAtomicMigration(t *testing.T) {
+	djangotest.EachDB(t, nil, func(t *testing.T, db *orm.DB) {
+		x := newExecutor(t, db, testMigrationsNonAtomic())
+		_, err := x.Migrate(context.Background(), []migrations.Key{k("migrations", "0001_initial")}, nil, false)
+		djangotest.AssertErrorIs(t, err, errAbortMigration)
+		djangotest.AssertTableExists(t, db, "migrations_publisher")
+		djangotest.AssertEqual(t, queryInt(t, db, `SELECT COUNT(*) FROM "migrations_publisher"`), 1)
+		djangotest.AssertTableNotExists(t, db, "migrations_book")
+	})
+}
+
+// Go: the executor keeps its graph current, so Django's build_graph call
+// after the fake migrate has no counterpart.
+//
+// Ported from Django: tests/migrations/test_executor.py::ExecutorTests.test_atomic_operation_in_non_atomic_migration
+func TestAtomicOperationInNonAtomicMigration(t *testing.T) {
+	djangotest.EachDB(t, nil, func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		x := newExecutor(t, db, testMigrationsAtomicOperation())
+		initial := []migrations.Key{k("migrations", "0001_initial")}
+		_, err := x.Migrate(ctx, initial, nil, false)
+		djangotest.AssertErrorIs(t, err, errAbortMigration)
+		djangotest.AssertEqual(t, queryInt(t, db, `SELECT COUNT(*) FROM "migrations_editor"`), 0)
+		// Record previous migration as successful.
+		if _, err := x.Migrate(ctx, initial, nil, true); err != nil {
+			t.Fatalf("fake migrate: %v", err)
+		}
+		// Migrating backwards is also atomic.
+		_, err = x.Migrate(ctx, []migrations.Key{zero("migrations")}, nil, false)
+		djangotest.AssertErrorIs(t, err, errAbortMigration)
+		djangotest.AssertEqual(t, queryInt(t, db, `SELECT COUNT(*) FROM "migrations_editor"`), 0)
+	})
+}
+
+// No Django test exists: in a non-atomic migration the Atomic method of the
+// handle that RunGo gets begins a transaction, where in an atomic migration it
+// sets a savepoint. The row of the failed block is rolled back, and the row
+// inserted before the block stays.
+func TestAtomicBlockInNonAtomicMigration(t *testing.T) {
+	djangotest.EachDB(t, nil, func(t *testing.T, db *orm.DB) {
+		insert := func(ctx context.Context, db *orm.DB, name string) error {
+			q := db.Dialect().Quote
+			_, err := db.Exec(ctx, "INSERT INTO "+q("migrations_editor")+" ("+q("name")+") VALUES ('"+name+"')")
+			return err
+		}
+		forward := func(ctx context.Context, db *orm.DB, _ *migrations.ProjectState) error {
+			if err := insert(ctx, db, "Kept"); err != nil {
+				return err
+			}
+			err := db.Atomic(ctx, func(ctx context.Context) error {
+				if err := insert(ctx, db, "Rolled back"); err != nil {
+					return err
+				}
+				return errAbortMigration
+			})
+			if !errors.Is(err, errAbortMigration) {
+				return fmt.Errorf("atomic block: %w", err)
+			}
+			return nil
+		}
+		x := newExecutor(t, db, []migrations.Migration{{
+			App: "migrations", Name: "0001_initial", NonAtomic: true,
+			Operations: []migrations.Operation{
+				migrations.CreateModel{Name: "Editor", Fields: []migrations.FieldState{charPK("Name", "name")}},
+				migrations.RunGo{Forward: forward},
+			},
+		}})
+		migrate(t, x, k("migrations", "0001_initial"))
+		djangotest.AssertEqual(t, queryInt(t, db, `SELECT COUNT(*) FROM "migrations_editor" WHERE "name" = 'Kept'`), 1)
+		djangotest.AssertEqual(t, queryInt(t, db, `SELECT COUNT(*) FROM "migrations_editor"`), 1)
 	})
 }
 

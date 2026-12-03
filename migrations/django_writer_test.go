@@ -171,3 +171,60 @@ func TestWriteOperationHints(t *testing.T) {
 		t.Errorf("RenderMigration error = %v, want ErrNotSerializable", err)
 	}
 }
+
+// Go: the keys are written as a []migrations.Key literal.
+//
+// Ported from Django: tests/migrations/test_writer.py::WriterTests.test_run_before
+func TestWriterRunBefore(t *testing.T) {
+	for _, c := range []struct {
+		runBefore []migrations.Key
+		expected  string
+	}{
+		{
+			[]migrations.Key{k("foo", "0001_bar")},
+			"\t\tRunBefore: []migrations.Key{\n\t\t\t{App: \"foo\", Name: \"0001_bar\"},\n\t\t},\n",
+		},
+		{
+			[]migrations.Key{k("foo", "0001_bar"), k("foo", "0002_baz")},
+			"\t\tRunBefore: []migrations.Key{\n\t\t\t{App: \"foo\", Name: \"0001_bar\"},\n" +
+				"\t\t\t{App: \"foo\", Name: \"0002_baz\"},\n\t\t},\n",
+		},
+	} {
+		m := migrations.Migration{App: "migrations", Name: "0002_second", RunBefore: c.runBefore}
+		src, err := migrations.RenderMigration("migrations", m)
+		djangotest.AssertEqual(t, err, nil)
+		assertContains(t, src, c.expected)
+	}
+}
+
+// Ported from Django: tests/migrations/test_writer.py::WriterTests.test_atomic_is_false
+func TestWriterAtomicIsFalse(t *testing.T) {
+	m := migrations.Migration{App: "migrations", Name: "0002_second", NonAtomic: true}
+	src, err := migrations.RenderMigration("migrations", m)
+	djangotest.AssertEqual(t, err, nil)
+	assertContains(t, src, "\t\tNonAtomic:  true,\n")
+}
+
+// Go: empty dependencies are left out.
+//
+// Ported from Django: tests/migrations/test_writer.py::WriterTests.test_default_attributes
+func TestWriterDefaultAttributes(t *testing.T) {
+	m := migrations.Migration{App: "migrations", Name: "0002_second"}
+	src, err := migrations.RenderMigration("migrations", m)
+	djangotest.AssertEqual(t, err, nil)
+	assertContains(t, src, "\t\tOperations: []migrations.Operation{},\n")
+	for _, absent := range []string{"Dependencies", "NonAtomic", "Initial", "RunBefore"} {
+		assertNotContains(t, src, absent)
+	}
+}
+
+// No Django test exists: test_run_python_atomic checks that RunPython
+// deconstructs with atomic. The writer writes Atomic only when it is set.
+func TestWriteRunGoAtomic(t *testing.T) {
+	src, _, err := renderRunGo(migrations.RunGo{Forward: migrations.Noop, Atomic: true}, migrations.RenderOptions{})
+	djangotest.AssertEqual(t, err, nil)
+	assertContains(t, src, "migrations.RunGo{\n\t\t\t\tForward: migrations.Noop,\n\t\t\t\tAtomic:  true,\n\t\t\t}")
+	src, _, err = renderRunGo(migrations.RunGo{Forward: migrations.Noop}, migrations.RenderOptions{})
+	djangotest.AssertEqual(t, err, nil)
+	assertNotContains(t, src, "Atomic")
+}

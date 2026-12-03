@@ -186,9 +186,12 @@ func TestRunPython(t *testing.T) {
 
 // Ported from Django: tests/migrations/test_operations.py::OperationTests.test_run_python_atomic
 //
-// Both dialects roll back DDL and Go migrations are always atomic, so only the
-// branch for fully transactional databases applies: the insert of a failing
-// function is rolled back.
+// Both dialects roll back DDL, so only the branch for fully transactional
+// databases applies: the insert of a failing function is rolled back in both
+// directions. There RunPython(atomic=False) also runs in the transaction of
+// the schema editor, so RunGo has no such switch and one operation covers
+// both of Django's migrations. RunGo.Atomic matters in a non-atomic
+// migration only; TestWriteRunGoAtomic checks that the writer keeps it.
 func TestRunPythonAtomic(t *testing.T) {
 	djangotest.EachDB(t, nil, func(t *testing.T, db *orm.DB) {
 		projectState := setUpTestModel(t, db, "test_runpythonatomic", testModelOptions{})
@@ -201,8 +204,16 @@ func TestRunPythonAtomic(t *testing.T) {
 			return errAdrian
 		}
 		operation := migrations.RunGo{Forward: innerMethod, Reverse: innerMethod}
+		// Verify atomicity when applying.
 		djangotest.AssertEqual(t, queryInt(t, db, "SELECT COUNT(*) FROM test_runpythonatomic_pony"), 0)
 		_, err := tryApplyOps(db, "test_runpythonatomic", projectState, operation)
+		djangotest.AssertErrorIs(t, err, errAdrian)
+		djangotest.AssertEqual(t, queryInt(t, db, "SELECT COUNT(*) FROM test_runpythonatomic_pony"), 0)
+		// Verify atomicity when unapplying.
+		ctx := context.Background()
+		err = migrations.WithSchemaEditor(ctx, db, func(e *migrations.SchemaEditor) error {
+			return operation.DatabaseBackwards(ctx, "test_runpythonatomic", e, projectState, projectState)
+		})
 		djangotest.AssertErrorIs(t, err, errAdrian)
 		djangotest.AssertEqual(t, queryInt(t, db, "SELECT COUNT(*) FROM test_runpythonatomic_pony"), 0)
 	})

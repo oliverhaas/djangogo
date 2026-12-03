@@ -2,6 +2,7 @@ package migrations_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/oliverhaas/djangogo/migrations"
@@ -75,6 +76,59 @@ func testMigrations2NoDeps() []migrations.Migration {
 	return []migrations.Migration{{
 		App: "migrations2", Name: "0001_initial",
 		Operations: []migrations.Operation{migrations.CreateModel{Name: "OtherAuthor", Fields: otherAuthorFields()}},
+	}}
+}
+
+// errAbortMigration is the error of the functions in the non-atomic
+// fixtures, Django's RuntimeError("Abort migration").
+var errAbortMigration = errors.New("abort migration")
+
+// insertAndAbort returns a function that inserts a row with the given name
+// into table and fails, the raise_error functions of the non-atomic fixtures.
+func insertAndAbort(table, name string) migrations.GoFunc {
+	return func(ctx context.Context, db *orm.DB, _ *migrations.ProjectState) error {
+		q := db.Dialect().Quote
+		if _, err := db.SQL().ExecContext(ctx, "INSERT INTO "+q(table)+" ("+q("name")+") VALUES ('"+name+"')"); err != nil {
+			return err
+		}
+		return errAbortMigration
+	}
+}
+
+// charPK is a char primary key of 255 characters.
+func charPK(name, column string) migrations.FieldState {
+	return migrations.FieldState{Name: name, Column: column, Kind: orm.KindChar, MaxLength: 255, PrimaryKey: true}
+}
+
+// testMigrationsNonAtomic mirrors Django's migrations.test_migrations_non_atomic:
+// a non-atomic migration whose function inserts a publisher and fails before
+// Book is created.
+func testMigrationsNonAtomic() []migrations.Migration {
+	publisher := migrations.FieldState{
+		Name: "Publisher", Column: "publisher_id", Kind: orm.KindChar, MaxLength: 255, Null: true,
+		RelKind: orm.RelFK, RelTo: "migrations.Publisher", RelOnDelete: orm.OnDeleteSetNull,
+	}
+	return []migrations.Migration{{
+		App: "migrations", Name: "0001_initial", NonAtomic: true,
+		Operations: []migrations.Operation{
+			migrations.CreateModel{Name: "Publisher", Fields: []migrations.FieldState{charPK("Name", "name")}},
+			migrations.RunGo{Forward: insertAndAbort("migrations_publisher", "Test Publisher")},
+			migrations.CreateModel{Name: "Book", Fields: []migrations.FieldState{charPK("Title", "title"), publisher}},
+		},
+	}}
+}
+
+// testMigrationsAtomicOperation mirrors Django's
+// migrations.test_migrations_atomic_operation: a non-atomic migration with an
+// atomic function that inserts an editor and fails, in both directions.
+func testMigrationsAtomicOperation() []migrations.Migration {
+	abort := insertAndAbort("migrations_editor", "Test Editor")
+	return []migrations.Migration{{
+		App: "migrations", Name: "0001_initial", NonAtomic: true,
+		Operations: []migrations.Operation{
+			migrations.CreateModel{Name: "Editor", Fields: []migrations.FieldState{charPK("Name", "name")}},
+			migrations.RunGo{Forward: abort, Reverse: abort, Atomic: true},
+		},
 	}}
 }
 

@@ -2180,6 +2180,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - `migrate -v`/`--verbosity`, as in Django.
 - `views.WithJSONIndent`, the indent of Django's JsonResponse
   `json_dumps_params`.
+- `Migration.NonAtomic` runs a migration outside a transaction, Django's
+  `atomic = False`, for statements such as `CREATE INDEX CONCURRENTLY`.
+  `RunGo.Atomic` runs its functions in a transaction of their own inside such a
+  migration. `sqlmigrate` prints no `BEGIN`/`COMMIT` for a non-atomic
+  migration, and the writer keeps both fields.
 
 ### Changed
 

@@ -337,7 +337,7 @@ func (x *Executor) report(event string, m *Migration, fake bool) {
 }
 
 // applyMigration runs one migration forwards and records it, in one
-// transaction. state is advanced in place. With FakeInitial, an initial
+// transaction unless the migration is non-atomic. state is advanced in place. With FakeInitial, an initial
 // migration whose tables exist is faked.
 func (x *Executor) applyMigration(ctx context.Context, state *ProjectState, m *Migration, fake bool) error {
 	x.report(ApplyStart, m, fake)
@@ -359,7 +359,7 @@ func (x *Executor) applyMigration(ctx context.Context, state *ProjectState, m *M
 		// Work on a copy, so a failed migration leaves the caller's state as
 		// the database is.
 		next := state.Clone()
-		err := WithSchemaEditor(ctx, x.db, func(e *SchemaEditor) error {
+		err := withSchemaEditor(ctx, x.db, !m.NonAtomic, func(e *SchemaEditor) error {
 			if err := m.apply(ctx, next, e); err != nil {
 				return err
 			}
@@ -476,7 +476,8 @@ func throughTable(state *ProjectState, owner *ModelState, f FieldState) (string,
 }
 
 // unapplyMigration runs one migration backwards and removes its record, in
-// one transaction. state is the state before the migration.
+// one transaction unless the migration is non-atomic. state is the state
+// before the migration.
 func (x *Executor) unapplyMigration(ctx context.Context, state *ProjectState, m *Migration, fake bool) error {
 	x.report(UnapplyStart, m, fake)
 	if fake {
@@ -484,7 +485,7 @@ func (x *Executor) unapplyMigration(ctx context.Context, state *ProjectState, m 
 			return err
 		}
 	} else {
-		err := WithSchemaEditor(ctx, x.db, func(e *SchemaEditor) error {
+		err := withSchemaEditor(ctx, x.db, !m.NonAtomic, func(e *SchemaEditor) error {
 			if err := m.unapply(ctx, state, e); err != nil {
 				return err
 			}
