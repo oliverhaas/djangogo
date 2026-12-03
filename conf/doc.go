@@ -56,8 +56,9 @@
 // default database, is read from prefix+"DATABASE_URL" and, when that is
 // unset, from DATABASE_URL (see ParseDatabaseURL); another alias that the code
 // declares in Databases is read from prefix+"DATABASE_URL_"+ALIAS.
-// AuthPasswordValidators, DatabaseRouters, AbsoluteURLOverrides, SecureCSP,
-// SecureCSPReportOnly and Tasks are set in code only.
+// AuthPasswordValidators, DatabaseRouters, AbsoluteURLOverrides,
+// Ignorable404URLs, SecureCSP, SecureCSPReportOnly and Tasks are set in code
+// only.
 //
 // A malformed variable is an error that names the variable. ApplyEnv reports
 // all of them at once and leaves their fields unchanged.

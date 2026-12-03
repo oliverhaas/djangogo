@@ -567,6 +567,20 @@ func (a *Application) Use(mws ...func(http.Handler) http.Handler) {
 	a.compose()
 }
 
+// BrokenLinkEmails returns middleware.BrokenLinkEmails with the options of
+// the settings: Debug, AppendSlash and Ignorable404URLs. Add it with Use, as
+// Django's BrokenLinkEmailsMiddleware is added to MIDDLEWARE: it then mails
+// the managers about the 404 responses of the router to requests that came
+// from a link.
+func (a *Application) BrokenLinkEmails() func(http.Handler) http.Handler {
+	s := a.Settings
+	return middleware.BrokenLinkEmails(middleware.BrokenLinkEmailsOptions{
+		Debug:         s.Debug,
+		AppendSlash:   s.AppendSlash,
+		IgnorableURLs: s.Ignorable404URLs,
+	})
+}
+
 // Close releases the connections of every database. It does nothing for an
 // application without a database, and a second call does nothing.
 func (a *Application) Close() error {

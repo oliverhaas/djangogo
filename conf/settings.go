@@ -2,6 +2,7 @@ package conf
 
 import (
 	"io/fs"
+	"regexp"
 	"time"
 )
 
@@ -144,6 +145,10 @@ type Settings struct {
 	// AppendSlash redirects a URL without a trailing slash to the one with it
 	// when only that one resolves (APPEND_SLASH, default true).
 	AppendSlash bool `env:"APPEND_SLASH"`
+	// Ignorable404URLs lists the URLs whose 404 sends no mail to the
+	// managers with Application.BrokenLinkEmails (IGNORABLE_404_URLS). A
+	// pattern matches anywhere in the path with the query string.
+	Ignorable404URLs []*regexp.Regexp
 	// UseXForwardedHost trusts the X-Forwarded-Host header over Host
 	// (USE_X_FORWARDED_HOST, default false).
 	UseXForwardedHost bool `env:"USE_X_FORWARDED_HOST"`

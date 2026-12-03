@@ -2207,6 +2207,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `Debug`, the reason. Before, the response was a plain-text 403.
   `views.CSRFFailurePage` renders the page, and `Application.CSRFFailureView`
   replaces it (`CSRF_FAILURE_VIEW`).
+- Django's `BrokenLinkEmailsMiddleware`: `middleware.BrokenLinkEmails` mails
+  the managers about a 404 response to a request that came from a link.
+  `Application.BrokenLinkEmails` returns it with the settings `Debug`,
+  `AppendSlash` and the new `Ignorable404URLs` (`IGNORABLE_404_URLS`); add it
+  with `Use`.
 
 ### Changed
 
