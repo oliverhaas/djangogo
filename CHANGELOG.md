@@ -2219,6 +2219,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `APPEND_SLASH` in the same redirect. A request with a disallowed user agent
   gets the 403 page. `urls.Router.RedirectStatus` sets the status of the
   slash redirect, and `urls.Router.PathWithSlash` returns its target.
+- `views.SetCookie` and `views.DeleteCookie`, Django's
+  `HttpResponse.set_cookie` and `delete_cookie`. Expires and Max-Age are set
+  together, and an invalid cookie is an error instead of being dropped.
 
 ### Changed
 
