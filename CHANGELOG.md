@@ -2231,6 +2231,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   whose `Delete` ran, or the object of the new `orm.WithOrigin` option. The
   admin, `views.DeleteView`, model formsets and `remove_stale_contenttypes`
   give the deleted object as the origin, as Django's `Model.delete` does.
+- `views.NewPaginator` logs a warning for a queryset without ordering,
+  Django's `UnorderedObjectListWarning`, because its pages can repeat or
+  skip rows. Order the queryset to remove it. An `ObjectList` with an
+  `Ordered` method reports its order the same way.
 
 ### Changed
 

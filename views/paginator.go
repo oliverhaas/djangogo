@@ -3,8 +3,11 @@ package views
 import (
 	"context"
 	"errors"
+	"fmt"
 	"iter"
+	"log/slog"
 	"math"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -82,7 +85,8 @@ type querySetList[T any] struct{ qs *orm.QuerySet[T] }
 
 // QuerySetList returns an ObjectList over a queryset. Counting runs one COUNT
 // query and each slice one LIMIT/OFFSET query. Order the queryset, otherwise
-// the database may return rows in a different order on each page.
+// the database may return rows in a different order on each page, and
+// NewPaginator logs a warning.
 func QuerySetList[T any](qs *orm.QuerySet[T]) ObjectList[T] { return querySetList[T]{qs: qs} }
 
 // Count runs COUNT(*) for the queryset.
@@ -95,6 +99,12 @@ func (l querySetList[T]) Count(ctx context.Context) (int, error) {
 func (l querySetList[T]) Slice(ctx context.Context, offset, limit int) ([]T, error) {
 	return l.qs.Offset(offset).Limit(limit).All(ctx)
 }
+
+// Ordered reports whether the queryset has an ordering, Django's qs.ordered.
+func (l querySetList[T]) Ordered() bool { return l.qs.Ordered() }
+
+// String names the queryset by the Go type of its model.
+func (l querySetList[T]) String() string { return reflect.TypeFor[T]().String() + " QuerySet" }
 
 // Paginator splits an ObjectList into pages, the counterpart of
 // django.core.paginator.Paginator. Create it with NewPaginator. Mapping from
@@ -167,10 +177,18 @@ func WithErrorMessages(messages map[string]string) PaginatorOption {
 }
 
 // NewPaginator returns a Paginator over list with perPage items per page.
+//
+// A list with an Ordered method that reports false, such as a QuerySetList
+// over a queryset without ordering, gets a warning in the log, Django's
+// UnorderedObjectListWarning: its pages can repeat or skip rows. The warning
+// names the list with %v.
 func NewPaginator[T any](list ObjectList[T], perPage int, opts ...PaginatorOption) *Paginator[T] {
 	cfg := paginatorConfig{allowEmptyFirstPage: true}
 	for _, opt := range opts {
 		opt(&cfg)
+	}
+	if o, ok := list.(interface{ Ordered() bool }); ok && !o.Ordered() {
+		slog.Warn(fmt.Sprintf("Pagination may yield inconsistent results with an unordered object_list: %v.", list))
 	}
 	return &Paginator[T]{
 		ObjectList:          list,
