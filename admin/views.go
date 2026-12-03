@@ -335,7 +335,10 @@ func (s *AdminSite) saveObject(r *http.Request, e *entry, obj any, form *forms.F
 // creates a row, sets a success message, and redirects per Django's
 // response_add rules.
 func (s *AdminSite) add(w http.ResponseWriter, r *http.Request, e *entry) {
-	if s.rejectToField(w, e, r.FormValue(toFieldVar)) {
+	if _, _, ok := postData(w, r); !ok {
+		return
+	}
+	if s.rejectToField(w, e, toFieldValue(r)) {
 		return
 	}
 	if !e.hasAddPermission(s, r) {
@@ -540,7 +543,10 @@ func validChangeForm(form *forms.Form, inlines []*inlineFormSet) (bool, error) {
 // read-only form for view-only users, and updates through orm.Save for users
 // with change permission.
 func (s *AdminSite) change(w http.ResponseWriter, r *http.Request, e *entry) {
-	if s.rejectToField(w, e, r.FormValue(toFieldVar)) {
+	if _, _, ok := postData(w, r); !ok {
+		return
+	}
+	if s.rejectToField(w, e, toFieldValue(r)) {
 		return
 	}
 	if r.Method == http.MethodPost {
@@ -560,7 +566,7 @@ func (s *AdminSite) change(w http.ResponseWriter, r *http.Request, e *entry) {
 		}
 	}
 	objectID := r.PathValue("object_id")
-	obj, pk, err := s.loadObject(r, e, objectID, r.FormValue(toFieldVar))
+	obj, pk, err := s.loadObject(r, e, objectID, toFieldValue(r))
 	if err != nil {
 		http.Error(w, "failed to load row", http.StatusInternalServerError)
 		return
@@ -677,11 +683,14 @@ func (s *AdminSite) change(w http.ResponseWriter, r *http.Request, e *entry) {
 // a confirmed POST deletes the object unless protected objects block it or
 // the user may not delete one of the cascaded models.
 func (s *AdminSite) delete(w http.ResponseWriter, r *http.Request, e *entry) {
-	if s.rejectToField(w, e, r.FormValue(toFieldVar)) {
+	if _, _, ok := postData(w, r); !ok {
+		return
+	}
+	if s.rejectToField(w, e, toFieldValue(r)) {
 		return
 	}
 	objectID := r.PathValue("object_id")
-	obj, pk, err := s.loadObject(r, e, objectID, r.FormValue(toFieldVar))
+	obj, pk, err := s.loadObject(r, e, objectID, toFieldValue(r))
 	if err != nil {
 		http.Error(w, "failed to load row", http.StatusInternalServerError)
 		return
@@ -710,7 +719,7 @@ func (s *AdminSite) delete(w http.ResponseWriter, r *http.Request, e *entry) {
 			forbidden(w)
 			return
 		}
-		objID := serializableValue(e, obj, r.FormValue(toFieldVar))
+		objID := serializableValue(e, obj, toFieldValue(r))
 		// Log first, as Django's log_deletions must run before the deletion.
 		err := s.db.Atomic(r.Context(), func(ctx context.Context) error {
 			if err := s.logActions(ctx, r, []any{obj}, Deletion, ""); err != nil {
@@ -776,7 +785,7 @@ func (s *AdminSite) delete(w http.ResponseWriter, r *http.Request, e *entry) {
 	ctx["media"] = e.media(s)
 	ctx["is_popup"] = isPopup(r)
 	ctx["is_popup_var"] = isPopupVar
-	ctx["to_field"] = r.FormValue(toFieldVar)
+	ctx["to_field"] = toFieldValue(r)
 	ctx["to_field_var"] = toFieldVar
 	maps.Copy(ctx, e.extraContext(r, "delete"))
 	s.renderPage(w, r, e, e.admin.DeleteConfirmationTemplate, "delete_confirmation.html", ctx)
@@ -916,7 +925,7 @@ func (s *AdminSite) renderChangeForm(
 	popup := isPopup(r)
 	ctx["is_popup"] = popup
 	ctx["is_popup_var"] = isPopupVar
-	ctx["to_field"] = r.FormValue(toFieldVar)
+	ctx["to_field"] = toFieldValue(r)
 	ctx["to_field_var"] = toFieldVar
 	ctx["source_model"] = r.URL.Query().Get(sourceModelVar)
 	ctx["source_model_var"] = sourceModelVar
@@ -1083,10 +1092,36 @@ func objectHTML(label, u string) string {
 }
 
 // isPopup reports whether r comes from a popup window, Django's IS_POPUP_VAR
-// in request.POST or request.GET.
+// in request.POST or request.GET. The body of a POST request is read with
+// files.ParseForm; one that does not parse holds no IS_POPUP_VAR.
 func isPopup(r *http.Request) bool {
-	_ = r.ParseForm()
-	return r.Form.Has(isPopupVar)
+	if r.URL.Query().Has(isPopupVar) {
+		return true
+	}
+	if r.Method != http.MethodPost {
+		return false
+	}
+	data, _, err := files.ParseForm(r)
+	return err == nil && data.Has(isPopupVar)
+}
+
+// toFieldValue returns the to_field parameter of r, Django's
+// request.POST.get(TO_FIELD_VAR, request.GET.get(TO_FIELD_VAR)): the last
+// value in the body of a POST request, else the last in the query string.
+// The body is read with files.ParseForm; the views answer one that does not
+// parse with 400 before they read to_field, as Django's request.POST raises.
+func toFieldValue(r *http.Request) string {
+	if r.Method == http.MethodPost {
+		if data, _, err := files.ParseForm(r); err == nil {
+			if vs := data[toFieldVar]; len(vs) > 0 {
+				return vs[len(vs)-1]
+			}
+		}
+	}
+	if vs := r.URL.Query()[toFieldVar]; len(vs) > 0 {
+		return vs[len(vs)-1]
+	}
+	return ""
 }
 
 // popupResponse writes the page that closes a popup window and hands data to

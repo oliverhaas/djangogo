@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"slices"
 
+	"github.com/oliverhaas/djangogo/files"
 	"github.com/oliverhaas/djangogo/timezone"
 	"github.com/oliverhaas/djangogo/urls"
 )
@@ -79,15 +80,15 @@ func lastValues(values map[string][]string) map[string]string {
 	return out
 }
 
-// postValues returns the form parameters of the request body. A body the
-// handler did not parse is parsed here.
+// postValues returns the form parameters of the request body, Django's
+// request.POST, read with files.ParseForm. A body that does not parse gives
+// none.
 func postValues(r *http.Request) map[string]string {
-	if r.PostForm == nil {
-		if err := r.ParseForm(); err != nil {
-			return map[string]string{}
-		}
+	values, _, err := files.ParseForm(r)
+	if err != nil {
+		return map[string]string{}
 	}
-	return lastValues(r.PostForm)
+	return lastValues(values)
 }
 
 // cookieValues returns the cookies of the request by name.

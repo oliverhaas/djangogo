@@ -57,11 +57,8 @@ func confirmStaffLogin(f *auth.AuthenticationForm, u auth.BaseUser) error {
 // redirects; otherwise it renders the form with its errors.
 func (s *AdminSite) login(w http.ResponseWriter, r *http.Request) {
 	httpcache.AddNeverCacheHeaders(w.Header())
-	if r.Method == http.MethodPost {
-		if err := r.ParseForm(); err != nil {
-			http.Error(w, "bad form", http.StatusBadRequest)
-			return
-		}
+	if _, _, ok := postData(w, r); !ok {
+		return
 	}
 	next := s.safeRedirectTarget(r, s.indexURL())
 	if r.Method != http.MethodPost && s.HasPermission(r) {

@@ -30,9 +30,10 @@
 //	}
 //
 // BindFiles also binds the uploaded files, Django's request.FILES, which
-// files.NewUploadedFiles reads from a parsed multipart request:
+// files.ParseForm returns with the form data:
 //
-//	form := newUploadForm().BindFiles(r.PostForm, files.NewUploadedFiles(r.MultipartForm))
+//	data, uploads, err := files.ParseForm(r)
+//	form := newUploadForm().BindFiles(data, uploads)
 //
 // The generic views of package views bind the files this way. A form with a
 // file field reports IsMultipart, so the template sets the enctype.

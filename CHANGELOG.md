@@ -3110,6 +3110,15 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   unchecked, so `Clean("fõo", nil)` gave no error. The text is now converted
   as Django's `to_python` does, and text that is no boolean or float gives
   Django's `invalid` (or `invalid_nullable`) message.
+- The auth views (login, logout, password change, password reset and its
+  confirm page), the admin login and `request.POST` of the request context
+  processor ignored a multipart form body, so a multipart login failed. They
+  now read the form with `files.ParseForm`, so a form over the
+  `DATA_UPLOAD_*` limits also gets 400.
+- The admin delete view did not hold its form to the `DATA_UPLOAD_*` limits
+  without the CSRF middleware. The add, change and delete views now answer
+  a form that `files.ParseForm` refuses with 400 before anything else, and
+  read the last `_to_field` value, as Django does.
 
 ### Security
 

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/oliverhaas/djangogo/files"
 	"github.com/oliverhaas/djangogo/httpcache"
 	"github.com/oliverhaas/djangogo/orm"
 	"github.com/oliverhaas/djangogo/sessions"
@@ -86,7 +87,7 @@ func (v *PasswordResetView) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	form := NewPasswordResetForm()
 	if r.Method == http.MethodPost || r.Method == http.MethodPut {
-		if err := r.ParseForm(); err != nil {
+		if _, _, err := files.ParseForm(r); err != nil {
 			http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
 			return
 		}
@@ -257,7 +258,7 @@ func (v *PasswordResetConfirmView) serveForm(w http.ResponseWriter, r *http.Requ
 	}
 	form := NewSetPasswordForm(user)
 	if r.Method == http.MethodPost || r.Method == http.MethodPut {
-		if err := r.ParseForm(); err != nil {
+		if _, _, err := files.ParseForm(r); err != nil {
 			http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
 			return
 		}

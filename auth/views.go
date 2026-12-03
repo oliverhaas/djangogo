@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/oliverhaas/djangogo/csrf"
+	"github.com/oliverhaas/djangogo/files"
 	"github.com/oliverhaas/djangogo/forms"
 	"github.com/oliverhaas/djangogo/httpcache"
 	"github.com/oliverhaas/djangogo/orm"
@@ -296,7 +297,7 @@ func (v *LoginView) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if allowMethods(w, r, http.MethodGet, http.MethodPost, http.MethodPut, http.MethodHead) {
 		return
 	}
-	if err := r.ParseForm(); err != nil {
+	if _, _, err := files.ParseForm(r); err != nil {
 		http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
 		return
 	}
@@ -407,7 +408,7 @@ func (v *LogoutView) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if allowMethods(w, r, http.MethodPost) {
 		return
 	}
-	if err := r.ParseForm(); err != nil {
+	if _, _, err := files.ParseForm(r); err != nil {
 		http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
 		return
 	}
@@ -504,7 +505,7 @@ func (v *PasswordChangeView) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	form := newForm(u)
 	if r.Method == http.MethodPost || r.Method == http.MethodPut {
-		if err := r.ParseForm(); err != nil {
+		if _, _, err := files.ParseForm(r); err != nil {
 			http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
 			return
 		}

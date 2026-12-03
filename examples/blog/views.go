@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"github.com/oliverhaas/djangogo/csrf"
+	"github.com/oliverhaas/djangogo/files"
 	"github.com/oliverhaas/djangogo/forms"
 	"github.com/oliverhaas/djangogo/orm"
 	"github.com/oliverhaas/djangogo/templates"
@@ -51,11 +52,12 @@ func (v postDetailView) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	form := forms.FromModel(commentModel, forms.WithFields("Name", "Body"))
 
 	if r.Method == http.MethodPost {
-		if err := r.ParseForm(); err != nil {
+		data, _, err := files.ParseForm(r)
+		if err != nil {
 			http.Error(w, "bad request", http.StatusBadRequest)
 			return
 		}
-		form = form.Bind(r.PostForm)
+		form = form.Bind(data)
 		if form.IsValid() {
 			comment := &Comment{}
 			if err := forms.PopulateStruct(commentModel, form.Cleaned(), comment); err != nil {
