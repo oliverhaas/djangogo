@@ -2222,6 +2222,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - `views.SetCookie` and `views.DeleteCookie`, Django's
   `HttpResponse.set_cookie` and `delete_cookie`. Expires and Max-Age are set
   together, and an invalid cookie is an error instead of being dropped.
+- `urls.ProcessView` and `urls.ProcessException`, Django's `process_view`
+  and `process_exception` middleware hooks. A view hook runs after a
+  `urls.Router` resolves the request; an exception hook gets the error a view
+  gives to `views.ServeError`. Either can answer the request.
 
 ### Changed
 

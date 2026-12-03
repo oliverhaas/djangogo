@@ -10,6 +10,7 @@ import (
 
 	"github.com/oliverhaas/djangogo/orm"
 	"github.com/oliverhaas/djangogo/templates"
+	"github.com/oliverhaas/djangogo/urls"
 )
 
 // kindError is a sentinel error with a fixed message and an optional parent
@@ -163,10 +164,16 @@ func StatusCode(err error) int {
 // which renders 404.html, 403.html, 400.html or 500.html when the engine has
 // it and Django's default body otherwise. A 500 is logged with its cause,
 // which is never shown to the client. The engine may be nil.
+//
+// In a view of a urls.Router, the hooks of urls.ProcessException get err
+// first, and the page is written only when none of them writes the response.
 func ServeError(w http.ResponseWriter, r *http.Request, e *templates.Engine, err error) {
 	var written *writtenError
 	if errors.As(err, &written) {
 		// Render already answered with the 500 page and logged the cause.
+		return
+	}
+	if urls.HandleException(w, r, err) {
 		return
 	}
 	var pageErr error

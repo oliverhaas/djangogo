@@ -168,7 +168,7 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		for _, rv := range m.raw {
 			req.SetPathValue(rv.name, rv.value)
 		}
-		m.Handler.ServeHTTP(w, req)
+		serveView(w, req, m)
 		return
 	}
 	if len(allowed) > 0 {
