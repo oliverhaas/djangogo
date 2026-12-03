@@ -300,6 +300,51 @@ func TestMixingArgsAndKwargs(t *testing.T) {
 	}
 }
 
+// withScriptPrefix sets the script prefix for the test, Django's
+// override_script_prefix.
+func withScriptPrefix(t *testing.T, prefix string) {
+	t.Helper()
+	urls.SetScriptPrefix(prefix)
+	t.Cleanup(urls.ClearScriptPrefix)
+}
+
+// TestReverseScriptPrefix reverses under script prefixes with characters that
+// need care: they are percent-encoded with the path, as in Django.
+//
+// Ported from Django: tests/urlpatterns_reverse/tests.py::URLPatternReverse.test_prefix_braces
+// Ported from Django: tests/urlpatterns_reverse/tests.py::URLPatternReverse.test_prefix_parenthesis
+// Ported from Django: tests/urlpatterns_reverse/tests.py::URLPatternReverse.test_prefix_format_char
+// Ported from Django: tests/urlpatterns_reverse/tests.py::URLPatternReverse.test_non_urlsafe_prefix_with_args
+// Ported from Django: tests/urlpatterns_reverse/tests.py::URLPatternReverse.test_script_name_escaping
+func TestReverseScriptPrefix(t *testing.T) {
+	for _, tc := range []struct {
+		prefix, name string
+		args         []any
+		want         string
+	}{
+		{"/{{invalid}}/", "non_path_include", nil, "/%7B%7Binvalid%7D%7D/includes/non_path_include/"},
+		// Parentheses are allowed and are not escaped.
+		{"/bogus)/", "non_path_include", nil, "/bogus)/includes/non_path_include/"},
+		{"/(bogus)/", "non_path_include", nil, "/(bogus)/includes/non_path_include/"},
+		{"/bump%20map/", "non_path_include", nil, "/bump%2520map/includes/non_path_include/"},
+		// Django ticket 20022, adjusted for 24013 because ~ is an unreserved
+		// character: % is escaped.
+		{"/%7Eme/", "places", []any{1}, "/%257Eme/places/1/"},
+		{"/script:name/", "optional", []any{"foo:bar"}, "/script:name/optional/foo:bar/"},
+	} {
+		t.Run(tc.prefix, func(t *testing.T) {
+			withScriptPrefix(t, tc.prefix)
+			got, err := reverseURLs().Reverse(tc.name, tc.args...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tc.want {
+				t.Errorf("Reverse(%q) = %q, want %q", tc.name, got, tc.want)
+			}
+		})
+	}
+}
+
 // TestReverseMessages checks the texts of NoReverseMatch.
 //
 // Ported from Django: tests/urlpatterns_reverse/tests.py::URLPatternReverse.test_patterns_reported

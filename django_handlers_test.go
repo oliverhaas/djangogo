@@ -268,5 +268,6 @@ func TestBadRequestInViewReturns400(t *testing.T) {
 // No Go counterpart: tests/handlers/tests.py::AsyncHandlerRequestTests.
 // Go has no ASGI handler: test_sync_view, test_async_view,
 // test_suspiciousop_in_view_returns_400, test_bad_request_in_view_returns_400,
-// test_no_response, test_unawaited_response, test_root_path,
-// test_force_script_name, test_sync_streaming and test_async_streaming.
+// test_no_response, test_unawaited_response, test_sync_streaming and
+// test_async_streaming. test_root_path is ported in the urls package,
+// test_force_script_name in script_prefix_test.go.

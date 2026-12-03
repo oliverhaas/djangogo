@@ -88,7 +88,7 @@ func (h *atomicView) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case err == nil || errors.Is(err, errViewFailed):
 		buf.send()
 	case buf.sent:
-		reqlog.Response(r, http.StatusInternalServerError, err, "Internal Server Error: %s", r.URL.Path)
+		reqlog.Response(r, http.StatusInternalServerError, err, "Internal Server Error: %s", urls.RequestPath(r))
 	default:
 		views.ServeError(w, r, h.app.Templates, err)
 	}

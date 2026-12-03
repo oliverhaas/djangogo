@@ -158,6 +158,11 @@ type Settings struct {
 	// AppendSlash redirects a URL without a trailing slash to the one with it
 	// when only that one resolves (APPEND_SLASH, default true).
 	AppendSlash bool `env:"APPEND_SLASH"`
+	// ForceScriptName is the path under which the site is served, such as
+	// "/app" (FORCE_SCRIPT_NAME, default unset). Reversed URLs start with it,
+	// a request path loses it before routing, and Django's request.path
+	// (urls.RequestPath) has it.
+	ForceScriptName string `env:"FORCE_SCRIPT_NAME"`
 	// Ignorable404URLs lists the URLs whose 404 sends no mail to the
 	// managers with Application.BrokenLinkEmails (IGNORABLE_404_URLS). A
 	// pattern matches anywhere in the path with the query string.

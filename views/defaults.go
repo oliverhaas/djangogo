@@ -109,7 +109,7 @@ func errorPage(
 // Nothing is written when an error is returned.
 func NotFoundPage(w http.ResponseWriter, r *http.Request, e *templates.Engine, err error, templateName string) error {
 	ctx := map[string]any{
-		"request_path": quotePath(r.URL.Path),
+		"request_path": quotePath(urls.RequestPath(r)),
 		"exception":    exceptionMessage(err, notFoundName(err)),
 	}
 	return errorPage(w, r, e, http.StatusNotFound, templateName, error404TemplateName, ctx, true,

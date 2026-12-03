@@ -10,6 +10,7 @@ import (
 
 	"github.com/oliverhaas/djangogo/internal/reqlog"
 	"github.com/oliverhaas/djangogo/orm"
+	"github.com/oliverhaas/djangogo/urls"
 )
 
 // modelTypeName returns the Go type name of T without pointer and type
@@ -63,7 +64,7 @@ func GetListOr404[T any](ctx context.Context, qs *orm.QuerySet[T], pairs ...any)
 // the permitted methods, Django's HttpResponseNotAllowed. The rejected request
 // is logged as a warning, as Django does.
 func NotAllowed(w http.ResponseWriter, r *http.Request, permitted ...string) {
-	reqlog.Response(r, http.StatusMethodNotAllowed, nil, "Method Not Allowed (%s): %s", r.Method, r.URL.Path)
+	reqlog.Response(r, http.StatusMethodNotAllowed, nil, "Method Not Allowed (%s): %s", r.Method, urls.RequestPath(r))
 	w.Header().Set("Allow", strings.Join(permitted, ", "))
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusMethodNotAllowed)

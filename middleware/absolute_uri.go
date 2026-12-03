@@ -6,14 +6,17 @@ import (
 	"strings"
 
 	"github.com/oliverhaas/djangogo/internal/iri"
+	"github.com/oliverhaas/djangogo/urls"
 )
 
-// FullPath is Django's HttpRequest.get_full_path: the path of r, escaped as
-// Django's escape_uri_path escapes it, and the query string of r. With
+// FullPath is Django's HttpRequest.get_full_path: the path of r with its
+// script name (urls.RequestPath), escaped as Django's escape_uri_path escapes
+// it, and the query string of r. With
 // forceAppendSlash a path that does not end in a slash gains one.
 func FullPath(r *http.Request, forceAppendSlash bool) string {
-	full := iri.Quote(r.URL.Path, "/:@&+$,!*'()")
-	if forceAppendSlash && !strings.HasSuffix(r.URL.Path, "/") {
+	path := urls.RequestPath(r)
+	full := iri.Quote(path, "/:@&+$,!*'()")
+	if forceAppendSlash && !strings.HasSuffix(path, "/") {
 		full += "/"
 	}
 	if r.URL.RawQuery != "" {
@@ -41,7 +44,7 @@ func BuildAbsoluteURI(r *http.Request, location string, secure bool) string {
 	if scheme != "" && netloc != "" {
 		return iri.ToURI(location)
 	}
-	base := &url.URL{Scheme: "http", Host: r.Host, Path: r.URL.Path}
+	base := &url.URL{Scheme: "http", Host: r.Host, Path: urls.RequestPath(r)}
 	if secure {
 		base.Scheme = "https"
 	}

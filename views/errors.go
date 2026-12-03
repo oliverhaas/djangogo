@@ -218,7 +218,7 @@ func ServeError(w http.ResponseWriter, r *http.Request, e *templates.Engine, err
 			pageErr = NotFoundPage(w, r, e, err, "")
 		}
 	case http.StatusForbidden:
-		reqlog.Response(r, http.StatusForbidden, err, "Forbidden (Permission denied): %s", r.URL.Path)
+		reqlog.Response(r, http.StatusForbidden, err, "Forbidden (Permission denied): %s", urls.RequestPath(r))
 		pageErr = PermissionDeniedPage(w, r, e, err, "")
 	case http.StatusBadRequest:
 		logBadRequest(r, err)
@@ -240,7 +240,7 @@ func ServeError(w http.ResponseWriter, r *http.Request, e *templates.Engine, err
 	if pageErr != nil {
 		// The error template itself is broken. Answer with the plain 500 body
 		// instead of leaving the response empty.
-		reqlog.Log(r, http.StatusInternalServerError, pageErr, "Internal Server Error: %s", r.URL.Path)
+		reqlog.Log(r, http.StatusInternalServerError, pageErr, "Internal Server Error: %s", urls.RequestPath(r))
 		writeHTML(w, http.StatusInternalServerError, defaultErrorPage("Server Error (500)", ""))
 	}
 }
@@ -248,5 +248,5 @@ func ServeError(w http.ResponseWriter, r *http.Request, e *templates.Engine, err
 // logServerError logs the cause of a 500 response. The client only sees the
 // generic page, so the log is the one place the cause is recorded.
 func logServerError(r *http.Request, err error) {
-	reqlog.Response(r, http.StatusInternalServerError, err, "Internal Server Error: %s", r.URL.Path)
+	reqlog.Response(r, http.StatusInternalServerError, err, "Internal Server Error: %s", urls.RequestPath(r))
 }

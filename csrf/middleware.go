@@ -11,6 +11,7 @@ import (
 	"github.com/oliverhaas/djangogo/httpcache"
 	"github.com/oliverhaas/djangogo/internal/reqlog"
 	"github.com/oliverhaas/djangogo/sessions"
+	"github.com/oliverhaas/djangogo/urls"
 )
 
 // failureMessage is the body of the default answer to a rejected request, the
@@ -198,7 +199,7 @@ func (c *config) serve(w http.ResponseWriter, r *http.Request, next http.Handler
 			if status == 0 {
 				status = http.StatusOK
 			}
-			reqlog.Response(r, status, nil, "Forbidden (%s): %s", reason, r.URL.Path)
+			reqlog.Response(r, status, nil, "Forbidden (%s): %s", reason, urls.RequestPath(r))
 			return
 		}
 	}

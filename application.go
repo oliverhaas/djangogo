@@ -1,6 +1,7 @@
 package djangogo
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -150,6 +151,9 @@ func New(settings conf.Settings, appConfigs ...apps.Config) (*Application, error
 	if err := s.Check(); err != nil {
 		return nil, err
 	}
+	// Reverse puts the script prefix in front of every URL, in requests and in
+	// commands, as django.setup() sets it.
+	urls.SetScriptPrefix(cmp.Or(s.ForceScriptName, "/"))
 
 	appReg := apps.NewRegistry()
 	for _, c := range appConfigs {
@@ -422,7 +426,8 @@ func (a *Application) buildHandler() error {
 }
 
 // compose sets Handler to the default stack and the project middleware
-// around the root handler, and the request signals around everything. With
+// around the root handler, the request signals around them, and outermost
+// the script name of ForceScriptName, which strips it from the path. With
 // ATOMIC_REQUESTS the views run in their transactions inside all
 // middleware, as in Django.
 func (a *Application) compose() {
@@ -431,7 +436,7 @@ func (a *Application) compose() {
 	if atomic := a.atomicViews(); atomic != nil {
 		root = atomic(root)
 	}
-	a.Handler = a.requestSignals(middleware.Chain(mws...)(root))
+	a.Handler = urls.WithScriptName(a.Settings.ForceScriptName)(a.requestSignals(middleware.Chain(mws...)(root)))
 }
 
 // defaultMiddleware returns the default middleware stack, outermost first, in

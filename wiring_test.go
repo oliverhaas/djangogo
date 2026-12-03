@@ -60,6 +60,7 @@ func newWiredAppErr(t *testing.T, s conf.Settings, configs ...apps.Config) (*App
 	t.Cleanup(files.Configure(files.CurrentConfig()))
 	t.Cleanup(sites.Configure(sites.CurrentConfig()))
 	t.Cleanup(views.Configure(views.CurrentConfig()))
+	t.Cleanup(urls.ClearScriptPrefix)
 	if s.SecretKey == "" {
 		s.SecretKey = "k"
 	}

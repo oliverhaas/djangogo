@@ -241,12 +241,12 @@ func (rt *Router) PathWithSlash(r *http.Request) (string, error) {
 }
 
 // fullPathWithSlash is get_full_path_with_slash of Django's CommonMiddleware:
-// the path of r with a slash appended and the query string of r, encoded as
-// middleware.FullPath encodes them. Leading double slashes are escaped so
+// the path of r (RequestPath) with a slash appended and the query string of
+// r, encoded as middleware.FullPath encodes them. Leading double slashes are escaped so
 // that the redirect cannot leave the site. With Debug, a request that carries
 // a body gets an error instead.
 func (rt *Router) fullPathWithSlash(r *http.Request) (string, error) {
-	target := escapeLeadingSlashes(iri.Quote(r.URL.Path, "/:@&+$,!*'()") + "/")
+	target := escapeLeadingSlashes(iri.Quote(RequestPath(r), "/:@&+$,!*'()") + "/")
 	if r.URL.RawQuery != "" {
 		target += "?" + iri.ToURI(r.URL.RawQuery)
 	}

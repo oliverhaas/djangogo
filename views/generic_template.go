@@ -7,6 +7,7 @@ import (
 
 	"github.com/oliverhaas/djangogo/internal/reqlog"
 	"github.com/oliverhaas/djangogo/templates"
+	"github.com/oliverhaas/djangogo/urls"
 )
 
 // TemplateView renders a template, Django's TemplateView. It answers GET and
@@ -105,7 +106,7 @@ func (v RedirectView) redirect(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if target == "" {
-		reqlog.Response(r, http.StatusGone, nil, "Gone: %s", r.URL.Path)
+		reqlog.Response(r, http.StatusGone, nil, "Gone: %s", urls.RequestPath(r))
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(http.StatusGone)
 		return nil

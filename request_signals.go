@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/oliverhaas/djangogo/urls"
 	"github.com/oliverhaas/djangogo/views"
 )
 
@@ -23,7 +24,7 @@ func (a *Application) requestSignals(next http.Handler) http.Handler {
 			// the request.
 			if err := a.RequestFinished.Send(context.WithoutCancel(r.Context()), r); err != nil {
 				slog.ErrorContext(r.Context(), "djangogo: a request_finished receiver failed",
-					"error", err, "path", r.URL.Path)
+					"error", err, "path", urls.RequestPath(r))
 			}
 		}()
 		next.ServeHTTP(w, r)

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/oliverhaas/djangogo/internal/reqlog"
+	"github.com/oliverhaas/djangogo/urls"
 )
 
 // CheckPreconditions evaluates the preconditions of r against the ETag and the
@@ -148,5 +149,5 @@ func replaceHeader(h, base http.Header, keep []string) {
 // logPreconditionFailed logs a 412 response the way Django's log_response
 // does: a warning with the status attached.
 func logPreconditionFailed(r *http.Request) {
-	reqlog.Response(r, http.StatusPreconditionFailed, nil, "Precondition Failed: %s", r.URL.Path)
+	reqlog.Response(r, http.StatusPreconditionFailed, nil, "Precondition Failed: %s", urls.RequestPath(r))
 }

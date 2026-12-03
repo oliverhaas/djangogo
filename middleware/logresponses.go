@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/oliverhaas/djangogo/internal/reqlog"
+	"github.com/oliverhaas/djangogo/urls"
 )
 
 // LogResponses logs every response with a status of 400 or more with the
@@ -35,7 +36,7 @@ func LogResponses() func(http.Handler) http.Handler {
 			if reason == "" {
 				reason = "Unknown Status Code"
 			}
-			reqlog.Response(r, status, nil, "%s: %s", reason, r.URL.Path)
+			reqlog.Response(r, status, nil, "%s: %s", reason, urls.RequestPath(r))
 		})
 	}
 }

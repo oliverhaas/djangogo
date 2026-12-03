@@ -11,6 +11,7 @@ import (
 	"github.com/oliverhaas/djangogo/internal/reqlog"
 	"github.com/oliverhaas/djangogo/orm"
 	"github.com/oliverhaas/djangogo/sessions"
+	"github.com/oliverhaas/djangogo/urls"
 )
 
 // Template names of the password reset views, as in Django.
@@ -366,5 +367,5 @@ func templateOr(name, fallback string) string {
 // logServerError logs err, the cause of a 500 response, as Django's
 // django.request logger does for an exception in a view.
 func logServerError(r *http.Request, err error) {
-	reqlog.Response(r, http.StatusInternalServerError, err, "Internal Server Error: %s", r.URL.Path)
+	reqlog.Response(r, http.StatusInternalServerError, err, "Internal Server Error: %s", urls.RequestPath(r))
 }

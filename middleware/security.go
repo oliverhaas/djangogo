@@ -5,9 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/oliverhaas/djangogo/urls"
 )
 
 // SecurityOptions configures the Security middleware. Every field is the
@@ -137,9 +140,10 @@ func (s *security) wrap(next http.Handler) http.Handler {
 }
 
 // exempt reports whether the path of the request matches a RedirectExempt
-// pattern. Like Django it searches the path without its leading slashes.
+// pattern. Like Django it searches the path (urls.RequestPath) without its
+// leading slashes.
 func (s *security) exempt(r *http.Request) bool {
-	path := strings.TrimLeft(r.URL.Path, "/")
+	path := strings.TrimLeft(urls.RequestPath(r), "/")
 	for _, re := range s.redirectExempt {
 		if re.MatchString(path) {
 			return true
@@ -172,6 +176,7 @@ func (s *security) redirect(w http.ResponseWriter, r *http.Request) {
 	if !strings.HasPrefix(path, "/") {
 		path = "/" + path
 	}
+	path = (&url.URL{Path: strings.TrimSuffix(urls.ScriptName(r), "/")}).EscapedPath() + path
 	target := "https://" + host + path
 	if r.URL.RawQuery != "" {
 		target += "?" + r.URL.RawQuery

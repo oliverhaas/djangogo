@@ -62,10 +62,10 @@ func logBadRequest(r *http.Request, err error) {
 		return
 	}
 	if errors.Is(err, files.ErrMultiPartParser) {
-		reqlog.Response(r, http.StatusBadRequest, err, "Bad request (Unable to parse request body): %s", r.URL.Path)
+		reqlog.Response(r, http.StatusBadRequest, err, "Bad request (Unable to parse request body): %s", urls.RequestPath(r))
 		return
 	}
-	reqlog.Response(r, http.StatusBadRequest, err, "%s: %s", err.Error(), r.URL.Path)
+	reqlog.Response(r, http.StatusBadRequest, err, "%s: %s", err.Error(), urls.RequestPath(r))
 }
 
 // technicalErrorPage writes the technical 500 page for err with status, for

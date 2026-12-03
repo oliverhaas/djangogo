@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/oliverhaas/djangogo/internal/reqlog"
+	"github.com/oliverhaas/djangogo/urls"
 )
 
 // RecoverOptions configures the Recover middleware.
@@ -267,7 +268,7 @@ func (rc *recoverer) log(r *http.Request, what string, report *panicReport) {
 	reqlog.MarkLogged(r)
 	path := ""
 	if r.URL != nil {
-		path = r.URL.Path
+		path = urls.RequestPath(r)
 	}
 
 	var b bytes.Buffer

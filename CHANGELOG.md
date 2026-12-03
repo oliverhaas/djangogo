@@ -2281,6 +2281,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   request_started and request_finished signals. An error of a
   request_started receiver gives a 500; one of a request_finished receiver
   is logged.
+- FORCE_SCRIPT_NAME (`conf.Settings.ForceScriptName`): reversed URLs,
+  redirects and response logs start with it; routing strips it from the
+  request path. New `urls.SetScriptPrefix`, `urls.ScriptPrefix`,
+  `urls.WithScriptName`, `urls.ScriptName` and `urls.RequestPath`
+  (Django's `request.path`).
 
 ### Changed
 

@@ -45,7 +45,7 @@ func requestView(r *http.Request) map[string]any {
 		scheme = "https"
 	}
 	return map[string]any{
-		"path":          r.URL.Path,
+		"path":          urls.RequestPath(r),
 		"path_info":     r.URL.Path,
 		"method":        r.Method,
 		"scheme":        scheme,

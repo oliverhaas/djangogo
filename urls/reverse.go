@@ -231,7 +231,7 @@ func (rt *Router) possibilities(viewname, currentApp string) (view string, poss 
 // order, or one Kwargs (or map[string]any) with named values; the two cannot
 // be mixed. A CurrentApp argument sets the current application. The values are
 // written with the route's converters and percent-encoded the way Django
-// encodes them.
+// encodes them. The URL starts with the script prefix (see SetScriptPrefix).
 //
 // Several routes may share a name. The one that fits the arguments is used:
 // the number of positional arguments, or the names of the keyword arguments,
@@ -269,7 +269,9 @@ func (rt *Router) ReverseWith(name string, opts ReverseOptions) (string, error) 
 	}
 	for _, p := range poss {
 		for i := range p.forms {
-			if u, ok := p.build(&p.forms[i], opts.Args, opts.Kwargs); ok {
+			if path, ok := p.build(&p.forms[i], opts.Args, opts.Kwargs); ok {
+				// The script prefix is encoded with the path, as in Django.
+				u := escapeLeadingSlashes(quotePath(strings.TrimSuffix(ScriptPrefix(), "/") + path))
 				if q := opts.Query.Encode(); q != "" {
 					u += "?" + q
 				}
@@ -299,9 +301,9 @@ func (rt *Router) ReverseWith(name string, opts ReverseOptions) (string, error) 
 		view, argMsg, len(patterns), pyList(patterns))
 }
 
-// build fills one reverse form with the arguments and returns the encoded URL
-// when the arguments fit the route. It is the body of the loop in Django's
-// URLResolver._reverse_with_prefix.
+// build fills one reverse form with the arguments and returns the path, not
+// yet encoded, when the arguments fit the route. It is the body of the loop in
+// Django's URLResolver._reverse_with_prefix.
 func (p *possibility) build(form *revForm, args []any, kwargs Kwargs) (string, bool) {
 	var subs map[string]any
 	if len(args) > 0 {
@@ -367,7 +369,7 @@ func (p *possibility) build(form *revForm, args []any, kwargs Kwargs) (string, b
 	if p.check == nil || !p.check.MatchString(candidate) {
 		return "", false
 	}
-	return escapeLeadingSlashes(quotePath(candidate)), true
+	return candidate, true
 }
 
 // quotePath percent-encodes a path as Django's reverse does: Python's
