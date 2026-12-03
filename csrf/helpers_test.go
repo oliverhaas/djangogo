@@ -81,6 +81,8 @@ type request struct {
 	origin, referer *string
 	// brokenBody makes reading the body fail.
 	brokenBody bool
+	// form holds form fields sent besides postToken.
+	form url.Values
 }
 
 // str returns a pointer to s, for the optional fields of request.
@@ -147,8 +149,15 @@ func (h *harness) do(q request, view http.Handler) *result {
 	switch {
 	case q.brokenBody:
 		body = failingReader{}
-	case q.postToken != "":
-		body = strings.NewReader(url.Values{csrf.FormField: {q.postToken}}.Encode())
+	case q.postToken != "" || q.form != nil:
+		form := url.Values{}
+		for name, values := range q.form {
+			form[name] = values
+		}
+		if q.postToken != "" {
+			form.Set(csrf.FormField, q.postToken)
+		}
+		body = strings.NewReader(form.Encode())
 	}
 	req := httptest.NewRequest(q.method, "/", body)
 	if q.method == http.MethodPost {

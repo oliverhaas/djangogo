@@ -2247,6 +2247,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `files.ParseForm` refuses a form over them with `files.ErrRequestDataTooBig`,
   `ErrTooManyFieldsSent` or `ErrTooManyFilesSent`, which views answer with
   400. New `files.ReadBody` is Django's `request.body` with the size limit.
+- `files.ReadBody` returns a url-encoded body after `files.ParseForm` read
+  it, as Django keeps `request.body`. After a multipart parse it gives
+  `files.ErrRawPostData`. A failed read of the body wraps
+  `files.ErrUnreadablePost`. A url-encoded form with a charset other than
+  UTF-8 gives `files.ErrNonUTF8Form`, which views answer with 400.
 
 ### Changed
 
@@ -2642,6 +2647,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   saves every field. It skips the save, without a query and without
   `PreSave` and `PostSave` handlers, as Django's `save(update_fields=[])`
   does. Leave out `UpdateFields` to save every field.
+- The CSRF middleware reads the form token with `files.ParseForm`. A form
+  over the `DATA_UPLOAD_*` limits gets 400 before the view, and the view can
+  still read the body with `files.ReadBody`. `files.ParseForm` no longer
+  parses a multipart body of a GET or DELETE request.
 
 ### Fixed
 

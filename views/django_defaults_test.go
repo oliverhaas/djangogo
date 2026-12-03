@@ -216,6 +216,7 @@ func TestServeErrorMapping(t *testing.T) {
 		{"request data too big", fmt.Errorf("form: %w", files.ErrRequestDataTooBig), 400, "<h1>Bad Request (400)</h1>"},
 		{"too many fields", files.ErrTooManyFieldsSent, 400, "<h1>Bad Request (400)</h1>"},
 		{"too many files", files.ErrTooManyFilesSent, 400, "<h1>Bad Request (400)</h1>"},
+		{"non-UTF-8 form", files.ErrNonUTF8Form, 400, "<h1>Bad Request (400)</h1>"},
 		{"improperly configured", views.ErrImproperlyConfigured, 500, "<h1>Server Error (500)</h1>"},
 		{"other", errors.New("database is on fire"), 500, "<h1>Server Error (500)</h1>"},
 	}

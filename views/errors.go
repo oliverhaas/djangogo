@@ -143,9 +143,9 @@ func NotFoundHandler(e *templates.Engine) http.Handler {
 // StatusCode returns the HTTP status an error maps to: 404 for ErrNotFound and
 // orm.ErrDoesNotExist, 403 for ErrPermissionDenied, 400 for ErrBadRequest and
 // its kinds (ErrSuspiciousOperation, ErrDisallowedRedirect) and for the
-// request limits of the files package (files.ErrRequestDataTooBig,
-// files.ErrTooManyFieldsSent, files.ErrTooManyFilesSent), and 500 for
-// everything else.
+// form errors of the files package (files.ErrRequestDataTooBig,
+// files.ErrTooManyFieldsSent, files.ErrTooManyFilesSent,
+// files.ErrNonUTF8Form), and 500 for everything else.
 func StatusCode(err error) int {
 	switch {
 	case errors.Is(err, ErrNotFound), errors.Is(err, orm.ErrDoesNotExist):
@@ -153,7 +153,8 @@ func StatusCode(err error) int {
 	case errors.Is(err, ErrPermissionDenied):
 		return http.StatusForbidden
 	case errors.Is(err, ErrBadRequest), errors.Is(err, files.ErrRequestDataTooBig),
-		errors.Is(err, files.ErrTooManyFieldsSent), errors.Is(err, files.ErrTooManyFilesSent):
+		errors.Is(err, files.ErrTooManyFieldsSent), errors.Is(err, files.ErrTooManyFilesSent),
+		errors.Is(err, files.ErrNonUTF8Form):
 		return http.StatusBadRequest
 	default:
 		return http.StatusInternalServerError

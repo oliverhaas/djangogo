@@ -2,10 +2,12 @@ package csrf
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/oliverhaas/djangogo/files"
 	"github.com/oliverhaas/djangogo/httpcache"
 	"github.com/oliverhaas/djangogo/sessions"
 )
@@ -171,11 +173,18 @@ func (c *config) middleware(reject bool) func(http.Handler) http.Handler {
 
 // serve checks r unless a CSRF middleware accepted it already, and passes it
 // on to next or, with reject, to the FailureHandler (Django's process_view).
-// A handler marked with Exempt passes without being marked as accepted.
+// A handler marked with Exempt passes without being marked as accepted. Form
+// data that files.ParseForm refuses, such as a form over the DATA_UPLOAD_*
+// limits, is answered with 400, as Django answers the error that
+// request.POST raises in process_view.
 func (c *config) serve(w http.ResponseWriter, r *http.Request, next http.Handler, st *state, reject bool) {
 	exempt := c.Resolve != nil && IsExempt(c.Resolve(r))
 	if !st.done && !exempt {
-		switch reason := c.check(r, st.requestSecret, st.formatReason); {
+		reason, err := c.check(r, st.requestSecret, st.formatReason)
+		switch {
+		case err != nil:
+			http.Error(w, "Bad Request (400)", http.StatusBadRequest)
+			return
 		case reason == "":
 			st.done = true
 		case reject:
@@ -222,13 +231,13 @@ var safeMethods = map[string]bool{
 
 // check decides whether the request may pass (Django's process_view). It
 // returns the reason for a rejection, or "".
-func (c *config) check(r *http.Request, secret, formatReason string) string {
+func (c *config) check(r *http.Request, secret, formatReason string) (string, error) {
 	if safeMethods[r.Method] || enforcementSkipped(r.Context()) {
-		return ""
+		return "", nil
 	}
 	if _, ok := r.Header["Origin"]; ok {
 		if reason := c.checkOrigin(r); reason != "" {
-			return reason
+			return reason, nil
 		}
 	} else if c.IsSecure(r) {
 		// Without an Origin header the token alone would let a network
@@ -236,42 +245,50 @@ func (c *config) check(r *http.Request, secret, formatReason string) string {
 		// forge a request to the HTTPS site. The strict Referer check closes
 		// that hole.
 		if reason := c.checkReferer(r); reason != "" {
-			return reason
+			return reason, nil
 		}
 	}
 	return c.checkToken(r, secret, formatReason)
 }
 
 // checkToken compares the token of the request with the secret (Django's
-// _check_token).
-func (c *config) checkToken(r *http.Request, secret, formatReason string) string {
+// _check_token). The form token is read with files.ParseForm, whose error it
+// returns; a body that cannot be read has no form token, as in Django.
+func (c *config) checkToken(r *http.Request, secret, formatReason string) (string, error) {
 	if formatReason != "" {
-		return "CSRF cookie " + formatReason + "."
+		return "CSRF cookie " + formatReason + ".", nil
 	}
 	if secret == "" {
-		return ReasonNoCSRFCookie
+		return ReasonNoCSRFCookie, nil
 	}
 
 	token, source := "", "POST"
 	if r.Method == http.MethodPost {
-		token = r.PostFormValue(FormField)
+		values, _, err := files.ParseForm(r)
+		switch {
+		case errors.Is(err, files.ErrUnreadablePost):
+		case err != nil:
+			return "", err
+		default:
+			token = values.Get(FormField)
+		}
 	}
 	if token == "" {
 		name := http.CanonicalHeaderKey(c.HeaderName)
 		values, ok := r.Header[name]
 		if !ok || len(values) == 0 {
-			return ReasonCSRFTokenMissing
+			return ReasonCSRFTokenMissing, nil
 		}
 		token, source = values[0], "the '"+name+"' HTTP header"
 	}
 
 	if reason := checkFormat(token); reason != "" {
-		return "CSRF token from " + source + " " + reason + "."
+		return "CSRF token from " + source + " " + reason + ".", nil
 	}
 	if !tokenMatches(token, secret) {
-		return "CSRF token from " + source + " incorrect."
+		return "CSRF token from " + source + " incorrect.", nil
 	}
-	return ""
+	return "", nil
 }
 
 // responseWriter sends the secret to the browser before the response headers
