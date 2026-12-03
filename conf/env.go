@@ -62,8 +62,10 @@ func (e *envSource) replay(v reflect.Value, path string) []error {
 // unset, from DATABASE_URL, the name hosting platforms set; see
 // ParseDatabaseURL for the syntax. Every other alias of Databases is read from
 // prefix+"DATABASE_URL_"+ALIAS, the alias in upper case: DATABASE_URL_REPLICA
-// replaces Databases["replica"]. Only an alias that the code declares is read,
-// so the environment cannot add a database that nothing uses.
+// replaces the driver and the DSN of Databases["replica"]. Only an alias that
+// the code declares is read, so the environment cannot add a database that
+// nothing uses. The other fields of a database, such as AtomicRequests, keep
+// the values of the code.
 //
 // A variable that is set but malformed is an error that names the variable,
 // for example `conf: DJANGOGO_DEBUG: invalid boolean "maybe"`, and its field
@@ -102,8 +104,9 @@ func FromEnv(prefix string) (Settings, error) {
 	return s, err
 }
 
-// overlayDatabases replaces the default database with the one DATABASE_URL
-// names and every other alias with the one its DATABASE_URL_<ALIAS> names.
+// overlayDatabases replaces the driver and the DSN of the default database
+// with those DATABASE_URL names, and those of every other alias with those its
+// DATABASE_URL_<ALIAS> names.
 func (s *Settings) overlayDatabases(src *envSource) []error {
 	var errs []error
 	found := make(map[string]Database)
@@ -137,11 +140,18 @@ func (s *Settings) overlayDatabases(src *envSource) []error {
 	// not written to.
 	databases := make(map[string]Database, len(s.Databases)+len(found))
 	maps.Copy(databases, s.Databases)
-	maps.Copy(databases, found)
-	s.Databases = databases
-	if db, ok := found[DefaultDatabaseAlias]; ok {
-		s.Database = db
+	for alias, url := range found {
+		db := s.Databases[alias]
+		if alias == DefaultDatabaseAlias {
+			db = s.DefaultDatabase()
+		}
+		db.Driver, db.DSN = url.Driver, url.DSN
+		databases[alias] = db
+		if alias == DefaultDatabaseAlias {
+			s.Database = db
+		}
 	}
+	s.Databases = databases
 	s.syncDatabases()
 	return errs
 }

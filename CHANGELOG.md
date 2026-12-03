@@ -2272,6 +2272,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   the default slog logger: "Not Found: /path" as a warning, "Internal Server
   Error: /path" as an error. `middleware.LogResponses`, the outermost
   middleware of the default stack, does this.
+- ATOMIC_REQUESTS: with `conf.Database.AtomicRequests`, each view runs in a
+  transaction. A returned error or a panic rolls it back; a failed commit
+  gives a 500. `orm.NonAtomicRequests` exempts a view. Also new:
+  `orm.DB.InAtomicBlock`, `urls.WrapViews`, `views.TrackErrors`.
+  `DATABASE_URL` keeps the other options of the database in code.
 
 ### Changed
 

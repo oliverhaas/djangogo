@@ -414,10 +414,15 @@ func (a *Application) buildHandler() error {
 }
 
 // compose sets Handler to the default stack and the project middleware
-// around the root handler.
+// around the root handler. With ATOMIC_REQUESTS the views run in their
+// transactions inside all middleware, as in Django.
 func (a *Application) compose() {
 	mws := append(slices.Clone(a.stack), a.project...)
-	a.Handler = middleware.Chain(mws...)(a.root)
+	root := a.root
+	if atomic := a.atomicViews(); atomic != nil {
+		root = atomic(root)
+	}
+	a.Handler = middleware.Chain(mws...)(root)
 }
 
 // defaultMiddleware returns the default middleware stack, outermost first, in

@@ -198,7 +198,9 @@ func StatusCode(err error) int {
 //
 // In a view of a urls.Router, the hooks of urls.ProcessException get err
 // first, and the page is written only when none of them writes the response.
+// TrackErrors records err for r, also when a hook handles it.
 func ServeError(w http.ResponseWriter, r *http.Request, e *templates.Engine, err error) {
+	noteError(r, err)
 	var written *writtenError
 	if errors.As(err, &written) {
 		// Render already answered with the 500 page and logged the cause.

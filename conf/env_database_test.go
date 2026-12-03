@@ -148,3 +148,28 @@ func TestApplyEnvDatabaseAliases(t *testing.T) {
 		"broken":    {Driver: conf.DriverSQLite, DSN: "broken.db"},
 	})
 }
+
+// A database URL replaces the driver and the DSN of a database; the other
+// fields keep the values of the code.
+//
+// No Django test exists: Django reads no database URL.
+func TestApplyEnvDatabaseURLKeepsOptions(t *testing.T) {
+	s := conf.Defaults()
+	s.Database = conf.Database{DSN: "code.db", AtomicRequests: true}
+	s.Databases = map[string]conf.Database{
+		"replica": {DSN: "replica.db", AtomicRequests: true},
+	}
+	err := s.ApplyEnvFunc("P_", mapEnv(map[string]string{
+		"P_DATABASE_URL":         "postgres://db.example/app",
+		"P_DATABASE_URL_REPLICA": "sqlite:///env.db",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := conf.Database{Driver: conf.DriverPostgres, DSN: "postgres://db.example/app", AtomicRequests: true}
+	djangotest.AssertEqual(t, s.Database, want)
+	djangotest.AssertEqual(t, s.Databases, map[string]conf.Database{
+		"default": want,
+		"replica": {Driver: conf.DriverSQLite, DSN: "env.db", AtomicRequests: true},
+	})
+}

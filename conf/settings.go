@@ -389,6 +389,11 @@ type Database struct {
 	// DSN is the driver-specific connection string: a SQLite file name or
 	// "file:" URI, or a PostgreSQL URL or keyword string.
 	DSN string
+	// AtomicRequests runs the view of every request in a transaction on this
+	// database (ATOMIC_REQUESTS): the transaction commits when the view
+	// succeeds and rolls back when it returns an error or panics. A failed
+	// commit answers with a 500. orm.NonAtomicRequests exempts a view.
+	AtomicRequests bool
 }
 
 // Templates configures the template engine (an entry of Django's TEMPLATES).

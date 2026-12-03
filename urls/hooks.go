@@ -20,6 +20,8 @@ type ExceptionHook func(w http.ResponseWriter, r *http.Request, err error) bool
 type hooks struct {
 	view      []ViewHook
 	exception []ExceptionHook
+	// wrap are the wrappers of WrapViews, the outermost middleware first.
+	wrap []func(view http.Handler, m *ResolverMatch) http.Handler
 	// inView is set while a Router serves the view, the only time the
 	// exception hooks run.
 	inView bool
@@ -39,7 +41,12 @@ func requestHooks(ctx context.Context) *hooks {
 func withHooks(ctx context.Context, edit func(h *hooks)) context.Context {
 	var h hooks
 	if old := requestHooks(ctx); old != nil {
-		h = hooks{view: slices.Clip(old.view), exception: slices.Clip(old.exception), inView: old.inView}
+		h = hooks{
+			view:      slices.Clip(old.view),
+			exception: slices.Clip(old.exception),
+			wrap:      slices.Clip(old.wrap),
+			inView:    old.inView,
+		}
 	}
 	edit(&h)
 	return context.WithValue(ctx, hooksKey{}, &h)
@@ -74,6 +81,21 @@ func ProcessException(hook ExceptionHook) func(http.Handler) http.Handler {
 	}
 }
 
+// WrapViews returns a middleware that has a Router serve the view of the route
+// it matched through wrap: after the view hooks ran, the handler that wrap
+// returns for the view and the match serves the request. The wrapper of an
+// outer middleware wraps those of the inner ones. A Router that the view
+// serves in turn does not wrap its view again. ATOMIC_REQUESTS uses it, as
+// Django's handler wraps the view in make_view_atomic.
+func WrapViews(wrap func(view http.Handler, m *ResolverMatch) http.Handler) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ctx := withHooks(r.Context(), func(h *hooks) { h.wrap = append(h.wrap, wrap) })
+			next.ServeHTTP(w, r.WithContext(ctx))
+		})
+	}
+}
+
 // HandleException runs the exception hooks of r for err and reports whether
 // one of them wrote the response. The hooks run only while a Router serves
 // the view of r. views.ServeError calls it first.
@@ -90,21 +112,26 @@ func HandleException(w http.ResponseWriter, r *http.Request, err error) bool {
 	return false
 }
 
-// serveView serves the view of m: the view hooks first, then the view with
-// the exception hooks turned on.
+// serveView serves the view of m: the view hooks first, then the view in the
+// wrappers of WrapViews, with the exception hooks turned on.
 func serveView(w http.ResponseWriter, r *http.Request, m *ResolverMatch) {
+	view := m.Handler
 	if h := requestHooks(r.Context()); h != nil {
 		for _, hook := range h.view {
 			if hook(w, r, m) {
 				return
 			}
 		}
-		// A Router that the view serves in turn runs the view hooks no
-		// second time.
+		for _, wrap := range slices.Backward(h.wrap) {
+			view = wrap(view, m)
+		}
+		// A Router that the view serves in turn runs the view hooks and the
+		// wrappers no second time.
 		r = r.WithContext(withHooks(r.Context(), func(h *hooks) {
 			h.view = nil
+			h.wrap = nil
 			h.inView = true
 		}))
 	}
-	m.Handler.ServeHTTP(w, r)
+	view.ServeHTTP(w, r)
 }
