@@ -2,7 +2,9 @@ package views_test
 
 import (
 	"errors"
+	"log/slog"
 	"net/http"
+	"slices"
 	"testing"
 
 	"github.com/oliverhaas/djangogo/djangotest"
@@ -71,6 +73,10 @@ func viewTestsClient(t *testing.T, e *templates.Engine) *djangotest.Client {
 		urls.Path("raises404/", views.Handler(e, raises404), ""),
 		urls.Path("technical404/", views.Handler(e, technical404), "my404"),
 		urls.Path("classbased404/", http404View{}, ""),
+		urls.Path("raises400/", views.Handler(e, raises400), ""),
+		urls.Path("raises400_bad_request/", views.Handler(e, raises400BadRequest), ""),
+		urls.Path("raises500/", views.Handler(e, raises500), ""),
+		urls.Path("classbased500/", raises500View{}, ""),
 		urls.RePathFunc(`^regex-post/(?P<pk>[0-9]+)/$`, indexPage, "regex-post"),
 		urls.PathFunc("path-post/<int:pk>/", indexPage, "path-post"),
 	)
@@ -209,4 +215,150 @@ func TestTechnical404OnlyWithDebug(t *testing.T) {
 	notFound := djangotest.StatusCode(http.StatusNotFound)
 	djangotest.AssertContains(t, c.Get("/technical404/"), "missing: Testing technical 404.", notFound)
 	djangotest.AssertContains(t, c.Get("/nowhere/"), "missing: Resolver404", notFound)
+}
+
+// raises400 is the raises400 view of Django's view_tests, which raises a
+// SuspiciousOperation without a message.
+func raises400(http.ResponseWriter, *http.Request) error {
+	return views.SuspiciousOperation("")
+}
+
+// raises400BadRequest is the raises400_bad_request view of Django's
+// view_tests.
+func raises400BadRequest(http.ResponseWriter, *http.Request) error {
+	return views.BadRequest("Malformed request syntax")
+}
+
+// raises500 is the raises500 view of Django's view_tests: it returns an
+// error, where Django's view raises an Exception and answers with
+// technical_500_response itself.
+func raises500(http.ResponseWriter, *http.Request) error {
+	return errors.New("boom")
+}
+
+// raises500View is the Raises500View class of Django's view_tests.
+type raises500View struct{}
+
+// ServeHTTP answers with the response of an error, Raises500View.get.
+func (raises500View) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	views.ServeError(w, r, nil, errors.New("boom"))
+}
+
+// Go: the page names the Go type of the error, *errors.errorString, where
+// Django names the class Exception, and a view returns the error instead of
+// writing the page itself.
+//
+// Ported from Django: tests/view_tests/tests/test_debug.py::DebugViewTests.test_technical_500
+func TestTechnical500(t *testing.T) {
+	logs := captureLogs(t)
+	c := viewTestsClient(t, nil)
+	serverError := djangotest.StatusCode(http.StatusInternalServerError)
+	resp := c.Get("/raises500/")
+	djangotest.AssertContains(t, resp, `<header id="summary">`, serverError)
+	djangotest.AssertContains(t, resp, `<main id="info">`, serverError)
+	djangotest.AssertContains(t, resp, `<footer id="explanation">`, serverError)
+	djangotest.AssertContains(t, resp,
+		`<th scope="row">Raised during:</th><td>github.com/oliverhaas/djangogo/views_test.raises500</td>`,
+		serverError, djangotest.HTML())
+	resp = c.Get("/raises500/", djangotest.Header("Accept", "text/plain"))
+	djangotest.AssertContains(t, resp, "Raised during: github.com/oliverhaas/djangogo/views_test.raises500", serverError)
+	want := []string{"Internal Server Error: /raises500/", "Internal Server Error: /raises500/"}
+	if got := logs.messages(slog.LevelError); !slices.Equal(got, want) {
+		t.Errorf("error log = %q, want %q", got, want)
+	}
+}
+
+// Go: the HTML page is sent as "text/html; charset=utf-8", where Django sends
+// "text/html".
+//
+// Ported from Django: tests/view_tests/tests/test_debug.py::DebugViewTests.test_technical_500_content_type_negotiation
+func TestTechnical500ContentTypeNegotiation(t *testing.T) {
+	captureLogs(t)
+	c := viewTestsClient(t, nil)
+	for _, tc := range []struct{ accepts, contentType string }{
+		{"text/plain", "text/plain; charset=utf-8"},
+		{"text/html", "text/html; charset=utf-8"},
+		{"text/html,text/plain;q=0.9", "text/html; charset=utf-8"},
+		{"text/plain,text/html;q=0.9", "text/plain; charset=utf-8"},
+		{"text/*", "text/html; charset=utf-8"},
+	} {
+		resp := c.Get("/raises500/", djangotest.Header("Accept", tc.accepts))
+		djangotest.AssertStatus(t, resp, http.StatusInternalServerError)
+		if got := resp.Header.Get("Content-Type"); got != tc.contentType {
+			t.Errorf("Accept %q: Content-Type = %q, want %q", tc.accepts, got, tc.contentType)
+		}
+	}
+}
+
+// Ported from Django: tests/view_tests/tests/test_debug.py::DebugViewTests.test_classbased_technical_500
+func TestClassbasedTechnical500(t *testing.T) {
+	captureLogs(t)
+	c := viewTestsClient(t, nil)
+	serverError := djangotest.StatusCode(http.StatusInternalServerError)
+	djangotest.AssertContains(t, c.Get("/classbased500/"),
+		`<th scope="row">Raised during:</th><td>github.com/oliverhaas/djangogo/views_test.raises500View</td>`,
+		serverError, djangotest.HTML())
+	djangotest.AssertContains(t, c.Get("/classbased500/", djangotest.Header("Accept", "text/plain")),
+		"Raised during: github.com/oliverhaas/djangogo/views_test.raises500View", serverError)
+}
+
+// Go: the traceback has no frames with source lines, Django's
+// <div class="context">, so the test looks for the summary of the page and
+// its heading. The log record of a suspicious operation is an error, which
+// Django sends to its django.security logger.
+//
+// Ported from Django: tests/view_tests/tests/test_debug.py::DebugViewTests.test_400
+func TestDebug400(t *testing.T) {
+	logs := captureLogs(t)
+	resp := viewTestsClient(t, nil).Get("/raises400/")
+	badRequest := djangotest.StatusCode(http.StatusBadRequest)
+	djangotest.AssertContains(t, resp, `<header id="summary">`, badRequest)
+	djangotest.AssertContains(t, resp, "<h1>SuspiciousOperation at /raises400/</h1>", badRequest, djangotest.HTML())
+	if got := logs.messages(slog.LevelError); len(got) != 1 {
+		t.Errorf("error log = %q, want one record", got)
+	}
+}
+
+// Go: as in TestDebug400, the test looks for the summary of the page.
+//
+// Ported from Django: tests/view_tests/tests/test_debug.py::DebugViewTests.test_400_bad_request
+func TestDebug400BadRequest(t *testing.T) {
+	logs := captureLogs(t)
+	resp := viewTestsClient(t, nil).Get("/raises400_bad_request/")
+	badRequest := djangotest.StatusCode(http.StatusBadRequest)
+	djangotest.AssertContains(t, resp, `<header id="summary">`, badRequest)
+	djangotest.AssertContains(t, resp, "<h1>BadRequest at /raises400_bad_request/</h1>", badRequest, djangotest.HTML())
+	want := []string{"Malformed request syntax: /raises400_bad_request/"}
+	if got := logs.messages(slog.LevelWarn); !slices.Equal(got, want) {
+		t.Errorf("warning log = %q, want %q", got, want)
+	}
+}
+
+// No Go counterpart: tests/view_tests/tests/test_debug.py::NonDjangoTemplatesDebugViewTests.
+// The debug pages do not render with the template engines of the project, so
+// the tests above cover an application with any engine.
+
+// No Django test exists: with Config.Debug off a 400 and a 500 keep the
+// 400.html and the 500.html of the project and show nothing of the error,
+// and a 403 is logged as Django logs it.
+func TestTechnical500OnlyWithDebug(t *testing.T) {
+	t.Cleanup(views.Configure(views.Config{}))
+	logs := captureLogs(t)
+	e := memEngine(t, map[string]string{"400.html": "bad request", "500.html": "server error"})
+	c := djangotest.NewClient(t, urls.NewRouter(
+		urls.Path("raises400_bad_request/", views.Handler(e, raises400BadRequest), ""),
+		urls.Path("raises500/", views.Handler(e, raises500), ""),
+		urls.Path("raises403/", views.Handler(e, raises403), ""),
+	))
+	resp := c.Get("/raises400_bad_request/")
+	djangotest.AssertContains(t, resp, "bad request", djangotest.StatusCode(http.StatusBadRequest))
+	djangotest.AssertNotContains(t, resp, "Malformed", djangotest.StatusCode(http.StatusBadRequest))
+	resp = c.Get("/raises500/")
+	djangotest.AssertContains(t, resp, "server error", djangotest.StatusCode(http.StatusInternalServerError))
+	djangotest.AssertNotContains(t, resp, "boom", djangotest.StatusCode(http.StatusInternalServerError))
+	c.Get("/raises403/")
+	want := []string{"Malformed request syntax: /raises400_bad_request/", "Forbidden (Permission denied): /raises403/"}
+	if got := logs.messages(slog.LevelWarn); !slices.Equal(got, want) {
+		t.Errorf("warning log = %q, want %q", got, want)
+	}
 }

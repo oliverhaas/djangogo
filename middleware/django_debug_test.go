@@ -41,17 +41,28 @@ func debugRow(name, value string) string {
 	return "<td>" + name + `</td><td class="code"><pre>&#x27;` + value + "&#x27;</pre></td>"
 }
 
-// TestTechnical500 checks the three landmarks of the technical 500 page. The
-// row "Raised during" names the view the URL resolver found, and the second
-// half of the Django test asks for the plain text page. Recover knows no
-// resolver and renders HTML only, so both are left out.
+// TestTechnical500 checks the three landmarks of the technical 500 page and
+// the row "Raised during", on the HTML page and on the plain text page.
+// Recover knows no resolver: the name of the view comes from its ViewName
+// option, as an application sets it.
 //
 // Ported from Django: tests/view_tests/tests/test_debug.py::DebugViewTests.test_technical_500
 func TestTechnical500(t *testing.T) {
-	resp := djangotest.NewClient(t, technical500(raises500(errors.New("boom")))).Get("/raises500/")
+	handler := middleware.Recover(middleware.RecoverOptions{
+		Debug:    true,
+		Log:      io.Discard,
+		ViewName: func(*http.Request) string { return "view_tests.views.raises500" },
+	})(raises500(errors.New("boom")))
+	c := djangotest.NewClient(t, handler)
+	resp := c.Get("/raises500/")
 	djangotest.AssertContains(t, resp, `<header id="summary">`, djangotest.StatusCode(500))
 	djangotest.AssertContains(t, resp, `<main id="info">`, djangotest.StatusCode(500))
 	djangotest.AssertContains(t, resp, `<footer id="explanation">`, djangotest.StatusCode(500))
+	djangotest.AssertContains(t, resp,
+		`<th scope="row">Raised during:</th><td>view_tests.views.raises500</td>`,
+		djangotest.StatusCode(500), djangotest.HTML())
+	resp = c.Get("/raises500/", plainText)
+	djangotest.AssertContains(t, resp, "Raised during: view_tests.views.raises500", djangotest.StatusCode(500))
 }
 
 // TestSafestringInException checks that markup in the panic value is escaped
@@ -219,14 +230,20 @@ func TestRequestMetaFiltering(t *testing.T) {
 }
 
 // TestExceptionReportUsesMetaFiltering checks that the page applies the
-// filtering of request headers. The second half of the Django test asks for a
-// JSON report, which Recover does not render.
+// filtering of request headers, and so does the plain text page that a
+// client accepting application/json gets.
 //
 // Ported from Django: tests/view_tests/tests/test_debug.py::ExceptionReporterFilterTests.test_exception_report_uses_meta_filtering
 func TestExceptionReportUsesMetaFiltering(t *testing.T) {
-	resp := djangotest.NewClient(t, technical500(raises500("boom"))).Get("/raises500/",
-		djangotest.Header("Secret-Header", "super_secret"))
+	c := djangotest.NewClient(t, technical500(raises500("boom")))
+	resp := c.Get("/raises500/", djangotest.Header("Secret-Header", "super_secret"))
 	djangotest.AssertNotContains(t, resp, "super_secret", djangotest.StatusCode(500))
+	resp = c.Get("/raises500/", djangotest.Header("Secret-Header", "super_secret"),
+		djangotest.Header("Accept", "application/json"))
+	djangotest.AssertNotContains(t, resp, "super_secret", djangotest.StatusCode(500))
+	if got := resp.Header.Get("Content-Type"); got != "text/plain; charset=utf-8" {
+		t.Errorf("Content-Type = %q, want the plain text page", got)
+	}
 }
 
 // TestCleanseSessionCookieValue checks that the value of the session cookie is
@@ -243,4 +260,101 @@ func TestCleanseSessionCookieValue(t *testing.T) {
 	c.SetCookie(&http.Cookie{Name: "djangosession", Value: "should not be displayed"})
 	resp := c.Get("/raises500/")
 	djangotest.AssertNotContains(t, resp, "should not be displayed", djangotest.StatusCode(500))
+}
+
+// plainText is the Accept header of a client that asks for the plain text
+// page.
+var plainText = djangotest.Header("Accept", "text/plain")
+
+// Go: the traceback is a Go stack, most recent call first. The USER line has
+// no counterpart: this package does not know about users.
+//
+// Ported from Django: tests/view_tests/tests/test_debug.py::PlainTextReportTests.test_request_and_exception
+func TestPlainTextRequestAndException(t *testing.T) {
+	resp := djangotest.NewClient(t, technical500(raises500(errors.New("Can't find my keys")))).Get("/test_view/", plainText)
+	djangotest.AssertStatus(t, resp, http.StatusInternalServerError)
+	text := resp.Content()
+	for _, want := range []string{
+		"*errors.errorString at /test_view/",
+		"Can't find my keys",
+		"Request Method:",
+		"Request URL:",
+		"Exception Type:",
+		"Exception Value:",
+		"Traceback (most recent call first):",
+		"Request information:",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the plain text page lacks %q", want)
+		}
+	}
+	if strings.Contains(text, "Request data not supplied") {
+		t.Error("the plain text page says the request data was not supplied")
+	}
+}
+
+// The FILES case is left out, as in TestRequestWithItemsKey.
+//
+// Ported from Django: tests/view_tests/tests/test_debug.py::PlainTextReportTests.test_request_with_items_key
+func TestPlainTextRequestWithItemsKey(t *testing.T) {
+	handler := technical500(raises500("boom"))
+
+	// GET
+	resp := djangotest.NewClient(t, handler).Get("/test_view/?items=Oops", plainText)
+	djangotest.AssertContains(t, resp, "items = 'Oops'", djangotest.StatusCode(500))
+
+	// POST
+	resp = djangotest.NewClient(t, handler).Post("/test_view/", url.Values{"items": {"Oops"}}, plainText)
+	djangotest.AssertContains(t, resp, "items = 'Oops'", djangotest.StatusCode(500))
+
+	// COOKIES
+	c := djangotest.NewClient(t, handler)
+	c.SetCookie(&http.Cookie{Name: "items", Value: "Oops"})
+	djangotest.AssertContains(t, c.Get("/test_view/", plainText), "items = 'Oops'", djangotest.StatusCode(500))
+}
+
+// Ported from Django: tests/view_tests/tests/test_debug.py::PlainTextReportTests.test_disallowed_host
+func TestPlainTextDisallowedHost(t *testing.T) {
+	resp := djangotest.NewClient(t, technical500(raises500("boom"))).Get("/",
+		djangotest.Header("Host", "evil.com"), plainText)
+	djangotest.AssertContains(t, resp, "http://evil.com/", djangotest.StatusCode(500))
+}
+
+// No Go counterpart: tests/view_tests/tests/test_debug.py::PlainTextReportTests.test_no_request,
+// test_no_exception, test_request_and_message, test_message_only and
+// test_template_exception. The page is written for a request and a panic or
+// an error, and a template error is an ordinary error.
+
+// No Django test exists: TechnicalErrorPage writes the page of an error with
+// its status, its type and the view, takes the session cookie name of the
+// Recover around it, and drops its own frames from the traceback.
+func TestTechnicalErrorPage(t *testing.T) {
+	view := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		middleware.TechnicalErrorPage(w, r, middleware.TechnicalError{
+			Err:      errors.New("Malformed request syntax"),
+			Type:     "BadRequest",
+			Status:   http.StatusBadRequest,
+			ViewName: "example.com/app.view",
+		})
+	})
+	handler := middleware.Recover(middleware.RecoverOptions{
+		Debug:             true,
+		Log:               io.Discard,
+		SessionCookieName: "djangosession",
+	})(view)
+	c := djangotest.NewClient(t, handler)
+	c.SetCookie(&http.Cookie{Name: "djangosession", Value: "should not be displayed"})
+	resp := c.Get("/view/")
+	badRequest := djangotest.StatusCode(http.StatusBadRequest)
+	djangotest.AssertContains(t, resp, "<h1>BadRequest at /view/</h1>", badRequest, djangotest.HTML())
+	djangotest.AssertContains(t, resp,
+		`<th scope="row">Raised during:</th><td>example.com/app.view</td>`, badRequest, djangotest.HTML())
+	djangotest.AssertContains(t, resp, "error: BadRequest: Malformed request syntax", badRequest)
+	djangotest.AssertNotContains(t, resp, "should not be displayed", badRequest)
+	djangotest.AssertNotContains(t, resp, "middleware.TechnicalErrorPage(", badRequest)
+	djangotest.AssertNotContains(t, resp, "runtime/debug.Stack(", badRequest)
+	if got := resp.Header.Get("Content-Type"); got != "text/html; charset=utf-8" {
+		t.Errorf("Content-Type = %q, want the HTML page", got)
+	}
 }

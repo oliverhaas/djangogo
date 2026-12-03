@@ -2259,6 +2259,12 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `views.TechnicalNotFoundHandler`, `views.Configure` with `views.Config`
   (Debug, IsSecure) and `urls.ResolverMatch.FuncPath`. A `urls.Router` with
   `Debug` records `ResolverMatch.Tried` for each request.
+- With `Debug`, a view that returned a 400 or 500 error got the project's
+  400.html or 500.html. It now gets Django's technical 500 page with the
+  error, written by the new `middleware.TechnicalErrorPage`. The technical
+  500 page names the view ("Raised during", the new `RecoverOptions.ViewName`,
+  which `New` sets), and a client that prefers `text/plain` gets it as plain
+  text.
 
 ### Changed
 
@@ -2657,6 +2663,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - `views.StatusCode` maps a `*urls.Resolver404` to 404, and
   `views.NotFoundHandler` returns one for the path.
 - `views.Handler` no longer returns an `http.HandlerFunc`.
+- `views.ServeError` logs a 403 and a 400 as warnings, and a suspicious
+  operation (`views.ErrSuspiciousOperation`, the `DATA_UPLOAD_*` errors) as an
+  error with its message, as Django does.
 - The CSRF middleware reads the form token with `files.ParseForm`. A form
   over the `DATA_UPLOAD_*` limits gets 400 before the view, and the view can
   still read the body with `files.ReadBody`. `files.ParseForm` no longer

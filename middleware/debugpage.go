@@ -37,6 +37,9 @@ type debugReport struct {
 	panic *panicReport
 	// sessionCookieName is the cookie whose value is never shown.
 	sessionCookieName string
+	// viewName names the view, the row "Raised during". Empty leaves the row
+	// out.
+	viewName string
 	// now is the server time shown on the page.
 	now time.Time
 }
@@ -248,13 +251,16 @@ func renderDebugPage(rep *debugReport) string {
 		writeMetaRow(&b, "Exception Location:", `<span class="fname">`+escapeHTML(p.file)+
 			"</span>, line "+strconv.Itoa(p.line)+", in "+escapeHTML(p.function))
 	}
+	if rep.viewName != "" {
+		writeMetaRow(&b, "Raised during:", escapeHTML(rep.viewName))
+	}
 	writeMetaRow(&b, "Go Version:", escapeHTML(runtime.Version()))
 	writeMetaRow(&b, "Server time:", escapeHTML(rep.now.Format(time.RFC1123Z)))
 	b.WriteString("  </table>\n</header>\n\n<main id=\"info\">\n")
 
 	b.WriteString("<div id=\"traceback\">\n")
 	b.WriteString("  <h2>Traceback <span class=\"commands\">(most recent call first)</span></h2>\n")
-	b.WriteString("  <pre>" + escapeHTML("panic: "+p.typ+": "+p.value+"\n\n"+string(p.stack)) + "</pre>\n")
+	b.WriteString("  <pre>" + escapeHTML(p.what+": "+p.typ+": "+p.value+"\n\n"+string(p.stack)) + "</pre>\n")
 	b.WriteString("</div>\n\n")
 
 	b.WriteString("<div id=\"requestinfo\">\n  <h2>Request information</h2>\n\n")

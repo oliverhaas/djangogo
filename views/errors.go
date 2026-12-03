@@ -188,9 +188,13 @@ func StatusCode(err error) int {
 // view (NotFoundPage, PermissionDeniedPage, BadRequestPage, ServerErrorPage),
 // which renders 404.html, 403.html, 400.html or 500.html when the engine has
 // it and Django's default body otherwise. A 500 is logged with its cause,
-// which is never shown to the client. The engine may be nil. With
-// Config.Debug a 404 gets the technical 404 page (TechnicalNotFoundPage)
-// instead of 404.html, as in Django.
+// which the client sees only with Config.Debug. A 403 and a 400 are logged as
+// warnings, and a suspicious operation (ErrSuspiciousOperation and the
+// DATA_UPLOAD_* errors of the files package) as an error, as in Django. The
+// engine may be nil. With Config.Debug a 404 gets the technical 404 page
+// (TechnicalNotFoundPage) instead of 404.html, and a 400 and a 500 get the
+// technical 500 page of the error (middleware.TechnicalErrorPage), as in
+// Django.
 //
 // In a view of a urls.Router, the hooks of urls.ProcessException get err
 // first, and the page is written only when none of them writes the response.
@@ -212,12 +216,22 @@ func ServeError(w http.ResponseWriter, r *http.Request, e *templates.Engine, err
 			pageErr = NotFoundPage(w, r, e, err, "")
 		}
 	case http.StatusForbidden:
+		logResponse(r, http.StatusForbidden, "Forbidden (Permission denied): "+escapeLogValue(r.URL.Path))
 		pageErr = PermissionDeniedPage(w, r, e, err, "")
 	case http.StatusBadRequest:
-		pageErr = BadRequestPage(w, r, e, err, "")
+		logBadRequest(r, err)
+		if CurrentConfig().Debug {
+			technicalErrorPage(w, r, err, http.StatusBadRequest)
+		} else {
+			pageErr = BadRequestPage(w, r, e, err, "")
+		}
 	default:
 		logServerError(r, err)
-		pageErr = ServerErrorPage(w, r, e, "")
+		if CurrentConfig().Debug {
+			technicalErrorPage(w, r, err, http.StatusInternalServerError)
+		} else {
+			pageErr = ServerErrorPage(w, r, e, "")
+		}
 	}
 	if pageErr != nil {
 		// The error template itself is broken. Answer with the plain 500 body

@@ -1,0 +1,78 @@
+package views
+
+import (
+	"errors"
+	"log/slog"
+	"net/http"
+
+	"github.com/oliverhaas/djangogo/files"
+	"github.com/oliverhaas/djangogo/middleware"
+	"github.com/oliverhaas/djangogo/templates"
+	"github.com/oliverhaas/djangogo/urls"
+)
+
+// exceptionNames names the kinds of errors after the classes of Django's
+// exceptions, the most specific kind first. The technical 500 page shows the
+// name as the type of the error.
+var exceptionNames = []struct {
+	kind error
+	name string
+}{
+	{ErrDisallowedRedirect, "DisallowedRedirect"},
+	{ErrSuspiciousOperation, "SuspiciousOperation"},
+	{files.ErrRequestDataTooBig, "RequestDataTooBig"},
+	{files.ErrTooManyFieldsSent, "TooManyFieldsSent"},
+	{files.ErrTooManyFilesSent, "TooManyFilesSent"},
+	{ErrBadRequest, "BadRequest"},
+	{files.ErrNonUTF8Form, "BadRequest"},
+	{ErrPermissionDenied, "PermissionDenied"},
+	{ErrNotFound, "Http404"},
+	{ErrImproperlyConfigured, "ImproperlyConfigured"},
+	{templates.ErrTemplateDoesNotExist, "TemplateDoesNotExist"},
+}
+
+// exceptionName returns the name of the class of Django's exception for err,
+// or "" for an error of no kind of this package.
+func exceptionName(err error) string {
+	for _, e := range exceptionNames {
+		if errors.Is(err, e.kind) {
+			return e.name
+		}
+	}
+	return ""
+}
+
+// isSuspicious reports whether err is one of Django's SuspiciousOperation
+// errors, which Django logs on its django.security logger.
+func isSuspicious(err error) bool {
+	return errors.Is(err, ErrSuspiciousOperation) || errors.Is(err, files.ErrRequestDataTooBig) ||
+		errors.Is(err, files.ErrTooManyFieldsSent) || errors.Is(err, files.ErrTooManyFilesSent)
+}
+
+// logBadRequest logs a 400 response the way Django's response_for_exception
+// does: a suspicious operation as an error with its message, and any other
+// error as a warning with its message and the path.
+func logBadRequest(r *http.Request, err error) {
+	msg := escapeLogValue(err.Error())
+	if isSuspicious(err) {
+		slog.ErrorContext(r.Context(), msg, "status", http.StatusBadRequest, "method", r.Method)
+		return
+	}
+	logResponse(r, http.StatusBadRequest, msg+": "+escapeLogValue(r.URL.Path))
+}
+
+// technicalErrorPage writes the technical 500 page for err with status, for
+// ServeError while Config.Debug is set. The page names the view of the route
+// of the request as "Raised during".
+func technicalErrorPage(w http.ResponseWriter, r *http.Request, err error, status int) {
+	viewName := ""
+	if m := urls.Match(r); m != nil {
+		viewName = m.FuncPath()
+	}
+	middleware.TechnicalErrorPage(w, r, middleware.TechnicalError{
+		Err:      err,
+		Type:     exceptionName(err),
+		Status:   status,
+		ViewName: viewName,
+	})
+}

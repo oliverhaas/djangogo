@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -192,7 +193,9 @@ func TestErrorPages(t *testing.T) {
 }
 
 // TestServeErrorMapping asserts the central mapping from errors to statuses,
-// including wrapped errors and the ORM's "does not exist".
+// including wrapped errors and the ORM's "does not exist". A 500 is logged
+// as an error with the path, and a suspicious operation as an error with its
+// message, as Django's django.security logger does.
 func TestServeErrorMapping(t *testing.T) {
 	eng := memEngine(t, map[string]string{
 		"403.html": "forbidden: {{ exception }}",
@@ -220,6 +223,7 @@ func TestServeErrorMapping(t *testing.T) {
 		{"improperly configured", views.ErrImproperlyConfigured, 500, "<h1>Server Error (500)</h1>"},
 		{"other", errors.New("database is on fire"), 500, "<h1>Server Error (500)</h1>"},
 	}
+	suspicious := []string{"suspicious operation", "disallowed redirect", "request data too big", "too many fields", "too many files"}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			logs := captureLogs(t)
@@ -229,8 +233,11 @@ func TestServeErrorMapping(t *testing.T) {
 			djangotest.AssertContains(t, resp, tc.body, djangotest.StatusCode(tc.code))
 			djangotest.AssertNotContains(t, resp, "on fire", djangotest.StatusCode(tc.code))
 			var wantLogs []string
-			if tc.code == http.StatusInternalServerError {
+			switch {
+			case tc.code == http.StatusInternalServerError:
 				wantLogs = []string{"Internal Server Error: /some/path/"}
+			case slices.Contains(suspicious, tc.name):
+				wantLogs = []string{tc.err.Error()}
 			}
 			djangotest.AssertSequenceEqual(t, logs.messages(slog.LevelError), wantLogs)
 		})

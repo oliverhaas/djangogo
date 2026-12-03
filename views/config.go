@@ -8,7 +8,8 @@ import (
 // Config holds the settings of Django that the views read.
 type Config struct {
 	// Debug makes ServeError answer a 404 with the technical 404 page instead
-	// of the 404.html of the project (DEBUG).
+	// of the 404.html of the project, and a 400 and a 500 with the technical
+	// 500 page of the error (DEBUG).
 	Debug bool
 	// IsSecure reports whether a request reached the site over HTTPS, Django's
 	// request.is_secure with SECURE_PROXY_SSL_HEADER. The technical 404 page

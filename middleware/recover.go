@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -12,8 +13,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/oliverhaas/djangogo/csp"
 )
 
 // RecoverOptions configures the Recover middleware.
@@ -34,6 +33,10 @@ type RecoverOptions struct {
 	// technical 500 page never shows (Django's SESSION_COOKIE_NAME). Empty
 	// means "sessionid".
 	SessionCookieName string
+	// ViewName names the view of a request, which the technical 500 page
+	// shows as "Raised during". Django resolves the path of the request for
+	// it. Nil, or an empty name, leaves the row out.
+	ViewName func(r *http.Request) string
 }
 
 // staleHeaders are the response headers that describe the body the handler
@@ -64,6 +67,9 @@ type recoverer struct {
 
 // panicReport describes a recovered panic.
 type panicReport struct {
+	// what names the failure in the traceback: "panic", or "error" for an
+	// error that a view returned (TechnicalErrorPage).
+	what string
 	// typ is the Go type of the panic value, the counterpart of the exception
 	// class.
 	typ string
@@ -86,9 +92,10 @@ type panicReport struct {
 // panic and the stack trace follow.
 //
 // With opts.Debug the response is the technical 500 page: the type and the
-// value of the panic, the method and the URL of the request, the stack trace,
-// the GET and POST data, the cookies, and the request headers. Everything is
-// HTML-escaped. Values whose name hints at a secret (it contains API, AUTH,
+// value of the panic, the method and the URL of the request, the view
+// (opts.ViewName), the stack trace, the GET and POST data, the cookies, and
+// the request headers. Everything is HTML-escaped. A client that prefers
+// text/plain to text/html, or accepts neither, gets the page as plain text. Values whose name hints at a secret (it contains API, AUTH,
 // TOKEN, KEY, SECRET, PASS, or SIGNATURE in any case) are replaced by
 // asterisks, and so are the Cookie header and the session cookie. To show the
 // POST data of a form the page reads the body of the request, up to 1 MiB.
@@ -105,6 +112,9 @@ type panicReport struct {
 // status is sent and cannot be taken back. A panic with http.ErrAbortHandler
 // is passed on without a log record, because it is the way a handler aborts
 // its response on purpose.
+//
+// With opts.Debug, TechnicalErrorPage finds the recorded body and the session
+// cookie name of the request.
 //
 // Put Recover outside every middleware and handler whose panics it should
 // catch, and inside RequestLog.
@@ -127,6 +137,8 @@ func (rc *recoverer) wrap(next http.Handler) http.Handler {
 		var body *bodyRecorder
 		if rc.opts.Debug {
 			inner, body = recordBody(r)
+			inner = inner.WithContext(context.WithValue(inner.Context(), technicalKey{},
+				&technicalState{body: body, sessionCookieName: rc.opts.SessionCookieName}))
 		}
 
 		defer func() {
@@ -147,12 +159,22 @@ func (rc *recoverer) wrap(next http.Handler) http.Handler {
 				body:              body,
 				panic:             report,
 				sessionCookieName: rc.opts.SessionCookieName,
+				viewName:          rc.viewName(inner),
 				now:               time.Now(),
 			})
 		}()
 
 		next.ServeHTTP(rw, inner)
 	})
+}
+
+// viewName returns the name of the view of r for the technical 500 page, or
+// "" without Debug or the ViewName option.
+func (rc *recoverer) viewName(r *http.Request) string {
+	if !rc.opts.Debug || rc.opts.ViewName == nil {
+		return ""
+	}
+	return rc.opts.ViewName(r)
 }
 
 // isAbort reports whether a panic value is http.ErrAbortHandler, with which a
@@ -167,6 +189,7 @@ func isAbort(value any) bool {
 // does the stack still hold the frames of the panic.
 func newPanicReport(value any) *panicReport {
 	report := &panicReport{
+		what:  "panic",
 		typ:   fmt.Sprintf("%T", value),
 		value: fmt.Sprint(value),
 		stack: trimStack(debug.Stack()),
@@ -239,15 +262,7 @@ func (rc *recoverer) respond(w http.ResponseWriter, r *http.Request, report *deb
 	clearStaleHeaders(w.Header())
 
 	if rc.opts.Debug {
-		page := renderDebugPage(report)
-		// Django's technical_500_response overrides both policies of
-		// ContentSecurityPolicyMiddleware with empty ones, so that the
-		// inline styles and scripts of the page run.
-		w.Header().Del(csp.HeaderEnforce)
-		w.Header().Del(csp.HeaderReportOnly)
-		w.Header().Set("Content-Type", htmlContentType)
-		w.WriteHeader(http.StatusInternalServerError)
-		_, _ = io.WriteString(w, page)
+		writeTechnical500(w, report, http.StatusInternalServerError)
 		return
 	}
 

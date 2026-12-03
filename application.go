@@ -459,6 +459,7 @@ func (a *Application) defaultMiddleware() ([]func(http.Handler) http.Handler, er
 			Debug:             s.Debug,
 			Log:               errWriter{a},
 			SessionCookieName: s.SessionCookieName,
+			ViewName:          a.viewName,
 		}),
 		middleware.AllowedHosts(middleware.AllowedHostsOptions{
 			AllowedHosts:      s.AllowedHosts,
@@ -558,6 +559,18 @@ func (a *Application) HandlerFor(r *http.Request) http.Handler {
 		return router.HandlerFor(r)
 	}
 	return nil
+}
+
+// viewName names the view that serves the path of r, as
+// urls.ResolverMatch.FuncPath does, for the row "Raised during" of the
+// technical 500 page. Django resolves the path of the request for it.
+func (a *Application) viewName(r *http.Request) string {
+	if router, ok := a.root.(*urls.Router); ok {
+		if m, err := router.Resolve(r.URL.Path); err == nil {
+			return m.FuncPath()
+		}
+	}
+	return ""
 }
 
 // notFound answers a request no route matches with the 404.html of the
