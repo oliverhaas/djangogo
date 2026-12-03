@@ -66,7 +66,7 @@ func (r *Registry) RegisterApp(app string, model any) (*Model, error) {
 	if st.Kind() != reflect.Struct {
 		return nil, fmt.Errorf("orm: Register requires a non-nil pointer to a struct, got %T", model)
 	}
-	name := st.Name()
+	name := structName(st)
 
 	// Step 3: duplicate check. A Go type is registered at most once, and a label
 	// ("<app>.<Name>", or the bare name without an app) is unique.
@@ -560,8 +560,16 @@ func nameOf(v any) string {
 	t := reflect.TypeOf(v)
 	if t.Kind() == reflect.Pointer {
 		if t.Elem().Kind() == reflect.Struct {
-			return t.Elem().Name()
+			return structName(t.Elem())
 		}
 	}
 	return fmt.Sprintf("%T", v)
+}
+
+// structName returns the name of the struct type t without the type arguments
+// of a generic type: an instance of GenericModel[T] is named GenericModel, as
+// Django names a model that subclasses typing.Generic after its class.
+func structName(t reflect.Type) string {
+	name, _, _ := strings.Cut(t.Name(), "[")
+	return name
 }

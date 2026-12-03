@@ -11,7 +11,7 @@ import (
 // struct, and reads and writes the table of the concrete model. It is
 // Django's ModelBase.__new__ for a class with Meta.proxy.
 func (r *Registry) registerProxy(app, label string, st reflect.Type, meta Meta) (*Model, error) {
-	name := st.Name()
+	name := structName(st)
 	base, at, err := r.proxyBase(st)
 	if err != nil {
 		return nil, err
@@ -114,7 +114,7 @@ func (r *Registry) registerProxy(app, label string, st reflect.Type, meta Meta) 
 // a proxy with two such models, without one, and with fields of its own, in
 // Django's order.
 func (r *Registry) proxyBase(st reflect.Type) (*Model, int, error) {
-	name := st.Name()
+	name := structName(st)
 	var base *Model
 	at := -1
 	var fieldErr error

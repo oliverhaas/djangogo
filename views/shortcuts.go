@@ -11,14 +11,15 @@ import (
 	"github.com/oliverhaas/djangogo/orm"
 )
 
-// modelTypeName returns the Go type name of T (without pointer), which is the
-// model's object name in Django's "No %s matches the given query." message.
+// modelTypeName returns the Go type name of T without pointer and type
+// arguments, which is the model's object name in Django's "No %s matches the given query." message.
 func modelTypeName[T any]() string {
 	t := reflect.TypeFor[T]()
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
-	return t.Name()
+	name, _, _ := strings.Cut(t.Name(), "[")
+	return name
 }
 
 // noMatch returns Django's Http404 of get_object_or_404 for model T.

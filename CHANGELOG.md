@@ -3021,6 +3021,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - A choice field of a named integer or string type with a `String` method,
   such as an enumeration, rendered the `String` text as the option value and
   selected no option for the stored value.
+- A model registered as an instance of a generic struct, such as
+  `&GenericModel[int]{}`, kept the type arguments in its name, label and
+  table (`app_genericmodel[int]`). The model is now named after the struct, as
+  Django names a `typing.Generic` model after its class. Run
+  `makemigrations` for an app that has such a model.
 
 ### Security
 

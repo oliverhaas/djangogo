@@ -83,6 +83,29 @@ func TestRegisterAppRejectsDuplicates(t *testing.T) {
 	}
 }
 
+type appLabelGeneric[T any] struct {
+	ID    int64
+	Value T
+}
+
+// No Django test exists: Django names a model whose class subclasses
+// typing.Generic after its class. A Go generic struct has one name for all
+// its instances, so a second instance in the same app clashes with the first.
+func TestRegisterAppGenericStruct(t *testing.T) {
+	r := NewRegistry()
+	m, err := r.RegisterApp("blog", &appLabelGeneric[string]{})
+	if err != nil {
+		t.Fatalf("RegisterApp: %v", err)
+	}
+	if m.Name() != "appLabelGeneric" || m.Label() != "blog.appLabelGeneric" || m.Table() != "blog_applabelgeneric" {
+		t.Errorf("name=%q label=%q table=%q; want the struct name without type arguments", m.Name(), m.Label(), m.Table())
+	}
+	_, err = r.RegisterApp("blog", &appLabelGeneric[int]{})
+	if err == nil || err.Error() != "orm: model blog.appLabelGeneric already registered" {
+		t.Errorf("second instance: err = %v, want already registered", err)
+	}
+}
+
 type appLabelClashA struct {
 	ID int64
 }

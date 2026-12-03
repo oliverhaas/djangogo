@@ -422,6 +422,16 @@ func TestSqlmigrateNoop(t *testing.T) {
 	djangotest.AssertSequenceEqual(t, lines, []string{"--", "-- Raw SQL operation", "--", "-- (no-op)"})
 }
 
+// Go: the operation is a RunGo, described as a raw Go operation.
+//
+// Ported from Django: tests/migrations/test_commands.py::MigrateTests.test_sqlmigrate_unrepresentable
+func TestSqlmigrateUnrepresentable(t *testing.T) {
+	c := newCommand(t, djangotest.NewDB(t), manualPortingMigrations(), djangotest.App("migrations"))
+	lines := sqlLines(t, c.call("sqlmigrate", "migrations", "0002"))
+	djangotest.AssertSequenceEqual(t, lines,
+		[]string{"--", "-- Raw Go operation", "--", "-- THIS OPERATION CANNOT BE WRITTEN AS SQL"})
+}
+
 // Django's message ends after the dependency when the database alias is not
 // part of the assertion; the full text names the database 'default', as here.
 //
@@ -870,7 +880,8 @@ func TestMigrateCheckPlan(t *testing.T) {
 
 // No Go counterpart: MigrateTests.test_showmigrations_no_migrations. An app
 // has migrations once the registry holds one; a migrations package without
-// migrations registers nothing, so the app counts as unmigrated.
+// migrations registers nothing, so the app counts as unmigrated and is not
+// listed without its label.
 
 // regressionTribble stands for the Tribble that SillyModel of Django's
 // unmigrated_app refers to.
@@ -903,4 +914,50 @@ func TestRegression22823UnmigratedFKToMigratedModel(t *testing.T) {
 		djangotest.App("migrated_app", &regressionTribble{}), djangotest.App("migrated_unapplied_app"),
 		djangotest.App("unmigrated_app", &regressionSillyModel{}))
 	c.call("migrate", "migrated_unapplied_app")
+}
+
+// GenericModel is the GenericModel of Django's with_generic_model app, whose
+// class subclasses typing.Generic. Django's GenericModelPEP695 has the same
+// form in Go.
+type GenericModel[T any] struct{ ID int64 }
+
+// CustomGenericModel is the CustomGenericModel of the same app, whose class
+// subclasses a generic class with three type parameters.
+type CustomGenericModel[T1, T2, T3 any] struct{ ID int64 }
+
+// withGenericModelMigrations mirrors the migrations of Django's
+// with_generic_model app.
+func withGenericModelMigrations() []migrations.Migration {
+	app := "with_generic_model"
+	return []migrations.Migration{
+		{
+			App: app, Name: "0001_initial", Initial: true,
+			Operations: []migrations.Operation{
+				migrations.CreateModel{Name: "GenericModel", Fields: []migrations.FieldState{idField}},
+			},
+		},
+		{
+			App: app, Name: "0002_customgenericmodel", Dependencies: []migrations.Key{key(app, "0001_initial")},
+			Operations: []migrations.Operation{
+				migrations.CreateModel{Name: "CustomGenericModel", Fields: []migrations.FieldState{idField}},
+			},
+		},
+	}
+}
+
+// Go: a model class that subclasses typing.Generic is a generic struct, and
+// the app registers an instance of it. The model is named after the struct,
+// without the type arguments. The test also checks that the migrations match
+// the models.
+//
+// Ported from Django: tests/migrations/test_commands.py::MigrateTests.test_migrate_model_inherit_generic
+func TestMigrateModelInheritGeneric(t *testing.T) {
+	djangotest.EachDB(t, nil, func(t *testing.T, db *orm.DB) {
+		c := newCommand(t, db, withGenericModelMigrations(),
+			djangotest.App("with_generic_model", &GenericModel[int]{}, &CustomGenericModel[int, string, bool]{}))
+		djangotest.AssertEqual(t, c.call("migrate", "-v", "0"), "")
+		djangotest.AssertEqual(t, c.call("makemigrations", "--check", "with_generic_model"),
+			"No changes detected in app 'with_generic_model'\n")
+		c.call("migrate", "with_generic_model", "zero", "-v", "0")
+	})
 }
