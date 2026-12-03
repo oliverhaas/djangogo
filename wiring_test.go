@@ -434,6 +434,28 @@ func TestContextProcessorsSetting(t *testing.T) {
 	djangotest.AssertEqual(t, ic.Msg, `The TEMPLATES_CONTEXT_PROCESSORS setting names an unknown context processor "i18n".`)
 }
 
+// No Django test exists: the context processors media and tz add MEDIA_URL and
+// the name of the current time zone, which is TIME_ZONE when the request
+// activated none.
+func TestMediaAndTZContextProcessors(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "page.html"), []byte("{{ MEDIA_URL }}|{{ TIME_ZONE }}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	app := newWiredApp(t, conf.Settings{
+		MediaURL: "/media/",
+		TimeZone: "Europe/Berlin",
+		Templates: conf.Templates{Dirs: []string{dir}, ContextProcessors: []string{
+			"django.template.context_processors.media", "django.template.context_processors.tz",
+		}},
+	})
+	out, err := app.Templates.RenderRequest(httptest.NewRequest(http.MethodGet, "/", nil), "page.html", nil)
+	if err != nil {
+		t.Fatalf("RenderRequest: %v", err)
+	}
+	djangotest.AssertEqual(t, out, "/media/|Europe/Berlin")
+}
+
 // TestPostMigrateCreatesPermissions creates the content types and the default
 // permissions when PostMigrate goes out for the contenttypes app, once the
 // migrations of contenttypes and auth are applied, as Django's post_migrate

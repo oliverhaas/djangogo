@@ -134,6 +134,7 @@ go run . startproject --template https://example.com/blog_template.tgz blog
 | `dispatch`        | `Signal`, the receivers that code calls when an event happens.             |
 | `sessions`        | Per-request sessions with signed-cookie, database and file stores.         |
 | `csrf`            | CSRF token middleware.                                                      |
+| `csp`             | Content Security Policy headers, their nonce, and per-view policy overrides. |
 | `signing`         | Signed values, `Dumps`/`Loads` and signed cookies with Django's signatures. |
 | `urls`            | Route declaration, a `ServeMux` router, and named-route reverse.           |
 | `views`           | Request/response helpers, generic `ListView`/`DetailView` and the contenttypes `shortcut` view. |

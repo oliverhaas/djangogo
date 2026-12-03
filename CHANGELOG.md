@@ -2185,6 +2185,16 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `RunGo.Atomic` runs its functions in a transaction of their own inside such a
   migration. `sqlmigrate` prints no `BEGIN`/`COMMIT` for a non-atomic
   migration, and the writer keeps both fields.
+- The `csp` package, Django's Content Security Policy support: `csp.Policy`
+  and the CSP keyword constants, `csp.BuildPolicy`, the nonce of a request
+  (`csp.GetNonce`, `csp.LazyNonce`), `csp.Middleware`, and the decorators
+  `csp.Override` and `csp.ReportOnlyOverride`. The settings `SecureCSP` and
+  `SecureCSPReportOnly` (SECURE_CSP and SECURE_CSP_REPORT_ONLY) set the
+  policies of the two headers. The middleware is part of the default stack
+  and adds no header while both policies are empty. The debug 500 page sends
+  no CSP header, as in Django.
+- The context processors `csp` (`csp_nonce`), `media` (`MEDIA_URL`) and `tz`
+  (`TIME_ZONE`) in `Templates.ContextProcessors`.
 
 ### Changed
 

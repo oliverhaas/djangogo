@@ -17,6 +17,7 @@ import (
 	"github.com/oliverhaas/djangogo/checks"
 	"github.com/oliverhaas/djangogo/conf"
 	"github.com/oliverhaas/djangogo/contenttypes"
+	"github.com/oliverhaas/djangogo/csp"
 	"github.com/oliverhaas/djangogo/csrf"
 	"github.com/oliverhaas/djangogo/dispatch"
 	"github.com/oliverhaas/djangogo/manage"
@@ -419,7 +420,10 @@ func (a *Application) compose() {
 // Recover comes before all of them, so a panic anywhere below it becomes a
 // 500 response, and host validation follows it, because Django validates the
 // host when the first middleware reads it. The APPEND_SLASH redirect of
-// CommonMiddleware is done by the router. With the sites app installed,
+// CommonMiddleware is done by the router. Django's
+// ContentSecurityPolicyMiddleware follows security; with the default empty
+// policies SECURE_CSP and SECURE_CSP_REPORT_ONLY it adds no header. With the
+// sites app installed,
 // sites.Middleware comes before authentication, so that GetCurrentSite finds
 // the Site of a request. It reads the root handler, so buildHandler sets that
 // first.
@@ -457,6 +461,7 @@ func (a *Application) defaultMiddleware() ([]func(http.Handler) http.Handler, er
 			UseXForwardedPort: s.UseXForwardedPort,
 		}),
 		security,
+		csp.Middleware(csp.Options{Policy: s.SecureCSP, ReportOnly: s.SecureCSPReportOnly}),
 		sessions.MiddlewareWithOptions(a.sessions, a.sessionOptions()),
 		csrf.MiddlewareWithOptions(a.csrfOptions(a.HandlerFor)),
 	}

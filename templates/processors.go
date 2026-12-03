@@ -132,6 +132,14 @@ func StaticProcessor(*http.Request) map[string]any {
 	return map[string]any{"STATIC_URL": StaticBase}
 }
 
+// MediaProcessor returns Django's context processor "media": it adds
+// MEDIA_URL, the URL prefix of the uploaded files, which is mediaURL.
+func MediaProcessor(mediaURL string) ContextProcessor {
+	return func(*http.Request) map[string]any {
+		return map[string]any{"MEDIA_URL": mediaURL}
+	}
+}
+
 // DebugProcessor returns Django's context processor "debug". It adds
 // debug = true when debug is on and the request comes from one of
 // internalIPs (Django's INTERNAL_IPS), and nothing otherwise, so a template

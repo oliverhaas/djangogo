@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/oliverhaas/djangogo/csp"
 )
 
 // RecoverOptions configures the Recover middleware.
@@ -238,6 +240,11 @@ func (rc *recoverer) respond(w http.ResponseWriter, r *http.Request, report *deb
 
 	if rc.opts.Debug {
 		page := renderDebugPage(report)
+		// Django's technical_500_response overrides both policies of
+		// ContentSecurityPolicyMiddleware with empty ones, so that the
+		// inline styles and scripts of the page run.
+		w.Header().Del(csp.HeaderEnforce)
+		w.Header().Del(csp.HeaderReportOnly)
 		w.Header().Set("Content-Type", htmlContentType)
 		w.WriteHeader(http.StatusInternalServerError)
 		_, _ = io.WriteString(w, page)

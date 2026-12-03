@@ -256,6 +256,15 @@ type Settings struct {
 	// SecureCrossOriginOpenerPolicy is the Cross-Origin-Opener-Policy header;
 	// empty sends none (SECURE_CROSS_ORIGIN_OPENER_POLICY, default "same-origin").
 	SecureCrossOriginOpenerPolicy string `env:"SECURE_CROSS_ORIGIN_OPENER_POLICY"`
+	// SecureCSP is the policy of the Content-Security-Policy header that
+	// csp.Middleware adds to every response, a csp.Policy (SECURE_CSP). An
+	// empty policy sends no header.
+	SecureCSP map[string][]string
+	// SecureCSPReportOnly is the policy of the
+	// Content-Security-Policy-Report-Only header, whose violations the browser
+	// only reports, a csp.Policy (SECURE_CSP_REPORT_ONLY). An empty policy
+	// sends no header.
+	SecureCSPReportOnly map[string][]string
 	// SecureProxySSLHeader names the header and the value by which a trusted
 	// proxy marks a request as HTTPS, as two elements, for example
 	// {"X-Forwarded-Proto", "https"} (SECURE_PROXY_SSL_HEADER). Django's WSGI
@@ -366,9 +375,10 @@ type Templates struct {
 	AppDirs bool `env:"TEMPLATES_APP_DIRS"`
 	// ContextProcessors names the context processors run for every
 	// request-bound render (OPTIONS["context_processors"]), by Django's
-	// dotted path or its last segment: request, static, debug, auth,
-	// messages and csrf, which always runs. Nil selects those of a new Django
-	// project: request, auth when the auth app is installed, and messages.
+	// dotted path or its last segment: request, static, media, tz, debug,
+	// auth, messages, csp and csrf, which always runs. Nil selects those of a
+	// new Django project: request, auth when the auth app is installed, and
+	// messages.
 	ContextProcessors []string `env:"TEMPLATES_CONTEXT_PROCESSORS"`
 }
 

@@ -16,6 +16,7 @@ import (
 	"github.com/oliverhaas/djangogo/auth"
 	"github.com/oliverhaas/djangogo/conf"
 	"github.com/oliverhaas/djangogo/contenttypes"
+	"github.com/oliverhaas/djangogo/csp"
 	"github.com/oliverhaas/djangogo/csrf"
 	"github.com/oliverhaas/djangogo/files"
 	"github.com/oliverhaas/djangogo/mail"
@@ -522,6 +523,12 @@ func (a *Application) contextProcessors() ([]templates.ContextProcessor, error) 
 			out = append(out, templates.RequestProcessor)
 		case "static":
 			out = append(out, templates.StaticProcessor)
+		case "media":
+			out = append(out, templates.MediaProcessor(a.Settings.MediaURL))
+		case "tz":
+			out = append(out, templates.TimeZoneProcessor)
+		case "csp":
+			out = append(out, csp.ContextProcessor)
 		case "debug":
 			out = append(out, templates.DebugProcessor(a.Settings.Debug))
 		case "auth":
