@@ -281,15 +281,20 @@ func (s *AdminSite) emptyValue() string {
 }
 
 // Register adds model T (which must already be registered in db's ORM registry)
-// to site with the given ModelAdmin. It panics when T has no registered model,
-// or when an inline was not made by TabularInline or StackedInline with T as
-// the parent, or by a generic inline function, since that is a boot-time
-// programmer error. A model that orm.Registry.Swap swapped out is left out,
-// as Django's AdminSite.register ignores it.
+// to site with the given ModelAdmin, Django's AdminSite.register. It panics
+// when T has no registered model or is an abstract base, with an
+// *AlreadyRegistered when site has T already, and when an inline was not made
+// by TabularInline or StackedInline with T as the parent, or by a generic
+// inline function, since that is a boot-time programmer error. Call
+// Unregister first to register T again. A model that orm.Registry.Swap
+// swapped out is left out, as Django's AdminSite.register ignores it.
 func Register[T any](site *AdminSite, ma ModelAdmin) {
 	var zero T
 	m, ok := site.db.Registry().ModelOf(zero)
 	if !ok {
+		if t := reflect.TypeFor[T](); isAbstractModel(t) {
+			panic(fmt.Sprintf("The model %s is abstract, so it cannot be registered with admin.", t.Name()))
+		}
 		panic(fmt.Sprintf("admin: Register: no ORM model registered for %T", zero))
 	}
 	for _, inline := range ma.Inlines {
@@ -304,6 +309,10 @@ func Register[T any](site *AdminSite, ma ModelAdmin) {
 		return
 	}
 	slug := strings.ToLower(m.Name())
+	key := entryKey{app: m.App(), slug: slug}
+	if _, exists := site.byKey[key]; exists {
+		panic(&AlreadyRegistered{Msg: fmt.Sprintf("The model %s is already registered in app '%s'.", m.Name(), m.App())})
+	}
 	e := &entry{
 		app:   m.App(),
 		slug:  slug,
@@ -311,17 +320,7 @@ func Register[T any](site *AdminSite, ma ModelAdmin) {
 		admin: ma,
 		ops:   buildOps[T](site.db, m),
 	}
-	key := entryKey{app: e.app, slug: slug}
-	if _, exists := site.byKey[key]; exists {
-		for i, existing := range site.entries {
-			if existing.app == e.app && existing.slug == slug {
-				site.entries[i] = e
-				break
-			}
-		}
-	} else {
-		site.entries = append(site.entries, e)
-	}
+	site.entries = append(site.entries, e)
 	site.byKey[key] = e
 	site.invalidateReverseRouter()
 }

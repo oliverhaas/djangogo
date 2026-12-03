@@ -2162,9 +2162,15 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - `views.FileResponse` and `views.FileResponder` serve a file with
   Content-Length, Content-Type and Content-Disposition from the file, as
   Django's `FileResponse`. `views.ContentDispositionHeader` builds that header.
+- `admin.Unregister`, `admin.IsRegistered` and `admin.GetModelAdmin`, Django's
+  `AdminSite.unregister`, `is_registered` and `get_model_admin`.
 
 ### Changed
 
+- **BREAKING**: `admin.Register` panics with an `*admin.AlreadyRegistered` for
+  a model that the site has already, instead of replacing its `ModelAdmin`, as
+  Django's `AdminSite.register` does. Call `admin.Unregister` first to replace
+  it. An abstract model panics with Django's message.
 - The never-cache headers of the admin and the auth views keep the
   Cache-Control directives already on the response, and the CSRF and session
   middleware join `Cookie` into an existing Vary header, as in Django.
