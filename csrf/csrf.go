@@ -113,6 +113,12 @@ type state struct {
 	// needsUpdate reports that the secret has to be sent to the browser or
 	// stored in the session ("CSRF_COOKIE_NEEDS_UPDATE").
 	needsUpdate bool
+	// done reports that a CSRF middleware or decorator accepted the request
+	// (csrf_processing_done): a nested one does not check it again.
+	done bool
+	// requestSecret and formatReason are what requestSecret returned for the
+	// request, which a nested middleware or decorator checks.
+	requestSecret, formatReason string
 }
 
 // stateFrom returns the state the middleware put into ctx, or nil.

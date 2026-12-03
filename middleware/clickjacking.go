@@ -48,6 +48,38 @@ func XFrameOptions(value string) func(http.Handler) http.Handler {
 	}
 }
 
+// XFrameOptionsDeny is Django's xframe_options_deny decorator: the responses
+// of next get X-Frame-Options: DENY unless they have the header already.
+func XFrameOptionsDeny(next http.Handler) http.Handler {
+	return xframeOptionsDecorator(next, "DENY")
+}
+
+// XFrameOptionsSameOrigin is Django's xframe_options_sameorigin decorator:
+// the responses of next get X-Frame-Options: SAMEORIGIN unless they have the
+// header already.
+func XFrameOptionsSameOrigin(next http.Handler) http.Handler {
+	return xframeOptionsDecorator(next, "SAMEORIGIN")
+}
+
+// xframeOptionsDecorator returns next with the header value added to its
+// responses. It runs inside XFrameOptions, which keeps the value.
+func xframeOptionsDecorator(next http.Handler, value string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rw := newResponseWriter(w, func() { setDefaultHeader(w.Header(), "X-Frame-Options", value) })
+		defer rw.runBeforeHeader()
+		next.ServeHTTP(rw, r)
+	})
+}
+
+// XFrameOptionsExempt is Django's xframe_options_exempt decorator as a
+// wrapper: it calls ExemptXFrameOptions for every request of next.
+func XFrameOptionsExempt(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ExemptXFrameOptions(r)
+		next.ServeHTTP(w, r)
+	})
+}
+
 // ExemptXFrameOptions is Django's xframe_options_exempt decorator: it keeps
 // XFrameOptions from adding the header to the response of this request, for a
 // page that is meant to be shown in a frame on other sites. Call it in the

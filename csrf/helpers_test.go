@@ -38,6 +38,9 @@ type harness struct {
 	opts csrf.Options
 	// store holds the sessions in session mode.
 	store *sessions.SignedCookieStore
+	// bare sends the requests to the view without the middleware, for the
+	// decorators that run it themselves.
+	bare bool
 }
 
 // eachMode runs fn for cookie-based and for session-based secrets.
@@ -126,10 +129,13 @@ func (h *harness) do(q request, view http.Handler) *result {
 		res.reason = reason
 		http.Error(w, reason, http.StatusForbidden)
 	}
-	handler := csrf.MiddlewareWithOptions(opts)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var handler http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		res.called = true
 		view.ServeHTTP(w, r)
-	}))
+	})
+	if !h.bare {
+		handler = csrf.MiddlewareWithOptions(opts)(handler)
+	}
 	if h.useSessions {
 		handler = sessions.Middleware(h.store, sessionCookie)(handler)
 	}

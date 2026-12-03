@@ -48,12 +48,13 @@ func TestSessionsMaskedUnmaskedCombinations(t *testing.T) {
 	})
 }
 
-// Go has no ensure_csrf_cookie decorator. A view that asks for a token under
-// the middleware has the same effect: the secret lands in the session.
+// Go: EnsureCookie without a CSRF middleware around it uses Django's default
+// options, which keep the secret in a cookie, so the test runs it under the
+// middleware of the session mode.
 //
 // Ported from Django: tests/csrf_tests/tests.py::CsrfViewMiddlewareUseSessionsTests.test_process_response_get_token_used
 func TestSessionsProcessResponseGetTokenUsed(t *testing.T) {
-	res := sessionMode(t).do(get(), tokenView)
+	res := sessionMode(t).do(get(), csrf.EnsureCookie(postFormView))
 	if !res.sent || len(res.secret) != csrf.SecretLength {
 		t.Errorf("secret in the session = %q (saved = %v), want a new one", res.secret, res.sent)
 	}

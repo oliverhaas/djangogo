@@ -97,12 +97,50 @@ func Middleware(next http.Handler) http.Handler {
 //
 // The secret reaches the browser only when a handler asks for a token, so
 // pages without a form stay cacheable.
+//
+// Wrapped around one handler, the middleware is Django's csrf_protect
+// decorator, for a project whose middleware stack lacks it. Under another CSRF
+// middleware or decorator it checks only a request that the outer one did not
+// accept, and the outer one sends the secret.
 func MiddlewareWithOptions(opts Options) func(http.Handler) http.Handler {
-	cfg := newConfig(opts)
+	return newConfig(opts).middleware(true)
+}
+
+// RequiresToken is Django's requires_csrf_token decorator: GetToken works in
+// next, and the secret reaches the browser when next asks for a token, but a
+// request that fails the checks is not rejected. Use it for a page with a form
+// that is served without Middleware, such as an error page. Without a CSRF
+// middleware around it, it reads and sends the secret with Django's default
+// options, as Middleware does.
+func RequiresToken(next http.Handler) http.Handler {
+	return newConfig(Options{}).middleware(false)(next)
+}
+
+// EnsureCookie is Django's ensure_csrf_cookie decorator: the response of next
+// sends the secret to the browser even when the page shows no token, for a
+// page whose JavaScript reads the cookie to send requests with a token. Like
+// RequiresToken it rejects no request.
+func EnsureCookie(next http.Handler) http.Handler {
+	return RequiresToken(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		GetToken(r)
+		next.ServeHTTP(w, r)
+	}))
+}
+
+// middleware returns the CSRF middleware. Without reject it is Django's
+// _EnsureCsrfToken: a request that fails the checks reaches next, but is not
+// marked as accepted.
+func (c *config) middleware(reject bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if st := stateFrom(r.Context()); st != nil {
+				// An outer CSRF middleware or decorator owns the state and
+				// sends the secret.
+				c.serve(w, r, next, st, reject)
+				return
+			}
 			var sess *sessions.Session
-			if cfg.UseSessions {
+			if c.UseSessions {
 				s, ok := sessions.FromContext(r.Context())
 				if !ok {
 					http.Error(w, "csrf: UseSessions is on but the request has no session; "+
@@ -112,8 +150,8 @@ func MiddlewareWithOptions(opts Options) func(http.Handler) http.Handler {
 				sess = s
 			}
 
-			st := &state{}
-			secret, formatReason := cfg.requestSecret(r, sess)
+			secret, formatReason := c.requestSecret(r, sess)
+			st := &state{requestSecret: secret, formatReason: formatReason}
 			switch {
 			case formatReason != "":
 				// A cookie of the wrong form is replaced with the response.
@@ -124,15 +162,28 @@ func MiddlewareWithOptions(opts Options) func(http.Handler) http.Handler {
 			}
 			r = r.WithContext(context.WithValue(r.Context(), stateKey{}, st))
 
-			cw := &responseWriter{ResponseWriter: w, cfg: cfg, st: st, sess: sess}
-			if reason := cfg.check(r, secret, formatReason); reason != "" {
-				cfg.FailureHandler(cw, r, reason)
-			} else {
-				next.ServeHTTP(cw, r)
-			}
+			cw := &responseWriter{ResponseWriter: w, cfg: c, st: st, sess: sess}
+			c.serve(cw, r, next, st, reject)
 			cw.finish()
 		})
 	}
+}
+
+// serve checks r unless a CSRF middleware accepted it already, and passes it
+// on to next or, with reject, to the FailureHandler (Django's process_view).
+// A handler marked with Exempt passes without being marked as accepted.
+func (c *config) serve(w http.ResponseWriter, r *http.Request, next http.Handler, st *state, reject bool) {
+	exempt := c.Resolve != nil && IsExempt(c.Resolve(r))
+	if !st.done && !exempt {
+		switch reason := c.check(r, st.requestSecret, st.formatReason); {
+		case reason == "":
+			st.done = true
+		case reject:
+			c.FailureHandler(w, r, reason)
+			return
+		}
+	}
+	next.ServeHTTP(w, r)
 }
 
 // requestSecret returns the secret the request brought, unmasked, or "" when
@@ -172,9 +223,6 @@ var safeMethods = map[string]bool{
 // check decides whether the request may pass (Django's process_view). It
 // returns the reason for a rejection, or "".
 func (c *config) check(r *http.Request, secret, formatReason string) string {
-	if c.Resolve != nil && IsExempt(c.Resolve(r)) {
-		return ""
-	}
 	if safeMethods[r.Method] || enforcementSkipped(r.Context()) {
 		return ""
 	}

@@ -2195,6 +2195,12 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   no CSP header, as in Django.
 - The context processors `csp` (`csp_nonce`), `media` (`MEDIA_URL`) and `tz`
   (`TIME_ZONE`) in `Templates.ContextProcessors`.
+- The view decorators of Django's CSRF and clickjacking protection:
+  `csrf.RequiresToken` (`requires_csrf_token`) and `csrf.EnsureCookie`
+  (`ensure_csrf_cookie`), and `middleware.XFrameOptionsDeny`,
+  `middleware.XFrameOptionsSameOrigin` and `middleware.XFrameOptionsExempt`.
+  `csrf.Middleware` around one handler is `csrf_protect`: under another CSRF
+  middleware it checks only a request that the outer one did not accept.
 
 ### Changed
 
@@ -3036,6 +3042,12 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   table (`app_genericmodel[int]`). The model is now named after the struct, as
   Django names a `typing.Generic` model after its class. Run
   `makemigrations` for an app that has such a model.
+- A request with a malformed CSRF cookie to a view wrapped in
+  `csrf.Middleware` got two CSRF cookies with different secrets, one from
+  the middleware of the default stack and one from the inner middleware. The
+  inner middleware now uses the state of the outer one and checks only a
+  request that the outer one did not accept, as Django's
+  `csrf_processing_done` does.
 
 ### Security
 
