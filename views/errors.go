@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"reflect"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -121,34 +123,52 @@ type HandlerFunc func(w http.ResponseWriter, r *http.Request) error
 
 // Handler adapts fn to an http.Handler. An error returned by fn is turned into
 // a response by ServeError, the single place where errors map to statuses. The
-// engine renders the error templates and may be nil.
+// engine renders the error templates and may be nil. The handler names fn for
+// urls.ResolverMatch.FuncPath, the "Raised by" of the technical 404 page.
 func Handler(e *templates.Engine, fn HandlerFunc) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if err := fn(w, r); err != nil {
-			ServeError(w, r, e, err)
-		}
-	})
+	return &handler{engine: e, fn: fn}
+}
+
+// handler is the http.Handler of Handler.
+type handler struct {
+	engine *templates.Engine
+	fn     HandlerFunc
+}
+
+// ServeHTTP runs the view and writes the response of the error it returns.
+func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if err := h.fn(w, r); err != nil {
+		ServeError(w, r, h.engine, err)
+	}
+}
+
+// FuncPath returns the name of the view function, as
+// "example.com/blog.archive", for urls.ResolverMatch.FuncPath.
+func (h *handler) FuncPath() string {
+	return strings.TrimSuffix(runtime.FuncForPC(reflect.ValueOf(h.fn).Pointer()).Name(), "-fm")
 }
 
 // NotFoundHandler returns a handler that answers every request with the 404
-// page. Mount it as the fallback route so unknown URLs get the same page as a
-// view returning ErrNotFound. The 404 template sees "Resolver404" as its
-// exception, as it does in Django for an unmatched URL.
+// page of a *urls.Resolver404 for its path. Mount it as the fallback route so
+// unknown URLs get the same page as a view returning ErrNotFound. The 404
+// template sees "Resolver404" as its exception, as it does in Django for an
+// unmatched URL. With Config.Debug it writes the technical 404 page; a
+// urls.Router lists the patterns it tried with TechnicalNotFoundHandler.
 func NotFoundHandler(e *templates.Engine) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ServeError(w, r, e, NotFound("Resolver404"))
+		ServeError(w, r, e, &urls.Resolver404{Path: r.URL.Path})
 	})
 }
 
-// StatusCode returns the HTTP status an error maps to: 404 for ErrNotFound and
-// orm.ErrDoesNotExist, 403 for ErrPermissionDenied, 400 for ErrBadRequest and
+// StatusCode returns the HTTP status an error maps to: 404 for ErrNotFound,
+// orm.ErrDoesNotExist and urls.ErrResolver404, 403 for ErrPermissionDenied, 400 for ErrBadRequest and
 // its kinds (ErrSuspiciousOperation, ErrDisallowedRedirect) and for the
 // form errors of the files package (files.ErrRequestDataTooBig,
 // files.ErrTooManyFieldsSent, files.ErrTooManyFilesSent,
 // files.ErrNonUTF8Form), and 500 for everything else.
 func StatusCode(err error) int {
 	switch {
-	case errors.Is(err, ErrNotFound), errors.Is(err, orm.ErrDoesNotExist):
+	case errors.Is(err, ErrNotFound), errors.Is(err, orm.ErrDoesNotExist), errors.Is(err, urls.ErrResolver404):
 		return http.StatusNotFound
 	case errors.Is(err, ErrPermissionDenied):
 		return http.StatusForbidden
@@ -168,7 +188,9 @@ func StatusCode(err error) int {
 // view (NotFoundPage, PermissionDeniedPage, BadRequestPage, ServerErrorPage),
 // which renders 404.html, 403.html, 400.html or 500.html when the engine has
 // it and Django's default body otherwise. A 500 is logged with its cause,
-// which is never shown to the client. The engine may be nil.
+// which is never shown to the client. The engine may be nil. With
+// Config.Debug a 404 gets the technical 404 page (TechnicalNotFoundPage)
+// instead of 404.html, as in Django.
 //
 // In a view of a urls.Router, the hooks of urls.ProcessException get err
 // first, and the page is written only when none of them writes the response.
@@ -184,7 +206,11 @@ func ServeError(w http.ResponseWriter, r *http.Request, e *templates.Engine, err
 	var pageErr error
 	switch StatusCode(err) {
 	case http.StatusNotFound:
-		pageErr = NotFoundPage(w, r, e, err, "")
+		if CurrentConfig().Debug {
+			pageErr = TechnicalNotFoundPage(w, r, err)
+		} else {
+			pageErr = NotFoundPage(w, r, e, err, "")
+		}
 	case http.StatusForbidden:
 		pageErr = PermissionDeniedPage(w, r, e, err, "")
 	case http.StatusBadRequest:

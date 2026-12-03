@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/oliverhaas/djangogo/templates"
+	"github.com/oliverhaas/djangogo/urls"
 )
 
 // Default template names of the error views, as in django/views/defaults.py.
@@ -99,7 +100,8 @@ func errorPage(
 // renders templateName ("" means 404.html) with the context
 //
 //	request_path  the request path, percent-quoted against content injection
-//	exception     the message of the NotFound error, or "Http404" without one
+//	exception     the message of the NotFound error, else "Resolver404" for a
+//	              *urls.Resolver404 and "Http404" for any other error
 //
 // and falls back to Django's default "Not Found" body when the project has no
 // 404.html. A missing custom template is an error (ErrTemplateDoesNotExist).
@@ -107,10 +109,19 @@ func errorPage(
 func NotFoundPage(w http.ResponseWriter, r *http.Request, e *templates.Engine, err error, templateName string) error {
 	ctx := map[string]any{
 		"request_path": quotePath(r.URL.Path),
-		"exception":    exceptionMessage(err, "Http404"),
+		"exception":    exceptionMessage(err, notFoundName(err)),
 	}
 	return errorPage(w, r, e, http.StatusNotFound, templateName, error404TemplateName, ctx, true,
 		defaultErrorPage("Not Found", "The requested resource was not found on this server."))
+}
+
+// notFoundName returns the name of the class of Django's exception for err:
+// Resolver404 for a *urls.Resolver404, else Http404.
+func notFoundName(err error) string {
+	if errors.Is(err, urls.ErrResolver404) {
+		return "Resolver404"
+	}
+	return "Http404"
 }
 
 // PermissionDeniedPage writes the 403 response, Django's permission_denied

@@ -223,6 +223,7 @@ func New(settings conf.Settings, appConfigs ...apps.Config) (*Application, error
 	}
 	app.configureFiles()
 	sites.Configure(sites.Config{SiteID: app.Settings.SiteID})
+	views.Configure(views.Config{Debug: app.Settings.Debug, IsSecure: app.isSecure})
 	// Validate reports a TimeZone that does not load; the default time zone
 	// is then UTC.
 	loc, _ := app.Settings.Location()
@@ -517,7 +518,9 @@ func (a *Application) router() (http.Handler, error) {
 	}
 	router.AppendSlash = a.Settings.AppendSlash
 	router.Debug = a.Settings.Debug
-	if !a.Settings.Debug {
+	if a.Settings.Debug {
+		router.NotFoundHandler = views.TechnicalNotFoundHandler(router)
+	} else {
 		router.NotFoundHandler = http.HandlerFunc(a.notFound)
 	}
 	a.Templates.SetResolver(router.Reverse)

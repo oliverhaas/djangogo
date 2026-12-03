@@ -2252,6 +2252,13 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `files.ErrRawPostData`. A failed read of the body wraps
   `files.ErrUnreadablePost`. A url-encoded form with a charset other than
   UTF-8 gives `files.ErrNonUTF8Form`, which views answer with 400.
+- With `Debug`, an unknown URL got Go's plain "404 page not found" and a
+  view's `views.ErrNotFound` got the project's 404.html. Both now get
+  Django's technical 404 page: the request, the view that raised it ("Raised
+  by") and the URL patterns that were tried. New `views.TechnicalNotFoundPage`,
+  `views.TechnicalNotFoundHandler`, `views.Configure` with `views.Config`
+  (Debug, IsSecure) and `urls.ResolverMatch.FuncPath`. A `urls.Router` with
+  `Debug` records `ResolverMatch.Tried` for each request.
 
 ### Changed
 
@@ -2647,6 +2654,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   saves every field. It skips the save, without a query and without
   `PreSave` and `PostSave` handlers, as Django's `save(update_fields=[])`
   does. Leave out `UpdateFields` to save every field.
+- `views.StatusCode` maps a `*urls.Resolver404` to 404, and
+  `views.NotFoundHandler` returns one for the path.
+- `views.Handler` no longer returns an `http.HandlerFunc`.
 - The CSRF middleware reads the form token with `files.ParseForm`. A form
   over the `DATA_UPLOAD_*` limits gets 400 before the view, and the view can
   still read the body with `files.ReadBody`. `files.ParseForm` no longer

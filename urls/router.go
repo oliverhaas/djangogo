@@ -30,7 +30,9 @@ type Router struct {
 	AppendSlash bool
 	// Debug makes the slash redirect refuse requests that would lose their
 	// body (POST, PUT, PATCH, DELETE) with Django's explanation instead of
-	// redirecting them, as Django does when DEBUG is on.
+	// redirecting them, as Django does when DEBUG is on. It also records the
+	// tried patterns in the match of each request (ResolverMatch.Tried),
+	// which the technical 404 page of the views package lists.
 	Debug bool
 	// RedirectStatus is the status of the slash redirect. 0 means 301 Moved
 	// Permanently, the response_redirect_class of Django's CommonMiddleware.
@@ -145,15 +147,19 @@ func (rt *Router) lookup(method, path string) *ResolverMatch {
 // lookupAllowed is lookup that also returns the methods of the routes that
 // matched the path but were declared for other methods.
 func (rt *Router) lookupAllowed(method, path string) (*ResolverMatch, []string) {
-	st := resolveState{method: method}
-	if m, _, _ := rt.root.resolve(&st, path); m != nil {
+	st := resolveState{method: method, collect: rt.Debug}
+	if m, tried, _ := rt.root.resolve(&st, path); m != nil {
+		m.Tried = tried
 		return m, nil
 	}
 	if len(st.allowed) > 0 {
 		return nil, st.allowed
 	}
 	st.partial = true
-	m, _, _ := rt.root.resolve(&st, path)
+	m, tried, _ := rt.root.resolve(&st, path)
+	if m != nil {
+		m.Tried = tried
+	}
 	return m, st.allowed
 }
 
