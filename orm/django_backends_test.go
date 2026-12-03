@@ -163,6 +163,7 @@ func TestBackendsSequenceResetGenericRelation(t *testing.T) {
 // Check that Flush with no tables does nothing and leaves existing rows intact.
 func TestBackendsSQLFlushNoTables(t *testing.T) {
 	djangotest.EachDB(t, bkModels(), func(t *testing.T, db *orm.DB) {
+		djangotest.AssertEqual(t, len(db.SQLFlush(nil, false)), 0)
 		ctx := context.Background()
 		create(t, db, &bkAuthor{Name: "George Orwell"})
 		if err := orm.Flush(ctx, db); err != nil {
@@ -329,5 +330,84 @@ func TestBackendsDBConstraintManyToMany(t *testing.T) {
 			t.Fatalf("count the intermediary rows: %v", err)
 		}
 		djangotest.AssertEqual(t, rows, int64(2))
+	})
+}
+
+// bkPerson is Django's backends.Person.
+type bkPerson struct {
+	ID        int64
+	FirstName string `orm:"max_length=20"`
+	LastName  string `orm:"max_length=20"`
+}
+
+// Meta sets the table name of Django's backends.Person.
+func (bkPerson) Meta() orm.Meta { return orm.Meta{Table: "backends_person"} }
+
+// bkTag is Django's backends.Tag without its generic foreign key.
+type bkTag struct {
+	ID   int64
+	Name string `orm:"max_length=30"`
+}
+
+// Meta sets the table name of Django's backends.Tag.
+func (bkTag) Meta() orm.Meta { return orm.Meta{Table: "backends_tag"} }
+
+// bkFlushTables returns the tables of bkPerson and bkTag on db.
+func bkFlushTables(t *testing.T, db *orm.DB) []string {
+	t.Helper()
+	models := []any{bkPerson{}, bkTag{}}
+	tables := make([]string, 0, len(models))
+	for _, v := range models {
+		m, ok := db.Registry().ModelOf(v)
+		if !ok {
+			t.Fatalf("%T not registered", v)
+		}
+		tables = append(tables, m.Table())
+	}
+	return tables
+}
+
+// bkFlushModels returns the models of the sql_flush tests.
+func bkFlushModels() []any {
+	return []any{djangotest.App("backends", &bkPerson{}, &bkTag{})}
+}
+
+// Ported from Django: tests/backends/postgresql/test_operations.py::PostgreSQLOperationsTests.test_sql_flush
+func TestBackendsPostgreSQLSQLFlush(t *testing.T) {
+	db := djangotest.NewPostgresDB(t, bkFlushModels()...)
+	djangotest.AssertEqual(t, db.SQLFlush(bkFlushTables(t, db), false),
+		[]string{`TRUNCATE "backends_person", "backends_tag";`})
+}
+
+// No Go counterpart: PostgreSQLOperationsTests.test_sql_flush_allow_cascade
+// and test_sql_flush_sequences_allow_cascade. SQLFlush has no allow_cascade,
+// which only Django's test framework uses.
+
+// Ported from Django: tests/backends/postgresql/test_operations.py::PostgreSQLOperationsTests.test_sql_flush_sequences
+func TestBackendsPostgreSQLSQLFlushSequences(t *testing.T) {
+	db := djangotest.NewPostgresDB(t, bkFlushModels()...)
+	djangotest.AssertEqual(t, db.SQLFlush(bkFlushTables(t, db), true),
+		[]string{`TRUNCATE "backends_person", "backends_tag" RESTART IDENTITY;`})
+}
+
+// Ported from Django: tests/backends/sqlite/test_operations.py::SQLiteOperationsTests.test_sql_flush
+func TestBackendsSQLiteSQLFlush(t *testing.T) {
+	db := djangotest.NewDB(t, bkFlushModels()...)
+	djangotest.AssertEqual(t, db.SQLFlush(bkFlushTables(t, db), false), []string{
+		`DELETE FROM "backends_person";`,
+		`DELETE FROM "backends_tag";`,
+	})
+}
+
+// No Go counterpart: SQLiteOperationsTests.test_sql_flush_allow_cascade and
+// test_sql_flush_sequences_allow_cascade. SQLFlush has no allow_cascade.
+
+// Ported from Django: tests/backends/sqlite/test_operations.py::SQLiteOperationsTests.test_sql_flush_sequences
+func TestBackendsSQLiteSQLFlushSequences(t *testing.T) {
+	db := djangotest.NewDB(t, bkFlushModels()...)
+	djangotest.AssertEqual(t, db.SQLFlush(bkFlushTables(t, db), true), []string{
+		`DELETE FROM "backends_person";`,
+		`DELETE FROM "backends_tag";`,
+		`UPDATE "sqlite_sequence" SET "seq" = 0 WHERE "name" IN ('backends_person', 'backends_tag');`,
 	})
 }

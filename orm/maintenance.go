@@ -7,41 +7,57 @@ import (
 	"strings"
 )
 
-// Flush deletes every row of the named tables and restarts their auto primary
-// keys, Django's sql_flush with reset_sequences that the flush command runs.
-// On PostgreSQL it runs one TRUNCATE ... RESTART IDENTITY statement. On SQLite
-// it empties each table with DELETE and resets the rows of the tables in
-// sqlite_sequence. Run it inside Atomic, so that the foreign keys between the
-// tables are checked once all of them are empty.
-func Flush(ctx context.Context, db *DB, tables ...string) error {
+// SQLFlush returns the statements that delete every row of the named tables,
+// Django's connection.ops.sql_flush. resetSequences also restarts their auto
+// primary keys. On PostgreSQL it is one TRUNCATE statement, on SQLite a
+// DELETE per table followed by an UPDATE of sqlite_sequence. Django's
+// allow_cascade, which only its test framework uses, has no counterpart.
+func (db *DB) SQLFlush(tables []string, resetSequences bool) []string {
 	if len(tables) == 0 {
 		return nil
 	}
 	d := db.dialect
-	var stmts []string
 	if d.Name() == "postgres" {
 		quoted := make([]string, len(tables))
 		for i, t := range tables {
 			quoted[i] = d.Quote(t)
 		}
-		stmts = append(stmts, "TRUNCATE "+strings.Join(quoted, ", ")+" RESTART IDENTITY")
-	} else {
-		names := make([]string, len(tables))
-		for i, t := range tables {
-			stmts = append(stmts, "DELETE FROM "+d.Quote(t))
-			names[i] = "'" + strings.ReplaceAll(t, "'", "''") + "'"
+		stmt := "TRUNCATE " + strings.Join(quoted, ", ")
+		if resetSequences {
+			stmt += " RESTART IDENTITY"
 		}
-		if d.Name() == "sqlite" {
-			exists, err := sqliteSequenceExists(ctx, db)
-			if err != nil {
-				return err
-			}
-			if exists {
-				stmts = append(stmts, `UPDATE "sqlite_sequence" SET "seq" = 0 WHERE "name" IN (`+strings.Join(names, ", ")+")")
-			}
-		}
+		return []string{stmt + ";"}
 	}
-	for _, stmt := range stmts {
+	stmts := make([]string, 0, len(tables)+1)
+	names := make([]string, len(tables))
+	for i, t := range tables {
+		stmts = append(stmts, "DELETE FROM "+d.Quote(t)+";")
+		names[i] = "'" + strings.ReplaceAll(t, "'", "''") + "'"
+	}
+	if resetSequences && d.Name() == "sqlite" {
+		stmts = append(stmts, `UPDATE "sqlite_sequence" SET "seq" = 0 WHERE "name" IN (`+strings.Join(names, ", ")+");")
+	}
+	return stmts
+}
+
+// Flush deletes every row of the named tables and restarts their auto primary
+// keys: it runs the statements of SQLFlush, as the flush command does. On
+// SQLite it skips the reset when the database has no sqlite_sequence table
+// yet. Run it inside Atomic, so that the foreign keys between the tables are
+// checked once all of them are empty.
+func Flush(ctx context.Context, db *DB, tables ...string) error {
+	if len(tables) == 0 {
+		return nil
+	}
+	reset := true
+	if db.dialect.Name() == "sqlite" {
+		exists, err := sqliteSequenceExists(ctx, db)
+		if err != nil {
+			return err
+		}
+		reset = exists
+	}
+	for _, stmt := range db.SQLFlush(tables, reset) {
 		if _, err := db.conn(ctx).ExecContext(ctx, stmt); err != nil {
 			db.markForRollbackOnError(ctx, err)
 			return fmt.Errorf("orm: flush: %w", db.classify(err))
@@ -62,28 +78,40 @@ func sqliteSequenceExists(ctx context.Context, db *DB) (bool, error) {
 	return n > 0, nil
 }
 
-// ResetSequences sets the sequence of the auto primary key of each model to
-// the largest key in its table, Django's sequence_reset_sql. loaddata runs it
-// after it inserted rows with explicit keys, so that the next row that the
-// database numbers does not reuse a key. It does nothing on SQLite, whose
-// AUTOINCREMENT counter follows the inserted keys.
-func ResetSequences(ctx context.Context, db *DB, models ...*Model) error {
+// SequenceResetSQL returns the statements that set the sequence of the auto
+// primary key of each model to the largest key in its table, Django's
+// connection.ops.sequence_reset_sql. A proxy model resets the sequence of
+// the table of its concrete model, where Django's resets none. SQLite needs
+// no statement, since its AUTOINCREMENT counter follows the inserted keys.
+func (db *DB) SequenceResetSQL(models ...*Model) []string {
 	d := db.dialect
 	if d.Name() != "postgres" {
 		return nil
 	}
+	var stmts []string
 	for _, m := range models {
 		pk := m.PrimaryKey()
 		if pk == nil || pk.Kind != KindAuto {
 			continue
 		}
 		col := d.Quote(pk.Column)
-		stmt := "SELECT setval(pg_get_serial_sequence('" + strings.ReplaceAll(d.Quote(m.Table()), "'", "''") + "','" +
-			strings.ReplaceAll(pk.Column, "'", "''") + "'), coalesce(max(" + col + "), 1), max(" + col +
-			") IS NOT null) FROM " + d.Quote(m.Table())
-		if _, err := db.conn(ctx).ExecContext(ctx, stmt); err != nil {
-			db.markForRollbackOnError(ctx, err)
-			return fmt.Errorf("orm: reset sequence of %s: %w", m.Table(), err)
+		stmts = append(stmts, "SELECT setval(pg_get_serial_sequence('"+strings.ReplaceAll(d.Quote(m.Table()), "'", "''")+"','"+
+			strings.ReplaceAll(pk.Column, "'", "''")+"'), coalesce(max("+col+"), 1), max("+col+
+			") IS NOT null) FROM "+d.Quote(m.Table())+";")
+	}
+	return stmts
+}
+
+// ResetSequences runs the statements of SequenceResetSQL. loaddata runs it
+// after it inserted rows with explicit keys, so that the next row that the
+// database numbers does not reuse a key.
+func ResetSequences(ctx context.Context, db *DB, models ...*Model) error {
+	for _, m := range models {
+		for _, stmt := range db.SequenceResetSQL(m) {
+			if _, err := db.conn(ctx).ExecContext(ctx, stmt); err != nil {
+				db.markForRollbackOnError(ctx, err)
+				return fmt.Errorf("orm: reset sequence of %s: %w", m.Table(), err)
+			}
 		}
 	}
 	return nil

@@ -2144,6 +2144,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   tables they refer to must exist.
 - `migrate --check` and `migrate --fake-initial` work as in Django.
   `Migration.NotInitial` is Django's `initial = False`.
+- The `optimizemigration` command optimizes the operations of a migration.
+  Given an app name, the migration commands suggest its label.
+- The `sqlflush`, `sqlsequencereset` and `diffsettings` commands, with
+  `DB.SQLFlush`, `DB.SequenceResetSQL`, `Settings.Values` and
+  `Settings.Namespace`. `flush` skips the tables that do not exist.
 
 ### Changed
 

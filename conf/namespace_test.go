@@ -1,6 +1,7 @@
 package conf_test
 
 import (
+	"errors"
 	"net/netip"
 	"testing"
 	"time"
@@ -379,4 +380,38 @@ func TestSetNamespaceErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	djangotest.AssertEqual(t, got, blogSettings{PageSize: 10})
+}
+
+// No Django test exists: Values keys the settings by their Django names, the
+// fields without an env tag by the upper snake case of their names, and
+// leaves out Database.
+func TestSettingsValues(t *testing.T) {
+	s := conf.Defaults()
+	s.Debug = true
+	values := s.Values()
+	djangotest.AssertEqual(t, values["DEBUG"], any(true))
+	djangotest.AssertEqual(t, values["STATIC_URL"], any("/static/"))
+	for _, name := range []string{"DATABASES", "DATABASE_ROUTERS", "ABSOLUTE_URL_OVERRIDES", "TEMPLATES", "AUTH_PASSWORD_VALIDATORS", "TASKS"} {
+		if _, ok := values[name]; !ok {
+			t.Errorf("Values has no %s", name)
+		}
+	}
+	if _, ok := values["DATABASE"]; ok {
+		t.Error("Values has DATABASE")
+	}
+}
+
+// No Django test exists: Namespace returns the value that Get returns, for a
+// caller that does not know its type.
+func TestSettingsNamespace(t *testing.T) {
+	register(t, "ns_untyped", blogSettings{PageSize: 10})
+	s := conf.Defaults()
+	got, err := s.Namespace("ns_untyped")
+	if err != nil {
+		t.Fatal(err)
+	}
+	djangotest.AssertEqual(t, got, any(blogSettings{PageSize: 10}))
+	if _, err := s.Namespace("ns_untyped_missing"); !errors.Is(err, conf.ErrNamespaceNotRegistered) {
+		t.Fatalf("got %v, want ErrNamespaceNotRegistered", err)
+	}
 }

@@ -74,15 +74,15 @@ func (c *loaddataCommand) Flags(fs *flag.FlagSet) {
 
 // Run loads every named fixture inside one database transaction.
 func (c *loaddataCommand) Run(fixtureLabels []string) error {
-	if len(fixtureLabels) == 0 {
-		return &manage.UsageError{
-			Msg: "No database fixture specified. Please provide the path of at least one fixture in the command line.",
-		}
-	}
 	a := c.app
 	db, err := a.commandDB(c.database)
 	if err != nil {
 		return err
+	}
+	if len(fixtureLabels) == 0 {
+		return &manage.UsageError{
+			Msg: "No database fixture specified. Please provide the path of at least one fixture in the command line.",
+		}
 	}
 	excludedModels, excludedApps, err := parseAppsAndModelLabels(a, c.exclude)
 	if err != nil {

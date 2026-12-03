@@ -242,6 +242,7 @@ func New(settings conf.Settings, appConfigs ...apps.Config) (*Application, error
 	_ = app.Commands.Register(&showmigrationsCommand{app: app})
 	_ = app.Commands.Register(&sqlmigrateCommand{app: app})
 	_ = app.Commands.Register(&squashmigrationsCommand{app: app})
+	_ = app.Commands.Register(&optimizemigrationCommand{app: app})
 	_ = app.Commands.Register(&createsuperuserCommand{app: app})
 	_ = app.Commands.Register(&changepasswordCommand{app: app})
 	_ = app.Commands.Register(&clearsessionsCommand{app: app, store: app.sessions})
@@ -249,6 +250,9 @@ func New(settings conf.Settings, appConfigs ...apps.Config) (*Application, error
 	_ = app.Commands.Register(&loaddataCommand{app: app})
 	_ = app.Commands.Register(&dumpdataCommand{app: app})
 	_ = app.Commands.Register(&flushCommand{app: app})
+	_ = app.Commands.Register(&sqlflushCommand{app: app})
+	_ = app.Commands.Register(&sqlsequenceresetCommand{app: app})
+	_ = app.Commands.Register(&diffsettingsCommand{app: app})
 	_ = app.Commands.Register(&startprojectCommand{app: app})
 	_ = app.Commands.Register(&startappCommand{app: app})
 	if appReg.IsInstalled(contenttypes.App{}.Name()) {

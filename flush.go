@@ -83,8 +83,11 @@ func (c *flushCommand) Run(_ []string) error {
 		return nil
 	}
 
-	tables := installedModelTables(a.Models, db)
 	ctx := c.app.cmdContext()
+	tables, err := existingModelTables(ctx, a.Models, db)
+	if err != nil {
+		return err
+	}
 	if len(tables) > 0 {
 		err := db.Atomic(ctx, func(txCtx context.Context) error {
 			return orm.Flush(txCtx, db, tables...)
@@ -116,6 +119,30 @@ func (c *flushCommand) Run(_ []string) error {
 		}
 	}
 	return nil
+}
+
+// existingModelTables returns the tables of installedModelTables that exist
+// in db, as Django's django_table_names with only_existing.
+func existingModelTables(ctx context.Context, reg *orm.Registry, db *orm.DB) ([]string, error) {
+	tables := installedModelTables(reg, db)
+	if len(tables) == 0 {
+		return nil, nil
+	}
+	names, err := db.TableNames(ctx)
+	if err != nil {
+		return nil, err
+	}
+	existing := make(map[string]bool, len(names))
+	for _, name := range names {
+		existing[name] = true
+	}
+	kept := tables[:0]
+	for _, t := range tables {
+		if existing[t] {
+			kept = append(kept, t)
+		}
+	}
+	return kept, nil
 }
 
 // installedModelTables returns the table names of the managed registered

@@ -47,15 +47,18 @@ func commandError(code int, format string, args ...any) error {
 }
 
 // checkAppLabels returns Django's error for the labels that name no app. An
-// app counts as known when it is registered or has migrations. code is the
-// exit status Django uses in the calling command.
+// app counts as known when it has migrations or an installed app has the
+// label; the error for a label that is the name of an app suggests its label.
+// code is the exit status Django uses in the calling command.
 func (a *Application) checkAppLabels(loader *migrations.Loader, labels []string, code int) error {
 	var bad []string
 	for _, label := range labels {
-		if _, ok := a.Apps.Get(label); ok || loader.HasMigrations(label) {
+		if loader.HasMigrations(label) {
 			continue
 		}
-		bad = append(bad, fmt.Sprintf("No installed app with label '%s'.", label))
+		if _, err := a.Apps.ByLabel(label); err != nil {
+			bad = append(bad, err.Error())
+		}
 	}
 	if len(bad) == 0 {
 		return nil

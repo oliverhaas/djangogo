@@ -37,13 +37,13 @@ func (c *sqlmigrateCommand) Run(args []string) error {
 		}
 		return err
 	}
-	if len(pos) != 2 {
-		return commandError(2, "sqlmigrate takes an app label and a migration name")
-	}
 	// The dialect of the database decides how the SQL looks.
 	db, err := app.commandDB(*database)
 	if err != nil {
 		return err
+	}
+	if len(pos) != 2 {
+		return commandError(2, "sqlmigrate takes an app label and a migration name")
 	}
 
 	ctx := c.app.cmdContext()
