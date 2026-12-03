@@ -2226,6 +2226,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   and `process_exception` middleware hooks. A view hook runs after a
   `urls.Router` resolves the request; an exception hook gets the error a view
   gives to `views.ServeError`. Either can answer the request.
+- `orm.DeleteOrigin`, the `origin` argument of Django's `pre_delete` and
+  `post_delete` signals: in a delete handler it returns the `*QuerySet`
+  whose `Delete` ran, or the object of the new `orm.WithOrigin` option. The
+  admin, `views.DeleteView`, model formsets and `remove_stale_contenttypes`
+  give the deleted object as the origin, as Django's `Model.delete` does.
 
 ### Changed
 

@@ -592,6 +592,7 @@ func (q *query) update(ctx context.Context, assignments []any) (int64, error) {
 // on_delete=restrict (ErrRestricted), on_delete=set_null, and
 // on_delete=cascade in dependency order, firing PreDelete and PostDelete
 // handlers on the affected models. Otherwise it runs a single DELETE statement.
+// DeleteOrigin in a handler returns qs, or the object of WithOrigin.
 //
 // Under multi-table inheritance the rows of the parent models are deleted
 // with the rows of a child model, unless KeepParents is given, and the
@@ -609,6 +610,9 @@ func (qs *QuerySet[T]) Delete(ctx context.Context, opts ...DeleteOption) (int64,
 	var cfg deleteConfig
 	for _, o := range opts {
 		o(&cfg)
+	}
+	if cfg.origin == nil {
+		cfg.origin = qs
 	}
 	return qs.forWrite().deleteWithCollector(ctx, cfg)
 }

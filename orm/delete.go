@@ -199,6 +199,8 @@ type deleteCollector struct {
 	fieldUpdates []fieldUpdate
 	restricted   []restrictedEntry
 	fastDeletes  []fastDelete
+	// origin is what DeleteOrigin returns in the delete handlers.
+	origin any
 }
 
 // newDeleteCollector returns an empty collector for db.
@@ -215,6 +217,7 @@ func newDeleteCollector(db *DB) *deleteCollector {
 type deleteConfig struct {
 	keepParents bool
 	counts      *map[string]int64
+	origin      any
 }
 
 // DeleteOption is an optional argument of Delete.
@@ -236,6 +239,26 @@ func KeepParents() DeleteOption {
 //	n, err := orm.Query[Author](db).Delete(ctx, orm.CountDeleted(&counts))
 func CountDeleted(counts *map[string]int64) DeleteOption {
 	return func(c *deleteConfig) { c.counts = counts }
+}
+
+// WithOrigin makes obj the origin of the deletion, which DeleteOrigin returns
+// in the PreDelete and PostDelete handlers. Delete one object with the object
+// as the origin, as Django's Model.delete does:
+//
+//	orm.Query[Person](db).Filter("pk", p.ID).Delete(ctx, orm.WithOrigin(p))
+func WithOrigin(obj any) DeleteOption {
+	return func(c *deleteConfig) { c.origin = obj }
+}
+
+// deleteOriginKey is the context key of the origin of a deletion.
+type deleteOriginKey struct{}
+
+// DeleteOrigin returns the origin of the deletion in a PreDelete or
+// PostDelete handler, the origin argument of Django's pre_delete and
+// post_delete signals: the object of WithOrigin, or else the *QuerySet whose
+// Delete ran. Outside a deletion it returns nil.
+func DeleteOrigin(ctx context.Context) any {
+	return ctx.Value(deleteOriginKey{})
 }
 
 // deleteWithCollector runs qs.Delete using the collector when incoming
@@ -274,6 +297,7 @@ func (qs *QuerySet[T]) deleteWithCollector(ctx context.Context, cfg deleteConfig
 			return nil
 		}
 		col := newDeleteCollector(db)
+		col.origin = cfg.origin
 		if err := col.collect(txCtx, m, pks, collectMode{failOnRestricted: true, keepParents: cfg.keepParents}); err != nil {
 			return err
 		}
@@ -836,11 +860,12 @@ func (c *deleteCollector) execute(ctx context.Context, counts map[string]int64) 
 		loaded[m] = vals
 	}
 
+	sigCtx := context.WithValue(ctx, deleteOriginKey{}, c.origin)
 	for _, m := range sorted {
 		if !signals.has(m.goType, preDelete) {
 			continue
 		}
-		if err := fireModelSignal(ctx, m.goType, preDelete, loaded[m]); err != nil {
+		if err := fireModelSignal(sigCtx, m.goType, preDelete, loaded[m]); err != nil {
 			return 0, err
 		}
 	}
@@ -888,7 +913,7 @@ func (c *deleteCollector) execute(ctx context.Context, counts map[string]int64) 
 		}
 		if signals.has(m.goType, postDelete) {
 			slices.Reverse(loaded[m])
-			if err := fireModelSignal(ctx, m.goType, postDelete, loaded[m]); err != nil {
+			if err := fireModelSignal(sigCtx, m.goType, postDelete, loaded[m]); err != nil {
 				return 0, err
 			}
 		}

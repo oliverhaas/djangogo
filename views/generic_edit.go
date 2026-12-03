@@ -329,7 +329,8 @@ func (v DeleteView[T]) successURL(r *http.Request, obj T) (string, error) {
 	return objectURL(v.DB, v.SuccessURL, obj)
 }
 
-// deleteObject deletes the row of obj by its primary key.
+// deleteObject deletes the row of obj by its primary key, with obj as the
+// origin of the delete signals.
 func deleteObject[T any](ctx context.Context, db *orm.DB, obj T) error {
 	m := modelFor[T](db)
 	pk, ok := fieldValue(m, obj, "pk")
@@ -338,6 +339,6 @@ func deleteObject[T any](ctx context.Context, db *orm.DB, obj T) error {
 			"DeleteView needs DB and a registered model %s to delete its object, or an implementation of DeleteObject",
 			modelTypeName[T]())
 	}
-	_, err := orm.Query[T](db).Filter(m.PrimaryKey().Column, pk).Delete(ctx)
+	_, err := orm.Query[T](db).Filter(m.PrimaryKey().Column, pk).Delete(ctx, orm.WithOrigin(&obj))
 	return err
 }

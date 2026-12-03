@@ -105,7 +105,7 @@ func (c *removeStaleContentTypesCommand) Run(_ []string) error {
 			if c.verbosity >= 2 {
 				_, _ = fmt.Fprintf(a.out(), "Deleting stale content type '%s | %s'\n", ct.AppLabel, ct.Model)
 			}
-			if _, err := orm.Query[contenttypes.ContentType](db).Filter("pk", ct.ID).Delete(ctx); err != nil {
+			if _, err := orm.Query[contenttypes.ContentType](db).Filter("pk", ct.ID).Delete(ctx, orm.WithOrigin(&ct)); err != nil {
 				return err
 			}
 		}

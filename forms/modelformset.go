@@ -753,7 +753,7 @@ func (s *ModelFormSet[T]) deleteExisting(ctx context.Context, obj *T, commit boo
 	}
 	pk := s.model.PrimaryKey()
 	value := reflect.ValueOf(obj).Elem().FieldByIndex(pk.Index).Interface()
-	_, err := orm.Query[T](s.db).Filter("pk", value).Delete(ctx)
+	_, err := orm.Query[T](s.db).Filter("pk", value).Delete(ctx, orm.WithOrigin(obj))
 	return err
 }
 

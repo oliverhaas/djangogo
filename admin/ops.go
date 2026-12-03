@@ -106,8 +106,9 @@ type modelOps struct {
 	create func(ctx context.Context, obj any) error
 	// update saves obj, the row loaded with the given primary key.
 	update func(ctx context.Context, pk any, obj any) error
-	// del removes the row with the given primary key.
-	del func(ctx context.Context, pk any) error
+	// del removes obj, the row with the given primary key, with obj as the
+	// origin of the delete signals.
+	del func(ctx context.Context, obj, pk any) error
 	// changelistSet returns the formset of the list_editable fields with
 	// opts and no extra form, Django's get_changelist_formset: over rows,
 	// which the changelist has loaded, when spec is nil, else over the rows
@@ -291,8 +292,8 @@ func buildOps[T any](db *orm.DB, m *orm.Model) modelOps {
 			return orm.Query[T](db).Save(ctx, obj.(*T))
 		},
 
-		del: func(ctx context.Context, pk any) error {
-			_, err := orm.Query[T](db).Filter("pk", pk).Delete(ctx)
+		del: func(ctx context.Context, obj, pk any) error {
+			_, err := orm.Query[T](db).Filter("pk", pk).Delete(ctx, orm.WithOrigin(obj))
 			return err
 		},
 

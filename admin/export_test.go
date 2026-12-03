@@ -52,7 +52,7 @@ func (t TestOps) Update(ctx context.Context, pk int64, obj any) error {
 
 // Del removes the row with the given primary key.
 func (t TestOps) Del(ctx context.Context, pk int64) error {
-	return t.ops.del(ctx, pk)
+	return t.ops.del(ctx, nil, pk)
 }
 
 // Queryset returns the rows that the ModelAdmin of the model app.slug of site

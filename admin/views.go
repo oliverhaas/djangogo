@@ -718,7 +718,7 @@ func (s *AdminSite) delete(w http.ResponseWriter, r *http.Request, e *entry) {
 			}
 			dc := &DeleteContext{
 				Site: s, DB: s.db, Model: e.model, Obj: obj,
-				Delete: func(ctx context.Context) error { return e.ops.del(ctx, pk) },
+				Delete: func(ctx context.Context) error { return e.ops.del(ctx, obj, pk) },
 			}
 			if e.admin.DeleteModel != nil {
 				return e.admin.DeleteModel(r.WithContext(ctx), dc)
