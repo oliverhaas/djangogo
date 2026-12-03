@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"runtime"
@@ -131,6 +132,11 @@ type panicReport struct {
 // With opts.Debug, TechnicalErrorPage finds the recorded body and the session
 // cookie name of the request.
 //
+// The handlers of LogHandler get the record of a panic as well, at the error
+// level with the attributes "status", "method" and "panic". For them Recover
+// keeps the request body, as with opts.Debug, so that AdminEmailHandler mails
+// the POST data.
+//
 // Put Recover outside every middleware and handler whose panics it should
 // catch, and inside RequestLog and LogResponses.
 func Recover(opts RecoverOptions) func(http.Handler) http.Handler {
@@ -150,13 +156,16 @@ func (rc *recoverer) wrap(next http.Handler) http.Handler {
 		rw := newResponseWriter(w, nil)
 		inner := r
 		var body *bodyRecorder
-		if rc.opts.Debug {
+		// The technical 500 page and the report of a handler of LogHandler
+		// show the POST data.
+		if rc.opts.Debug || reqlog.HasHandlers(r) {
 			inner, body = recordBody(r)
 			inner = inner.WithContext(context.WithValue(inner.Context(), technicalKey{},
 				&technicalState{
 					body:              body,
 					sessionCookieName: rc.opts.SessionCookieName,
 					useXForwardedHost: rc.opts.UseXForwardedHost,
+					isSecure:          rc.isSecure,
 				}))
 		}
 
@@ -170,10 +179,7 @@ func (rc *recoverer) wrap(next http.Handler) http.Handler {
 			}
 			report := newPanicReport(value)
 			rc.log(r, "panic", report)
-			if rw.started {
-				return
-			}
-			rc.respond(rw, r, &debugReport{
+			rep := &debugReport{
 				request:           inner,
 				body:              body,
 				panic:             report,
@@ -182,17 +188,24 @@ func (rc *recoverer) wrap(next http.Handler) http.Handler {
 				secure:            rc.isSecure(inner),
 				useXForwardedHost: rc.opts.UseXForwardedHost,
 				now:               time.Now(),
-			})
+			}
+			reqlog.Notify(context.WithValue(inner.Context(), reportKey{}, rep), inner, slog.LevelError,
+				"Internal Server Error: "+reqlog.Escape(requestPath(r)),
+				"status", http.StatusInternalServerError, "method", r.Method, "panic", report.value)
+			if rw.started {
+				return
+			}
+			rc.respond(rw, r, rep)
 		}()
 
 		next.ServeHTTP(rw, inner)
 	})
 }
 
-// viewName returns the name of the view of r for the technical 500 page, or
-// "" without Debug or the ViewName option.
+// viewName returns the name of the view of r for the technical 500 report, or
+// "" without the ViewName option.
 func (rc *recoverer) viewName(r *http.Request) string {
-	if !rc.opts.Debug || rc.opts.ViewName == nil {
+	if rc.opts.ViewName == nil {
 		return ""
 	}
 	return rc.opts.ViewName(r)
@@ -266,10 +279,7 @@ func trimStack(stack []byte) []byte {
 func (rc *recoverer) log(r *http.Request, what string, report *panicReport) {
 	// LogResponses does not log the response a second time.
 	reqlog.MarkLogged(r)
-	path := ""
-	if r.URL != nil {
-		path = urls.RequestPath(r)
-	}
+	path := requestPath(r)
 
 	var b bytes.Buffer
 	b.WriteString("Internal Server Error: ")
@@ -286,6 +296,15 @@ func (rc *recoverer) log(r *http.Request, what string, report *panicReport) {
 	defer rc.mu.Unlock()
 	// A log that cannot be written must not fail the request a second time.
 	_, _ = rc.out.Write(b.Bytes())
+}
+
+// requestPath returns the path of r for the record of a panic, or "" for a
+// request without a URL.
+func requestPath(r *http.Request) string {
+	if r.URL == nil {
+		return ""
+	}
+	return urls.RequestPath(r)
 }
 
 // respond answers a request whose handler panicked before it started the

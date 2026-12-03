@@ -2,7 +2,6 @@ package views
 
 import (
 	"errors"
-	"log/slog"
 	"net/http"
 
 	"github.com/oliverhaas/djangogo/files"
@@ -57,8 +56,8 @@ func isSuspicious(err error) bool {
 // the path.
 func logBadRequest(r *http.Request, err error) {
 	if isSuspicious(err) {
-		slog.ErrorContext(r.Context(), reqlog.Escape(err.Error()),
-			"status", http.StatusBadRequest, "method", r.Method, "error", err)
+		reqlog.Error(r, reqlog.Escape(err.Error()),
+			"status", http.StatusBadRequest, "method", r.Method, "error", err, "error_type", exceptionName(err))
 		return
 	}
 	if errors.Is(err, files.ErrMultiPartParser) {

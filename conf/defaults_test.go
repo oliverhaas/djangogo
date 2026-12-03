@@ -17,6 +17,7 @@ import (
 // doc comment of Defaults lists; the comment gives Django's value.
 var djangoDefaults = map[string]any{
 	"DEBUG":                  false,
+	"INTERNAL_IPS":           []string(nil),
 	"SECRET_KEY":             "",
 	"SECRET_KEY_FALLBACKS":   []string(nil),
 	"ALLOWED_HOSTS":          []string(nil),

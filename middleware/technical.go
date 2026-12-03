@@ -20,13 +20,16 @@ const plainTextContentType = "text/plain; charset=utf-8"
 // technicalKey is the context key of the technicalState of a request.
 type technicalKey struct{}
 
-// technicalState is what Recover with Debug keeps in the context of a request
-// for TechnicalErrorPage: the recorder of the request body and the name of the
+// technicalState is what Recover keeps in the context of a request with Debug,
+// or with a handler of LogHandler, for TechnicalErrorPage and
+// AdminEmailHandler: the recorder of the request body and the name of the
 // session cookie.
 type technicalState struct {
 	body              *bodyRecorder
 	sessionCookieName string
 	useXForwardedHost bool
+	// isSecure is RecoverOptions.IsSecure, for the report of AdminEmailHandler.
+	isSecure func(*http.Request) bool
 }
 
 // TechnicalError describes an error for TechnicalErrorPage.
@@ -132,10 +135,10 @@ func dropFrames(stack []byte, n int) []byte {
 // of Django's technical_500.txt.
 func renderDebugText(rep *debugReport) string {
 	r, p := rep.request, rep.panic
-	path := ""
+	at := ""
 	var query url.Values
-	if r.URL != nil {
-		path, query = r.URL.Path, r.URL.Query()
+	if r != nil && r.URL != nil {
+		at, query = " at "+r.URL.Path, r.URL.Query()
 	}
 	value := p.value
 	if value == "" {
@@ -143,36 +146,48 @@ func renderDebugText(rep *debugReport) string {
 	}
 
 	var b strings.Builder
-	b.WriteString(p.typ + " at " + path + "\n")
+	b.WriteString(p.typ + at + "\n")
 	b.WriteString(value + "\n\n")
-	b.WriteString("Request Method: " + r.Method + "\n")
-	b.WriteString("Request URL: " + requestURL(r, rep.secure, rep.useXForwardedHost) + "\n")
-	b.WriteString("Go Version: " + runtime.Version() + "\n")
-	b.WriteString("Server time: " + rep.now.Format(time.RFC1123Z) + "\n\n")
-
-	b.WriteString("Traceback (most recent call first):\n")
-	b.WriteString(p.what + ": " + p.typ + ": " + p.value + "\n\n")
-	b.Write(p.stack)
-	if !bytes.HasSuffix(p.stack, []byte("\n")) {
-		b.WriteByte('\n')
+	if r != nil {
+		b.WriteString("Request Method: " + r.Method + "\n")
+		b.WriteString("Request URL: " + requestURL(r, rep.secure, rep.useXForwardedHost) + "\n")
 	}
-	b.WriteString("\nException Type: " + p.typ + " at " + path + "\n")
-	if p.value != "" {
-		b.WriteString("Exception Value: " + p.value + "\n")
+	b.WriteString("Go Version: " + runtime.Version() + "\n")
+	b.WriteString("Server time: " + rep.now.Format(time.RFC1123Z) + "\n")
+
+	// Like Django's report without frames, a report without a stack trace
+	// has no traceback.
+	if len(p.stack) > 0 {
+		b.WriteString("\nTraceback (most recent call first):\n")
+		b.WriteString(p.what + ": " + p.typ + ": " + p.value + "\n\n")
+		b.Write(p.stack)
+		if !bytes.HasSuffix(p.stack, []byte("\n")) {
+			b.WriteByte('\n')
+		}
+		b.WriteString("\nException Type: " + p.typ + at + "\n")
+		if p.value != "" {
+			b.WriteString("Exception Value: " + p.value + "\n")
+		}
 	}
 	if rep.viewName != "" {
 		b.WriteString("Raised during: " + rep.viewName + "\n")
 	}
 
-	b.WriteString("\nRequest information:\n")
-	writeVarsText(&b, "GET", "No GET data", formVars(query))
-	post, uploads := rep.formData()
-	writeVarsText(&b, "POST", "No POST data", formVars(post))
-	writeVarsText(&b, "FILES", "No FILES data", fileVars(uploads))
-	writeVarsText(&b, "COOKIES", "No cookie data", rep.cookieVars())
-	writeVarsText(&b, "Request headers", "No request headers", rep.headerVars())
+	if r == nil {
+		b.WriteString("\nRequest data not supplied\n")
+	} else {
+		b.WriteString("\nRequest information:\n")
+		writeVarsText(&b, "GET", "No GET data", formVars(query))
+		post, uploads := rep.formData()
+		writeVarsText(&b, "POST", "No POST data", formVars(post))
+		writeVarsText(&b, "FILES", "No FILES data", fileVars(uploads))
+		writeVarsText(&b, "COOKIES", "No cookie data", rep.cookieVars())
+		writeVarsText(&b, "Request headers", "No request headers", rep.headerVars())
+	}
 
-	b.WriteString(debugTextFoot)
+	if !rep.isEmail {
+		b.WriteString(debugTextFoot)
+	}
 	return b.String()
 }
 

@@ -535,7 +535,7 @@ func (a *Application) contextProcessors() ([]templates.ContextProcessor, error) 
 		case "csp":
 			out = append(out, csp.ContextProcessor)
 		case "debug":
-			out = append(out, templates.DebugProcessor(a.Settings.Debug))
+			out = append(out, templates.DebugProcessor(a.Settings.Debug, a.Settings.InternalIPs...))
 		case "auth":
 			out = append(out, auth.ContextProcessor)
 		case "messages":

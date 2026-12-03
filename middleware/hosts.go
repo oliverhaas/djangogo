@@ -2,11 +2,12 @@ package middleware
 
 import (
 	"context"
-	"log/slog"
 	"net/http"
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/oliverhaas/djangogo/internal/reqlog"
 )
 
 // AllowedHostsOptions configures the validation of the host of a request.
@@ -73,7 +74,7 @@ func AllowedHosts(opts AllowedHostsOptions) func(http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			host, err := GetHost(r, opts)
 			if err != nil {
-				slog.ErrorContext(r.Context(), err.Error(), "status", http.StatusBadRequest)
+				reqlog.Error(r, err.Error(), "status", http.StatusBadRequest)
 				details := ""
 				if opts.Debug {
 					details = escapeHTML(err.Error())

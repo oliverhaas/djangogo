@@ -2291,6 +2291,15 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   starts with the script prefix.
 - `urls.AppendSlash(r)` reports whether the router that served `r` appends
   slashes.
+- Without `Debug`, the application mails request errors to `Admins`:
+  panics, 500 responses, rejected hosts and suspicious operations, with
+  the plain text technical 500 report. New `middleware.AdminEmailHandler`
+  (Django's AdminEmailHandler, a `slog.Handler`) and
+  `middleware.LogHandler`, which sends the log records of each request to
+  a handler.
+- INTERNAL_IPS (`conf.Settings.InternalIPs`): the mail subject says
+  "internal IP" for these peers, and the debug context processor sets
+  `debug` for them.
 
 ### Changed
 

@@ -445,14 +445,20 @@ func (a *Application) buildHandler() error {
 // around the root handler, the request signals around them, and outermost
 // the script name of ForceScriptName, which strips it from the path. With
 // ATOMIC_REQUESTS the views run in their transactions inside all
-// middleware, as in Django.
+// middleware, as in Django. Without Debug, and with Admins, the errors of
+// the requests go to an AdminEmailHandler as well, as Django's default
+// logging sends them to its mail_admins handler.
 func (a *Application) compose() {
 	mws := append(slices.Clone(a.stack), a.project...)
 	root := a.root
 	if atomic := a.atomicViews(); atomic != nil {
 		root = atomic(root)
 	}
-	a.Handler = urls.WithScriptName(a.Settings.ForceScriptName)(a.requestSignals(middleware.Chain(mws...)(root)))
+	h := a.requestSignals(middleware.Chain(mws...)(root))
+	if !a.Settings.Debug && len(a.Settings.Admins) > 0 {
+		h = middleware.LogHandler(&middleware.AdminEmailHandler{InternalIPs: a.Settings.InternalIPs})(h)
+	}
+	a.Handler = urls.WithScriptName(a.Settings.ForceScriptName)(h)
 }
 
 // defaultMiddleware returns the default middleware stack, outermost first, in

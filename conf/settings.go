@@ -41,8 +41,13 @@ const DefaultDatabaseAlias = "default"
 // Settings is the typed configuration of a project.
 type Settings struct {
 	// Debug turns on the technical error pages, static file serving and the
-	// localhost host defaults (DEBUG, default false).
+	// localhost host defaults (DEBUG, default false). Without it, the errors of
+	// requests are mailed to Admins.
 	Debug bool `env:"DEBUG"`
+	// InternalIPs are the addresses of the developers' machines (INTERNAL_IPS):
+	// the debug context processor sets debug for their requests, and the mail
+	// about an error of their request says "internal IP".
+	InternalIPs []string `env:"INTERNAL_IPS"`
 	// SecretKey signs sessions and tokens (SECRET_KEY). It must not be empty.
 	SecretKey string `env:"SECRET_KEY"`
 	// SecretKeyFallbacks lists former secret keys still accepted for

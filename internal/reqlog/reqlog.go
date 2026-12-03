@@ -65,7 +65,7 @@ func Response(r *http.Request, status int, err error, format string, args ...any
 }
 
 // Log writes the record of Response whether or not the response to r was
-// logged already. Use it for a second failure while answering a request, such
+// logged already. The handlers of r (WithHandler) get it as well. Use it for a second failure while answering a request, such
 // as an error page that cannot be rendered.
 func Log(r *http.Request, status int, err error, format string, args ...any) {
 	level := slog.LevelInfo
@@ -82,16 +82,14 @@ func Log(r *http.Request, status int, err error, format string, args ...any) {
 		}
 		escaped[i] = arg
 	}
-	ctx := context.Background()
 	attrs := []any{"status", status}
 	if r != nil {
-		ctx = r.Context()
 		attrs = append(attrs, "method", r.Method)
 	}
 	if err != nil {
 		attrs = append(attrs, "error", err)
 	}
-	slog.Log(ctx, level, fmt.Sprintf(format, escaped...), attrs...)
+	write(r, level, fmt.Sprintf(format, escaped...), attrs...)
 }
 
 // Escape is Python's s.encode("unicode_escape").decode("ascii"), which Django

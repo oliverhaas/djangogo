@@ -2,7 +2,6 @@ package auth
 
 import (
 	"errors"
-	"log/slog"
 	"net/http"
 	"strings"
 
@@ -208,7 +207,8 @@ func (v *PasswordResetConfirmView) ServeHTTP(w http.ResponseWriter, r *http.Requ
 	httpcache.AddNeverCacheHeaders(w.Header())
 	uidb64, token := r.PathValue("uidb64"), r.PathValue("token")
 	if uidb64 == "" || token == "" {
-		slog.ErrorContext(r.Context(), "The URL path must contain 'uidb64' and 'token' parameters.")
+		// Django raises ImproperlyConfigured, which its handler logs.
+		logServerError(r, errors.New("The URL path must contain 'uidb64' and 'token' parameters.")) //nolint:revive,staticcheck // Django's message
 		serverError(w)
 		return
 	}

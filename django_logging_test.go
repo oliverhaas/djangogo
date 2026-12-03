@@ -16,6 +16,7 @@ import (
 	"github.com/oliverhaas/djangogo/conf"
 	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/files"
+	"github.com/oliverhaas/djangogo/mail"
 	"github.com/oliverhaas/djangogo/urls"
 	"github.com/oliverhaas/djangogo/views"
 )
@@ -93,7 +94,25 @@ func raising(err error) http.Handler {
 // buffer.
 func newLoggingApp(t *testing.T) (*Application, *bytes.Buffer) {
 	t.Helper()
-	app := newWiredApp(t, conf.Settings{Debug: true, AllowedHosts: []string{djangotest.DefaultHost}}, routeApp{[]urls.Route{
+	return newLoggingAppWith(t, conf.Settings{Debug: true, AllowedHosts: []string{djangotest.DefaultHost}})
+}
+
+// newMailingApp builds the application of newLoggingApp with Debug off and an
+// admin, and makes the mail of the test go to the outbox.
+func newMailingApp(t *testing.T) *Application {
+	t.Helper()
+	app, _ := newLoggingAppWith(t, conf.Settings{
+		AllowedHosts: []string{djangotest.DefaultHost},
+		Admins:       []string{"admin@example.com"},
+	})
+	djangotest.LocmemMail(t)
+	return app
+}
+
+// newLoggingAppWith builds the application of newLoggingApp with the settings.
+func newLoggingAppWith(t *testing.T, s conf.Settings) (*Application, *bytes.Buffer) {
+	t.Helper()
+	app := newWiredApp(t, s, routeApp{[]urls.Route{
 		urls.PathFunc("innocent/", func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = io.WriteString(w, "innocent")
 		}, "innocent"),
@@ -255,8 +274,79 @@ func TestSuspiciousOperationCreatesLogMessage(t *testing.T) {
 // slog has no logger per class of error, and a DisallowedHost is answered by
 // the AllowedHosts middleware, not raised by a view.
 
-// No Go counterpart: tests/logging_tests/tests.py::SecurityLoggerTest.test_suspicious_email_admins.
-// There is no AdminEmailHandler.
+// Go: the type of the error is its Django name, which the record carries.
+//
+// Ported from Django: tests/logging_tests/tests.py::SecurityLoggerTest.test_suspicious_email_admins
+func TestSuspiciousOperationEmailsAdmins(t *testing.T) {
+	app := newMailingApp(t)
+	djangotest.NewClient(t, app.Handler).Get("/suspicious/")
+	outbox := mail.Outbox()
+	if len(outbox) != 1 {
+		t.Fatalf("outbox has %d messages, want 1", len(outbox))
+	}
+	djangotest.AssertEqual(t, outbox[0].To, []string{"admin@example.com"})
+	if !strings.Contains(outbox[0].Body, "SuspiciousOperation at /suspicious/") {
+		t.Errorf("body:\n%s", outbox[0].Body)
+	}
+}
+
+// Go: the application adds the AdminEmailHandler only without Debug, where
+// Django's mail_admins handler has the RequireDebugFalse filter.
+//
+// Ported from Django: tests/logging_tests/tests.py::LoggingFiltersTest.test_require_debug_false_filter
+func TestAdminEmailsRequireDebugFalse(t *testing.T) {
+	for _, debug := range []bool{true, false} {
+		app, _ := newLoggingAppWith(t, conf.Settings{
+			Debug:        debug,
+			AllowedHosts: []string{djangotest.DefaultHost},
+			Admins:       []string{"admin@example.com"},
+		})
+		djangotest.LocmemMail(t)
+		djangotest.NewClient(t, app.Handler).Get("/uncaught_exception/")
+		want := 1
+		if debug {
+			want = 0
+		}
+		if n := len(mail.Outbox()); n != want {
+			t.Errorf("Debug %v: outbox has %d messages, want %d", debug, n, want)
+		}
+	}
+}
+
+// No Go counterpart: tests/logging_tests/tests.py::LoggingFiltersTest.test_require_debug_true_filter,
+// DefaultLoggingTests, CallbackFilterTest, SettingsConfigTest,
+// SetupConfigureLogging and SettingsCustomLoggingTest. The application logs
+// with the default slog logger, which the project configures; there are no
+// LOGGING and LOGGING_CONFIG settings and no logging filters.
+
+// No Django test exists: the mail of a panic names the panic, the path and
+// the request, and the mail of a 500 response the path; a request from one of
+// InternalIPs is internal.
+func TestAdminEmailsOfServerErrors(t *testing.T) {
+	app, _ := newLoggingAppWith(t, conf.Settings{
+		AllowedHosts: []string{djangotest.DefaultHost},
+		Admins:       []string{"admin@example.com"},
+		InternalIPs:  []string{"127.0.0.1"},
+	})
+	djangotest.LocmemMail(t)
+	c := djangotest.NewClient(t, app.Handler)
+	c.Get("/uncaught_exception/")
+	c.Get("/internal_server_error/")
+	outbox := mail.Outbox()
+	if len(outbox) != 2 {
+		t.Fatalf("outbox has %d messages, want 2", len(outbox))
+	}
+	djangotest.AssertEqual(t, outbox[0].Subject, "[Django] ERROR (internal IP): Internal Server Error: /uncaught_exception/")
+	for _, want := range []string{"*errors.errorString at /uncaught_exception/", "Uncaught exception", "Request Method: GET"} {
+		if !strings.Contains(outbox[0].Body, want) {
+			t.Errorf("the mail of the panic lacks %q:\n%s", want, outbox[0].Body)
+		}
+	}
+	djangotest.AssertEqual(t, outbox[1].Subject, "[Django] ERROR (internal IP): Internal Server Error: /internal_server_error/")
+	if !strings.Contains(outbox[1].Body, "Report at /internal_server_error/") {
+		t.Errorf("the mail of the 500 response:\n%s", outbox[1].Body)
+	}
+}
 
 // Ported from Django: tests/logging_tests/tests.py::SecurityLoggerTest.test_response_logged
 func TestSuspiciousOperationResponseLogged(t *testing.T) {
