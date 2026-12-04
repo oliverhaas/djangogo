@@ -127,6 +127,19 @@ func (l ErrorList) AsUL() string {
 // String returns AsUL, as str() of a Django ErrorList does.
 func (l ErrorList) String() string { return l.AsUL() }
 
+// WithErrorClass returns a copy of l whose HTML list has the CSS class
+// "errorlist" followed by class, Django's ErrorList(error_class=...).
+func (l ErrorList) WithErrorClass(class string) ErrorList {
+	c := l
+	c.data = append([]*ValidationError(nil), l.data...)
+	c.errorClass = newErrorList(class, "").errorClass
+	return c
+}
+
+// MarshalJSON encodes the messages, as json.dumps() of a Django ErrorList
+// does.
+func (l ErrorList) MarshalJSON() ([]byte, error) { return json.Marshal(l.Messages()) }
+
 // HTML returns the rendered markup; templates print it without escaping.
 func (l ErrorList) HTML() string { return l.String() }
 
@@ -263,6 +276,10 @@ func (d *ErrorDict) String() string { return d.AsUL() }
 
 // HTML returns the rendered markup; templates print it without escaping.
 func (d *ErrorDict) HTML() string { return d.String() }
+
+// MarshalJSON encodes the messages by field name, as json.dumps() of a
+// Django ErrorDict does.
+func (d *ErrorDict) MarshalJSON() ([]byte, error) { return json.Marshal(d.Messages()) }
 
 // add appends errs to the list of field, creating the list with the given CSS
 // class and field id when it is the first error of that field.

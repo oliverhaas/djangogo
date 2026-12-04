@@ -448,9 +448,9 @@ func TestMediaAddEmpty(t *testing.T) {
 	}
 }
 
-// FIXME-PORT: the MediaAsset, Script and Stylesheet objects, the safe-string
-// assets and render(attrs=...) of test_media.py (MediaAssetTestCase,
-// ScriptTestCase, StylesheetTestCase, FormsMediaObjectTestCase and the
+// FIXME-PORT: the Stylesheet object, the safe-string assets and
+// render(attrs=...) of test_media.py (StylesheetTestCase and the
 // test_html_safe_string_* and test_render_*_with_attrs tests of
-// FormsMediaTestCase) are not ported: Go media holds paths only.
+// FormsMediaTestCase) are not ported. MediaAssetTestCase, ScriptTestCase and
+// FormsMediaObjectTestCase are in django_forms_rest_test.go.
 // test_add_invalid_type is a Python type error that Go's types rule out.

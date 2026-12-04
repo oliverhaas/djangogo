@@ -84,6 +84,9 @@ func RenderAttrs(attrs Attrs) string {
 			if v {
 				b.WriteString(" " + k)
 			}
+		case SafeHTML:
+			// Marked safe by the caller, as a Django SafeString is not escaped.
+			b.WriteString(" " + k + `="` + string(v) + `"`)
 		default:
 			b.WriteString(" " + k + `="` + escape(pyString(v)) + `"`)
 		}
@@ -414,9 +417,14 @@ type Textarea struct {
 func (w Textarea) Render(name string, value any, attrs Attrs) string {
 	all := mergeAttrs(Attrs{"cols": "40", "rows": "10"}, w.Attrs, attrs)
 	text, _ := formatValue(value)
+	text = escape(text)
+	if safe, ok := value.(SafeHTML); ok {
+		// Marked safe by the caller, as a Django SafeString is not escaped.
+		text = string(safe)
+	}
 	// The newline after the tag is dropped by browsers; without it a value
 	// that starts with a newline would lose that newline.
-	return `<textarea name="` + escape(name) + `"` + RenderAttrs(all) + ">\n" + escape(text) + "</textarea>"
+	return `<textarea name="` + escape(name) + `"` + RenderAttrs(all) + ">\n" + text + "</textarea>"
 }
 
 // Attributes implements Widget.

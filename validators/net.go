@@ -281,13 +281,19 @@ var (
 // URLValidator returns a validator for a URL, Django's URLValidator. Without
 // arguments the schemes http, https, ftp and ftps are accepted.
 func URLValidator(schemes ...string) Validator {
+	return URLValidatorMaxLength(2048, schemes...)
+}
+
+// URLValidatorMaxLength is URLValidator for URLs of up to maxLength
+// characters instead of 2048, Django's URLValidator with another max_length.
+func URLValidatorMaxLength(maxLength int, schemes ...string) Validator {
 	if len(schemes) == 0 {
 		schemes = []string{"http", "https", "ftp", "ftps"}
 	}
 	const message = "Enter a valid URL."
 	return func(value any) error {
 		s, ok := value.(string)
-		if !ok || utf8.RuneCountInString(s) > 2048 || strings.ContainsAny(s, "\t\r\n\x00") {
+		if !ok || utf8.RuneCountInString(s) > maxLength || strings.ContainsAny(s, "\t\r\n\x00") {
 			return invalid(message, value)
 		}
 		scheme, rest, found := strings.Cut(s, "://")

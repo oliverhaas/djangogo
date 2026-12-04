@@ -4,6 +4,7 @@ import (
 	"math"
 	"math/big"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -284,11 +285,30 @@ func (f *DecimalField) ToGo(value any) (any, error) {
 		}
 		return parsed, nil
 	}
-	d, err := ParseDecimal(strings.TrimSpace(pyString(value)))
+	s := strings.TrimSpace(pyString(value))
+	d, err := ParseDecimal(s)
 	if err != nil {
+		if nonFiniteDecimal(s) {
+			// Django parses these and rejects them in validate() with the
+			// value as a parameter of the message.
+			return nil, f.Error("invalid", map[string]any{"value": s})
+		}
 		return nil, f.Error("invalid")
 	}
 	return d, nil
+}
+
+// nonFiniteDecimal reports whether s spells a decimal that Python's Decimal
+// parses but that is not a finite number: NaN, sNaN or an infinity.
+func nonFiniteDecimal(s string) bool {
+	if s != "" && (s[0] == '+' || s[0] == '-') {
+		s = s[1:]
+	}
+	switch strings.ToLower(s) {
+	case "nan", "snan", "inf", "infinity":
+		return true
+	}
+	return false
 }
 
 // WidgetAttrs adds min, max and step to a number input; the step follows the
@@ -469,6 +489,9 @@ func NewSlugField(opts ...FieldOption) *SlugField {
 // RegexField is a CharField whose value must match a pattern.
 type RegexField struct {
 	CharField
+	regex *regexp.Regexp
+	// regexAt is the index of the pattern's validator in Validators.
+	regexAt int
 }
 
 // NewRegexField returns a RegexField for re. Override the message of the code
@@ -482,8 +505,26 @@ func NewRegexField(re *regexp.Regexp, opts ...FieldOption) *RegexField {
 	}
 	f := &RegexField{}
 	f.setup(f, TextInput{}, nil, o)
-	f.Validators = append(f.Validators, RegexValidator(re, "", ""))
+	f.SetRegex(re)
 	return f
+}
+
+// Regex returns the pattern the value must match, Django's RegexField.regex.
+func (f *RegexField) Regex() *regexp.Regexp { return f.regex }
+
+// SetRegex replaces the pattern the value must match, Django's regex setter.
+// The new pattern's validator takes the place of the old one in Validators.
+func (f *RegexField) SetRegex(re *regexp.Regexp) {
+	validate := RegexValidator(re, "", "")
+	// A copy of the field shares the slice, so the slice is copied first.
+	list := slices.Clone(f.Validators)
+	if f.regex != nil && f.regexAt < len(list) {
+		list[f.regexAt] = validate
+	} else {
+		f.regexAt = len(list)
+		list = append(list, validate)
+	}
+	f.regex, f.Validators = re, list
 }
 
 // UUIDField is a CharField that requires a UUID; its cleaned value is the UUID

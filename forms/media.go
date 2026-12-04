@@ -18,10 +18,16 @@ import (
 //
 // A path that starts with "http://", "https://" or "/" is used as it is. Any
 // other path names a static file and gets the static URL in front
-// (templates.Static). The zero Media holds no files.
+// (templates.Static). A file that needs its own tag, such as a script with an
+// integrity attribute, is an Asset given to NewMediaAssets. The zero Media
+// holds no files.
 type Media struct {
 	cssLists []map[string][]string
 	jsLists  [][]string
+	// assets holds the first item of each key of NewMediaAssets: the asset
+	// that renders the file, or nil for a path that came first. The first
+	// one wins, as the first equal object does in Django's merge.
+	assets map[string]Asset
 }
 
 // NewMedia returns the media of the stylesheets css, keyed by the media types
@@ -30,11 +36,128 @@ func NewMedia(css map[string][]string, js []string) Media {
 	return Media{cssLists: []map[string][]string{css}, jsLists: [][]string{js}}
 }
 
+// NewMediaAssets is NewMedia for lists that hold assets beside paths, Django's
+// Media with MediaAsset objects. Each item is a path string or an Asset; any
+// other item is used as a path in its fmt.Sprint form. An asset and a path
+// with the same key are one file, and the first of them renders it.
+func NewMediaAssets(css map[string][]any, js []any) Media {
+	assets := map[string]Asset{}
+	keys := func(items []any) []string {
+		out := make([]string, len(items))
+		for i, item := range items {
+			var asset Asset
+			switch v := item.(type) {
+			case Asset:
+				out[i], asset = v.Key(), v
+			case string:
+				out[i] = v
+			default:
+				out[i] = fmt.Sprint(v)
+			}
+			if _, seen := assets[out[i]]; !seen {
+				assets[out[i]] = asset
+			}
+		}
+		return out
+	}
+	cssKeys := make(map[string][]string, len(css))
+	for _, medium := range slices.Sorted(maps.Keys(css)) {
+		cssKeys[medium] = keys(css[medium])
+	}
+	return Media{cssLists: []map[string][]string{cssKeys}, jsLists: [][]string{keys(js)}, assets: assets}
+}
+
+// Asset is a stylesheet or script that renders its own tag, Django's
+// MediaAsset or any object with __html__ in a Media list. Key identifies the
+// file: an asset and a path string equal to its key are the same file.
+type Asset interface {
+	// Key returns the path that identifies the file.
+	Key() string
+	// HTML returns the tag that loads the file.
+	HTML() string
+}
+
+// MediaAsset is a file with attributes on its tag, Django's MediaAsset. Its
+// tag is Template, where {path} stands for the URL of the file and
+// {attributes} for the attributes; an empty Template renders the URL alone.
+// NewScript returns the <script> asset of Django's Script.
+type MediaAsset struct {
+	// Template is the tag of the asset, Django's element_template.
+	Template string
+	path     string
+	attrs    Attrs
+}
+
+// NewMediaAsset returns the asset of the file at path with the tag attributes
+// attrs, which it copies.
+func NewMediaAsset(path string, attrs Attrs) MediaAsset {
+	return MediaAsset{path: path, attrs: maps.Clone(attrs)}
+}
+
+// NewScript returns the asset of a script with the tag attributes attrs,
+// Django's Script: <script src="..." integrity="..."></script>.
+func NewScript(src string, attrs Attrs) MediaAsset {
+	a := NewMediaAsset(src, attrs)
+	a.Template = `<script src="{path}"{attributes}></script>`
+	return a
+}
+
+// Key returns the path as given, which identifies the file.
+func (a MediaAsset) Key() string { return a.path }
+
+// Path returns the URL of the file, Django's MediaAsset.path: the path as
+// given when it starts with "http://", "https://" or "/", and the static URL
+// of the path otherwise.
+func (a MediaAsset) Path() string { return mediaPath(a.path) }
+
+// Attributes returns a copy of the tag attributes.
+func (a MediaAsset) Attributes() Attrs { return maps.Clone(a.attrs) }
+
+// HTML returns the tag of the asset.
+func (a MediaAsset) HTML() string {
+	template := a.Template
+	if template == "" {
+		template = "{path}"
+	}
+	return strings.NewReplacer("{path}", escape(a.Path()), "{attributes}", RenderAttrs(a.attrs)).Replace(template)
+}
+
+// String returns HTML, as str() of a Django MediaAsset does.
+func (a MediaAsset) String() string { return a.HTML() }
+
+// holds reports whether a list of m names the file key.
+func (m Media) holds(key string) bool {
+	for _, css := range m.cssLists {
+		for _, list := range css {
+			if slices.Contains(list, key) {
+				return true
+			}
+		}
+	}
+	for _, js := range m.jsLists {
+		if slices.Contains(js, key) {
+			return true
+		}
+	}
+	return false
+}
+
 // Add returns the media of m followed by the media of other, Django's
 // Media.__add__. A part of other that m already holds is left out, and m is
 // not changed.
 func (m Media) Add(other Media) Media {
-	out := Media{cssLists: slices.Clone(m.cssLists), jsLists: slices.Clone(m.jsLists)}
+	out := Media{cssLists: slices.Clone(m.cssLists), jsLists: slices.Clone(m.jsLists), assets: m.assets}
+	if len(other.assets) > 0 {
+		out.assets = maps.Clone(m.assets)
+		if out.assets == nil {
+			out.assets = map[string]Asset{}
+		}
+		for key, asset := range other.assets {
+			if _, seen := out.assets[key]; !seen && !m.holds(key) {
+				out.assets[key] = asset
+			}
+		}
+	}
 	for _, css := range other.cssLists {
 		if len(css) > 0 && !slices.ContainsFunc(m.cssLists, func(have map[string][]string) bool {
 			return maps.EqualFunc(have, css, slices.Equal)
@@ -71,29 +194,46 @@ func (m Media) CSS() map[string][]string {
 
 // CSSOnly returns the stylesheets of m without its scripts, Django's
 // media["css"].
-func (m Media) CSSOnly() Media { return NewMedia(m.CSS(), nil) }
+func (m Media) CSSOnly() Media {
+	out := NewMedia(m.CSS(), nil)
+	out.assets = m.assets
+	return out
+}
 
 // JSOnly returns the scripts of m without its stylesheets, Django's
 // media["js"].
-func (m Media) JSOnly() Media { return NewMedia(nil, m.JS()) }
+func (m Media) JSOnly() Media {
+	out := NewMedia(nil, m.JS())
+	out.assets = m.assets
+	return out
+}
 
-// RenderJS returns a <script> tag for each script.
+// RenderJS returns a <script> tag for each script; an asset renders its own
+// tag.
 func (m Media) RenderJS() []string {
 	js := m.JS()
 	out := make([]string, len(js))
 	for i, path := range js {
+		if asset := m.assets[path]; asset != nil {
+			out[i] = asset.HTML()
+			continue
+		}
 		out[i] = fmt.Sprintf(`<script src="%s"></script>`, escape(mediaPath(path)))
 	}
 	return out
 }
 
 // RenderCSS returns a <link> tag for each stylesheet, the media types in
-// alphabetical order.
+// alphabetical order; an asset renders its own tag.
 func (m Media) RenderCSS() []string {
 	css := m.CSS()
 	var out []string
 	for _, medium := range slices.Sorted(maps.Keys(css)) {
 		for _, path := range css[medium] {
+			if asset := m.assets[path]; asset != nil {
+				out = append(out, asset.HTML())
+				continue
+			}
 			out = append(out, fmt.Sprintf(`<link href="%s" media="%s" rel="stylesheet">`,
 				escape(mediaPath(path)), escape(medium)))
 		}
