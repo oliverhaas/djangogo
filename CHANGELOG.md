@@ -2427,6 +2427,13 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   and JSON encoding of `ErrorList` and `ErrorDict`.
 - `validators.URLValidatorMaxLength` accepts URLs longer than 2048
   characters.
+- `migrations.RenameIndex` renames an index, and `makemigrations` generates
+  it when only the name of an index changes.
+- `migrations.RunSQL.Args` and `ReverseArgs` pass parameters to the
+  statements, as the `(sql, params)` pairs of Django's `RunSQL`.
+- `makemigrations` asks before it adds a unique field with a generated
+  default such as `default=uuid4`, because every existing row gets the same
+  value. A questioner opts in with `migrations.UniqueCallableDefaultAsker`.
 
 ### Changed
 
@@ -2915,9 +2922,19 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   number: SQLite stores these values as text.
 - The SQLite trunc functions report an unknown kind with Django's text,
   "Unsupported lookup type: '<kind>'".
+- Generated migration files put `encoding/json`, `math` and `time` in their
+  own import group and sort their dependencies.
+- `migrations.Recorder.HasTable` caches a found tracking table, so a
+  `Recorder` is not safe for concurrent use.
 
 ### Fixed
 
+- A migration with an infinite or NaN float default was written as invalid
+  Go, and a NaN default made `makemigrations` detect a change on every run.
+- `CreateModel` of a model whose primary key is a relation could come before
+  the model it refers to in a generated migration.
+- Adding a field with `default=uuid4` to a table with rows failed with "no SQL
+  literal". The existing rows now get one generated UUID, as in Django.
 - `orm.Many(...).Add`, `Set` and `Create` on an explicit through model fill a
   non-null text field of the through model without a default with `""`, and a
   binary one with empty bytes, as Django's `Field.get_default` does. Before,
