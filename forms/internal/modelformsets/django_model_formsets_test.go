@@ -15,6 +15,7 @@ import (
 	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/forms"
 	"github.com/oliverhaas/djangogo/orm"
+	"github.com/oliverhaas/djangogo/templates"
 )
 
 // poetFormSet is Django's modelformset_factory(Poet, fields="__all__",
@@ -2504,12 +2505,55 @@ func TestInlineformsetFactoryCanNotDeleteExtra(t *testing.T) {
 	})
 }
 
-// test_inlineformset_factory_passes_renderer,
-// test_modelformset_factory_passes_renderer,
-// test_modelformset_factory_default_renderer and
-// test_inlineformset_factory_default_renderer of
-// TestModelFormsetOverridesTroughFormMeta have no Go counterpart: forms has
-// no renderers, and a formset renders in Go code.
+// formsetRenderer is the renderer the renderer tests give a formset. Its
+// template prints the prefix of each form.
+func formsetRenderer() *templates.Engine {
+	return templates.New(templates.MapSource("test", map[string]string{
+		"formset.html": `{% for form in formset %}<p>{{ form.prefix }}</p>{% endfor %}`,
+	}))
+}
+
+// Ported from Django: tests/model_formsets/tests.py::TestModelFormsetOverridesTroughFormMeta.test_inlineformset_factory_passes_renderer
+//
+// Go: Renderer is a field of the formset rather than an argument of the
+// factory. The test also renders the formset, and a bound copy, with it.
+func TestInlineformsetFactoryPassesRenderer(t *testing.T) {
+	eachDB(t, func(t *testing.T, db *orm.DB) {
+		renderer := formsetRenderer()
+		formset := forms.NewInlineFormSet[Author, Book](db, "")
+		formset.Renderer, formset.TemplateName, formset.Extra = renderer, "formset.html", 1
+		djangotest.AssertEqual(t, formset.Renderer, forms.Renderer(renderer))
+		djangotest.AssertEqual(t, formset.String(), "<p>book_set-0</p>")
+		bound := formset.Bind(postData("book_set-TOTAL_FORMS", "1", "book_set-INITIAL_FORMS", "0"))
+		djangotest.AssertEqual(t, bound.Renderer, forms.Renderer(renderer))
+		djangotest.AssertEqual(t, bound.String(), "<p>book_set-0</p>")
+		if err := bound.Err(); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+// Ported from Django: tests/model_formsets/tests.py::TestModelFormsetOverridesTroughFormMeta.test_modelformset_factory_passes_renderer
+//
+// Go: see TestInlineformsetFactoryPassesRenderer.
+func TestModelformsetFactoryPassesRenderer(t *testing.T) {
+	eachDB(t, func(t *testing.T, db *orm.DB) {
+		renderer := formsetRenderer()
+		formset := forms.NewModelFormSet[Author](db)
+		formset.Renderer, formset.TemplateName = renderer, "formset.html"
+		djangotest.AssertEqual(t, formset.Renderer, forms.Renderer(renderer))
+		djangotest.AssertEqual(t, formset.String(), "<p>form-0</p>")
+		bound := formset.Bind(postData("form-TOTAL_FORMS", "1", "form-INITIAL_FORMS", "0"))
+		djangotest.AssertEqual(t, bound.Renderer, forms.Renderer(renderer))
+		djangotest.AssertEqual(t, bound.String(), "<p>form-0</p>")
+		if err := bound.Err(); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+// No Go counterpart: tests/model_formsets/tests.py::TestModelFormsetOverridesTroughFormMeta.test_modelformset_factory_default_renderer: a Form has no renderer or default_renderer; it renders in Go code, and only a formset takes a Renderer.
+// No Go counterpart: tests/model_formsets/tests.py::TestModelFormsetOverridesTroughFormMeta.test_inlineformset_factory_default_renderer: see test_modelformset_factory_default_renderer.
 
 // No Django test exists: Django's BaseModelFormSet.validate_unique checks the
 // fields of a unique constraint without a condition like unique_together.
