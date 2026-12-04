@@ -1477,6 +1477,27 @@ func CollectDelete(ctx context.Context, db *DB, m *Model, pks []any) (*DeletePla
 				}
 			}
 		}
+		// The rows of a generic relation are deleted with the rows they
+		// belong to. Django's NestedObjects collects them without a source,
+		// so they are roots of the tree.
+		for _, gr := range model.genericRels {
+			raw, err := newQuery(db, gr.Related).genericFilter(gr, newPKs).pks(ctx)
+			if err != nil {
+				return err
+			}
+			if len(raw) == 0 {
+				continue
+			}
+			relPK := gr.Related.PrimaryKey()
+			childPKs := make([]any, len(raw))
+			for i, pk := range raw {
+				childPKs[i] = normalizePK(relPK, pk)
+				roots = append(roots, deleteKey{gr.Related, treeKey(relPK, pk)})
+			}
+			if err := walk(gr.Related, childPKs, collectMode{}); err != nil {
+				return err
+			}
+		}
 		return nil
 	}
 

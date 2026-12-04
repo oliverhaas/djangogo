@@ -502,8 +502,6 @@ func TestPwdChangeCustomTemplate(t *testing.T) {
 // TODO-PORT: tests/admin_views/tests.py::AdminCustomTemplateTests.test_filter_with_custom_template: list filters have no template option
 // TODO-PORT: tests/admin_views/tests.py::AdminViewFormUrlTest.test_change_form_URL_has_correct_value: change_view takes no form_url
 // TODO-PORT: tests/admin_views/tests.py::CustomModelAdminTest.test_custom_admin_site_view: AdminSite has no get_urls hook for extra site views
-// TODO-PORT: tests/admin_views/tests.py::AdminViewDeletedObjectsTest.test_generic_relations_with_related_query_name: the generic relation test models (FunkyTag, Plot with tags) are not ported here
-// TODO-PORT: tests/admin_views/tests.py::TestGenericRelations.test_generic_content_object_in_list_display: the generic relation test models (FunkyTag) are not ported here
 // TODO-PORT: tests/admin_views/tests.py::AdminViewUnicodeTest.test_unicode_edit: the Book/Chapter/ChapterXtra1 unicode fixtures are not ported
 // TODO-PORT: tests/admin_views/tests.py::AdminViewUnicodeTest.test_unicode_delete: the Book/Chapter/ChapterXtra1 unicode fixtures are not ported
 // TODO-PORT: tests/admin_views/tests.py::AdminInheritedInlinesTest.test_inline: the Persona/Account inheritance inline models are not ported

@@ -27,15 +27,36 @@ type Villain struct {
 
 func (v Villain) String() string { return v.Name }
 
-// Plot is Django's admin_views.Plot without its generic relation.
+// Plot is Django's admin_views.Plot.
 type Plot struct {
 	ID         int64
 	Name       string          `orm:"max_length=100"`
 	TeamLeader orm.FK[Villain] `orm:"on_delete=cascade;related_name=lead_plots"`
 	Contact    orm.FK[Villain] `orm:"on_delete=cascade;related_name=contact_plots"`
+	Tags       contenttypes.GenericRelation[FunkyTag]
 }
 
 func (p Plot) String() string { return p.Name }
+
+// FunkyTag is Django's admin_views.FunkyTag.
+type FunkyTag struct {
+	ID            int64
+	Name          string                           `orm:"max_length=25"`
+	ContentType   orm.FK[contenttypes.ContentType] `orm:"on_delete=cascade"`
+	ObjectID      int64                            `orm:"type=positive_int"`
+	ContentObject contenttypes.GenericForeignKey
+}
+
+func (t FunkyTag) String() string { return t.Name }
+
+// Bookmark is Django's admin_views.Bookmark.
+type Bookmark struct {
+	ID   int64
+	Name string                                 `orm:"max_length=60"`
+	Tag  contenttypes.GenericRelation[FunkyTag] `orm:"related_query_name=bookmark"`
+}
+
+func (b Bookmark) String() string { return b.Name }
 
 // PlotDetails is Django's admin_views.PlotDetails.
 type PlotDetails struct {
@@ -124,7 +145,7 @@ func deletedObjectsModels() []any {
 		admin.App{},
 		djangotest.App("admin_views",
 			&Villain{}, &SuperVillain{}, &Plot{}, &PlotDetails{}, &SecretHideout{}, &SuperSecretHideout{},
-			&ActQuestion{}, &ActAnswer{}, &ActBook{},
+			&FunkyTag{}, &Bookmark{}, &ActQuestion{}, &ActAnswer{}, &ActBook{},
 			&Album{}, &AlbumSong{}, &CoverLetter{},
 		),
 	}
@@ -193,6 +214,9 @@ func registerDeletedObjectsModels(site *admin.AdminSite) {
 	admin.Register[SuperVillain](site, admin.ModelAdmin{})
 	admin.Register[Plot](site, admin.ModelAdmin{})
 	admin.Register[PlotDetails](site, admin.ModelAdmin{})
+	admin.Register[Bookmark](site, admin.ModelAdmin{})
+	// FunkyTagAdmin
+	admin.Register[FunkyTag](site, admin.ModelAdmin{ListDisplay: []string{"name", "content_object"}})
 	admin.Register[ActQuestion](site, admin.ModelAdmin{})
 	admin.Register[ActAnswer](site, admin.ModelAdmin{})
 	admin.Register[Album](site, admin.ModelAdmin{})
@@ -429,9 +453,60 @@ func TestDeletedObjectsInheritance(t *testing.T) {
 	})
 }
 
-// FIXME-PORT: tests/admin_views/tests.py::AdminViewDeletedObjectsTest.test_generic_relations
-// and test_generic_relations_with_related_query_name need GenericForeignKey,
-// which contenttypes does not have.
+// newFunkyTag creates a tag named name on obj.
+func newFunkyTag(t *testing.T, db *orm.DB, obj any, name string) *FunkyTag {
+	t.Helper()
+	tag := &FunkyTag{Name: name}
+	if err := contenttypes.SetObject(context.Background(), db, tag, "content_object", obj); err != nil {
+		t.Fatalf("SetObject: %v", err)
+	}
+	return mustCreate(t, db, tag)
+}
+
+// Ported from Django: tests/admin_views/tests.py::AdminViewDeletedObjectsTest.test_generic_relations
+func TestDeletedObjectsGenericRelations(t *testing.T) {
+	// If a deleted object has GenericForeignKeys pointing to it, those
+	// objects should be listed for deletion.
+	djangotest.EachDB(t, deletedObjectsModels(), func(t *testing.T, db *orm.DB) {
+		env, d := deletedObjectsEnv(t, db)
+		plot := d.pl3
+		tag := newFunkyTag(t, db, plot, "hott")
+		shouldContain := fmt.Sprintf(`<li>Funky tag: <a href="%s">hott`,
+			mustReverse(t, env.router, "admin:admin_views_funkytag_change", tag.ID))
+		resp := env.client.Get(mustReverse(t, env.router, "admin:admin_views_plot_delete", plot.ID))
+		djangotest.AssertContains(t, resp, shouldContain)
+	})
+}
+
+// Ported from Django: tests/admin_views/tests.py::AdminViewDeletedObjectsTest.test_generic_relations_with_related_query_name
+func TestDeletedObjectsGenericRelationsWithRelatedQueryName(t *testing.T) {
+	// If a deleted object has GenericForeignKey with
+	// GenericRelation(related_query_name='...') pointing to it, those
+	// objects should be listed for deletion.
+	djangotest.EachDB(t, deletedObjectsModels(), func(t *testing.T, db *orm.DB) {
+		env, _ := deletedObjectsEnv(t, db)
+		bookmark := mustCreate(t, db, &Bookmark{Name: "djangoproject"})
+		tag := newFunkyTag(t, db, bookmark, "django")
+		tagURL := mustReverse(t, env.router, "admin:admin_views_funkytag_change", tag.ID)
+		shouldContain := fmt.Sprintf(`<li>Funky tag: <a href="%s">django`, tagURL)
+		resp := env.client.Get(mustReverse(t, env.router, "admin:admin_views_bookmark_delete", bookmark.ID))
+		djangotest.AssertContains(t, resp, shouldContain)
+	})
+}
+
+// Ported from Django: tests/admin_views/tests.py::TestGenericRelations.test_generic_content_object_in_list_display
+func TestGenericContentObjectInListDisplay(t *testing.T) {
+	djangotest.EachDB(t, deletedObjectsModels(), func(t *testing.T, db *orm.DB) {
+		superuser := createTestUser(t, db, "super", "secret", true, true)
+		v1 := mustCreate(t, db, &Villain{Name: "Adam"})
+		pl3 := mustCreate(t, db, newPlot("Corn Conspiracy", v1, v1))
+		env := newAdminTestEnv(t, db, registerDeletedObjectsModels)
+		env.client.ForceLogin(superuser)
+		newFunkyTag(t, db, pl3, "hott")
+		resp := env.client.Get(mustReverse(t, env.router, "admin:admin_views_funkytag_changelist"))
+		djangotest.AssertContains(t, resp, fmt.Sprintf("%s</td>", pl3))
+	})
+}
 
 // bookAdminDeletedObjects is Django's BookAdmin.get_deleted_objects.
 func bookAdminDeletedObjects(*http.Request, []any) (*admin.DeletedObjects, error) {

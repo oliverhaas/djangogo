@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/oliverhaas/djangogo/auth"
+	"github.com/oliverhaas/djangogo/contenttypes"
 	"github.com/oliverhaas/djangogo/forms"
 	"github.com/oliverhaas/djangogo/internal/naming"
 	"github.com/oliverhaas/djangogo/internal/pyjson"
@@ -53,6 +54,9 @@ type resolvedColumn struct {
 	// reverse is the reverse one-to-one relation that the column shows, such
 	// as "restaurant" of a place: the related object or the empty value.
 	reverse *orm.ReverseRelation
+	// gfk is the generic foreign key the column shows the object of, or nil.
+	// The changelist prefetches the objects.
+	gfk *orm.PrivateField
 }
 
 // modelMethod is a method of a model that ListDisplay and ReadonlyFields can
@@ -288,6 +292,17 @@ func resolveDisplayColumn(e *entry, name string) (resolvedColumn, bool) {
 			reverse:    rev,
 		}, true
 	}
+	// A generic foreign key shows the object it refers to, as Django's
+	// lookup_field reads the attribute. It has the pretty name and does not
+	// sort.
+	if pf, ok := e.model.PrivateField(name); ok && pf.Type == reflect.TypeFor[contenttypes.GenericForeignKey]() {
+		return resolvedColumn{
+			rawName: name,
+			cssName: pf.Attr,
+			label:   prettyName(pf.Attr),
+			gfk:     pf,
+		}, true
+	}
 	// A model method that no DisplayColumns entry describes has its pretty
 	// name and does not sort, as a method without @admin.display.
 	if mm, ok := findModelMethod(e.model, name); ok {
@@ -424,6 +439,16 @@ func renderColumnCell(col resolvedColumn, obj any, m *orm.Model, emptyVal string
 			return forms.Escape(emptyVal), nil, nil
 		}
 		return formatDisplayValueHTML(orm.Label(col.reverse.Source, related), emptyVal, false), nil, nil
+	}
+	if col.gfk != nil {
+		target, _ := contenttypes.GenericForeignKey{}.CachedObject(col.gfk, obj)
+		if rv := reflect.ValueOf(target); !rv.IsValid() || (rv.Kind() == reflect.Pointer && rv.IsNil()) {
+			return forms.Escape(emptyVal), nil, nil
+		}
+		if s, ok := target.(fmt.Stringer); ok {
+			return formatDisplayValueHTML(s.String(), emptyVal, false), nil, nil
+		}
+		return formatDisplayValueHTML(target, emptyVal, false), nil, nil
 	}
 	if col.keyColumn {
 		pk, ok := fkKey(reflect.ValueOf(obj).Elem().FieldByIndex(col.field.Index))

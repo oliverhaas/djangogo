@@ -383,6 +383,13 @@ func (s *AdminSite) buildChangeList(r *http.Request, e *entry, actions []Action)
 	cl.clearAllFiltersQS = cl.getQueryString(newRem, allFilterKeys)
 
 	joined, loaded := e.joins(r, selectRelatedForColumns(cols))
+	// The objects of a generic foreign key column load with one query per
+	// content type, where Django's lookup_field queries them row by row.
+	for _, col := range cols {
+		if col.gfk != nil {
+			loaded = append(loaded, col.gfk.Attr)
+		}
+	}
 	spec := querySpec{
 		base:            baseSpec.base,
 		filters:         append([]orm.Cond(nil), baseSpec.filters...),
