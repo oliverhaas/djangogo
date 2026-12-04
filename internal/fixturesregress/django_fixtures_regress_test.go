@@ -134,9 +134,6 @@ func TestFixturesDuplicatePK(t *testing.T) {
 	})
 }
 
-// The serializers have no yaml format, so the tests leave out the fixture
-// sequence_extra_yaml.
-//
 // Ported from Django: tests/fixtures_regress/tests.py::TestFixtures.test_loaddata_not_found_fields_not_ignore
 //
 // Test for ticket #9279 -- Error is raised for entries in the serialized
@@ -144,7 +141,7 @@ func TestFixturesDuplicatePK(t *testing.T) {
 // ignored.
 func TestFixturesLoaddataNotFoundFieldsNotIgnore(t *testing.T) {
 	eachApp(t, conf.Settings{}, func(t *testing.T, h *harness) {
-		for _, fixtureFile := range []string{"sequence_extra", "sequence_extra_jsonl"} {
+		for _, fixtureFile := range []string{"sequence_extra", "sequence_extra_jsonl", "sequence_extra_yaml"} {
 			t.Run(fixtureFile, func(t *testing.T) {
 				err := h.callErr("loaddata", fixtureFile, "-v", "0")
 				var de *serializers.DeserializationError
@@ -186,8 +183,13 @@ func TestFixturesLoaddataNotFoundFieldsIgnoreJSONL(t *testing.T) {
 	})
 }
 
-// No Go counterpart: tests/fixtures_regress/tests.py::TestFixtures.test_loaddata_not_found_fields_ignore_yaml
-// loads a yaml fixture; the serializers have no yaml format.
+// Ported from Django: tests/fixtures_regress/tests.py::TestFixtures.test_loaddata_not_found_fields_ignore_yaml
+func TestFixturesLoaddataNotFoundFieldsIgnoreYAML(t *testing.T) {
+	eachApp(t, conf.Settings{}, func(t *testing.T, h *harness) {
+		h.call("loaddata", "sequence_extra_yaml", "--ignorenonexistent", "-v", "0")
+		djangotest.AssertEqual(t, first(t, specimens.Query(h.db)).Name, "Cat")
+	})
+}
 
 // Ported from Django: tests/fixtures_regress/tests.py::TestFixtures.test_loaddata_empty_lines_jsonl
 func TestFixturesLoaddataEmptyLinesJSONL(t *testing.T) {

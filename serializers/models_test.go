@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"go.yaml.in/yaml/v3"
+
 	"github.com/oliverhaas/djangogo/contenttypes"
 	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/internal/pyjson"
@@ -20,7 +22,7 @@ import (
 
 // testFormats holds the serializer formats exercised by SerializersTestBase and
 // SerializersTransactionTestBase tests.
-var testFormats = []string{"json", "jsonl", "xml"}
+var testFormats = []string{"json", "jsonl", "xml", "yaml"}
 
 // CategoryMetaData is Django's serializers.CategoryMetaData.
 type CategoryMetaData struct {
@@ -499,9 +501,23 @@ func validateOutput(format, serialStr string) bool {
 				seenRoot = true
 			}
 		}
+	case "yaml":
+		var v any
+		return yaml.Unmarshal([]byte(serialStr), &v) == nil
 	default:
 		return false
 	}
+}
+
+// loadYAMLObjects parses yaml serializer output into its list of objects,
+// as Django's yaml.safe_load in the yaml helpers of YamlSerializerTestCase.
+func loadYAMLObjects(t *testing.T, serialStr string) []map[string]any {
+	t.Helper()
+	var objs []map[string]any
+	if err := yaml.Unmarshal([]byte(serialStr), &objs); err != nil {
+		t.Fatalf("Decode YAML: %v", err)
+	}
+	return objs
 }
 
 // getPKValues extracts the pk values from serialStr for format.
@@ -569,6 +585,12 @@ func getPKValues(t *testing.T, format, serialStr string) []any {
 			}
 			out = append(out, pk)
 		}
+	case "yaml":
+		var out []any
+		for _, obj := range loadYAMLObjects(t, serialStr) {
+			out = append(out, obj["pk"])
+		}
+		return out
 	default:
 		t.Fatalf("unsupported format %q", format)
 		return nil
@@ -680,6 +702,26 @@ func getFieldValues(t *testing.T, format, serialStr, fieldName string) []any {
 			}
 			out = append(out, b.String())
 		}
+	case "yaml":
+		// Django's helper returns each value as a string, as the YAML
+		// reader gives some fields other types.
+		var out []any
+		for _, obj := range loadYAMLObjects(t, serialStr) {
+			fields, ok := obj["fields"].(map[string]any)
+			if !ok {
+				continue
+			}
+			val, found := fields[fieldName]
+			if !found {
+				continue
+			}
+			if s, ok := val.(string); ok {
+				out = append(out, s)
+			} else {
+				out = append(out, fmt.Sprint(val))
+			}
+		}
+		return out
 	default:
 		t.Fatalf("unsupported format %q", format)
 		return nil
@@ -714,6 +756,14 @@ func pkLessSerializedString(t *testing.T, format string) string {
         <field type="CharField" name="name">Non-fiction</field>
     </object>
 </django-objects>`
+	case "yaml":
+		return `- model: serializers.category
+  pk: null
+  fields:
+    name: Reference
+- model: serializers.category
+  fields:
+    name: Non-fiction`
 	default:
 		t.Fatalf("unsupported format %q", format)
 		return ""
@@ -765,6 +815,19 @@ func mappingOrderingTemplate(t *testing.T, format string) string {
     <field name="topics" rel="ManyToManyRel" to="serializers.topic"></field>
   </object>
 </django-objects>`
+	case "yaml":
+		return `- model: serializers.article
+  pk: %d
+  fields:
+    author: %d
+    headline: Poker has no place on ESPN
+    pub_date: 2006-06-16 11:00:00+00:00
+    categories:
+    - %d
+    - %d
+    meta_data: []
+    topics: []
+`
 	default:
 		t.Fatalf("unsupported format %q", format)
 		return ""
@@ -824,6 +887,22 @@ func forwardRefsSerializedString(t *testing.T, format string) string {
     <object pk="1" model="serializers.category">
         <field type="CharField" name="name">Reference</field></object>
 </django-objects>`
+	case "yaml":
+		return `- model: serializers.article
+  pk: 1
+  fields:
+    headline: Forward references pose no problem
+    pub_date: 2006-06-16 15:00:00
+    categories: [1]
+    author: 1
+- model: serializers.category
+  pk: 1
+  fields:
+    name: Reference
+- model: serializers.author
+  pk: 1
+  fields:
+    name: Agnes`
 	default:
 		t.Fatalf("unsupported format %q", format)
 		return ""

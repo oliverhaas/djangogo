@@ -187,11 +187,44 @@ func TestDeserializerJSONLBytesInput(t *testing.T) {
 // Ported from Django: tests/serializers/test_deserialization.py::TestDeserializer.test_yaml_bytes_input
 // Check that the yaml deserializer reads a UTF-8 byte stream and yields the expected Author objects.
 func TestDeserializerYAMLBytesInput(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: yaml serializer format, Django: test_yaml_bytes_input deserializes YAML bytes into Author objects")
+	db := newTestDeserializerDB(t)
+	ctx := context.Background()
+	const testString = `- pk: 1
+  model: serializers.author
+  fields:
+    name: Jane
+
+- pk: 2
+  model: serializers.author
+  fields:
+    name: Joe
+
+- pk: 3
+  model: serializers.author
+  fields:
+    name: John
+
+- pk: 4
+  model: serializers.author
+  fields:
+    name: Smith
+`
+	stream := bytes.NewReader([]byte(testString))
+
+	next, stop := iter.Pull2(serializers.Deserialize(ctx, db, "yaml", stream))
+	defer stop()
+
+	firstItem, err, ok := next()
+	djangotest.AssertEqual(t, ok, true)
+	djangotest.AssertEqual(t, err, nil)
+	djangotest.AssertEqual(t, *firstItem.Object.(*Author), Author{ID: 1, Name: "Jane"})
+
+	secondItem, err, ok := next()
+	djangotest.AssertEqual(t, ok, true)
+	djangotest.AssertEqual(t, err, nil)
+	djangotest.AssertEqual(t, *secondItem.Object.(*Author), Author{ID: 2, Name: "Joe"})
 }
 
-// TODO-PORT: tests/serializers/test_yaml.py::YamlSerializerTestCase.test_yaml_deserializer_exception: needs the yaml serializer format, as test_yaml_bytes_input does.
-//
 // NoYamlSerializerTestCase stubs importlib.import_module so that the import
 // of PyYAML fails, and checks the ImportError. A Go binary has its formats
 // compiled in, so no import fails at run time.

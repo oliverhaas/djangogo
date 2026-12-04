@@ -433,6 +433,7 @@ var (
 		{name: "xml", format: XMLFormat{}},
 		{name: "python", format: pythonFormat{}},
 		{name: "json", format: JSONFormat{}},
+		{name: "yaml", format: YAMLFormat{}},
 		{name: "jsonl", format: JSONLFormat{}},
 	}
 )

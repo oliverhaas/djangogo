@@ -13,8 +13,9 @@ import (
 )
 
 // Django runs SerializationTests of tests/timezones/tests.py with TIME_ZONE
-// "Africa/Nairobi" (EAT). The serializers have no yaml format, so the yaml
-// part of each test has no Go counterpart.
+// "Africa/Nairobi" (EAT). Django serializes yaml with default_flow_style=None
+// and matches the flow mapping {dt: '...'}; the Go yaml serializer writes
+// block mappings only, so the tests match the block form of the field.
 
 var (
 	// tzSerialEAT is Django's EAT, the fixed zone of Nairobi.
@@ -70,10 +71,10 @@ func tzSerialRoundTrip(ctx context.Context, t *testing.T, db *orm.DB, format str
 }
 
 // assertTzSerialization checks the serialized forms of dt, Django's
-// assert_python_contains_datetime, assert_json_contains_datetime and
-// assert_xml_contains_datetime, and the deserialized times: dt, and
-// jsonDt for json, which keeps milliseconds.
-func assertTzSerialization(t *testing.T, dt time.Time, jsonText, xmlText string, jsonDt time.Time) {
+// assert_python_contains_datetime, assert_json_contains_datetime,
+// assert_xml_contains_datetime and assert_yaml_contains_datetime, and the
+// deserialized times: dt, and jsonDt for json, which keeps milliseconds.
+func assertTzSerialization(t *testing.T, dt time.Time, jsonText, xmlText, yamlText string, jsonDt time.Time) {
 	t.Helper()
 	models := []any{djangotest.App("timezones", &tzSerialEvent{})}
 	djangotest.EachDB(t, models, func(t *testing.T, db *orm.DB) {
@@ -102,6 +103,14 @@ func assertTzSerialization(t *testing.T, dt time.Time, jsonText, xmlText string,
 		if !got.Equal(dt) {
 			t.Errorf("xml deserialized dt = %v, want %v", got, dt)
 		}
+
+		data, got = tzSerialRoundTrip(ctx, t, db, "yaml", dt)
+		if want := "\n  fields:\n    dt: " + yamlText + "\n"; !strings.Contains(data.(string), want) {
+			t.Errorf("yaml = %s, want %q in it", data, want)
+		}
+		if !got.Equal(dt) {
+			t.Errorf("yaml deserialized dt = %v, want %v", got, dt)
+		}
 	})
 }
 
@@ -110,11 +119,12 @@ func assertTzSerialization(t *testing.T, dt time.Time, jsonText, xmlText string,
 // A time.Time is never naive. Without UseTZ the ORM writes a datetime in
 // UTC, so the serializers write it with the offset of UTC, where Django
 // writes a naive datetime without one; a value without an offset reads in
-// UTC.
+// UTC. The yaml form is the plain timestamp with that offset.
 func TestTimezonesSerializationNaiveDatetime(t *testing.T) {
 	tzSerialNairobi(t, false)
 	dt := time.Date(2011, 9, 1, 13, 20, 30, 0, time.UTC)
-	assertTzSerialization(t, dt, "2011-09-01T13:20:30Z", "2011-09-01T13:20:30+00:00", dt)
+	assertTzSerialization(t, dt, "2011-09-01T13:20:30Z", "2011-09-01T13:20:30+00:00",
+		"2011-09-01 13:20:30+00:00", dt)
 
 	models := []any{djangotest.App("timezones", &tzSerialEvent{})}
 	djangotest.EachDB(t, models, func(t *testing.T, db *orm.DB) {
@@ -136,7 +146,7 @@ func TestTimezonesSerializationNaiveDatetimeWithMicrosecond(t *testing.T) {
 	tzSerialNairobi(t, false)
 	dt := time.Date(2011, 9, 1, 13, 20, 30, 405060000, time.UTC)
 	assertTzSerialization(t, dt, "2011-09-01T13:20:30.405Z", "2011-09-01T13:20:30.405060+00:00",
-		time.Date(2011, 9, 1, 13, 20, 30, 405000000, time.UTC))
+		"2011-09-01 13:20:30.405060+00:00", time.Date(2011, 9, 1, 13, 20, 30, 405000000, time.UTC))
 }
 
 // Ported from Django: tests/timezones/tests.py::SerializationTests.test_aware_datetime_with_microsecond
@@ -144,28 +154,31 @@ func TestTimezonesSerializationAwareDatetimeWithMicrosecond(t *testing.T) {
 	tzSerialNairobi(t, true)
 	dt := time.Date(2011, 9, 1, 17, 20, 30, 405060000, tzSerialICT)
 	assertTzSerialization(t, dt, "2011-09-01T17:20:30.405+07:00", "2011-09-01T17:20:30.405060+07:00",
-		time.Date(2011, 9, 1, 17, 20, 30, 405000000, tzSerialICT))
+		"2011-09-01 17:20:30.405060+07:00", time.Date(2011, 9, 1, 17, 20, 30, 405000000, tzSerialICT))
 }
 
 // Ported from Django: tests/timezones/tests.py::SerializationTests.test_aware_datetime_in_utc
 func TestTimezonesSerializationAwareDatetimeInUTC(t *testing.T) {
 	tzSerialNairobi(t, true)
 	dt := time.Date(2011, 9, 1, 10, 20, 30, 0, time.UTC)
-	assertTzSerialization(t, dt, "2011-09-01T10:20:30Z", "2011-09-01T10:20:30+00:00", dt)
+	assertTzSerialization(t, dt, "2011-09-01T10:20:30Z", "2011-09-01T10:20:30+00:00",
+		"2011-09-01 10:20:30+00:00", dt)
 }
 
 // Ported from Django: tests/timezones/tests.py::SerializationTests.test_aware_datetime_in_local_timezone
 func TestTimezonesSerializationAwareDatetimeInLocalTimezone(t *testing.T) {
 	tzSerialNairobi(t, true)
 	dt := time.Date(2011, 9, 1, 13, 20, 30, 0, tzSerialEAT)
-	assertTzSerialization(t, dt, "2011-09-01T13:20:30+03:00", "2011-09-01T13:20:30+03:00", dt)
+	assertTzSerialization(t, dt, "2011-09-01T13:20:30+03:00", "2011-09-01T13:20:30+03:00",
+		"2011-09-01 13:20:30+03:00", dt)
 }
 
 // Ported from Django: tests/timezones/tests.py::SerializationTests.test_aware_datetime_in_other_timezone
 func TestTimezonesSerializationAwareDatetimeInOtherTimezone(t *testing.T) {
 	tzSerialNairobi(t, true)
 	dt := time.Date(2011, 9, 1, 17, 20, 30, 0, tzSerialICT)
-	assertTzSerialization(t, dt, "2011-09-01T17:20:30+07:00", "2011-09-01T17:20:30+07:00", dt)
+	assertTzSerialization(t, dt, "2011-09-01T17:20:30+07:00", "2011-09-01T17:20:30+07:00",
+		"2011-09-01 17:20:30+07:00", dt)
 }
 
 // No Django test exists: with UseTZ a value without an offset reads in the
