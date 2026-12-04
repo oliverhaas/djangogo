@@ -16,13 +16,6 @@ import (
 // autocomplete view, Django's AutocompleteJsonView.paginate_by.
 const autocompletePerPage = 20
 
-// autocompleteResult is one object of the autocomplete view: its primary key
-// and its label.
-type autocompleteResult struct {
-	ID   string `json:"id"`
-	Text string `json:"text"`
-}
-
 // autocompletePagination tells the script whether a next page exists.
 type autocompletePagination struct {
 	More bool `json:"more"`
@@ -30,7 +23,7 @@ type autocompletePagination struct {
 
 // autocompleteResponse is the body of the autocomplete view.
 type autocompleteResponse struct {
-	Results    []autocompleteResult   `json:"results"`
+	Results    []map[string]any       `json:"results"`
 	Pagination autocompletePagination `json:"pagination"`
 }
 
@@ -113,12 +106,17 @@ func (s *AdminSite) autocompleteView(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "failed to load results", http.StatusInternalServerError)
 		return
 	}
-	body := autocompleteResponse{Results: make([]autocompleteResult, 0, len(page.ObjectList))}
+	body := autocompleteResponse{Results: make([]map[string]any, 0, len(page.ObjectList))}
 	for _, obj := range page.ObjectList {
-		body.Results = append(body.Results, autocompleteResult{
-			ID:   pkText(keyOf(reflect.ValueOf(obj).Elem(), key)),
-			Text: orm.Label(target.model, obj),
-		})
+		// Each object is its key and its label, Django's serialize_result.
+		result := map[string]any{
+			"id":   pkText(keyOf(reflect.ValueOf(obj).Elem(), key)),
+			"text": orm.Label(target.model, obj),
+		}
+		if s.SerializeAutocompleteResult != nil {
+			result = s.SerializeAutocompleteResult(obj, result)
+		}
+		body.Results = append(body.Results, result)
 	}
 	body.Pagination.More = page.HasNext()
 	if err := views.JSONResponse(w, body); err != nil {

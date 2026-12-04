@@ -182,6 +182,13 @@ type AdminSite struct {
 	// them. Wrap the handler of a new page with AdminView. The routes are
 	// mounted under Prefix in the namespace Name.
 	GetURLs func(defaults []urls.Route) []urls.Route
+	// SerializeAutocompleteResult changes what the autocomplete view answers
+	// for one object, as an override of Django's
+	// AutocompleteJsonView.serialize_result does. obj is a pointer to the
+	// object, and result holds the defaults: "id", the value of the field
+	// the relation refers to, as text, and "text", the label of the object.
+	// The returned map takes the place of result. Nil keeps the defaults.
+	SerializeAutocompleteResult func(obj any, result map[string]any) map[string]any
 	// PasswordReset mounts the password reset pages of the auth package
 	// under Prefix, styled as the admin: "password_reset/" named
 	// "admin_password_reset", "password_reset/done/" named

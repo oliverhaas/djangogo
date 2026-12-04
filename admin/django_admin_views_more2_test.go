@@ -490,7 +490,6 @@ func TestPwdChangeCustomTemplate(t *testing.T) {
 // TODO-PORT: tests/admin_views/test_multidb.py::ViewOnSiteTests.test_contenttype_in_separate_db: the view_on_site shortcut reads the object through the content type database, not a router (needs a second database in djangotest.EachDB)
 // TODO-PORT: tests/admin_views/test_actions.py::AdminActionsTest.test_model_without_action_still_has_jquery: the changelist context has no action_form key
 // TODO-PORT: tests/admin_views/test_actions.py::AdminActionsTest.test_media_from_actions_form: ModelAdmin has no ActionForm with its own media
-// TODO-PORT: tests/admin_views/test_autocomplete_view.py::AutocompleteJsonViewTests.test_serialize_result: the autocomplete view has no serialize_result hook
 // TODO-PORT: tests/admin_views/tests.py::AdminViewBasicTest.test_display_decorator_with_boolean_and_empty_value: no check rejects a DisplayColumn with both Boolean and EmptyValue (Django raises ValueError)
 // TODO-PORT: tests/admin_views/tests.py::AdminCustomTemplateTests.test_change_password_template_helptext_no_id: UserAdmin has no change_password_form option
 // TODO-PORT: tests/admin_views/tests.py::AdminCustomTemplateTests.test_filter_with_custom_template: list filters have no template option

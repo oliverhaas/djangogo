@@ -832,8 +832,6 @@ func autocompleteGetFor(t *testing.T, env *adminTestEnv, model, field string, ex
 // Ported from Django: tests/admin_views/test_autocomplete_view.py::AutocompleteJsonViewTests.test_to_field_resolution_with_fk_pk
 func TestAutocompleteJSONView(t *testing.T) {
 	djangotest.EachDB(t, autocompleteViewModels(), func(t *testing.T, db *orm.DB) {
-		// FIXME-PORT: test_serialize_result needs a subclass of the view,
-		// which the Go admin does not have.
 		ctx := context.Background()
 		superuser := createTestUser(t, db, "super", "secret", true, true)
 
@@ -1071,6 +1069,43 @@ func TestAutocompleteJSONView(t *testing.T) {
 			djangotest.AssertEqual(t, got, want[paginatorSize:])
 			djangotest.AssertStatus(t, autocompleteGet(t, env, "question", url.Values{"page": {"3"}}), 404)
 			djangotest.AssertStatus(t, autocompleteGet(t, env, "question", url.Values{"page": {"x"}}), 404)
+		})
+	})
+}
+
+// Go: Django overrides serialize_result in a subclass of
+// AutocompleteJsonView; the Go site takes the override as
+// AdminSite.SerializeAutocompleteResult and is asked through its URL.
+//
+// Ported from Django: tests/admin_views/test_autocomplete_view.py::AutocompleteJsonViewTests.test_serialize_result
+func TestAutocompleteSerializeResult(t *testing.T) {
+	djangotest.EachDB(t, autocompleteViewModels(), func(t *testing.T, db *orm.DB) {
+		env := newAdminTestEnv(t, db, func(site *admin.AdminSite) {
+			admin.Register[Question](site, questionAdmin())
+			admin.Register[Answer](site, admin.ModelAdmin{AutocompleteFields: []string{"question"}})
+			site.SerializeAutocompleteResult = func(obj any, result map[string]any) map[string]any {
+				result["posted"] = obj.(*Question).Posted.String()
+				return result
+			}
+		})
+		env.client.ForceLogin(createTestUser(t, db, "super", "secret", true, true))
+		create(t, db, &Question{Question: "Question 1", Posted: orm.NewDate(2021, time.August, 9)})
+		create(t, db, &Question{Question: "Question 2", Posted: orm.NewDate(2021, time.August, 7)})
+		resp := autocompleteGet(t, env, "question", url.Values{"term": {"question"}})
+		djangotest.AssertStatus(t, resp, http.StatusOK)
+		questions, err := orm.Query[Question](db).OrderBy("-posted").All(context.Background())
+		if err != nil {
+			t.Fatalf("questions: %v", err)
+		}
+		results := []any{}
+		for _, q := range questions {
+			results = append(results, map[string]any{
+				"id": strconv.FormatInt(q.ID, 10), "text": q.Question, "posted": q.Posted.String(),
+			})
+		}
+		djangotest.AssertJSONEqual(t, string(resp.Body), map[string]any{
+			"results":    results,
+			"pagination": map[string]any{"more": false},
 		})
 	})
 }
