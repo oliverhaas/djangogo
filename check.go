@@ -87,7 +87,9 @@ type checkOptions struct {
 // returns a *checks.SystemCheckError and prints nothing; otherwise the report
 // goes to Err when it lists issues and to Out when it does not.
 func (a *Application) runChecks(o checkOptions) error {
-	ctx := &checks.Context{Settings: a.Settings, Models: a.Models, Apps: o.apps, Databases: o.databases}
+	ctx := &checks.Context{
+		Settings: a.Settings, Models: a.Models, Apps: o.apps, Databases: o.databases, URLs: a.urlRouter(),
+	}
 	messages := a.Checks.Run(ctx, checks.RunOptions{Tags: o.tags, Deploy: o.deploy})
 	failLevel := o.failLevel
 	if failLevel == 0 {

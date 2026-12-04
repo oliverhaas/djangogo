@@ -3,6 +3,7 @@ package checks
 import (
 	"github.com/oliverhaas/djangogo/conf"
 	"github.com/oliverhaas/djangogo/orm"
+	"github.com/oliverhaas/djangogo/urls"
 )
 
 // Level is the severity of a Message. The values are Django's.
@@ -46,6 +47,10 @@ type Context struct {
 	// Databases lists the database aliases that checks may query (Django's
 	// databases); nil means none.
 	Databases []string
+	// URLs is the router of the project, the counterpart of Django's
+	// ROOT_URLCONF; nil when the project has no routes, and the URL pattern
+	// checks then report nothing.
+	URLs *urls.Router
 }
 
 // Func is a check function: it inspects the context and returns its findings.

@@ -88,6 +88,21 @@
 //
 //	files.E001  FileUploadTempDir is set and is no directory
 //
+// Django's checks of the URL patterns are tagged urls and walk the router of
+// Context.URLs (see urls.Router.Check and urls.Router.CheckNamespaces):
+//
+//	urls.W001  an include whose expression ends with '$'
+//	urls.W002  an expression that starts with '/' while AppendSlash is on
+//	urls.W003  a route name with a ':'
+//	urls.W005  an instance namespace that more than one include uses
+//	urls.W010  a route with an unmatched '<' or '>'
+//	2_0.W001   a route that contains '(?P<', starts with '^' or ends with '$'
+//
+// Django's urls.E004 (an entry of urlpatterns that is no pattern), E007 and
+// E008 (error handlers with the wrong arguments or a bad import path) and
+// E009 (a view class in place of as_view()) do not exist: the Go compiler
+// rejects such a route or handler.
+//
 // The model checks tagged models read the metadata of the model registry:
 // field names (fields.E001, E002, E003), a nullable primary key (fields.E007),
 // choices longer than max_length (fields.E009), the max_length of a string

@@ -1,12 +1,17 @@
 package checks_test
 
 import (
+	"fmt"
+	"net/http"
 	"os"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/oliverhaas/djangogo/checks"
 	"github.com/oliverhaas/djangogo/conf"
 	"github.com/oliverhaas/djangogo/djangotest"
+	"github.com/oliverhaas/djangogo/urls"
 )
 
 // No Go counterpart: tests/check_framework/test_async_checks.py::AsyncCheckTests.test_no_allowed_async_unsafe: async is out of scope.
@@ -74,27 +79,14 @@ import (
 // No Go counterpart: tests/check_framework/test_translation.py::TranslationCheckTests.test_invalid_languages_bidi: translation is out of scope.
 // No Go counterpart: tests/check_framework/test_translation.py::TranslationCheckTests.test_inconsistent_language_settings: translation is out of scope.
 // No Go counterpart: tests/check_framework/test_translation.py::TranslationCheckTests.test_valid_variant_consistent_language_settings: translation is out of scope.
-// TODO-PORT: tests/check_framework/test_urls.py::CheckUrlConfigTests.test_no_warnings: Django's checks of the URL patterns (urls.W001, W002, W003, W005, W010 and 2_0.W001); the check Context has no router to walk.
 // No Go counterpart: tests/check_framework/test_urls.py::CheckUrlConfigTests.test_no_warnings_i18n: i18n_patterns are out of scope.
-// TODO-PORT: tests/check_framework/test_urls.py::CheckUrlConfigTests.test_check_resolver_recursive: see CheckUrlConfigTests.test_no_warnings.
-// TODO-PORT: tests/check_framework/test_urls.py::CheckUrlConfigTests.test_include_with_dollar: see CheckUrlConfigTests.test_no_warnings.
 // No Go counterpart: tests/check_framework/test_urls.py::CheckUrlConfigTests.test_contains_tuple_not_url_instance: urlpatterns hold urls.Route values, so a tuple in them (E004) does not compile.
 // No Go counterpart: tests/check_framework/test_urls.py::CheckUrlConfigTests.test_contains_included_tuple: see CheckUrlConfigTests.test_contains_tuple_not_url_instance.
-// TODO-PORT: tests/check_framework/test_urls.py::CheckUrlConfigTests.test_beginning_with_slash: see CheckUrlConfigTests.test_no_warnings.
-// TODO-PORT: tests/check_framework/test_urls.py::CheckUrlConfigTests.test_beginning_with_slash_append_slash: see CheckUrlConfigTests.test_no_warnings.
-// TODO-PORT: tests/check_framework/test_urls.py::CheckUrlConfigTests.test_name_with_colon: see CheckUrlConfigTests.test_no_warnings.
 // No Go counterpart: tests/check_framework/test_urls.py::CheckUrlConfigTests.test_no_root_urlconf_in_settings: there is no ROOT_URLCONF setting; the application holds its router.
 // No Go counterpart: tests/check_framework/test_urls.py::CheckUrlConfigTests.test_get_warning_for_invalid_pattern_string: see CheckUrlConfigTests.test_contains_tuple_not_url_instance.
 // No Go counterpart: tests/check_framework/test_urls.py::CheckUrlConfigTests.test_get_warning_for_invalid_pattern_tuple: see CheckUrlConfigTests.test_contains_tuple_not_url_instance.
 // No Go counterpart: tests/check_framework/test_urls.py::CheckUrlConfigTests.test_get_warning_for_invalid_pattern_other: see CheckUrlConfigTests.test_contains_tuple_not_url_instance.
-// TODO-PORT: tests/check_framework/test_urls.py::CheckUrlConfigTests.test_check_non_unique_namespaces: see CheckUrlConfigTests.test_no_warnings.
-// TODO-PORT: tests/check_framework/test_urls.py::CheckUrlConfigTests.test_check_unique_namespaces: see CheckUrlConfigTests.test_no_warnings.
 // No Go counterpart: tests/check_framework/test_urls.py::CheckUrlConfigTests.test_check_view_not_class: Go has no view classes to pass in place of as_view() (E009).
-// TODO-PORT: tests/check_framework/test_urls.py::CheckUrlConfigTests.test_no_warnings_matched_angle_brackets: see CheckUrlConfigTests.test_no_warnings.
-// TODO-PORT: tests/check_framework/test_urls.py::CheckUrlConfigTests.test_warning_unmatched_angle_brackets: see CheckUrlConfigTests.test_no_warnings.
-// TODO-PORT: tests/check_framework/test_urls.py::UpdatedToPathTests.test_contains_re_named_group: see CheckUrlConfigTests.test_no_warnings.
-// TODO-PORT: tests/check_framework/test_urls.py::UpdatedToPathTests.test_beginning_with_caret: see CheckUrlConfigTests.test_no_warnings.
-// TODO-PORT: tests/check_framework/test_urls.py::UpdatedToPathTests.test_ending_with_dollar: see CheckUrlConfigTests.test_no_warnings.
 // No Go counterpart: tests/check_framework/test_urls.py::CheckCustomErrorHandlersTests.test_bad_function_based_handlers: the error handlers are Go functions whose signature the compiler checks (E007).
 // No Go counterpart: tests/check_framework/test_urls.py::CheckCustomErrorHandlersTests.test_bad_class_based_handlers: see CheckCustomErrorHandlersTests.test_bad_function_based_handlers.
 // No Go counterpart: tests/check_framework/test_urls.py::CheckCustomErrorHandlersTests.test_bad_handlers_invalid_path: the error handlers are Go functions, not dotted paths to import (E008).
@@ -161,4 +153,270 @@ func TestEqualToSelf(t *testing.T) {
 	model, _ := reg.ModelOf(&SimpleModel{})
 	e := checks.Error("Error", checks.Obj(model))
 	djangotest.AssertEqual(t, e, e)
+}
+
+// lambdaView stands for the lambda views of the URLconfs of Django's
+// check_framework tests.
+var lambdaView = http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
+
+// urlConfigMessages runs the URL checks on router and returns the messages of
+// Django's check_url_config.
+func urlConfigMessages(router *urls.Router) []checks.Message {
+	msgs := checks.Default.Run(&checks.Context{URLs: router}, checks.RunOptions{Tags: []string{checks.TagURLs}})
+	return withID(msgs, "urls.W001", "urls.W002", "urls.W003", "urls.W010", "2_0.W001")
+}
+
+// urlNamespaceMessages runs the URL checks on router and returns the messages
+// of Django's check_url_namespaces_unique.
+func urlNamespaceMessages(router *urls.Router) []checks.Message {
+	msgs := checks.Default.Run(&checks.Context{URLs: router}, checks.RunOptions{Tags: []string{checks.TagURLs}})
+	return withID(msgs, "urls.W005")
+}
+
+// assertOneURLWarning checks that msgs is one message with id whose text
+// contains text.
+func assertOneURLWarning(t *testing.T, msgs []checks.Message, id, text string) {
+	t.Helper()
+	if len(msgs) != 1 {
+		t.Fatalf("got %d messages, want 1: %v", len(msgs), msgs)
+	}
+	djangotest.AssertEqual(t, msgs[0].ID, id)
+	if !strings.Contains(msgs[0].Msg, text) {
+		t.Errorf("message %q does not contain %q", msgs[0].Msg, text)
+	}
+}
+
+// TestURLConfigNoWarnings: a route and an include whose expression ends with
+// an escaped dollar have no warnings.
+//
+// Go: an include of no routes adds nothing to a router, so the includes of
+// the URLconfs of these tests hold one route.
+//
+// Ported from Django: tests/check_framework/test_urls.py::CheckUrlConfigTests.test_no_warnings
+func TestURLConfigNoWarnings(t *testing.T) {
+	router := urls.NewRouter(slices.Concat(
+		[]urls.Route{urls.Path("foo/", lambdaView, "foo")},
+		// This dollar is ok as it is escaped.
+		urls.IncludeWith(urls.IncludeOptions{Prefix: `^\$`, Regex: true}, urls.Path("bar/", lambdaView, "bar")),
+	)...)
+
+	assertMessages(t, urlConfigMessages(router))
+}
+
+// TestURLConfigResolverRecursive: the check looks at the patterns inside an
+// include.
+//
+// Ported from Django: tests/check_framework/test_urls.py::CheckUrlConfigTests.test_check_resolver_recursive
+func TestURLConfigResolverRecursive(t *testing.T) {
+	router := urls.NewRouter(urls.Include("", "",
+		urls.IncludeWith(urls.IncludeOptions{Prefix: "^include-with-dollar$", Regex: true},
+			urls.Path("x/", lambdaView, ""))...,
+	)...)
+
+	got := urlConfigMessages(router)
+	if len(got) != 1 {
+		t.Fatalf("got %d messages, want 1: %v", len(got), got)
+	}
+	djangotest.AssertEqual(t, got[0].ID, "urls.W001")
+}
+
+// TestURLConfigIncludeWithDollar: an include whose expression ends with '$'
+// is urls.W001.
+//
+// Ported from Django: tests/check_framework/test_urls.py::CheckUrlConfigTests.test_include_with_dollar
+func TestURLConfigIncludeWithDollar(t *testing.T) {
+	router := urls.NewRouter(urls.IncludeWith(urls.IncludeOptions{Prefix: "^include-with-dollar$", Regex: true},
+		urls.Path("x/", lambdaView, ""))...)
+
+	assertMessages(t, urlConfigMessages(router), checks.Warning(
+		"Your URL pattern '^include-with-dollar$' uses include with a "+
+			"route ending with a '$'. Remove the dollar from the route to "+
+			"avoid problems including URLs.",
+		checks.ID("urls.W001"),
+	))
+}
+
+// beginningWithSlashRouter is the beginning_with_slash URLconf.
+func beginningWithSlashRouter() *urls.Router {
+	return urls.NewRouter(
+		urls.Path("/path-starting-with-slash/", lambdaView, ""),
+		urls.RePath("/url-starting-with-slash/$", lambdaView, ""),
+	)
+}
+
+// TestURLConfigBeginningWithSlash: an expression that starts with '/' is
+// urls.W002.
+//
+// Go: a route that starts with '/' is a ServeMux pattern whose slash is not
+// part of the route, so Django's first warning, for
+// '/path-starting-with-slash/', does not exist.
+//
+// Ported from Django: tests/check_framework/test_urls.py::CheckUrlConfigTests.test_beginning_with_slash
+func TestURLConfigBeginningWithSlash(t *testing.T) {
+	assertMessages(t, urlConfigMessages(beginningWithSlashRouter()), checks.Warning(
+		"Your URL pattern '/url-starting-with-slash/$' has a route beginning with a '/'. Remove "+
+			"this slash as it is unnecessary. If this pattern is targeted in "+
+			"an include(), ensure the include() pattern has a trailing '/'.",
+		checks.ID("urls.W002"),
+	))
+}
+
+// TestURLConfigBeginningWithSlashAppendSlash: a pattern can start with a
+// slash when APPEND_SLASH is off (#27238).
+//
+// Go: Router.AppendSlash stands for APPEND_SLASH; the application sets it
+// from the setting.
+//
+// Ported from Django: tests/check_framework/test_urls.py::CheckUrlConfigTests.test_beginning_with_slash_append_slash
+func TestURLConfigBeginningWithSlashAppendSlash(t *testing.T) {
+	router := beginningWithSlashRouter()
+	router.AppendSlash = false
+
+	assertMessages(t, urlConfigMessages(router))
+}
+
+// TestURLConfigNameWithColon: a route name with a ':' is urls.W003.
+//
+// Ported from Django: tests/check_framework/test_urls.py::CheckUrlConfigTests.test_name_with_colon
+func TestURLConfigNameWithColon(t *testing.T) {
+	router := urls.NewRouter(urls.RePath("^$", lambdaView, "name_with:colon"))
+
+	assertOneURLWarning(t, urlConfigMessages(router), "urls.W003",
+		"Your URL pattern '^$' [name='name_with:colon'] has a name including a ':'.")
+}
+
+// commonURLPatterns is common_url_patterns of the namespace URLconfs: two
+// plain includes in an include under prefix with the application namespace
+// appName and the instance namespace namespace.
+func commonURLPatterns(prefix, appName, namespace string) []urls.Route {
+	return urls.IncludeApp(prefix, appName, namespace, slices.Concat(
+		urls.Include("app-ns1/", "", urls.Path("x/", lambdaView, "")),
+		urls.Include("app-url/", "", urls.Path("x/", lambdaView, "")),
+	)...)
+}
+
+// TestURLConfigNonUniqueNamespaces: an instance namespace used by two
+// includes is urls.W005.
+//
+// Go: Django compares the messages without their order; the port also
+// checks the order, which is the order of the includes.
+//
+// Ported from Django: tests/check_framework/test_urls.py::CheckUrlConfigTests.test_check_non_unique_namespaces
+func TestURLConfigNonUniqueNamespaces(t *testing.T) {
+	router := urls.NewRouter(slices.Concat(
+		commonURLPatterns("app-ns1-0/", "app-ns1", ""),
+		commonURLPatterns("app-ns1-1/", "app-ns1", ""),
+		urls.IncludeApp("app-some-url/", "app", "app-1", urls.Path("x/", lambdaView, "")),
+		urls.IncludeApp("app-some-url-2/", "app", "app-1", urls.Path("x/", lambdaView, "")),
+	)...)
+
+	var want []checks.Message
+	for _, namespace := range []string{"app-ns1", "app-1"} {
+		want = append(want, checks.Warning(fmt.Sprintf(
+			"URL namespace '%s' isn't unique. You may not be able to reverse "+
+				"all URLs in this namespace", namespace), checks.ID("urls.W005")))
+	}
+	assertMessages(t, urlNamespaceMessages(router), want...)
+}
+
+// TestURLConfigUniqueNamespaces: an application included twice under two
+// instance namespaces, nested namespaces and a namespace inside a plain
+// include have no warnings.
+//
+// Ported from Django: tests/check_framework/test_urls.py::CheckUrlConfigTests.test_check_unique_namespaces
+func TestURLConfigUniqueNamespaces(t *testing.T) {
+	nested := func(prefix, namespace string) []urls.Route {
+		return urls.IncludeApp(prefix, "nested", namespace, commonURLPatterns("common/", "common", "nested")...)
+	}
+	router := urls.NewRouter(slices.Concat(
+		commonURLPatterns("app-ns1-0/", "common", "app-include-1"),
+		commonURLPatterns("app-ns1-1/", "common", "app-include-2"),
+		// 'nested' is included twice but namespaced by nested-1 and nested-2.
+		nested("app-ns1-2/", "nested-1"),
+		nested("app-ns1-3/", "nested-2"),
+		// namespaced URLs inside non-namespaced URLs.
+		urls.Include("app-ns1-4/", "", commonURLPatterns("abc/", "common", "")...),
+	)...)
+
+	assertMessages(t, urlNamespaceMessages(router))
+}
+
+// Ported from Django: tests/check_framework/test_urls.py::CheckUrlConfigTests.test_no_warnings_matched_angle_brackets
+func TestURLConfigMatchedAngleBrackets(t *testing.T) {
+	router := urls.NewRouter(urls.Path("<int:angle_bracket>", lambdaView, ""))
+
+	assertMessages(t, urlConfigMessages(router))
+}
+
+// TestURLConfigUnmatchedAngleBrackets: every '>' without a '<' and a '<'
+// left open is urls.W010.
+//
+// Ported from Django: tests/check_framework/test_urls.py::CheckUrlConfigTests.test_warning_unmatched_angle_brackets
+func TestURLConfigUnmatchedAngleBrackets(t *testing.T) {
+	router := urls.NewRouter(
+		urls.Path("beginning-with/<angle_bracket", lambdaView, ""),
+		urls.Path("ending-with/angle_bracket>", lambdaView, ""),
+		urls.Path("closed_angle>/x/<opened_angle", lambdaView, ""),
+		urls.Path("<mixed>angle_bracket>", lambdaView, ""),
+	)
+
+	assertMessages(t, urlConfigMessages(router),
+		checks.Warning(
+			"Your URL pattern 'beginning-with/<angle_bracket' has an unmatched "+
+				"'<' bracket.",
+			checks.ID("urls.W010"),
+		),
+		checks.Warning(
+			"Your URL pattern 'ending-with/angle_bracket>' has an unmatched "+
+				"'>' bracket.",
+			checks.ID("urls.W010"),
+		),
+		checks.Warning(
+			"Your URL pattern 'closed_angle>/x/<opened_angle' has an unmatched "+
+				"'>' bracket.",
+			checks.ID("urls.W010"),
+		),
+		checks.Warning(
+			"Your URL pattern 'closed_angle>/x/<opened_angle' has an unmatched "+
+				"'<' bracket.",
+			checks.ID("urls.W010"),
+		),
+		checks.Warning(
+			"Your URL pattern '<mixed>angle_bracket>' has an unmatched '>' "+
+				"bracket.",
+			checks.ID("urls.W010"),
+		),
+	)
+}
+
+// TestUpdatedToPathContainsReNamedGroup: a route with the named group syntax
+// of an expression is 2_0.W001.
+//
+// Ported from Django: tests/check_framework/test_urls.py::UpdatedToPathTests.test_contains_re_named_group
+func TestUpdatedToPathContainsReNamedGroup(t *testing.T) {
+	router := urls.NewRouter(urls.Path(`(?P<named_group>\d+)`, lambdaView, ""))
+
+	assertOneURLWarning(t, urlConfigMessages(router), "2_0.W001",
+		`Your URL pattern '(?P<named_group>\d+)' has a route`)
+}
+
+// TestUpdatedToPathBeginningWithCaret: a route that starts with '^' is
+// 2_0.W001.
+//
+// Ported from Django: tests/check_framework/test_urls.py::UpdatedToPathTests.test_beginning_with_caret
+func TestUpdatedToPathBeginningWithCaret(t *testing.T) {
+	router := urls.NewRouter(urls.Path("^beginning-with-caret", lambdaView, ""))
+
+	assertOneURLWarning(t, urlConfigMessages(router), "2_0.W001",
+		"Your URL pattern '^beginning-with-caret' has a route")
+}
+
+// TestUpdatedToPathEndingWithDollar: a route that ends with '$' is 2_0.W001.
+//
+// Ported from Django: tests/check_framework/test_urls.py::UpdatedToPathTests.test_ending_with_dollar
+func TestUpdatedToPathEndingWithDollar(t *testing.T) {
+	router := urls.NewRouter(urls.Path("ending-with-dollar$", lambdaView, ""))
+
+	assertOneURLWarning(t, urlConfigMessages(router), "2_0.W001",
+		"Your URL pattern 'ending-with-dollar$' has a route")
 }

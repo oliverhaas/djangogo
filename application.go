@@ -619,6 +619,13 @@ func (a *Application) router() (http.Handler, error) {
 	return router, nil
 }
 
+// urlRouter returns the router of the application, for the URL checks; nil
+// when the application has no routes.
+func (a *Application) urlRouter() *urls.Router {
+	router, _ := a.root.(*urls.Router)
+	return router
+}
+
 // pathWithSlash is urls.Router.PathWithSlash of the router of the
 // application, for the PREPEND_WWW redirect of middleware.Common. Without a
 // router it appends no slash.
