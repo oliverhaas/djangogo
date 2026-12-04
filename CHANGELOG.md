@@ -2434,6 +2434,12 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - `makemigrations` asks before it adds a unique field with a generated
   default such as `default=uuid4`, because every existing row gets the same
   value. A questioner opts in with `migrations.UniqueCallableDefaultAsker`.
+- Shell completion for the management commands: Django's
+  `django_bash_completion` script works with a djangogo binary. With
+  `DJANGO_AUTO_COMPLETE` set, `Application.Run` prints the command names, the
+  options of a command, and the app labels for `dumpdata`, `sqlmigrate` and
+  `sqlsequencereset`. A command offers values for its arguments with
+  `manage.ArgumentCompleter`.
 
 ### Changed
 

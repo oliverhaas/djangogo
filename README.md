@@ -126,7 +126,7 @@ go run . startproject --template https://example.com/blog_template.tgz blog
 | ----------------- | -------------------------------------------------------------------------- |
 | `conf`            | Typed application settings and boot-time validation.                       |
 | `apps`            | The app registry and the `Config`/`ModelProvider` app contracts.           |
-| `manage`          | The CLI command dispatcher (the `manage`-style entry point).               |
+| `manage`          | The CLI command dispatcher and its shell completion.                       |
 | `orm`             | Model metadata, the registry, and the generic `Query[T]` builder.          |
 | `orm/backends`    | Dialect implementations: `sqlite` and `postgres`.                          |
 | `migrations`      | Autodetection, generated migration files, the runner, and the recorder.    |
