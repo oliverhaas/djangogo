@@ -201,9 +201,17 @@ func TestFixedName(t *testing.T) {
 	}
 }
 
-// No Go counterpart: tests/utils_tests/test_timezone.py::TimezoneTests.test_default_timezone_is_zoneinfo
-// checks the Python type of the time zone. No Go counterpart:
-// test_activate_invalid_timezone, Activate takes a *time.Location and nil
-// is the default time zone. No Go counterpart: test_is_aware, test_is_naive,
-// test_make_naive, test_make_naive_no_tz, test_make_aware_no_tz and
-// test_make_naive_zoneinfo, a time.Time always has a location.
+// No Go counterpart: tests/utils_tests/test_timezone.py::TimezoneTests.test_default_timezone_is_zoneinfo: checks the Python type of the time zone.
+// No Go counterpart: tests/utils_tests/test_timezone.py::TimezoneTests.test_activate_invalid_timezone: Activate takes a *time.Location, and nil is the default time zone.
+//
+// A time.Time always has a location, so there are no naive times: is_aware,
+// is_naive and make_naive have no Go function. t.In(loc) gives the clock
+// time in loc that make_naive returns, and MakeAware takes the location that
+// Django's make_aware reads from the current time zone.
+//
+// No Go counterpart: tests/utils_tests/test_timezone.py::TimezoneTests.test_is_aware: no naive time.Time.
+// No Go counterpart: tests/utils_tests/test_timezone.py::TimezoneTests.test_is_naive: no naive time.Time.
+// No Go counterpart: tests/utils_tests/test_timezone.py::TimezoneTests.test_make_naive: no naive time.Time.
+// No Go counterpart: tests/utils_tests/test_timezone.py::TimezoneTests.test_make_naive_no_tz: no naive time.Time.
+// No Go counterpart: tests/utils_tests/test_timezone.py::TimezoneTests.test_make_aware_no_tz: MakeAware has no default location.
+// No Go counterpart: tests/utils_tests/test_timezone.py::TimezoneTests.test_make_naive_zoneinfo: no naive time.Time, and no fold.

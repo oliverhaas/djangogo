@@ -61,14 +61,17 @@ func orZero(s string) string {
 }
 
 // String renders d as Django's duration_string does:
-// "[days ]HH:MM:SS[.ffffff]".
+// "[days ]HH:MM:SS[.ffffff]". A negative duration is a negative day count
+// and a positive rest, as in Python's timedelta: -22h56m55s is
+// "-1 01:03:05". Parse reads that form back to the same duration.
 func String(d time.Duration) string {
-	sign := ""
+	const day = 24 * time.Hour
+	days := d / day
+	d -= days * day
 	if d < 0 {
-		sign, d = "-", -d
+		days--
+		d += day
 	}
-	days := d / (24 * time.Hour)
-	d -= days * 24 * time.Hour
 	hours := d / time.Hour
 	d -= hours * time.Hour
 	minutes := d / time.Minute
@@ -82,7 +85,7 @@ func String(d time.Duration) string {
 	if micro != 0 {
 		out += fmt.Sprintf(".%06d", micro)
 	}
-	return sign + out
+	return out
 }
 
 // ISOString renders d as Django's duration_iso_string does:
