@@ -138,8 +138,50 @@ type sourceLoader struct {
 	// parents maps the served name of a template to the served name of its
 	// parent, see served.
 	parents map[string]string
+	// cache holds the templates read from the sources, as Django's cached
+	// loader does. pongo2 caches a compiled template under the name it was
+	// asked for, so without it "page.html#card" and the served names of
+	// page.html would read page.html again.
+	cache map[origin][]byte
+	// debug turns the cache off, see Engine.SetDebug.
+	debug bool
 	// autoescapeOff is the setting of the engine, see Engine.SetAutoescape.
 	autoescapeOff bool
+}
+
+// setDebug turns the cache off in debug mode, where every load reads the
+// template again. It also empties the cache, so that a template edited in
+// debug mode is not served from before.
+func (l *sourceLoader) setDebug(debug bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.debug = debug
+	l.cache = nil
+}
+
+// read returns the template clean of the source at index i, from the cache
+// when it was read before. Only templates that exist are kept, so a template
+// added to a source later is found.
+func (l *sourceLoader) read(i int, s Source, clean string) ([]byte, error) {
+	key := origin{name: clean, source: i}
+	l.mu.RLock()
+	data, ok := l.cache[key]
+	debug := l.debug
+	l.mu.RUnlock()
+	if ok {
+		return data, nil
+	}
+	data, err := s.read(clean)
+	if err != nil || debug {
+		return data, err
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.cache == nil {
+		l.cache = make(map[origin][]byte)
+	}
+	l.cache[key] = data
+	return data, nil
 }
 
 // add appends sources to the search order.
@@ -238,7 +280,7 @@ func (l *sourceLoader) find(name string, skip []origin) (data []byte, at int, tr
 			tried = append(tried, TriedSource{Origin: s.origin(clean), Reason: skipped})
 			continue
 		}
-		data, err := s.read(clean)
+		data, err := l.read(i, s, clean)
 		if err == nil {
 			return data, i, tried, nil
 		}

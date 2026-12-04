@@ -106,7 +106,6 @@ import (
 // No Go counterpart: tests/template_tests/test_parser.py::ParserTests.test_repr: the test checks the Python repr of Token, Parser, FilterExpression and Lexer.
 // No Go counterpart: tests/template_tests/test_parser.py::ParserTests.test_filter_args_count: a Go filter has one signature, func(value, arg any), so there is no argument count to check.
 // No Go counterpart: tests/template_tests/test_parser.py::ParserTests.test_filter_deferred_annotation: Python annotations have no Go counterpart.
-// TODO-PORT: tests/template_tests/test_partials.py::PartialTagsTests.test_partials_use_cached_loader_when_configured: the test counts the source reads of the cached loader. pongo2 caches each compiled template by name, and the loader keeps no source, so "name#partial" reads the source of name a second time; one read needs a source cache in the loader.
 // No Go counterpart: tests/template_tests/test_partials.py::PartialTagsTests.test_template_source_warning: there is no PartialTemplate.source attribute.
 // No Go counterpart: tests/template_tests/test_partials.py::RobustPartialHandlingTests.test_template_without_extra_data_attribute: the test replaces get_template with a Python object without the extra_data attribute.
 // No Go counterpart: tests/template_tests/test_partials.py::RobustPartialHandlingTests.test_template_extract_extra_data_robust: see RobustPartialHandlingTests.test_template_without_extra_data_attribute.

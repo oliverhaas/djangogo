@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/oliverhaas/djangogo/templates"
 )
@@ -317,9 +318,8 @@ func TestPartialErrors(t *testing.T) {
 //
 // No Go counterpart: a template name that is not a string (123, None),
 // PartialTemplate.source and its offsets (FindPartialSourceTests,
-// test_template_source_warning), templates without extra_data
-// (RobustPartialHandlingTests) and the cached loader settings
-// (test_partials_use_cached_loader_when_configured).
+// test_template_source_warning) and templates without extra_data
+// (RobustPartialHandlingTests).
 func TestPartialLoading(t *testing.T) {
 	engine := templates.New(templates.MapSource("locmem", map[string]string{
 		"existing_template":     "<h1>Header</h1><p>This template has no partials defined</p>",
@@ -389,6 +389,27 @@ func TestPartialLoading(t *testing.T) {
 			t.Errorf("Render = %q, %v; want TEST-PARTIAL-CONTENT", out, err)
 		}
 	})
+}
+
+// Ported from Django: tests/template_tests/test_partials.py::PartialTagsTests.test_partials_use_cached_loader_when_configured
+//
+// Go: the engine caches templates unless SetDebug(true), see
+// TestCachedLoader, so no loader is configured. The test counts the reads of
+// the file system in place of the calls of get_contents.
+func TestPartialsUseCachedLoader(t *testing.T) {
+	counting := &countingFS{FS: fstest.MapFS{
+		"partial_examples.html": {Data: []byte(partialFiles["partial_examples.html"])},
+	}}
+	engine := templates.New(templates.FSSource("app", counting))
+	if full := mustRender(t, engine, "partial_examples.html", nil); !strings.Contains(full, "TEST-PARTIAL-CONTENT") {
+		t.Errorf("full template = %q, want TEST-PARTIAL-CONTENT in it", full)
+	}
+	if partial := mustRender(t, engine, "partial_examples.html#test-partial", nil); strings.TrimSpace(partial) != "TEST-PARTIAL-CONTENT" {
+		t.Errorf("partial = %q, want TEST-PARTIAL-CONTENT", partial)
+	}
+	if got := counting.opens.Load(); got != 1 {
+		t.Errorf("the template was read %d times, want once", got)
+	}
 }
 
 // TestPartialContextAndSource ports Django's tests of the context a nested

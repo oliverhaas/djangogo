@@ -94,7 +94,10 @@ func (e *Engine) SetResolver(r Resolver) { e.resolver = r }
 // With debug on every render reads and compiles the template again, so an
 // edit shows without a restart, as with Django's loaders under DEBUG, and
 // {% debug %} prints the context.
-func (e *Engine) SetDebug(debug bool) { e.set.Debug = debug }
+func (e *Engine) SetDebug(debug bool) {
+	e.set.Debug = debug
+	e.loader.setDebug(debug)
+}
 
 // SetAutoescape switches the autoescaping of the engine's templates on (true,
 // the default) or off, Django's autoescape option of an engine. With it off
