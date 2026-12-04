@@ -1,6 +1,7 @@
 package migrations_test
 
 import (
+	"encoding/json"
 	"net/netip"
 	"strings"
 	"testing"
@@ -569,6 +570,18 @@ func TestFieldDeconstructionBinaryField(t *testing.T) {
 	got := fdSources(t, "fdBinary", &fdBinary{})
 	djangotest.AssertEqual(t, got["A"], `Name: "A", Column: "a", Kind: orm.KindBinary`)
 	djangotest.AssertEqual(t, got["B"], `Name: "B", Column: "b", Kind: orm.KindBinary`)
+}
+
+// fdJSON has a JSON field.
+type fdJSON struct {
+	ID int64
+	A  json.RawMessage
+}
+
+// Ported from Django: tests/model_fields/test_jsonfield.py::TestMethods.test_deconstruct
+func TestJSONFieldDeconstruct(t *testing.T) {
+	got := fdSources(t, "fdJSON", &fdJSON{})
+	djangotest.AssertEqual(t, got["A"], `Name: "A", Column: "a", Kind: orm.KindJSON`)
 }
 
 // fdGenerated has a stored generated field.

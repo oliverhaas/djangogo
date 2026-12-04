@@ -160,19 +160,23 @@ func TestJSONFieldCustomEncoderDecoder(t *testing.T) {
 	})
 }
 
-// No Go counterpart: TestMethods.test_deconstruct tests Python's Field.deconstruct().
+// TestMethods.test_deconstruct is ported in
+// migrations/django_field_deconstruction_test.go, where the Go counterpart of
+// deconstruct() lives.
 
-// No Go counterpart: TestMethods.test_deconstruct_custom_encoder_decoder tests Python's Field.deconstruct() with encoder and decoder classes.
+// No Go counterpart: tests/model_fields/test_jsonfield.py::TestMethods.test_deconstruct_custom_encoder_decoder:
+// a JSON field has no encoder or decoder classes; the value is json.RawMessage
+// or a Go value that encoding/json handles.
 
-// No Go counterpart: TestMethods.test_get_transforms tests Python's JSONField.register_lookup and get_transform returning KeyTransformFactory.
+// No Go counterpart: tests/model_fields/test_jsonfield.py::TestMethods.test_get_transforms: tests Python's JSONField.register_lookup and get_transform returning KeyTransformFactory.
 
-// No Go counterpart: TestMethods.test_key_transform_text_lookup_mixin_non_key_transform tests Python's KeyTransformTextLookupMixin constructor type check.
+// No Go counterpart: tests/model_fields/test_jsonfield.py::TestMethods.test_key_transform_text_lookup_mixin_non_key_transform: tests Python's KeyTransformTextLookupMixin constructor type check.
 
-// No Go counterpart: TestMethods.test_get_prep_value mocks Python's connection.ops.adapt_json_value on a JSONField subclass.
+// No Go counterpart: tests/model_fields/test_jsonfield.py::TestMethods.test_get_prep_value: mocks Python's connection.ops.adapt_json_value on a JSONField subclass.
 
-// No Go counterpart: TestValidation.test_invalid_encoder tests Python's JSONField(encoder=...) callable check.
+// No Go counterpart: tests/model_fields/test_jsonfield.py::TestValidation.test_invalid_encoder: tests Python's JSONField(encoder=...) callable check.
 
-// No Go counterpart: TestValidation.test_invalid_decoder tests Python's JSONField(decoder=...) callable check.
+// No Go counterpart: tests/model_fields/test_jsonfield.py::TestValidation.test_invalid_decoder: tests Python's JSONField(decoder=...) callable check.
 
 // Ported from Django: tests/model_fields/test_jsonfield.py::TestValidation.test_validation_error
 func TestJSONFieldValidationValidationError(t *testing.T) {
@@ -278,7 +282,7 @@ func TestJSONFieldSaveLoadRealisticObject(t *testing.T) {
 	})
 }
 
-// No Go counterpart: TestSaveLoad.test_bulk_update_custom_get_prep_value subclasses Python's JSONField to override get_prep_value and calls QuerySet.bulk_update.
+// No Go counterpart: tests/model_fields/test_jsonfield.py::TestSaveLoad.test_bulk_update_custom_get_prep_value: subclasses Python's JSONField to override get_prep_value and calls QuerySet.bulk_update.
 
 // Ported from Django: tests/model_fields/test_jsonfield.py::TestQuerying.test_exact
 func TestJSONFieldQueryingExact(t *testing.T) {
@@ -816,7 +820,7 @@ func TestJSONFieldQueryingShallowListLookup(t *testing.T) {
 	})
 }
 
-// No Go counterpart: TestQuerying.test_unsupported_negative_lookup runs on backends without negative JSON array indexing (MySQL and Oracle); SQLite and PostgreSQL both support it.
+// No Go counterpart: tests/model_fields/test_jsonfield.py::TestQuerying.test_unsupported_negative_lookup: runs on backends without negative JSON array indexing (MySQL and Oracle); SQLite and PostgreSQL both support it.
 
 // Ported from Django: tests/model_fields/test_jsonfield.py::TestQuerying.test_shallow_list_negative_lookup
 func TestJSONFieldQueryingShallowListNegativeLookup(t *testing.T) {
