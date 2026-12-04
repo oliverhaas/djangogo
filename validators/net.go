@@ -136,10 +136,15 @@ func ipv4Address(s string) bool {
 	return err == nil && addr.Is4()
 }
 
+// maxIPv6AddressLength is the length of the longest IPv6 address that
+// Django's is_valid_ipv6_address accepts, MAX_IPV6_ADDRESS_LENGTH. An
+// IPv4-mapped address with all its zeros written out is longer and fails.
+const maxIPv6AddressLength = 39
+
 // ipv6Address reports whether s is an IPv6 address in one of its textual
 // forms.
 func ipv6Address(s string) bool {
-	if len(s) > 39 && !strings.Contains(s, ".") || strings.Contains(s, "%") {
+	if len(s) > maxIPv6AddressLength || strings.Contains(s, "%") {
 		return false
 	}
 	addr, err := netip.ParseAddr(s)
