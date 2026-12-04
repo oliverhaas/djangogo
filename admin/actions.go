@@ -78,21 +78,7 @@ func (s *AdminSite) allowedActions(r *http.Request, e *entry) []Action {
 		return nil
 	}
 
-	modelActionNames := make(map[string]bool, len(e.admin.Actions))
-	for _, a := range e.admin.Actions {
-		modelActionNames[a.Name] = true
-	}
-
-	// Gather site-wide actions first (unless overridden by ModelAdmin), then
-	// ModelAdmin actions, matching Django's ModelAdmin._get_base_actions.
-	combined := make([]Action, 0, len(s.actions)+len(e.admin.Actions))
-	for _, a := range s.actions {
-		if !modelActionNames[a.Name] {
-			combined = append(combined, a)
-		}
-	}
-	combined = append(combined, e.admin.Actions...)
-
+	combined := s.baseActions(e)
 	filtered := make([]Action, 0, len(combined))
 	for _, a := range combined {
 		if s.userCanRunAction(r, e, a) {
@@ -104,6 +90,33 @@ func (s *AdminSite) allowedActions(r *http.Request, e *entry) []Action {
 		filtered = e.admin.GetActions(r, filtered)
 	}
 	return filtered
+}
+
+// baseActions returns the site actions that the ModelAdmin of e does not
+// replace, then the actions of the ModelAdmin, before the permission filter,
+// as Django's ModelAdmin._get_base_actions does.
+func (s *AdminSite) baseActions(e *entry) []Action {
+	modelActionNames := make(map[string]bool, len(e.admin.Actions))
+	for _, a := range e.admin.Actions {
+		modelActionNames[a.Name] = true
+	}
+	combined := make([]Action, 0, len(s.actions)+len(e.admin.Actions))
+	for _, a := range s.actions {
+		if !modelActionNames[a.Name] {
+			combined = append(combined, a)
+		}
+	}
+	return append(combined, e.admin.Actions...)
+}
+
+// description returns the label of a before the verbose names fill in, as
+// Django's ModelAdmin._get_action_description does: the Description, or else
+// the name with spaces for underscores and a capital first letter.
+func (a Action) description() string {
+	if a.Description != "" {
+		return a.Description
+	}
+	return capFirst(strings.ReplaceAll(a.Name, "_", " "))
 }
 
 // userCanRunAction checks Action.Permissions with OR semantics, matching
@@ -162,11 +175,7 @@ func (s *AdminSite) actionChoices(e *entry, actions []Action) []map[string]any {
 		"selected": true,
 	})
 	for _, a := range actions {
-		desc := a.Description
-		if desc == "" {
-			desc = capFirst(strings.ReplaceAll(a.Name, "_", " "))
-		}
-		desc = strings.ReplaceAll(desc, "%(verbose_name)s", singular)
+		desc := strings.ReplaceAll(a.description(), "%(verbose_name)s", singular)
 		desc = strings.ReplaceAll(desc, "%(verbose_name_plural)s", plural)
 		out = append(out, map[string]any{
 			"value":    a.Name,

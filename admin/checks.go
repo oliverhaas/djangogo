@@ -34,7 +34,7 @@ func (o adminObject) Label() string { return o.kind + " of " + o.model.Label() }
 // (admin.E032, admin.E033), ReadonlyFields (admin.E035), the inlines (see
 // checkInlines), ListDisplay (admin.E108, admin.E109), ListDisplayLinks
 // (admin.E111), ListFilter
-// (admin.E113, admin.E116), ListEditable (admin.E121, admin.E122,
+// (admin.E113, admin.E114, admin.E115, admin.E116), ListEditable (admin.E121, admin.E122,
 // admin.E123, admin.E124, admin.E125), DateHierarchy (admin.E127,
 // admin.E128), Actions (admin.E130), then the messages of the Check hook of
 // the ModelAdmin.
@@ -390,10 +390,14 @@ func checkListDisplayLinks(e *entry, obj adminObject) []checks.Message {
 }
 
 // checkListFilter checks ListFilter, Django's _check_list_filter: each entry
-// is a field name, a FieldFilter or a SimpleListFilter (admin.E113), and a
-// field name names a field of the model or of a related model (admin.E116).
-// Django checks the field of a (field, FieldListFilter) pair only on the
-// changelist; the field of a FieldFilter is checked here.
+// is a field name, a FieldFilter or a SimpleListFilter (admin.E113), a
+// FieldFilter names a field (admin.E114) and one of the FieldFilterKind
+// constants (admin.E115), and a field name names a field of the model or of
+// a related model (admin.E116). A FieldFilter without a field is the Go form
+// of a FieldListFilter class without a field name, and an unknown kind is the
+// Go form of a pair whose second element is no FieldListFilter. Django checks
+// the field of a (field, FieldListFilter) pair only on the changelist; the
+// field of a FieldFilter is checked here.
 func checkListFilter(e *entry, obj adminObject) []checks.Message {
 	var out []checks.Message
 	for i, item := range e.admin.ListFilter {
@@ -404,6 +408,18 @@ func checkListFilter(e *entry, obj adminObject) []checks.Message {
 		case string:
 			name = v
 		case FieldFilter:
+			if v.Field == "" {
+				out = append(out, checks.Error(fmt.Sprintf(
+					"The value of 'list_filter[%d]' must not inherit from 'FieldListFilter'.", i),
+					checks.Obj(obj), checks.ID("admin.E114")))
+				continue
+			}
+			if v.Kind > FilterEmpty {
+				out = append(out, checks.Error(fmt.Sprintf(
+					"The value of 'list_filter[%d][1]' must inherit from 'FieldListFilter'.", i),
+					checks.Obj(obj), checks.ID("admin.E115")))
+				continue
+			}
 			name = v.Field
 		default:
 			out = append(out, checks.Error(fmt.Sprintf(

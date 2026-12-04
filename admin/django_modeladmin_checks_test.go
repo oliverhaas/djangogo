@@ -268,8 +268,7 @@ func filterCheckTests(t *testing.T, option string) {
 		return admin.ModelAdmin{FilterHorizontal: names}
 	}
 	djangotest.EachDB(t, modeladminCheckModels(), func(t *testing.T, db *orm.DB) {
-		// FIXME-PORT: test_not_iterable (admin.E017, admin.E018) has no Go
-		// counterpart: FilterVertical and FilterHorizontal are []string.
+		// test_not_iterable is marked in django_modeladmin_checks_more_test.go.
 
 		t.Run("test_missing_field", func(t *testing.T) {
 			site := checkSite(t, db, func(site *admin.AdminSite) {
@@ -429,8 +428,9 @@ func TestPrepopulatedFieldsCheck(t *testing.T) {
 }
 
 // No Go counterpart: tests/modeladmin/test_checks.py::ListSelectRelatedCheckTests.test_invalid_type
-// (admin.E117) and test_valid_case: ListSelectRelated is a []string. Its
-// value True, which Django 6.1 deprecates, has no counterpart.
+// (admin.E117): ListSelectRelated is a []string. Its value True, which
+// Django 6.1 deprecates, has no counterpart. test_valid_case is in
+// django_modeladmin_checks_more_test.go.
 
 // listDisplayE108 is Django's admin.E108 message for name on
 // ValidationTestModel. Django names the ModelAdmin class; the Go ModelAdmin
@@ -453,9 +453,8 @@ const listDisplayE109 = "The value of 'list_display[0]' must not be a many-to-ma
 // Ported from Django: tests/modeladmin/test_checks.py::ListDisplayTests.test_valid_case
 func TestListDisplayCheck(t *testing.T) {
 	djangotest.EachDB(t, modeladminCheckModels(), func(t *testing.T, db *orm.DB) {
-		// FIXME-PORT: test_not_iterable (admin.E107) has no Go counterpart:
-		// ListDisplay is a []string. test_valid_field_accessible_via_instance
-		// needs a custom model field class, which Go models do not have.
+		// test_not_iterable and test_valid_field_accessible_via_instance are
+		// marked in django_modeladmin_checks_more_test.go.
 
 		t.Run("test_missing_field", func(t *testing.T) {
 			site := checkSite(t, db, func(site *admin.AdminSite) {
@@ -513,10 +512,9 @@ func TestListDisplayCheck(t *testing.T) {
 // Ported from Django: tests/modeladmin/test_checks.py::FieldsetsCheckTests.test_fieldsets_with_custom_form_validation
 func TestFieldsetsCheck(t *testing.T) {
 	djangotest.EachDB(t, modeladminCheckModels(), func(t *testing.T, db *orm.DB) {
-		// FIXME-PORT: test_not_iterable (admin.E007), test_non_iterable_item
-		// (admin.E008), test_item_not_a_pair (admin.E009) and
-		// test_second_element_of_item_not_a_dict (admin.E010) have no Go
-		// counterpart: Fieldsets is a []Fieldset.
+		// test_not_iterable, test_non_iterable_item, test_item_not_a_pair and
+		// test_second_element_of_item_not_a_dict are marked in
+		// django_modeladmin_checks_more_test.go.
 		general := []admin.Fieldset{{Name: "General", Fields: []any{"name"}}}
 
 		t.Run("test_valid_case", func(t *testing.T) {
@@ -613,15 +611,9 @@ func TestFieldsCheck(t *testing.T) {
 // Ported from Django: tests/modeladmin/test_checks.py::MaxNumCheckTests.test_valid_case
 // Ported from Django: tests/modeladmin/test_checks.py::MinNumCheckTests.test_valid_case
 func TestInlinesCheck(t *testing.T) {
-	// No Go counterpart: InlinesCheckTests.test_not_iterable,
-	// test_not_correct_inline_field, test_invalid_callable and
-	// test_invalid_model, ExtraCheckTests, MaxNumCheckTests and
-	// MinNumCheckTests.test_not_integer and FormsetCheckTests check option
-	// types that Go fixes at compile time: Inlines is a []admin.Inline,
-	// Extra and MaxNum are *int, MinNum is an int, and an inline has no
-	// formset class.
-	// test_missing_model_field has none either: TabularInline and
-	// StackedInline take the model as a type parameter.
+	// The other tests of InlinesCheckTests, ExtraCheckTests,
+	// MaxNumCheckTests, MinNumCheckTests and FormsetCheckTests are in
+	// django_modeladmin_checks_more_test.go.
 	const model = "modeladmin.ValidationTestModel"
 	const inlineModel = "modeladmin.ValidationTestInlineModel"
 	inlineSite := func(t *testing.T, db *orm.DB, inlines ...admin.Inline) *admin.AdminSite {
@@ -734,8 +726,8 @@ func assertPanics(t *testing.T, want string, fn func()) {
 // Ported from Django: tests/modeladmin/test_checks.py::RawIdCheckTests.test_field_attname
 func TestRawIDCheck(t *testing.T) {
 	djangotest.EachDB(t, modeladminCheckModels(), func(t *testing.T, db *orm.DB) {
-		// FIXME-PORT: test_not_iterable (admin.E001) has no Go counterpart:
-		// RawIDFields is a []string. test_valid_case_stored_generated_field
+		// test_not_iterable is marked in django_modeladmin_checks_more_test.go.
+		// FIXME-PORT: test_valid_case_stored_generated_field
 		// and test_valid_case_virtual_generated_field check a GeneratedField,
 		// which the Go ORM does not have.
 
@@ -936,8 +928,8 @@ func TestDateHierarchyCheck(t *testing.T) {
 // referencing admin and name the model of the related one.
 func TestAutocompleteFieldsCheck(t *testing.T) {
 	djangotest.EachDB(t, modeladminCheckModels(), func(t *testing.T, db *orm.DB) {
-		// FIXME-PORT: test_autocomplete_e036 has no Go counterpart:
-		// AutocompleteFields is a []string. test_autocomplete_e039_unresolved_model
+		// test_autocomplete_e036 is marked in django_modeladmin_checks_more_test.go.
+		// FIXME-PORT: test_autocomplete_e039_unresolved_model
 		// needs a foreign key to a model that is not installed, which the Go
 		// registry rejects.
 
@@ -998,9 +990,8 @@ func TestAutocompleteFieldsCheck(t *testing.T) {
 	})
 }
 
-// No Go counterpart: tests/modeladmin/test_checks.py::SaveAsCheckTests and
-// SaveOnTopCheckTests check that save_as and save_on_top are booleans, which
-// Go fixes at compile time: ModelAdmin.SaveAs and SaveOnTop are bools.
+// SaveAsCheckTests and SaveOnTopCheckTests are in
+// django_modeladmin_checks_more_test.go.
 
 // Ported from Django: tests/modeladmin/test_checks.py::ListDisplayEditableTests.test_list_display_links_is_none
 // Ported from Django: tests/modeladmin/test_checks.py::ListDisplayEditableTests.test_list_display_first_item_same_as_list_editable_first_item
@@ -1078,10 +1069,9 @@ func TestListDisplayEditableCheck(t *testing.T) {
 // Ported from Django: tests/modeladmin/test_checks.py::ListDisplayLinksCheckTests.test_list_display_links_check_skipped_if_get_list_display_overridden
 func TestListDisplayLinksCheck(t *testing.T) {
 	djangotest.EachDB(t, modeladminCheckModels(), func(t *testing.T, db *orm.DB) {
-		// No Go counterpart: test_not_iterable and
+		// test_not_iterable and
 		// test_list_display_link_checked_for_list_tuple_if_get_list_display_overridden
-		// (admin.E110) check the type of list_display_links, which Go fixes at
-		// compile time: ListDisplayLinks is a []string.
+		// are marked in django_modeladmin_checks_more_test.go.
 		const model = "modeladmin.ValidationTestModel"
 		register := func(a admin.ModelAdmin) *admin.AdminSite {
 			return checkSite(t, db, func(site *admin.AdminSite) { admin.Register[ValidationTestModel](site, a) })
@@ -1140,14 +1130,10 @@ const listFilterE113 = "The value of 'list_filter[0]' must be a field name, a Fi
 // Ported from Django: tests/modeladmin/test_checks.py::ListFilterTests.test_valid_case
 func TestListFilterCheck(t *testing.T) {
 	djangotest.EachDB(t, modeladminCheckModels(), func(t *testing.T, db *orm.DB) {
-		// No Go counterpart: test_list_filter_validation (admin.E112) checks the
-		// type of list_filter, a []any in Go. test_not_callable,
-		// test_not_filter_again and test_not_filter_again_again (admin.E115)
-		// pair a field with a class that is not a FieldListFilter, and
-		// test_not_associated_with_field_name (admin.E114) passes a
-		// FieldListFilter class without a field: a Go FieldFilter names its
-		// field and picks its filter with FieldFilterKind, so neither mistake
-		// can be written.
+		// test_list_filter_validation, test_not_callable,
+		// test_not_filter_again, test_not_filter_again_again and
+		// test_not_associated_with_field_name are in
+		// django_modeladmin_checks_more_test.go.
 		const model = "modeladmin.ValidationTestModel"
 		register := func(filters ...any) *admin.AdminSite {
 			return checkSite(t, db, func(site *admin.AdminSite) {
@@ -1304,10 +1290,8 @@ func TestOrderingCheck(t *testing.T) {
 // Ported from Django: tests/modeladmin/test_checks.py::ActionsCheckTests.test_actions_unique
 func TestActionsCheck(t *testing.T) {
 	djangotest.EachDB(t, modeladminCheckModels(), func(t *testing.T, db *orm.DB) {
-		// No Go counterpart: test_custom_permissions_require_matching_has_method
-		// (admin.E129). A custom permission of a Go action without an entry in
-		// ModelAdmin.CustomPermissions checks the user's model permission of
-		// that name, so no method is missing.
+		// test_custom_permissions_require_matching_has_method is marked in
+		// django_modeladmin_checks_more_test.go.
 		register := func(actions ...admin.Action) *admin.AdminSite {
 			return checkSite(t, db, func(site *admin.AdminSite) {
 				admin.Register[Band](site, admin.ModelAdmin{Actions: actions})

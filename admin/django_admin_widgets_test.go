@@ -110,9 +110,8 @@ func TestAdminFormfieldForDBFieldManyToMany(t *testing.T) {
 
 		// test_raw_id_many_to_many is in TestAdminFormfieldForDBFieldRawID.
 		// test_formfield_overrides is in TestAdminFormfieldForDBField.
-		// FIXME-PORT: test_m2m_widgets_no_allow_multiple_selected needs a
-		// widget with allow_multiple_selected = False, a flag that the Go
-		// widgets do not have.
+		// test_m2m_widgets_no_allow_multiple_selected is in
+		// django_admin_widgets_more_test.go.
 	})
 }
 

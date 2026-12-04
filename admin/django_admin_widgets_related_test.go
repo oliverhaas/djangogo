@@ -222,8 +222,7 @@ func create[T any](t *testing.T, db *orm.DB, obj *T) *T {
 // Ported from Django: tests/admin_widgets/tests.py::ForeignKeyRawIdWidgetTest.test_relations_to_non_primary_key
 func TestForeignKeyRawIDWidget(t *testing.T) {
 	djangotest.EachDB(t, widgetRelatedModels(), func(t *testing.T, db *orm.DB) {
-		// FIXME-PORT: test_render_fk_as_pk_model needs a foreign key as the
-		// primary key, which the Go ORM does not have.
+		// test_render_fk_as_pk_model is in django_admin_widgets_more_test.go.
 		ctx := context.Background()
 		env := widgetEnv(t, db, admin.ModelAdmin{})
 
@@ -551,8 +550,8 @@ func autocompleteSelectHTML(name, class, allowClear, field, multiple string) str
 // Ported from Django: tests/admin_widgets/test_autocomplete_widget.py::AutocompleteMixinTests.test_media
 func TestAutocompleteMixin(t *testing.T) {
 	djangotest.EachDB(t, widgetRelatedModels(), func(t *testing.T, db *orm.DB) {
-		// FIXME-PORT: test_render_options_fk_as_pk needs a foreign key as
-		// the primary key, which the Go ORM does not have. test_media checks
+		// test_render_options_fk_as_pk is in
+		// django_admin_widgets_more_test.go. test_media checks
 		// English only: the Go admin has no translations, so it always loads
 		// Select2's English messages.
 		env := widgetEnv(t, db, admin.ModelAdmin{})
