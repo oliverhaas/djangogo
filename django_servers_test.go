@@ -56,11 +56,10 @@ import (
 // net/http drops a connection that the client closed without a traceback,
 // and has no handle_error hook.
 //
-// TODO-PORT: tests/servers/test_basehttp.py::WSGIRequestHandlerTestCase.test_log_message:
-// RequestLog styles a line by its status (RequestLogOptions.Style) but
-// writes it to an io.Writer. It does not log through a logger "django.server"
-// with the level of the status (info, warning, error); that needs a slog
-// destination for the request log of runserver.
+// tests/servers/test_basehttp.py::WSGIRequestHandlerTestCase.test_log_message
+// is ported as TestLogMessage in middleware/django_servers_test.go, where
+// RequestLogOptions.Logger chooses the level; runserver passes
+// Application.ServerLog there.
 //
 // TODO-PORT: tests/servers/test_basehttp.py::WSGIRequestHandlerTestCase.test_https:
 // net/http answers a TLS handshake on the plain port with 400 and logs

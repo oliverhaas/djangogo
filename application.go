@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"net/http"
 	"os"
@@ -52,6 +53,12 @@ type Application struct {
 	// middleware (default os.Stderr). Execute and Run pass Out and Err on to
 	// Commands, so they may be replaced after New.
 	Err io.Writer
+	// ServerLog, when set, receives the request log of runserver and its
+	// notice about HTTPS requests as records, as Django's development server
+	// logs to the "django.server" logger: a 5xx response is an error, a 4xx
+	// response a warning, any other response info. Nil writes the lines to
+	// Err.
+	ServerLog *slog.Logger
 	// Templates is the project's template engine: the directories of
 	// Settings.Templates.Dirs first, then, with Settings.Templates.AppDirs,
 	// the template trees of the apps in INSTALLED_APPS order.

@@ -250,7 +250,9 @@ func (c *runserverCommand) handler() http.Handler {
 	if serveStatic && strings.HasPrefix(a.Settings.StaticURL, "/") && a.Static != nil {
 		h = staticfiles.Middleware(a.Settings.StaticURL, a.Static)(h)
 	}
-	return middleware.RequestLog(middleware.RequestLogOptions{Out: a.errOut(), Style: c.style.HTTPStatus})(h)
+	return middleware.RequestLog(middleware.RequestLogOptions{
+		Out: a.errOut(), Style: c.style.HTTPStatus, Logger: a.ServerLog,
+	})(h)
 }
 
 // productionWarning is the line runserver prints after its banner, as
