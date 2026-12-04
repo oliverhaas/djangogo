@@ -1,6 +1,7 @@
 package djangogo
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"slices"
@@ -19,6 +20,7 @@ func (a *Application) registerCoreCommands() {
 	r.Version = Version
 	r.Err = a.errOut()
 	r.SystemChecks = a.systemChecks
+	r.MigrationChecks = a.migrationChecks
 	// Django's TemplateCommand and version need no project to check.
 	r.ExemptFromChecks("version", "startproject", "startapp")
 
@@ -52,6 +54,14 @@ func (a *Application) systemChecks(c manage.Command) error {
 		o.databases = d.CheckDatabases()
 	}
 	return a.runChecks(o)
+}
+
+// migrationChecks is the hook of manage.Registry.MigrationChecks: Django's
+// BaseCommand.check_migrations, the notice about unapplied migrations that
+// runserver prints as well. It never stops the command.
+func (a *Application) migrationChecks(manage.Command) error {
+	(&runserverCommand{app: a}).checkMigrations(context.Background())
+	return nil
 }
 
 // checkDatabaser is implemented by a command whose system checks use the

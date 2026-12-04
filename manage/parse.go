@@ -21,6 +21,9 @@ type commandFlags struct {
 	// skipChecks is the value of --skip-checks; nil when the command does not
 	// require the system checks.
 	skipChecks *bool
+	// set lists the names of the flags parse set, in the order of the
+	// command line, for the checks of required and exclusive options.
+	set []string
 }
 
 // newCommandFlags builds the flag set of a command: the common flag first,
@@ -47,12 +50,14 @@ func (r *Registry) newCommandFlags(e entry) *commandFlags {
 // true when -h or --help is found and is not a flag of the command; parsing
 // stops there. takesArgs tells whether the command has positional arguments:
 // without them a positional argument is as unrecognized as an unknown flag.
+// With stopAtArg the first positional argument ends the flags as well: it
+// names a subcommand, and the arguments from there on are the subcommand's.
 //
 // The flag package stops at the first positional argument, so the arguments
 // are split here with its rules (one or two dashes, "-name=value", a boolean
 // flag takes no separate value) and every flag is set through FlagSet.Set. An
 // OptionalValue takes the next argument only when that is no flag.
-func (cf *commandFlags) parse(args []string, takesArgs bool) (positional []string, help bool, err error) {
+func (cf *commandFlags) parse(args []string, takesArgs, stopAtArg bool) (positional []string, help bool, err error) {
 	// unrecognized collects the unknown flags and, for a command without
 	// positional arguments, those as well, in the order given: argparse
 	// reports them together at the end.
@@ -71,6 +76,10 @@ func (cf *commandFlags) parse(args []string, takesArgs bool) (positional []strin
 		}
 		name, value, hasValue, isFlag := splitFlag(arg)
 		if !isFlag {
+			if stopAtArg {
+				positional = append(positional, args[i:]...)
+				break
+			}
 			if takesArgs {
 				positional = append(positional, arg)
 			} else {
@@ -107,6 +116,7 @@ func (cf *commandFlags) parse(args []string, takesArgs bool) (positional []strin
 		if err := cf.fs.Set(name, value); err != nil {
 			return nil, false, &UsageError{Msg: "argument " + cf.optionNames(f) + ": " + valueProblem(f, value, err)}
 		}
+		cf.set = append(cf.set, name)
 	}
 	if len(unrecognized) > 0 {
 		return nil, false, &UsageError{Msg: "unrecognized arguments: " + strings.Join(unrecognized, " ")}
@@ -238,6 +248,84 @@ func sameVariable(a, b flag.Value) bool {
 	}
 	// Pointers to distinct zero-size variables may be equal.
 	return va.Type().Elem().Size() > 0 && va.Pointer() == vb.Pointer()
+}
+
+// checkGiven checks the parsed options against the rules the command
+// declares, in the order argparse does: an option of an exclusive group
+// given after another one of the group, then the missing required options,
+// then a required group without any of its options.
+func (cf *commandFlags) checkGiven(cmd Command) error {
+	var groups []ExclusiveGroup
+	if g, ok := cmd.(ExclusiveGrouper); ok {
+		groups = g.ExclusiveGroups()
+	}
+	// first holds, for every group, the option given first.
+	first := make(map[int]string)
+	for _, name := range cf.set {
+		for i, g := range groups {
+			if !slices.ContainsFunc(g.Flags, func(f string) bool { return cf.sameOption(f, name) }) {
+				continue
+			}
+			earlier, seen := first[i]
+			if !seen {
+				first[i] = name
+				continue
+			}
+			if !cf.sameOption(earlier, name) {
+				return &UsageError{Msg: "argument " + cf.argumentName(name) +
+					": not allowed with argument " + cf.argumentName(earlier)}
+			}
+		}
+	}
+
+	if r, ok := cmd.(Requirer); ok {
+		var missing []string
+		for _, name := range r.RequiredFlags() {
+			if !cf.given(name) {
+				missing = append(missing, cf.argumentName(name))
+			}
+		}
+		if len(missing) > 0 {
+			return &UsageError{Msg: "the following arguments are required: " + strings.Join(missing, ", ")}
+		}
+	}
+
+	for _, g := range groups {
+		if !g.Required || slices.ContainsFunc(g.Flags, cf.given) {
+			continue
+		}
+		names := make([]string, len(g.Flags))
+		for i, name := range g.Flags {
+			names[i] = cf.argumentName(name)
+		}
+		return &UsageError{Msg: "one of the arguments " + strings.Join(names, " ") + " is required"}
+	}
+	return nil
+}
+
+// given reports whether the option of the flag name was set on the command
+// line, under any of its names.
+func (cf *commandFlags) given(name string) bool {
+	return slices.ContainsFunc(cf.set, func(set string) bool { return cf.sameOption(name, set) })
+}
+
+// sameOption reports whether the flag names a and b belong to one option:
+// they are equal or aliases.
+func (cf *commandFlags) sameOption(a, b string) bool {
+	if a == b {
+		return true
+	}
+	fa, fb := cf.fs.Lookup(a), cf.fs.Lookup(b)
+	return fa != nil && fb != nil && sameVariable(fa.Value, fb.Value)
+}
+
+// argumentName returns the option of the flag name as argparse names it in
+// an error, for example "-n/--need-me".
+func (cf *commandFlags) argumentName(name string) string {
+	if f := cf.fs.Lookup(name); f != nil {
+		return cf.optionNames(f)
+	}
+	return dashed([]string{name})[0]
 }
 
 // cutSkipChecks removes --skip-checks from the arguments of a command that

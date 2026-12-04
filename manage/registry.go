@@ -15,11 +15,15 @@ import (
 // Django says "django".
 const builtinApp = "djangogo"
 
-// entry is a registered command with the help group it is listed under.
+// entry is a registered command with the help group it is listed under, or
+// a subcommand of one.
 type entry struct {
-	name string
+	name string // for a subcommand, the names from the command on: "cmd sub"
 	cmd  Command
 	app  string
+	// sub marks a subcommand: it has no common options and runs no checks of
+	// its own, since the command it belongs to runs them.
+	sub bool
 }
 
 // Registry holds management commands and dispatches them by name, the
@@ -38,6 +42,11 @@ type Registry struct {
 	// true), those named with ExemptFromChecks, and a run with --skip-checks.
 	// A non-nil error stops the command.
 	SystemChecks func(c Command) error
+	// MigrationChecks, when set, runs after the system checks before a
+	// command that implements MigrationChecker and returns true (Django's
+	// check_migrations), also with --skip-checks. It gets the command named
+	// on the command line. A non-nil error stops the command.
+	MigrationChecks func(c Command) error
 
 	commands map[string]entry
 	exempt   map[string]bool
@@ -214,47 +223,101 @@ func (r *Registry) help(args []string) error {
 }
 
 // runCommand parses the arguments of a command, runs the system checks it
-// requires and runs it.
+// requires and runs it, or the subcommand the arguments name.
 func (r *Registry) runCommand(e entry, args []string) error {
+	p, err := r.parseCommand(e, args)
+	if err != nil || p.help {
+		return err
+	}
+
+	for _, c := range []Command{e.cmd, p.e.cmd} {
+		if s, ok := c.(StreamSetter); ok {
+			s.SetStreams(r.stdout(), r.stderr())
+		}
+	}
+	if r.requiresChecks(e) && !p.skipChecks && r.SystemChecks != nil {
+		if err := r.SystemChecks(e.cmd); err != nil {
+			return err
+		}
+	}
+	if m, ok := e.cmd.(MigrationChecker); ok && m.RequiresMigrationsChecks() && r.MigrationChecks != nil {
+		if err := r.MigrationChecks(e.cmd); err != nil {
+			return err
+		}
+	}
+	return r.completeUsageError(p.e, p.cf, p.e.cmd.Run(p.args))
+}
+
+// parsedCommand is a command line parsed down to the command that runs: the
+// command named, or the subcommand its arguments name.
+type parsedCommand struct {
+	e    entry
+	cf   *commandFlags
+	args []string // the positional arguments of the command that runs
+	// skipChecks reports --skip-checks, an option of the command named.
+	skipChecks bool
+	// help reports that the help of a command was printed; nothing runs.
+	help bool
+}
+
+// parseCommand parses the arguments of a command: its options, the checks of
+// required and exclusive options, and for a Subcommander the subcommand,
+// whose arguments are parsed in turn.
+func (r *Registry) parseCommand(e entry, args []string) (parsedCommand, error) {
 	cf := r.newCommandFlags(e)
-	skipChecks := false
+	p := parsedCommand{e: e, cf: cf}
+	subcommander, hasSubcommands := e.cmd.(Subcommander)
 	if _, ok := e.cmd.(Flagger); ok {
 		_, takesArgs := e.cmd.(Usager)
-		positional, help, err := cf.parse(args, takesArgs)
+		positional, help, err := cf.parse(args, takesArgs || hasSubcommands, hasSubcommands)
 		switch {
 		case err != nil:
-			return r.completeUsageError(e, cf, err)
+			return p, r.completeUsageError(e, cf, err)
 		case help:
 			r.print(r.commandHelp(e, cf))
-			return nil
+			p.help = true
+			return p, nil
+		}
+		if err := cf.checkGiven(e.cmd); err != nil {
+			return p, r.completeUsageError(e, cf, err)
 		}
 		args = positional
-		skipChecks = cf.skipChecks != nil && *cf.skipChecks
+		p.skipChecks = cf.skipChecks != nil && *cf.skipChecks
 	} else {
 		// A command without Flags parses its own arguments; only the help
 		// request and the common flag are taken out.
 		if len(args) > 0 && (args[0] == "--help" || args[0] == "-h") {
 			r.print(r.commandHelp(e, cf))
-			return nil
+			p.help = true
+			return p, nil
 		}
 		if cf.requiresChecks {
-			args, skipChecks = cutSkipChecks(args)
+			args, p.skipChecks = cutSkipChecks(args)
 		}
+	}
+	if !hasSubcommands {
+		p.args = args
+		return p, nil
 	}
 
-	if s, ok := e.cmd.(StreamSetter); ok {
-		s.SetStreams(r.stdout(), r.stderr())
+	sub, rest, err := subcommander.Subcommands().find(args)
+	switch {
+	case err != nil:
+		return p, r.completeUsageError(e, cf, err)
+	case sub == nil:
+		// No subcommand is given and none is required: the command runs.
+		return p, nil
 	}
-	if cf.requiresChecks && !skipChecks && r.SystemChecks != nil {
-		if err := r.SystemChecks(e.cmd); err != nil {
-			return err
-		}
-	}
-	return r.completeUsageError(e, cf, e.cmd.Run(args))
+	subParsed, err := r.parseCommand(entry{name: e.name + " " + sub.Name(), cmd: sub, app: e.app, sub: true}, rest)
+	subParsed.skipChecks = p.skipChecks
+	return subParsed, err
 }
 
 // requiresChecks reports whether a command runs the system checks.
 func (r *Registry) requiresChecks(e entry) bool {
+	if e.sub {
+		return false
+	}
 	if s, ok := e.cmd.(CheckSkipper); ok && s.SkipSystemChecks() {
 		return false
 	}

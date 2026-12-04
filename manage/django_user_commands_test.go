@@ -5,6 +5,8 @@ import (
 	"flag"
 	"fmt"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/oliverhaas/djangogo/manage"
@@ -15,11 +17,9 @@ import (
 // keyword arguments and skips the system checks by default. There is one
 // entry point here, the command line: a test passes the options as arguments
 // to Registry.Execute or Registry.Run, and the system checks run unless
-// --skip-checks is given. Tests of translations, eggs, the PATH lookup of
-// external programs, required options, mutually exclusive groups,
-// subparsers, argparse's own parser options, the output wrapper, the
-// migration check and the transaction wrapper are not ported: the flag
-// package has no counterpart, or the feature belongs to another package.
+// --skip-checks is given. The keyword options of call_command have no
+// counterpart, so a test that passes an option by its destination passes it
+// on the command line.
 
 // noSystemChecksCommand ports
 // user_commands/management/commands/no_system_checks.py.
@@ -78,6 +78,15 @@ func danceRegistry(t *testing.T) (*manage.Registry, *checkCounter) {
 		&commonArgsCommand{},
 		noSystemChecksCommand{},
 		specificSystemChecksCommand{},
+		&requiredOptionCommand{},
+		&requiredListOptionCommand{},
+		&requiredConstantOptionCommand{},
+		&mutuallyExclusiveRequiredCommand{},
+		&sameDestCommand{},
+		subparserCommand{name: "subparser"},
+		subparserCommand{name: "subparser_vanilla"},
+		subparserDestCommand{},
+		subparserRequiredCommand{},
 	} {
 		r.RegisterApp("user_commands", c)
 	}
@@ -329,3 +338,603 @@ func TestSkipChecks(t *testing.T) {
 	assertEqual(t, got.err, "CommandError: System check identified some issues\n")
 	assertEqual(t, got.code, 1)
 }
+
+// assertUsageError asserts that err is a usage error with the message msg.
+func assertUsageError(t *testing.T, err error, msg string) {
+	t.Helper()
+	var usageErr *manage.UsageError
+	if !errors.As(err, &usageErr) {
+		t.Fatalf("Execute error = %v, want a *manage.UsageError", err)
+	}
+	assertEqual(t, err.Error(), msg)
+}
+
+// pyInts renders integers as Python prints a list of them; nil is None.
+func pyInts(l []int) string {
+	if l == nil {
+		return "None"
+	}
+	parts := make([]string, len(l))
+	for i, n := range l {
+		parts[i] = strconv.Itoa(n)
+	}
+	return "[" + strings.Join(parts, ", ") + "]"
+}
+
+// pyBool renders b as Python prints a bool.
+func pyBool(b bool) string {
+	if b {
+		return "True"
+	}
+	return "False"
+}
+
+// intList collects the integers of a repeated flag, the counterpart of an
+// option with nargs="+" and type=int.
+type intList []int
+
+func (l *intList) String() string {
+	if l == nil {
+		return "None"
+	}
+	return pyInts(*l)
+}
+
+func (l *intList) Set(s string) error {
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		return err
+	}
+	*l = append(*l, n)
+	return nil
+}
+
+// optionalInt is an integer option that the command line gives with or
+// without a value (nargs="?"); nil is None.
+type optionalInt struct{ n *int }
+
+func (o *optionalInt) String() string {
+	if o == nil || o.n == nil {
+		return "None"
+	}
+	return strconv.Itoa(*o.n)
+}
+
+func (o *optionalInt) Set(s string) error {
+	if s == "" {
+		o.n = nil
+		return nil
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		return err
+	}
+	o.n = &n
+	return nil
+}
+
+// NoValue makes the option given alone None, the const of nargs="?".
+func (*optionalInt) NoValue() string { return "" }
+
+// constOptions are the options without a value of required_constant_option
+// and mutually_exclusive_required, one per argparse action: append_const,
+// store_const, count, store_false and store_true.
+type constOptions struct {
+	appendConst []int
+	constant    int // 0 is None
+	count       int // 0 is None
+	flagFalse   bool
+	flagTrue    bool
+}
+
+// flags declares the options and resets their values to argparse's
+// defaults; each option stores what its action stores.
+func (o *constOptions) flags(fs *flag.FlagSet) {
+	*o = constOptions{flagFalse: true}
+	fs.BoolFunc("append_const", "", func(string) error { o.appendConst = append(o.appendConst, 42); return nil })
+	fs.BoolFunc("const", "", func(string) error { o.constant = 31; return nil })
+	fs.BoolFunc("count", "", func(string) error { o.count++; return nil })
+	fs.BoolFunc("flag_false", "", func(string) error { o.flagFalse = false; return nil })
+	fs.BoolFunc("flag_true", "", func(string) error { o.flagTrue = true; return nil })
+}
+
+// lines returns "name=value" for every option that is not None, in the
+// order Django's commands declare them.
+func (o *constOptions) lines() []string {
+	var lines []string
+	if o.appendConst != nil {
+		lines = append(lines, "append_const="+pyInts(o.appendConst))
+	}
+	if o.constant != 0 {
+		lines = append(lines, "const="+strconv.Itoa(o.constant))
+	}
+	if o.count != 0 {
+		lines = append(lines, "count="+strconv.Itoa(o.count))
+	}
+	return append(lines, "flag_false="+pyBool(o.flagFalse), "flag_true="+pyBool(o.flagTrue))
+}
+
+// requiredOptionCommand ports
+// user_commands/management/commands/required_option.py.
+type requiredOptionCommand struct {
+	manage.Base
+	needMe, needme2 string
+}
+
+func (*requiredOptionCommand) Name() string            { return "required_option" }
+func (*requiredOptionCommand) Help() string            { return "" }
+func (*requiredOptionCommand) RequiredFlags() []string { return []string{"need-me", "need-me-too"} }
+
+func (c *requiredOptionCommand) Flags(fs *flag.FlagSet) {
+	fs.StringVar(&c.needMe, "need-me", "", "")
+	fs.StringVar(&c.needMe, "n", "", "")
+	fs.StringVar(&c.needme2, "need-me-too", "", "")
+	fs.StringVar(&c.needme2, "t", "", "")
+}
+
+func (c *requiredOptionCommand) Run(_ []string) error {
+	// Django prints the keys of the options dictionary, the destinations.
+	_, err := fmt.Fprintf(c.Stdout(), "need_me=%s,needme2=%s\n", c.needMe, c.needme2)
+	return err
+}
+
+// requiredListOptionCommand ports
+// user_commands/management/commands/required_list_option.py.
+type requiredListOptionCommand struct {
+	manage.Base
+	fooList intList
+}
+
+func (*requiredListOptionCommand) Name() string            { return "required_list_option" }
+func (*requiredListOptionCommand) Help() string            { return "" }
+func (*requiredListOptionCommand) RequiredFlags() []string { return []string{"foo-list"} }
+
+func (c *requiredListOptionCommand) Flags(fs *flag.FlagSet) {
+	c.fooList = nil
+	fs.Var(&c.fooList, "foo-list", "")
+}
+
+func (c *requiredListOptionCommand) Run(_ []string) error {
+	_, err := fmt.Fprintln(c.Stdout(), "foo_list="+pyInts(c.fooList))
+	return err
+}
+
+// requiredConstantOptionCommand ports
+// user_commands/management/commands/required_constant_option.py.
+type requiredConstantOptionCommand struct {
+	manage.Base
+	constOptions
+}
+
+func (*requiredConstantOptionCommand) Name() string { return "required_constant_option" }
+func (*requiredConstantOptionCommand) Help() string { return "" }
+
+func (*requiredConstantOptionCommand) RequiredFlags() []string {
+	return []string{"append_const", "const", "count", "flag_false", "flag_true"}
+}
+
+func (c *requiredConstantOptionCommand) Flags(fs *flag.FlagSet) { c.constOptions.flags(fs) }
+
+func (c *requiredConstantOptionCommand) Run(_ []string) error {
+	_, err := fmt.Fprintln(c.Stdout(), strings.Join(c.lines(), "\n"))
+	return err
+}
+
+// mutuallyExclusiveRequiredCommand ports
+// user_commands/management/commands/mutually_exclusive_required.py.
+type mutuallyExclusiveRequiredCommand struct {
+	manage.Base
+	constOptions
+	fooID   optionalInt
+	fooName string
+	fooList intList
+}
+
+func (*mutuallyExclusiveRequiredCommand) Name() string { return "mutually_exclusive_required" }
+func (*mutuallyExclusiveRequiredCommand) Help() string { return "" }
+
+func (*mutuallyExclusiveRequiredCommand) ExclusiveGroups() []manage.ExclusiveGroup {
+	return []manage.ExclusiveGroup{{
+		Flags: []string{
+			"foo-id", "foo-name", "foo-list", "append_const", "const", "count", "flag_false", "flag_true",
+		},
+		Required: true,
+	}}
+}
+
+func (c *mutuallyExclusiveRequiredCommand) Flags(fs *flag.FlagSet) {
+	c.constOptions.flags(fs)
+	c.fooID, c.fooList = optionalInt{}, nil
+	fs.Var(&c.fooID, "foo-id", "")
+	fs.StringVar(&c.fooName, "foo-name", "", "")
+	fs.Var(&c.fooList, "foo-list", "")
+}
+
+func (c *mutuallyExclusiveRequiredCommand) Run(_ []string) error {
+	var lines []string
+	if c.fooID.n != nil {
+		lines = append(lines, "foo_id="+c.fooID.String())
+	}
+	if c.fooName != "" {
+		lines = append(lines, "foo_name="+c.fooName)
+	}
+	if c.fooList != nil {
+		lines = append(lines, "foo_list="+pyInts(c.fooList))
+	}
+	lines = append(lines, c.lines()...)
+	_, err := fmt.Fprintln(c.Stdout(), strings.Join(lines, "\n"))
+	return err
+}
+
+// sameDestCommand ports
+// user_commands/management/commands/mutually_exclusive_required_with_same_dest.py:
+// --for stores into the destination of --until, so here both flags are bound
+// to one variable.
+type sameDestCommand struct {
+	manage.Base
+	until string
+}
+
+func (*sameDestCommand) Name() string { return "mutually_exclusive_required_with_same_dest" }
+func (*sameDestCommand) Help() string { return "" }
+
+func (*sameDestCommand) ExclusiveGroups() []manage.ExclusiveGroup {
+	return []manage.ExclusiveGroup{{Flags: []string{"for", "until"}, Required: true}}
+}
+
+func (c *sameDestCommand) Flags(fs *flag.FlagSet) {
+	fs.StringVar(&c.until, "for", "", "")
+	fs.StringVar(&c.until, "until", "", "")
+}
+
+func (c *sameDestCommand) Run(_ []string) error {
+	_, err := fmt.Fprintln(c.Stdout(), "until="+c.until)
+	return err
+}
+
+// subparserCommand ports user_commands/management/commands/subparser.py and,
+// named subparser_vanilla, subparser_vanilla.py, whose subparser is a plain
+// ArgumentParser: there is one kind of subcommand here.
+type subparserCommand struct{ name string }
+
+func (c subparserCommand) Name() string       { return c.name }
+func (subparserCommand) Help() string         { return "" }
+func (subparserCommand) Run(_ []string) error { return nil }
+
+func (subparserCommand) Subcommands() manage.Subcommands {
+	return manage.Subcommands{Commands: []manage.Command{&fooBarCommand{}}}
+}
+
+// fooBarCommand is the subcommand foo of subparser, with the integer
+// argument bar.
+type fooBarCommand struct{ manage.Base }
+
+func (*fooBarCommand) Name() string  { return "foo" }
+func (*fooBarCommand) Help() string  { return "" }
+func (*fooBarCommand) Usage() string { return "bar" }
+
+func (c *fooBarCommand) Run(args []string) error {
+	if len(args) == 0 {
+		return &manage.UsageError{Msg: "the following arguments are required: bar"}
+	}
+	// argparse converts the argument (type=int); the command does it here.
+	bar, err := strconv.Atoi(args[0])
+	if err != nil {
+		return &manage.UsageError{Msg: "argument bar: invalid int value: '" + args[0] + "'"}
+	}
+	_, err = fmt.Fprintf(c.Stdout(), "bar=%d\n", bar)
+	return err
+}
+
+// subparserDestCommand ports
+// user_commands/management/commands/subparser_dest.py.
+type subparserDestCommand struct{}
+
+func (subparserDestCommand) Name() string         { return "subparser_dest" }
+func (subparserDestCommand) Help() string         { return "" }
+func (subparserDestCommand) Run(_ []string) error { return nil }
+
+func (subparserDestCommand) Subcommands() manage.Subcommands {
+	return manage.Subcommands{
+		Dest:     "subcommand",
+		Required: true,
+		Commands: []manage.Command{&fooOptionCommand{name: "foo"}},
+	}
+}
+
+// subparserRequiredCommand ports
+// user_commands/management/commands/subparser_required.py: the subcommand
+// foo_1 has the subcommand foo_2, which requires --bar.
+type subparserRequiredCommand struct{}
+
+func (subparserRequiredCommand) Name() string         { return "subparser_required" }
+func (subparserRequiredCommand) Help() string         { return "" }
+func (subparserRequiredCommand) Run(_ []string) error { return nil }
+
+func (subparserRequiredCommand) Subcommands() manage.Subcommands {
+	return manage.Subcommands{Dest: "subcommand_1", Commands: []manage.Command{foo1Command{}}}
+}
+
+// foo1Command is the subcommand foo_1 of subparser_required.
+type foo1Command struct{}
+
+func (foo1Command) Name() string         { return "foo_1" }
+func (foo1Command) Help() string         { return "" }
+func (foo1Command) Run(_ []string) error { return nil }
+
+func (foo1Command) Subcommands() manage.Subcommands {
+	return manage.Subcommands{
+		Dest:     "subcommand_2",
+		Commands: []manage.Command{&fooOptionCommand{name: "foo_2", required: true}},
+	}
+}
+
+// fooOptionCommand is a subcommand with the option --bar.
+type fooOptionCommand struct {
+	manage.Base
+	name     string
+	required bool
+	bar      string
+}
+
+func (c *fooOptionCommand) Name() string { return c.name }
+func (*fooOptionCommand) Help() string   { return "" }
+
+func (c *fooOptionCommand) RequiredFlags() []string {
+	if c.required {
+		return []string{"bar"}
+	}
+	return nil
+}
+
+func (c *fooOptionCommand) Flags(fs *flag.FlagSet) {
+	fs.StringVar(&c.bar, "bar", "", "")
+}
+
+func (c *fooOptionCommand) Run(_ []string) error {
+	_, err := fmt.Fprintln(c.Stdout(), "bar="+c.bar)
+	return err
+}
+
+// Ported from Django: tests/user_commands/tests.py::CommandTests.test_check_migrations
+// Go: Django patches BaseCommand.check_migrations; here the hook
+// Registry.MigrationChecks counts its calls. Django's call_command skips the
+// system checks, so the run gives --skip-checks: the migration checks run
+// all the same.
+func TestCheckMigrations(t *testing.T) {
+	r, _ := danceRegistry(t)
+	var calls []manage.Command
+	r.MigrationChecks = func(c manage.Command) error {
+		calls = append(calls, c)
+		return nil
+	}
+	cmd, _ := r.Get("dance")
+	dance := cmd.(*danceCommand)
+	assertEqual(t, dance.RequiresMigrationsChecks(), false)
+
+	run(r, "dance", "--skip-checks")
+	assertEqual(t, len(calls), 0)
+
+	dance.migrationsChecks = true
+	got := run(r, "dance", "--skip-checks")
+	assertEqual(t, got.code, 0)
+	if len(calls) != 1 || calls[0] != cmd {
+		t.Errorf("migration checks ran for %v, want once for dance", calls)
+	}
+}
+
+// Ported from Django: tests/user_commands/tests.py::CommandTests.test_call_command_with_required_parameters_in_options
+// Go: the options Django passes by their destinations are given on the
+// command line by their long names.
+func TestCallCommandWithRequiredParametersInOptions(t *testing.T) {
+	r, _ := danceRegistry(t)
+
+	got := run(r, "required_option", "--need-me=foo", "--need-me-too=bar")
+
+	assertOutput(t, got.out, "need_me")
+	assertOutput(t, got.out, "needme2")
+	assertOutput(t, got.out, "need_me=foo,needme2=bar")
+}
+
+// Ported from Django: tests/user_commands/tests.py::CommandTests.test_call_command_with_required_parameters_in_mixed_options
+// Go: the option Django passes by its destination needme2 is given by its
+// short name.
+func TestCallCommandWithRequiredParametersInMixedOptions(t *testing.T) {
+	r, _ := danceRegistry(t)
+
+	got := run(r, "required_option", "--need-me=foo", "-t", "bar")
+
+	assertOutput(t, got.out, "need_me=foo,needme2=bar")
+}
+
+// No Django test exists: missing required options are one usage error that
+// names them all, as argparse reports them.
+func TestRequiredOptionsMissing(t *testing.T) {
+	r, _ := danceRegistry(t)
+
+	assertUsageError(t, r.Execute([]string{"required_option"}),
+		"manage.py required_option: error: the following arguments are required: -n/--need-me, -t/--need-me-too")
+	assertUsageError(t, r.Execute([]string{"required_option", "-n", "foo"}),
+		"manage.py required_option: error: the following arguments are required: -t/--need-me-too")
+
+	got := run(r, "required_option")
+	assertEqual(t, got.code, 2)
+	assertEqual(t, got.err, "usage: manage.py required_option [options]\n"+
+		"manage.py required_option: error: the following arguments are required: -n/--need-me, -t/--need-me-too\n")
+}
+
+// Ported from Django: tests/user_commands/tests.py::CommandTests.test_mutually_exclusive_group_required_options
+// Go: the options Django passes by their destinations are given on the
+// command line, and the error is argparse's usage error, where call_command
+// raises it as a CommandError starting with "Error: ".
+func TestMutuallyExclusiveGroupRequiredOptions(t *testing.T) {
+	r, _ := danceRegistry(t)
+
+	got := run(r, "mutually_exclusive_required", "--foo-id=1")
+	assertOutput(t, got.out, "foo_id=1")
+	got = run(r, "mutually_exclusive_required", "--foo-name=foo")
+	assertOutput(t, got.out, "foo_name=foo")
+
+	assertUsageError(t, r.Execute([]string{"mutually_exclusive_required"}),
+		"manage.py mutually_exclusive_required: error: one of the arguments --foo-id --foo-name --foo-list "+
+			"--append_const --const --count --flag_false --flag_true is required")
+}
+
+// No Django test exists: a second option of an exclusive group is argparse's
+// usage error; the option given first given again is not.
+func TestMutuallyExclusiveGroupConflict(t *testing.T) {
+	r, _ := danceRegistry(t)
+
+	assertUsageError(t, r.Execute([]string{"mutually_exclusive_required", "--foo-id=1", "--foo-name=foo"}),
+		"manage.py mutually_exclusive_required: error: argument --foo-name: not allowed with argument --foo-id")
+	assertUsageError(t, r.Execute([]string{"mutually_exclusive_required", "--count", "--const"}),
+		"manage.py mutually_exclusive_required: error: argument --const: not allowed with argument --count")
+
+	got := run(r, "mutually_exclusive_required", "--count", "--count")
+	assertOutput(t, got.out, "count=2")
+}
+
+// Ported from Django: tests/user_commands/tests.py::CommandTests.test_mutually_exclusive_group_required_const_options
+// Go: the second half of the Django test passes the options as keyword
+// arguments, which have no counterpart.
+func TestMutuallyExclusiveGroupRequiredConstOptions(t *testing.T) {
+	r, _ := danceRegistry(t)
+	tests := []struct{ arg, value string }{
+		{"append_const", "[42]"},
+		{"const", "31"},
+		{"count", "1"},
+		{"flag_false", "False"},
+		{"flag_true", "True"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.arg, func(t *testing.T) {
+			got := run(r, "mutually_exclusive_required", "--"+tc.arg)
+
+			assertEqual(t, got.code, 0)
+			assertOutput(t, got.out, tc.arg+"="+tc.value)
+		})
+	}
+}
+
+// Ported from Django: tests/user_commands/tests.py::CommandTests.test_mutually_exclusive_group_required_with_same_dest_args
+func TestMutuallyExclusiveGroupRequiredWithSameDestArgs(t *testing.T) {
+	r, _ := danceRegistry(t)
+	for _, args := range [][]string{{"--until=1"}, {"--until", "1"}, {"--for=1"}, {"--for", "1"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			got := run(r, append([]string{"mutually_exclusive_required_with_same_dest"}, args...)...)
+
+			assertEqual(t, got.code, 0)
+			assertOutput(t, got.out, "until=1")
+		})
+	}
+}
+
+// Ported from Django: tests/user_commands/tests.py::CommandTests.test_required_list_option
+// Go: an option of argparse's nargs="+" is a repeated flag here, and the
+// keyword form of call_command has no counterpart.
+func TestRequiredListOption(t *testing.T) {
+	r, _ := danceRegistry(t)
+	for _, command := range []string{"mutually_exclusive_required", "required_list_option"} {
+		t.Run(command, func(t *testing.T) {
+			got := run(r, command, "--foo-list", "1", "--foo-list", "2")
+
+			assertEqual(t, got.code, 0)
+			assertOutput(t, got.out, "foo_list=[1, 2]")
+		})
+	}
+}
+
+// Ported from Django: tests/user_commands/tests.py::CommandTests.test_required_const_options
+// Go: the keyword form of call_command has no counterpart.
+func TestRequiredConstOptions(t *testing.T) {
+	r, _ := danceRegistry(t)
+	expected := "append_const=[42]\nconst=31\ncount=1\nflag_false=False\nflag_true=True"
+
+	got := run(r, "required_constant_option", "--append_const", "--const", "--count", "--flag_false", "--flag_true")
+
+	assertEqual(t, got.code, 0)
+	assertOutput(t, got.out, expected)
+}
+
+// Ported from Django: tests/user_commands/tests.py::CommandTests.test_subparser
+func TestSubparser(t *testing.T) {
+	r, _ := danceRegistry(t)
+
+	got := run(r, "subparser", "foo", "12")
+
+	assertOutput(t, got.out, "bar=12")
+}
+
+// Ported from Django: tests/user_commands/tests.py::CommandTests.test_subparser_dest_args
+func TestSubparserDestArgs(t *testing.T) {
+	r, _ := danceRegistry(t)
+
+	got := run(r, "subparser_dest", "foo", "--bar=12")
+
+	assertOutput(t, got.out, "bar=12")
+}
+
+// Ported from Django: tests/user_commands/tests.py::CommandTests.test_subparser_dest_required_args
+func TestSubparserDestRequiredArgs(t *testing.T) {
+	r, _ := danceRegistry(t)
+
+	got := run(r, "subparser_required", "foo_1", "foo_2", "--bar=12")
+
+	assertOutput(t, got.out, "bar=12")
+	assertUsageError(t, r.Execute([]string{"subparser_required", "foo_1", "foo_2"}),
+		"manage.py subparser_required foo_1 foo_2: error: the following arguments are required: --bar")
+}
+
+// Ported from Django: tests/user_commands/tests.py::CommandTests.test_subparser_invalid_option
+// Go: Django passes the subcommand as a keyword option, which does not count
+// as the positional argument; here the subcommand is left out.
+func TestSubparserInvalidOption(t *testing.T) {
+	r, _ := danceRegistry(t)
+
+	assertUsageError(t, r.Execute([]string{"subparser", "test", "12"}),
+		"manage.py subparser: error: argument {foo}: invalid choice: 'test' (choose from 'foo')")
+	assertUsageError(t, r.Execute([]string{"subparser_dest"}),
+		"manage.py subparser_dest: error: the following arguments are required: subcommand")
+}
+
+// Ported from Django: tests/user_commands/tests.py::CommandRunTests.test_subparser_error_formatting
+// Ported from Django: tests/user_commands/tests.py::CommandRunTests.test_subparser_non_django_error_formatting
+// Go: the subparser of Django's subparser_vanilla is a plain ArgumentParser;
+// every subcommand here reports its errors the same way.
+func TestSubparserErrorFormatting(t *testing.T) {
+	r, _ := danceRegistry(t)
+	for _, tc := range []struct{ command, value string }{{"subparser", "twelve"}, {"subparser_vanilla", "seven"}} {
+		t.Run(tc.command, func(t *testing.T) {
+			got := run(r, tc.command, "foo", tc.value)
+
+			assertNoOutput(t, got.out)
+			errLines := strings.Split(strings.TrimSuffix(got.err, "\n"), "\n")
+			if len(errLines) != 2 {
+				t.Fatalf("stderr = %q, want two lines", got.err)
+			}
+			assertEqual(t, errLines[0], "usage: manage.py "+tc.command+" foo bar")
+			assertEqual(t, errLines[1],
+				"manage.py "+tc.command+" foo: error: argument bar: invalid int value: '"+tc.value+"'")
+		})
+	}
+}
+
+// No Go counterpart: tests/user_commands/tests.py::OutputWrapperTests.test_unhandled_exceptions: the finalizer of Python's OutputWrapper on a closed stream; Base hands a command the writer it was given.
+// No Go counterpart: tests/user_commands/tests.py::CommandTests.test_language_preserved: translations are out of scope.
+// No Go counterpart: tests/user_commands/tests.py::CommandTests.test_no_translations_deactivate_translations: translations are out of scope.
+// No Go counterpart: tests/user_commands/tests.py::CommandTests.test_find_command_without_PATH: find_command searches PATH; Go has exec.LookPath.
+// No Go counterpart: tests/user_commands/tests.py::CommandTests.test_discover_commands_in_eggs: commands are Go values that an app returns, not modules in Python eggs.
+// No Go counterpart: tests/user_commands/tests.py::CommandTests.test_output_transaction: Run returns no output to wrap; the commands that print SQL (sqlflush, sqlmigrate) write BEGIN and COMMIT themselves.
+// No Go counterpart: tests/user_commands/tests.py::CommandTests.test_requires_system_checks_invalid: the TypeError of a requires_system_checks that is no list; CheckSkipper and the check tags are typed.
+// No Go counterpart: tests/user_commands/tests.py::CommandTests.test_mutually_exclusive_group_required_with_same_dest_options: call_command's TypeError for a keyword option whose destination two options share; there are no keyword options.
+// No Go counterpart: tests/user_commands/tests.py::CommandTests.test_create_parser_kwargs: argparse's parser options (epilog, formatter_class).
+// No Go counterpart: tests/user_commands/tests.py::CommandTests.test_outputwrapper_flush: an io.Writer has no flush; a command writes straight to the writer of the registry.
+// No Go counterpart: tests/user_commands/tests.py::CommandTests.test_color_enabled_by_default: the colors of argparse in Python 3.14.
+// No Go counterpart: tests/user_commands/tests.py::CommandTests.test_color_disabled_with_django_colors_nocolor: the colors of argparse in Python 3.14.
+// No Go counterpart: tests/user_commands/tests.py::CommandTests.test_force_color_does_not_affect_argparse_color: the colors of argparse in Python 3.14.
+// No Go counterpart: tests/user_commands/tests.py::CommandTests.test_no_color_flag_disables_color: the colors of argparse in Python 3.14.
+// No Go counterpart: tests/user_commands/tests.py::UtilsTests.test_no_existent_external_program: popen_wrapper wraps subprocess; os/exec reports a missing program itself.
+// No Go counterpart: tests/user_commands/tests.py::UtilsTests.test_is_ignored_path_true: is_ignored_path serves makemessages and compilemessages; translations are out of scope.
+// No Go counterpart: tests/user_commands/tests.py::UtilsTests.test_is_ignored_path_false: is_ignored_path serves makemessages and compilemessages; translations are out of scope.
+// No Go counterpart: tests/user_commands/tests.py::UtilsTests.test_normalize_path_patterns_truncates_wildcard_base: normalize_path_patterns serves makemessages and compilemessages; translations are out of scope.
+// No Go counterpart: tests/user_commands/tests.py::UtilsTests.test_run_formatters_handles_oserror_for_black_path: run_formatters runs black on generated Python files; Go formats generated files with go/format in the process.

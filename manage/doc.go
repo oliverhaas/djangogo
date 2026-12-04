@@ -13,6 +13,10 @@
 //	handle(self, *args, **options)         Command.Run(args); the options are the variables the flags are bound to
 //	self.stdout, self.stderr               Base.Stdout, Base.Stderr
 //	requires_system_checks = []            CheckSkipper.SkipSystemChecks
+//	requires_migrations_checks = True      MigrationChecker.RequiresMigrationsChecks, Registry.MigrationChecks
+//	add_argument(..., required=True)       Requirer.RequiredFlags
+//	add_mutually_exclusive_group()         ExclusiveGrouper.ExclusiveGroups
+//	add_subparsers(), add_parser("foo")    Subcommander.Subcommands, each subcommand a Command
 //	raise CommandError("...")              return manage.Errorf("...")
 //	CommandError("...", returncode=3)      &manage.CommandError{Msg: "...", Code: 3}
 //	parser.error("...")                    return &manage.UsageError{Msg: "..."}

@@ -95,6 +95,9 @@ func (r *Registry) usageLine(e entry, cf *commandFlags) string {
 	}
 	if u, ok := e.cmd.(Usager); ok && u.Usage() != "" {
 		usage += " " + u.Usage()
+	} else if s, ok := e.cmd.(Subcommander); ok {
+		// argparse shows the choices here, also when the argument has a dest.
+		usage += " {" + strings.Join(s.Subcommands().names(), ",") + "} ..."
 	}
 	return usage
 }

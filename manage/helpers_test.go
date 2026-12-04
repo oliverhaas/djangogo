@@ -230,11 +230,16 @@ type danceCommand struct {
 	manage.Base
 	style, example string
 	option3        bool
+	// migrationsChecks is requires_migrations_checks, which test_check_migrations
+	// switches on.
+	migrationsChecks bool
 }
 
 func (*danceCommand) Name() string  { return "dance" }
 func (*danceCommand) Help() string  { return "Dance around like a madman." }
 func (*danceCommand) Usage() string { return "[integer]" }
+
+func (c *danceCommand) RequiresMigrationsChecks() bool { return c.migrationsChecks }
 
 func (c *danceCommand) Flags(fs *flag.FlagSet) {
 	fs.StringVar(&c.style, "style", "Rock'n'Roll", "")
