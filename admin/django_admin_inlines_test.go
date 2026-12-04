@@ -280,12 +280,37 @@ type Photo struct {
 }
 
 // InlinesAuthor stands in for tests/admin_inlines/models.py::Author without
-// the books and person fields, which only the skipped tests reach. Its Go
-// name differs from Author of admin_test.go, so its admin URLs are
-// admin_inlines_inlinesauthor_*.
+// the books field, whose inline only the TODO-PORT tests reach. Its Go name
+// differs from Author of admin_test.go, so its admin URLs are
+// admin_inlines_inlinesauthor_*. The related name and the verbose name of
+// person give the inline of Person Django's prefix "author" and heading.
 type InlinesAuthor struct {
+	ID     int64
+	Name   string                 `orm:"max_length=50"`
+	Person orm.O2O[InlinesPerson] `orm:"null;on_delete=cascade;related_name=author"`
+}
+
+// Meta gives InlinesAuthor the verbose name of Django's Author.
+func (InlinesAuthor) Meta() orm.Meta { return orm.Meta{VerboseName: "author"} }
+
+// OutfitItem stands in for tests/admin_inlines/models.py::OutfitItem.
+type OutfitItem struct {
 	ID   int64
-	Name string `orm:"max_length=50"`
+	Name string `orm:"max_length=15"`
+}
+
+// Fashionista stands in for tests/admin_inlines/models.py::Fashionista.
+type Fashionista struct {
+	Person     orm.O2O[InlinesPerson] `orm:"pk;on_delete=cascade"`
+	Weaknesses orm.M2M[OutfitItem]    `orm:"through=ShoppingWeakness;blank"`
+}
+
+// ShoppingWeakness stands in for
+// tests/admin_inlines/models.py::ShoppingWeakness.
+type ShoppingWeakness struct {
+	ID          int64
+	Fashionista orm.FK[Fashionista] `orm:"on_delete=cascade"`
+	Item        orm.FK[OutfitItem]  `orm:"on_delete=cascade"`
 }
 
 // NonAutoPKBook stands in for tests/admin_inlines/models.py::NonAutoPKBook.
@@ -381,6 +406,7 @@ func inlinesModels() []any {
 		&ProfileCollection{}, &Profile{}, &VerboseNameProfile{}, &VerboseNamePluralProfile{},
 		&BothVerboseNameProfile{}, &InlinesPerson{}, &Photographer{}, &Photo{},
 		&InlinesAuthor{}, &NonAutoPKBook{}, &NonAutoPKBookChild{}, &EditablePKBook{},
+		&OutfitItem{}, &Fashionista{}, &ShoppingWeakness{},
 		&LifeForm{}, &ExtraTerrestrial{}, &Sighting{},
 		&ParentModelWithCustomPk{}, &ChildModel1{}, &ChildModel2{}, &UUIDParent{}, &UUIDChild{},
 	)}
@@ -561,6 +587,19 @@ func registerInlinesAdmin(site *admin.AdminSite, db *orm.DB) {
 		admin.StackedInline[InlinesAuthor, EditablePKBook](admin.InlineModelAdmin{}),
 		admin.TabularInline[InlinesAuthor, NonAutoPKBookChild](admin.InlineModelAdmin{Classes: []string{"collapse"}}),
 	}})
+	admin.Register[Fashionista](site, admin.ModelAdmin{Inlines: []admin.Inline{
+		admin.TabularInline[Fashionista, ShoppingWeakness](admin.InlineModelAdmin{Extra: new(1)}),
+	}})
+	weaknessExtra := forms.NewCharField()
+	admin.Register[OutfitItem](site, admin.ModelAdmin{Inlines: []admin.Inline{
+		admin.TabularInline[OutfitItem, ShoppingWeakness](admin.InlineModelAdmin{
+			FormOptions: []forms.ModelFormOption{forms.WithFields(forms.AllFields), forms.WithFormField("extra_field", weaknessExtra)},
+		}),
+	}})
+	admin.Register[InlinesPerson](site, admin.ModelAdmin{Inlines: []admin.Inline{
+		admin.TabularInline[InlinesPerson, InlinesAuthor](admin.InlineModelAdmin{}),
+		admin.StackedInline[InlinesPerson, Fashionista](admin.InlineModelAdmin{}),
+	}})
 	admin.Register[ExtraTerrestrial](site, admin.ModelAdmin{Inlines: []admin.Inline{
 		admin.TabularInline[ExtraTerrestrial, Sighting](admin.InlineModelAdmin{ShowChangeLink: true}),
 	}})
@@ -739,16 +778,32 @@ func TestInlineExcludedIDUsesHiddenField(t *testing.T) {
 	})
 }
 
-// Ported from Django: tests/admin_inlines/tests.py::TestInline.test_many_to_many_inlines
-func TestInlineManyToManyInlines(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: an inline cannot edit the auto-created through model of a " +
-		"many-to-many field, Django: Author.books.through as an inline model")
-}
+// TODO-PORT: tests/admin_inlines/tests.py::TestInline.test_many_to_many_inlines: the auto-created through model of a many-to-many field has no Go type, and the inline formsets and queries are generic over the row type. The orm needs a Go type bound to the through model, with Django's prefix Author_books, its verbose name "Author-book relationship" and the auto_created permissions (the change permission of the target model).
 
 // Ported from Django: tests/admin_inlines/tests.py::TestInline.test_inline_primary
 func TestInlinePrimary(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: orm.O2O as the primary key and many-to-many through models, " +
-		"Django: Fashionista with a one-to-one primary key")
+	djangotest.EachDB(t, inlinesModels(), func(t *testing.T, db *orm.DB) {
+		env := inlinesSuperEnv(t, db)
+		person := create(t, db, &InlinesPerson{Firstname: "Imelda"})
+		item := create(t, db, &OutfitItem{Name: "Shoes"})
+		// Imelda likes shoes, but can't carry her own bags.
+		data := url.Values{
+			"shoppingweakness_set-TOTAL_FORMS":   {"1"},
+			"shoppingweakness_set-INITIAL_FORMS": {"0"},
+			"shoppingweakness_set-MAX_NUM_FORMS": {"0"},
+			"_save":                              {"Save"},
+			"person":                             {fmt.Sprint(person.ID)},
+			"max_weight":                         {"0"},
+			"shoppingweakness_set-0-item":        {fmt.Sprint(item.ID)},
+		}
+		resp := env.client.Post(mustReverse(t, env.router, "admin:admin_inlines_fashionista_add"), data)
+		djangotest.AssertEqual(t, resp.StatusCode, 302)
+		n, err := orm.Query[Fashionista](db).Filter("person__firstname", "Imelda").Count(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, n, int64(1))
+	})
 }
 
 // Ported from Django: tests/admin_inlines/tests.py::TestInline.test_tabular_inline_column_css_class
@@ -778,8 +833,13 @@ func TestInlineCustomFormTabularLabel(t *testing.T) {
 
 // Ported from Django: tests/admin_inlines/tests.py::TestInline.test_custom_form_tabular_inline_extra_field_label
 func TestInlineCustomFormTabularExtraFieldLabel(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: an inline of OutfitItem edits ShoppingWeakness, a many-to-many " +
-		"through model, Django: WeaknessForm.extra_field")
+	djangotest.EachDB(t, inlinesModels(), func(t *testing.T, db *orm.DB) {
+		env := inlinesSuperEnv(t, db)
+		resp := env.client.Get(mustReverse(t, env.router, "admin:admin_inlines_outfititem_add"))
+		fields := inlineFields(inlineSets(t, resp)[0])
+		djangotest.AssertEqual(t, len(fields), 2)
+		djangotest.AssertEqual(t, fields[1]["label"], any("Extra field"))
+	})
 }
 
 // Ported from Django: tests/admin_inlines/tests.py::TestInline.test_non_editable_custom_form_tabular_inline_extra_field_label
@@ -1292,9 +1352,21 @@ func TestInlinePluralHeadingForeignKey(t *testing.T) {
 }
 
 // Ported from Django: tests/admin_inlines/tests.py::TestInline.test_inlines_singular_heading_one_to_one
+//
+// Go: the Go Person is InlinesPerson, so its add view is
+// admin_inlines_inlinesperson_add; InlinesAuthor carries Django's related
+// name and verbose name "author".
 func TestInlineSingularHeadingOneToOne(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: Author and Fashionista need many-to-many fields and a one-to-one " +
-		"primary key, Django: inlines of Person over one-to-one fields")
+	djangotest.EachDB(t, inlinesModels(), func(t *testing.T, db *orm.DB) {
+		env := inlinesSuperEnv(t, db)
+		resp := env.client.Get(mustReverse(t, env.router, "admin:admin_inlines_inlinesperson_add"))
+		// Tabular.
+		djangotest.AssertContains(t, resp,
+			`<h2 id="author-heading" class="inline-heading">Author</h2>`, djangotest.HTML())
+		// Stacked.
+		djangotest.AssertContains(t, resp,
+			`<h2 id="fashionista-heading" class="inline-heading">Fashionista</h2>`, djangotest.HTML())
+	})
 }
 
 // Ported from Django: tests/admin_inlines/tests.py::TestInline.test_inlines_based_on_model_state
@@ -1517,13 +1589,7 @@ func newInlinePermsFixture(t *testing.T, db *orm.DB) inlinePermsFixture {
 	return f
 }
 
-// The Author and Book cases of TestInlinePermissions edit the auto-created
-// through model of a many-to-many field, which an inline cannot.
-
-// Ported from Django: tests/admin_inlines/tests.py::TestInlinePermissions.test_inline_add_m2m_noperm
-func TestInlinePermissionsAddM2MNoPerm(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: an inline cannot edit a many-to-many through model, Django: Author.books.through")
-}
+// TODO-PORT: tests/admin_inlines/tests.py::TestInlinePermissions.test_inline_add_m2m_noperm: the auto-created through model of a many-to-many field has no Go type, and the inline formsets and queries are generic over the row type. The orm needs a Go type bound to the through model, with Django's prefix Author_books, its verbose name "Author-book relationship" and the auto_created permissions (the change permission of the target model).
 
 // Ported from Django: tests/admin_inlines/tests.py::TestInlinePermissions.test_inline_add_fk_noperm
 func TestInlinePermissionsAddFKNoPerm(t *testing.T) {
@@ -1538,10 +1604,7 @@ func TestInlinePermissionsAddFKNoPerm(t *testing.T) {
 	})
 }
 
-// Ported from Django: tests/admin_inlines/tests.py::TestInlinePermissions.test_inline_change_m2m_noperm
-func TestInlinePermissionsChangeM2MNoPerm(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: an inline cannot edit a many-to-many through model, Django: Author.books.through")
-}
+// TODO-PORT: tests/admin_inlines/tests.py::TestInlinePermissions.test_inline_change_m2m_noperm: see TestInlinePermissions.test_inline_add_m2m_noperm.
 
 // Ported from Django: tests/admin_inlines/tests.py::TestInlinePermissions.test_inline_change_fk_noperm
 func TestInlinePermissionsChangeFKNoPerm(t *testing.T) {
@@ -1556,15 +1619,9 @@ func TestInlinePermissionsChangeFKNoPerm(t *testing.T) {
 	})
 }
 
-// Ported from Django: tests/admin_inlines/tests.py::TestInlinePermissions.test_inline_add_m2m_view_only_perm
-func TestInlinePermissionsAddM2MViewOnlyPerm(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: an inline cannot edit a many-to-many through model, Django: Author.books.through")
-}
+// TODO-PORT: tests/admin_inlines/tests.py::TestInlinePermissions.test_inline_add_m2m_view_only_perm: see TestInlinePermissions.test_inline_add_m2m_noperm.
 
-// Ported from Django: tests/admin_inlines/tests.py::TestInlinePermissions.test_inline_add_m2m_add_perm
-func TestInlinePermissionsAddM2MAddPerm(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: an inline cannot edit a many-to-many through model, Django: Author.books.through")
-}
+// TODO-PORT: tests/admin_inlines/tests.py::TestInlinePermissions.test_inline_add_m2m_add_perm: see TestInlinePermissions.test_inline_add_m2m_noperm.
 
 // Ported from Django: tests/admin_inlines/tests.py::TestInlinePermissions.test_inline_add_fk_add_perm
 func TestInlinePermissionsAddFKAddPerm(t *testing.T) {
@@ -1581,20 +1638,11 @@ func TestInlinePermissionsAddFKAddPerm(t *testing.T) {
 	})
 }
 
-// Ported from Django: tests/admin_inlines/tests.py::TestInlinePermissions.test_inline_change_m2m_add_perm
-func TestInlinePermissionsChangeM2MAddPerm(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: an inline cannot edit a many-to-many through model, Django: Author.books.through")
-}
+// TODO-PORT: tests/admin_inlines/tests.py::TestInlinePermissions.test_inline_change_m2m_add_perm: see TestInlinePermissions.test_inline_add_m2m_noperm.
 
-// Ported from Django: tests/admin_inlines/tests.py::TestInlinePermissions.test_inline_change_m2m_view_only_perm
-func TestInlinePermissionsChangeM2MViewOnlyPerm(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: an inline cannot edit a many-to-many through model, Django: Author.books.through")
-}
+// TODO-PORT: tests/admin_inlines/tests.py::TestInlinePermissions.test_inline_change_m2m_view_only_perm: see TestInlinePermissions.test_inline_add_m2m_noperm.
 
-// Ported from Django: tests/admin_inlines/tests.py::TestInlinePermissions.test_inline_change_m2m_change_perm
-func TestInlinePermissionsChangeM2MChangePerm(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: an inline cannot edit a many-to-many through model, Django: Author.books.through")
-}
+// TODO-PORT: tests/admin_inlines/tests.py::TestInlinePermissions.test_inline_change_m2m_change_perm: see TestInlinePermissions.test_inline_add_m2m_noperm.
 
 // Ported from Django: tests/admin_inlines/tests.py::TestInlinePermissions.test_inline_change_fk_add_perm
 func TestInlinePermissionsChangeFKAddPerm(t *testing.T) {
