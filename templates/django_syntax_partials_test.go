@@ -221,6 +221,9 @@ func TestPartialNested(t *testing.T) {
 // reject. Django's messages for a tag it does not know and an unclosed tag
 // are pongo2's here; those rows check for an error only.
 //
+// Go: Django checks the template_debug of an error with a debug engine
+// only; the engine gives it for every error, see templates.TemplateDebug.
+//
 // Ported from Django: tests/template_tests/syntax_tests/test_partials.py::PartialTagTests.test_basic_parse_errors
 // Ported from Django: tests/template_tests/syntax_tests/test_partials.py::PartialTagTests.test_partialdef_invalid_inline
 // Ported from Django: tests/template_tests/syntax_tests/test_partials.py::PartialTagTests.test_broken_partial_unclosed_exception_info
@@ -229,12 +232,18 @@ func TestPartialNested(t *testing.T) {
 // Ported from Django: tests/template_tests/syntax_tests/test_partials.py::PartialTagTests.test_partial_in_extended_template_error
 // Ported from Django: tests/template_tests/syntax_tests/test_partials.py::PartialTagTests.test_broken_partial_nesting
 // Ported from Django: tests/template_tests/syntax_tests/test_partials.py::PartialTagTests.test_broken_partial_nesting_mixed
-//
-// FIXME-PORT: the template_debug details of these errors (Django's debug
-// page) and PartialTagTests.test_partial_runtime_exception_has_debug_info,
-// test_partial_template_get_exception_info_delegation and
-// test_partial_runtime_error_exception_info, which need them.
 func TestPartialErrors(t *testing.T) {
+	// debug holds Django's checks of the template_debug of some rows: a
+	// part of the tag that failed, a part of the message in lower case and
+	// the line, 0 for any.
+	debug := map[string]struct {
+		during, message string
+		line            int
+	}{
+		"partial_with_undefined_reference": {during: "{% partial undefined %}", message: "undefined", line: 2},
+		"partial_with_syntax_error":        {during: "endpartialdef", message: "endif"},
+		"child.html":                       {during: "undefined_filter", message: "undefined_filter"},
+	}
 	for _, tc := range []struct {
 		name, src, wantErr string
 	}{
@@ -302,7 +311,41 @@ func TestPartialErrors(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 				t.Fatalf("%s: got %q, %v; want an error with %q", tc.src, got, err, tc.wantErr)
 			}
+			want, ok := debug[tc.name]
+			if !ok {
+				return
+			}
+			info, ok := templates.TemplateDebug(err)
+			if !ok {
+				t.Fatalf("TemplateDebug(%v) found no info", err)
+			}
+			if !strings.Contains(info.During, want.during) || info.Name != tc.name ||
+				!strings.Contains(strings.ToLower(info.Message), want.message) || want.line != 0 && info.Line != want.line {
+				t.Errorf("TemplateDebug = %+v, want the tag %q, the name %q, %q in the message and the line %d",
+					*info, want.during, tc.name, want.message, want.line)
+			}
 		})
+	}
+}
+
+// Go: Django asks the PartialTemplate object of the partial; the engine
+// takes the name of the partial, "template#partial", as it does to load
+// it. Django builds a Token at the offsets 0 to 4; the engine takes the
+// offsets.
+//
+// Ported from Django: tests/template_tests/syntax_tests/test_partials.py::PartialTagTests.test_partial_template_get_exception_info_delegation
+func TestPartialTemplateGetExceptionInfoDelegation(t *testing.T) {
+	engine := partialEngine(map[string]string{
+		"partial_exception_info_test": "<h1>Title</h1>\n{% partialdef testing-name %}\n<p>Content</p>\n{% endpartialdef %}\n",
+	})
+	exc := errors.New("Test exception") //nolint:revive,staticcheck // The texts are Django's messages.
+	info, err := engine.ExceptionInfo("partial_exception_info_test#testing-name", exc, 0, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Name != "partial_exception_info_test" || info.Message != "Test exception" || info.Line != 1 || info.During != "<h1>" {
+		t.Errorf("ExceptionInfo = %+v, want the name %q, the message %q and the tag %q on line 1",
+			*info, "partial_exception_info_test", "Test exception", "<h1>")
 	}
 }
 

@@ -319,20 +319,32 @@ func TestLibraryRegistration(t *testing.T) {
 // reaches the caller.
 //
 // Ported from Django: tests/template_tests/test_nodelist.py::ErrorIndexTest.test_correct_exception_index
-// Go: there are no template_debug offsets to compare, and the cases that
-// loop over the number 5 are left out: Django fails on it with a TypeError.
+// Go: the cases that loop over the number 5 are left out: Django fails on
+// it with a TypeError.
 func TestCorrectExceptionIndex(t *testing.T) {
 	t.Cleanup(templates.Register(badTagLibrary()))
 	engine := templates.New()
 	ctx := map[string]any{"range": []int{0, 1, 2, 3, 4}}
-	for _, src := range []string{
-		"{% load bad_tag %}{% for i in range %}{% badsimpletag %}{% endfor %}",
-		"{% load bad_tag %}{% for i in range %}{% for j in range %}{% badsimpletag %}{% endfor %}{% endfor %}",
-		"{% load bad_tag %}{% for i in range %}{% badsimpletag %}{% for j in range %}Hello{% endfor %}{% endfor %}",
+	for _, tc := range []struct {
+		src        string
+		start, end int
+	}{
+		{"{% load bad_tag %}{% for i in range %}{% badsimpletag %}{% endfor %}", 38, 56},
+		{"{% load bad_tag %}{% for i in range %}{% for j in range %}{% badsimpletag %}{% endfor %}{% endfor %}", 58, 76},
+		{"{% load bad_tag %}{% for i in range %}{% badsimpletag %}{% for j in range %}Hello{% endfor %}{% endfor %}", 38, 56},
 	} {
-		_, err := engine.RenderString(src, ctx)
+		_, err := engine.RenderString(tc.src, ctx)
 		if err == nil || !strings.Contains(err.Error(), "I am a bad simpletag") {
-			t.Errorf("%s: error = %v, want the error of the tag", src, err)
+			t.Errorf("%s: error = %v, want the error of the tag", tc.src, err)
+			continue
+		}
+		info, ok := templates.TemplateDebug(err)
+		if !ok {
+			t.Errorf("%s: TemplateDebug(%v) found no info", tc.src, err)
+			continue
+		}
+		if info.Start != tc.start || info.End != tc.end {
+			t.Errorf("%s: the error lies at %d to %d, want %d to %d", tc.src, info.Start, info.End, tc.start, tc.end)
 		}
 	}
 }
@@ -535,12 +547,19 @@ func TestURLReverseNoMatch(t *testing.T) {
 
 // Ported from Django: tests/template_tests/tests.py::TemplateTestMixin.test_no_wrapped_exception
 // Go: pongo2 keeps the message of the error a function in the context
-// returns, not the error itself, and reports no template_debug offsets.
+// returns, not the error itself.
 func TestFunctionErrorReachesCaller(t *testing.T) {
 	coconuts := func() (int, error) { return 0, errors.New("division by zero") }
 	_, err := templates.New().RenderString("{{ coconuts }}", map[string]any{"coconuts": coconuts})
 	if err == nil || !strings.Contains(err.Error(), "division by zero") {
-		t.Errorf("error = %v, want the error of the function", err)
+		t.Fatalf("error = %v, want the error of the function", err)
+	}
+	info, ok := templates.TemplateDebug(err)
+	if !ok {
+		t.Fatalf("TemplateDebug(%v) found no info", err)
+	}
+	if info.Start != 0 || info.End != 14 {
+		t.Errorf("the error lies at %d to %d, want 0 to 14", info.Start, info.End)
 	}
 }
 
@@ -633,8 +652,7 @@ func TestCompileTagErrorIncludedOrExtended(t *testing.T) {
 }
 
 // Ported from Django: tests/template_tests/tests.py::TemplateTestMixin.test_render_tag_error_in_extended_block
-// Go: the error names the missing template; there are no template_debug
-// lines to compare.
+// Go: the error names the missing template too.
 func TestRenderTagErrorInExtendedBlock(t *testing.T) {
 	engine := templates.New(templates.MapSource("locmem", map[string]string{
 		"index.html": "index\n",
@@ -645,6 +663,26 @@ func TestRenderTagErrorInExtendedBlock(t *testing.T) {
 	_, err := engine.Render("test_extends_block_error.html", nil)
 	if miss := wantMissing(t, err); miss.Name != "missing.html" {
 		t.Errorf("Name = %q, want missing.html", miss.Name)
+	}
+	info, ok := templates.TemplateDebug(err)
+	if !ok {
+		t.Fatalf("TemplateDebug(%v) found no info", err)
+	}
+	want := templates.DebugInfo{
+		Before: `{% block content %}{% include "index.html" %}`,
+		During: `{% include "missing.html" %}`,
+		After:  `{% include "index.html" %}{% endblock %}` + "\n",
+	}
+	if info.Before != want.Before || info.During != want.During || info.After != want.After {
+		t.Errorf("the line of the error splits into %q, %q and %q, want %q, %q and %q",
+			info.Before, info.During, info.After, want.Before, want.During, want.After)
+	}
+	wantLines := []templates.SourceLine{
+		{Number: 1, Text: "{% extends \"test_extends_block_error_parent.html\" %}\n"},
+		{Number: 2, Text: `{% block content %}{% include "index.html" %}{% include "missing.html" %}{% include "index.html" %}{% endblock %}` + "\n"},
+	}
+	if len(info.SourceLines) < 2 || info.SourceLines[0] != wantLines[0] || info.SourceLines[1] != wantLines[1] {
+		t.Errorf("SourceLines = %+v, want them to start with %+v", info.SourceLines, wantLines)
 	}
 }
 

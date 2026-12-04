@@ -35,7 +35,6 @@ import (
 // No Go counterpart: tests/template_tests/syntax_tests/test_load.py::LoadTagTests.test_load10: {% load %} has no effect in djangogo; there are no named tag libraries to pick tags from.
 // No Go counterpart: tests/template_tests/syntax_tests/test_load.py::LoadTagTests.test_load12: {% load %} has no effect in djangogo; there are no named tag libraries to pick tags from.
 // No Go counterpart: tests/template_tests/syntax_tests/test_partials.py::PartialTagTests.test_partial_runtime_exception_has_debug_info: a missing variable as a filter argument is nil in djangogo, not a VariableDoesNotExist error.
-// No Go counterpart: tests/template_tests/syntax_tests/test_partials.py::PartialTagTests.test_partial_template_get_exception_info_delegation: the test calls get_exception_info of Django's PartialTemplate object.
 // No Go counterpart: tests/template_tests/syntax_tests/test_setup.py::SetupTests.test_setup: the test checks Django's setup decorator, which runs each case with string_if_invalid and debug engines.
 // No Go counterpart: tests/template_tests/syntax_tests/test_url.py::UrlTagTests.test_url_fail07: pongo2 reads "!" as its negation operator, so "a.id!id" is two valid arguments.
 // No Go counterpart: tests/template_tests/syntax_tests/test_url.py::UrlTagTests.test_url_fail17: pongo2 reads "!" as its negation operator, so "a.id!id" is two valid arguments.
@@ -284,6 +283,9 @@ func TestIncludeBadTag(t *testing.T) {
 	}
 }
 
+// Go: Django checks template_debug with a debug engine only; the engine
+// gives it for every error, see templates.TemplateDebug.
+//
 // Ported from Django: tests/template_tests/syntax_tests/test_partials.py::PartialTagTests.test_partial_runtime_error_exception_info
 func TestPartialRuntimeErrorInfo(t *testing.T) {
 	t.Cleanup(templates.Register(badTagLibrary()))
@@ -300,6 +302,13 @@ func TestPartialRuntimeErrorInfo(t *testing.T) {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error = %v, want it to contain %q", err, want)
 		}
+	}
+	info, ok := templates.TemplateDebug(err)
+	if !ok {
+		t.Fatalf("TemplateDebug(%v) found no info", err)
+	}
+	if !strings.Contains(info.During, "badsimpletag") || info.Line != 5 || info.Name != name || !strings.Contains(info.Message, "bad simpletag") {
+		t.Errorf("TemplateDebug = %+v, want the tag badsimpletag on line 5 of %s and the message of the tag", *info, name)
 	}
 }
 

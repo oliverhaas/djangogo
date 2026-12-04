@@ -189,6 +189,9 @@ func newEngine() *Engine { return New() }
 // which pongo2's own error type hides. The message stays pongo2's.
 type pongoError struct {
 	err *pongo2.Error
+	// info is where in its template the error happened, nil when that is
+	// not known, see TemplateDebug.
+	info *DebugInfo
 }
 
 // Error returns pongo2's message, with the template position.
@@ -202,12 +205,13 @@ func (e *pongoError) Unwrap() []error {
 	return []error{e.err, e.err.OrigError}
 }
 
-// wrapPongo makes the cause of a pongo2 error reachable; other errors pass
-// through.
-func wrapPongo(err error) error {
+// wrapPongo makes the cause of a pongo2 error reachable and adds where in
+// its template the error happened; other errors pass through. src is the
+// source of a template given as a string, nil for one loaded by name.
+func (e *Engine) wrapPongo(err error, src []byte) error {
 	var perr *pongo2.Error
 	if errors.As(err, &perr) {
-		return &pongoError{err: perr}
+		return &pongoError{err: perr, info: e.debugInfo(perr, src)}
 	}
 	return err
 }
@@ -231,7 +235,7 @@ func (e *Engine) loadError(err error, src []byte) error {
 	if perr != nil && errors.As(perr.OrigError, &miss) {
 		return miss
 	}
-	return wrapPongo(err)
+	return e.wrapPongo(err, src)
 }
 
 // invalidBlockTag rewrites pongo2's error for a tag it does not know to the
@@ -417,7 +421,7 @@ func (e *Engine) render(name string, ctx map[string]any, st *renderState) (strin
 		return err
 	})
 	if err != nil && !errors.Is(err, errPanic) {
-		err = fmt.Errorf("templates: render %q: %w", name, wrapPongo(err))
+		err = fmt.Errorf("templates: render %q: %w", name, e.wrapPongo(err, nil))
 	}
 	return out, err
 }
@@ -434,7 +438,7 @@ func (e *Engine) RenderTo(w io.Writer, name string, ctx map[string]any) error {
 		return tpl.ExecuteWriter(e.context(ctx, st), w)
 	})
 	if err != nil && !errors.Is(err, errPanic) {
-		err = fmt.Errorf("templates: render %q: %w", name, wrapPongo(err))
+		err = fmt.Errorf("templates: render %q: %w", name, e.wrapPongo(err, nil))
 	}
 	if err == nil {
 		e.recordRender(recs, name, ctx, st)
@@ -472,7 +476,7 @@ func (e *Engine) renderString(src string, ctx map[string]any, st *renderState) (
 		return err
 	})
 	if err != nil && !errors.Is(err, errPanic) {
-		err = fmt.Errorf("templates: render string: %w", wrapPongo(err))
+		err = fmt.Errorf("templates: render string: %w", e.wrapPongo(err, []byte(src)))
 	}
 	return out, err
 }
