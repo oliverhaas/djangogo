@@ -1366,14 +1366,22 @@ func TestRequestFactoryCookies(t *testing.T) {
 	djangotest.AssertEqual(t, rf.Get("/").Header.Get("Cookie"), `A="B"; C="D"`)
 }
 
-// No Go counterpart: tests/test_client_regress/tests.py::AssertContainsTests.test_nontext_contains,
-// AssertContainsTests.test_nontext_not_contains: lazy translation strings are
-// out of scope (i18n).
+// No Go counterpart: tests/test_client_regress/tests.py::AssertContainsTests.test_nontext_contains:
+// it passes a lazy translation string (gettext_lazy), which is out of scope
+// (i18n). The text of AssertContains is a string; with a plain string the
+// test is test_basic_contains_not_contains.
 //
-// No Go counterpart: tests/test_client_regress/tests.py::AssertContainsTests.test_assert_contains_renders_template_response,
-// AssertContainsTests.test_assert_not_contains_renders_template_response: a Go
-// response is written when the handler returns; there is no unrendered
-// SimpleTemplateResponse.
+// No Go counterpart: tests/test_client_regress/tests.py::AssertContainsTests.test_nontext_not_contains:
+// see test_nontext_contains.
+//
+// No Go counterpart: tests/test_client_regress/tests.py::AssertContainsTests.test_assert_contains_renders_template_response:
+// it passes an unrendered SimpleTemplateResponse, which the assertion
+// renders. A Go handler writes its response before the client returns it,
+// so a Response is always rendered; the test is then
+// test_assert_contains_using_non_template_response.
+//
+// No Go counterpart: tests/test_client_regress/tests.py::AssertContainsTests.test_assert_not_contains_renders_template_response:
+// see test_assert_contains_renders_template_response.
 //
 // No Go counterpart: tests/test_client_regress/tests.py::zzUrlconfSubstitutionTests.test_urlconf_was_reverted:
 // there is no global ROOT_URLCONF to revert; each Router is a value.

@@ -28,6 +28,13 @@ type m2msCar struct {
 // Meta sets name ordering as in Django's m2m_signals.Car.
 func (m2msCar) Meta() orm.Meta { return orm.Meta{Ordering: []string{"name"}} }
 
+// m2msSportsCar is Django's m2m_signals.SportsCar, a child of Car by
+// multi-table inheritance.
+type m2msSportsCar struct {
+	m2msCar
+	Price int64 `orm:"type=int"`
+}
+
 type m2msPerson struct {
 	ID      int64
 	Name    string              `orm:"max_length=20"`
@@ -41,7 +48,7 @@ func (m2msPerson) Meta() orm.Meta { return orm.Meta{Ordering: []string{"name"}} 
 // m2msModels returns the model list for the m2m_signals test app.
 func m2msModels() []any {
 	return []any{djangotest.App("m2m_signals",
-		&m2msPart{}, &m2msCar{}, &m2msPerson{},
+		&m2msPart{}, &m2msCar{}, &m2msSportsCar{}, &m2msPerson{},
 	)}
 }
 
@@ -61,6 +68,8 @@ func m2msCapture(records *[]m2msRecord) func(context.Context, orm.M2MChangedEven
 		var name string
 		switch v := ev.Instance.(type) {
 		case *m2msCar:
+			name = v.Name
+		case *m2msSportsCar:
 			name = v.Name
 		case *m2msPart:
 			name = v.Name
@@ -296,6 +305,68 @@ func TestM2MSignalsCreateAndSet(t *testing.T) {
 		djangotest.AssertEqual(t, records[0].action, orm.M2MPreRemove)
 		djangotest.AssertSequenceEqual(t, records[0].pks, []int64{doors.ID})
 		djangotest.AssertEqual(t, records[1].action, orm.M2MPostRemove)
+	})
+}
+
+// Ported from Django: tests/m2m_signals/tests.py::ManyToManySignalsTest.test_m2m_relations_signals_when_inheritance
+// Go: Django connects the receiver with the through models of
+// Car.optional_parts and Car.default_parts as senders; OnM2MChangedModel
+// takes the same through models, which SportsCar shares with Car. The
+// records hold the names of the instances and the primary keys of the
+// objects, where Django compares model instances.
+func TestM2MSignalsWhenInheritance(t *testing.T) {
+	djangotest.EachDB(t, m2msModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		vw := create(t, db, &m2msCar{Name: "VW"})
+		doors := create(t, db, &m2msPart{Name: "Doors"})
+		engine := create(t, db, &m2msPart{Name: "Engine"})
+		sunroof := create(t, db, &m2msPart{Name: "Sunroof"})
+
+		car, ok := db.Registry().ModelOf(m2msCar{})
+		if !ok {
+			t.Fatal("m2msCar is not registered")
+		}
+		through := func(name string) *orm.Model {
+			f, ok := car.ManyToManyField(name)
+			if !ok {
+				t.Fatalf("m2msCar has no many-to-many field %s", name)
+			}
+			return f.Rel.Through
+		}
+
+		// _initialize_signal_car(add_default_parts_before_set_signal=True).
+		var records []m2msRecord
+		defer orm.OnM2MChangedModel(through("optional_parts"), m2msCapture(&records))()
+		// Add a default part to the car before the listener of default_parts
+		// is installed.
+		if err := orm.Many[m2msPart](db, vw, "default_parts").Add(ctx, sunroof); err != nil {
+			t.Fatalf("vw.default_parts.Add: %v", err)
+		}
+		defer orm.OnM2MChangedModel(through("default_parts"), m2msCapture(&records))()
+
+		// Signals still work when model inheritance is involved.
+		c4 := create(t, db, &m2msSportsCar{m2msCar: m2msCar{Name: "Bugatti"}, Price: 1000000})
+		c4b, err := orm.Query[m2msCar](db).Get(ctx, "name", "Bugatti")
+		if err != nil {
+			t.Fatalf("get Bugatti: %v", err)
+		}
+		if err := orm.Many[m2msPart](db, c4, "default_parts").Set(ctx, []*m2msPart{doors}); err != nil {
+			t.Fatalf("c4.default_parts.Set: %v", err)
+		}
+		expected := []m2msRecord{
+			{instanceName: "Bugatti", action: orm.M2MPreAdd, reverse: false, modelName: "m2msPart", pks: []int64{doors.ID}},
+			{instanceName: "Bugatti", action: orm.M2MPostAdd, reverse: false, modelName: "m2msPart", pks: []int64{doors.ID}},
+		}
+		djangotest.AssertEqual(t, records, expected)
+
+		if err := orm.Many[m2msCar](db, engine, "m2mscar_set").Add(ctx, &c4.m2msCar); err != nil {
+			t.Fatalf("engine.m2mscar_set.Add: %v", err)
+		}
+		expected = append(expected,
+			m2msRecord{instanceName: "Engine", action: orm.M2MPreAdd, reverse: true, modelName: "m2msCar", pks: []int64{c4b.ID}},
+			m2msRecord{instanceName: "Engine", action: orm.M2MPostAdd, reverse: true, modelName: "m2msCar", pks: []int64{c4b.ID}},
+		)
+		djangotest.AssertEqual(t, records, expected)
 	})
 }
 
