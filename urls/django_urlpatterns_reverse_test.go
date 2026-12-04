@@ -2,6 +2,7 @@ package urls_test
 
 import (
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -87,12 +88,35 @@ func revExtraURLs() []urls.Route {
 	)
 }
 
+// absoluteKwargsView is views.absolute_kwargs_view.
+func absoluteKwargsView(http.ResponseWriter, *http.Request) {}
+
+// defaultsView is views.defaults_view.
+func defaultsView(http.ResponseWriter, *http.Request) {}
+
+// nestedView is views.nested_view.
+func nestedView(http.ResponseWriter, *http.Request) {}
+
+// helloView is views.HelloView.
+type helloView struct{}
+
+// ServeHTTP greets the name of the route.
+func (*helloView) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	name, _ := urls.StringParam(r, "name")
+	_, _ = io.WriteString(w, "Hello "+name)
+}
+
+// viewFuncFromCBV is views.view_func_from_cbv, HelloView.as_view().
+var viewFuncFromCBV = &helloView{}
+
 // reverseURLs is tests/urlpatterns_reverse/urls.py. Go's regexp package has
 // neither backreferences nor lookaround, so the routes people_backref,
 // lookahead-negative, lookahead-positive, lookbehind-negative and
 // lookbehind-positive are left out; a router does not build with them.
 var reverseURLs = sync.OnceValue(func() *urls.Router {
 	re := func(expr, name string) urls.Route { return urls.RePath(expr, emptyView, name) }
+	absolute := http.HandlerFunc(absoluteKwargsView)
+	defaults := http.HandlerFunc(defaultsView)
 	return urls.NewRouter(slices.Concat([]urls.Route{
 		re(`^places/([0-9]+)/$`, "places"),
 		re(`^places?/$`, "places?"),
@@ -107,8 +131,8 @@ var reverseURLs = sync.OnceValue(func() *urls.Router {
 		re(`^people/(?:name/)$`, "people2"),
 		re(`^people/(?:name/(\w+)/)?$`, "people2a"),
 		re(`^optional/(?P<name>.*)/(?:.+/)?`, "optional"),
-		re(`^optional/(?P<arg1>\d+)/(?:(?P<arg2>\d+)/)?`, "named_optional"),
-		re(`^optional/(?P<arg1>\d+)/(?:(?P<arg2>\d+)/)?$`, "named_optional_terminated"),
+		urls.RePath(`^optional/(?P<arg1>\d+)/(?:(?P<arg2>\d+)/)?`, absolute, "named_optional"),
+		urls.RePath(`^optional/(?P<arg1>\d+)/(?:(?P<arg2>\d+)/)?$`, absolute, "named_optional_terminated"),
 		re(`^nested/noncapture/(?:(?P<p>\w+))$`, "nested-noncapture"),
 		re(`^nested/capture/((\w+)/)?$`, "nested-capture"),
 		re(`^nested/capture/mixed/((?P<p>\w+))$`, "nested-mixedcapture"),
@@ -147,16 +171,16 @@ var reverseURLs = sync.OnceValue(func() *urls.Router {
 			urls.Path("partial_wrapped/", emptyView, "partial_wrapped"),
 			// Not reversible, but building the router must cope with it.
 			re(`^(?:foo|bar)(\w+)/$`, "disjunction"),
-			urls.Path("absolute_arg_view/", emptyView, ""),
-			re(`^defaults_view1/(?P<arg1>[0-9]+)/$`, "defaults").WithKwargs(urls.Kwargs{"arg2": 1}),
-			re(`^defaults_view2/(?P<arg1>[0-9]+)/$`, "defaults").WithKwargs(urls.Kwargs{"arg2": 2}),
+			urls.Path("absolute_arg_view/", absolute, ""),
+			urls.RePath(`^defaults_view1/(?P<arg1>[0-9]+)/$`, defaults, "defaults").WithKwargs(urls.Kwargs{"arg2": 1}),
+			urls.RePath(`^defaults_view2/(?P<arg1>[0-9]+)/$`, defaults, "defaults").WithKwargs(urls.Kwargs{"arg2": 2}),
 		},
 		urls.Include("includes/", "",
 			urls.Path("non_path_include/", emptyView, "non_path_include"),
-			urls.Path("nested_path/", emptyView, "")),
+			urls.Path("nested_path/", http.HandlerFunc(nestedView), "")),
 		[]urls.Route{
 			re(`(.+)/security/$`, "security"),
-			urls.Path("hello/<slug:name>/", emptyView, ""),
+			urls.Path("hello/<slug:name>/", viewFuncFromCBV, ""),
 		},
 	)...)
 })

@@ -2312,6 +2312,12 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   and fields.E001 for a generic foreign key or generic relation whose name
   ends with an underscore. New `orm.GenericRelation.HasGenericKey` and the
   `orm.GenericKey` interface.
+- `urls.Router.ReverseView` builds the URL of a route from its handler
+  value, Django's `reverse(view)`. `urls.WithURLconf` lets a middleware
+  serve a request with another router (Django's `request.urlconf`), and
+  `urls.URLconf(r)` returns the router that serves a request.
+  `urls.Router.IsCallback` reports whether a router serves a view, and
+  `ResolverMatch.String` formats a match as Django's repr.
 
 ### Changed
 

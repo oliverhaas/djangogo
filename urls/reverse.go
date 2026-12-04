@@ -2,7 +2,9 @@ package urls
 
 import (
 	"maps"
+	"net/http"
 	"net/url"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -55,6 +57,9 @@ type namespaceEntry struct {
 type reverseIndex struct {
 	// lookups maps a route name to its routes, the last declared first.
 	lookups map[string][]reverseEntry
+	// views maps the key of a handler (see viewKey) to its routes, the last
+	// declared first, named or not. Django keeps them in reverse_dict too.
+	views map[any][]reverseEntry
 	// namespaces maps an instance namespace to its include; of two includes
 	// with the same namespace the first declared wins.
 	namespaces map[string]namespaceEntry
@@ -68,6 +73,7 @@ type reverseIndex struct {
 func (n *node) populate() {
 	idx := &reverseIndex{
 		lookups:    map[string][]reverseEntry{},
+		views:      map[any][]reverseEntry{},
 		namespaces: map[string]namespaceEntry{},
 		apps:       map[string][]string{},
 	}
@@ -75,10 +81,12 @@ func (n *node) populate() {
 		c := n.children[i]
 		p := strings.TrimPrefix(c.pat.pyRegex, "^")
 		if c.leaf != nil {
+			e := reverseEntry{pattern: p, defaults: c.leaf.kwargs, converters: c.pat.converters}
 			if c.leaf.name != "" {
-				idx.lookups[c.leaf.name] = append(idx.lookups[c.leaf.name], reverseEntry{
-					pattern: p, defaults: c.leaf.kwargs, converters: c.pat.converters,
-				})
+				idx.lookups[c.leaf.name] = append(idx.lookups[c.leaf.name], e)
+			}
+			for _, k := range viewKeys(c.leaf.handler) {
+				idx.views[k] = append(idx.views[k], e)
 			}
 			continue
 		}
@@ -88,13 +96,21 @@ func (n *node) populate() {
 			idx.namespaces[c.namespace] = namespaceEntry{prefix: p, node: c, converters: c.pat.converters}
 			continue
 		}
+		nest := func(e reverseEntry) reverseEntry {
+			return reverseEntry{
+				pattern:    p + e.pattern,
+				defaults:   mergeMaps(e.defaults, c.kwargs),
+				converters: mergeMaps(n.pat.converters, c.pat.converters, e.converters),
+			}
+		}
 		for name, entries := range c.rev.lookups {
 			for _, e := range entries {
-				idx.lookups[name] = append(idx.lookups[name], reverseEntry{
-					pattern:    p + e.pattern,
-					defaults:   mergeMaps(e.defaults, c.kwargs),
-					converters: mergeMaps(n.pat.converters, c.pat.converters, e.converters),
-				})
+				idx.lookups[name] = append(idx.lookups[name], nest(e))
+			}
+		}
+		for k, entries := range c.rev.views {
+			for _, e := range entries {
+				idx.views[k] = append(idx.views[k], nest(e))
 			}
 		}
 		for ns, e := range c.rev.namespaces {
@@ -205,7 +221,17 @@ func (rt *Router) possibilities(viewname, currentApp string) (view string, poss 
 	if len(entries) == 0 {
 		return view, nil, nil
 	}
-	poss = make([]*possibility, len(entries))
+	poss = newPossibilities(nsPattern, nsConverters, entries)
+	rt.mu.Lock()
+	rt.revCache[key] = poss
+	rt.mu.Unlock()
+	return view, poss, nil
+}
+
+// newPossibilities prepares the routes of entries for reversing under the
+// namespace expression nsPattern.
+func newPossibilities(nsPattern string, nsConverters map[string]Converter, entries []reverseEntry) []*possibility {
+	poss := make([]*possibility, len(entries))
 	for i, e := range entries {
 		p := &possibility{
 			pattern:    nsPattern + e.pattern,
@@ -218,10 +244,50 @@ func (rt *Router) possibilities(viewname, currentApp string) (view string, poss 
 		p.check, _ = regexp.Compile("^/" + pyToGoRegex(p.pattern))
 		poss[i] = p
 	}
-	rt.mu.Lock()
-	rt.revCache[key] = poss
-	rt.mu.Unlock()
-	return view, poss, nil
+	return poss
+}
+
+// funcKey identifies a view function by its code. Go func values cannot be
+// compared, so two values of one function count as the same view.
+type funcKey uintptr
+
+// viewKey returns the key a view is indexed under for ReverseView: a pointer
+// handler is its own key, and a function is a funcKey. Other values, such as
+// a struct handler, have no key and cannot be reversed by view.
+func viewKey(view any) (any, bool) {
+	rv := reflect.ValueOf(view)
+	switch rv.Kind() {
+	case reflect.Func:
+		if rv.IsNil() {
+			return nil, false
+		}
+		return funcKey(rv.Pointer()), true
+	case reflect.Pointer:
+		if rv.IsNil() {
+			return nil, false
+		}
+		return view, true
+	default:
+		return nil, false
+	}
+}
+
+// viewKeys returns the keys of a route's handler and of the handlers its
+// wrappers unwrap to, so that a view reverses also when it was mounted inside
+// a wrapper such as csrf.Exempt.
+func viewKeys(h http.Handler) []any {
+	var keys []any
+	for h != nil {
+		if k, ok := viewKey(h); ok {
+			keys = append(keys, k)
+		}
+		u, ok := h.(interface{ Unwrap() http.Handler })
+		if !ok {
+			break
+		}
+		h = u.Unwrap()
+	}
+	return keys
 }
 
 // Reverse builds the URL of a named route, Django's reverse(). name may carry
@@ -264,6 +330,42 @@ func (rt *Router) ReverseWith(name string, opts ReverseOptions) (string, error) 
 	if err != nil {
 		return "", err
 	}
+	return reverseFrom(view, poss, opts)
+}
+
+// ReverseView builds the URL of a route whose handler is view, Django's
+// reverse() with a view instead of a name. view is the handler as it was given
+// to Path or RePath, or a handler that one of its wrappers returns from
+// Unwrap() http.Handler. A pointer handler is found by identity, and a
+// function (an http.HandlerFunc or a func(http.ResponseWriter,
+// *http.Request)) by its code, so the closures of one function literal count
+// as one view. Routes of a namespaced include are not found, as in Django.
+// opts are the arguments of ReverseWith; CurrentApp plays no part.
+//
+// The error is a *NoReverseMatch with Django's message, which names the view
+// as ResolverMatch.FuncPath does.
+func (rt *Router) ReverseView(view any, opts ReverseOptions) (string, error) {
+	label := funcPath(view)
+	key, ok := viewKey(view)
+	if !ok {
+		return reverseFrom(label, nil, opts)
+	}
+	rt.mu.RLock()
+	poss, ok := rt.viewCache[key]
+	rt.mu.RUnlock()
+	if !ok {
+		poss = newPossibilities("", nil, rt.root.rev.views[key])
+		rt.mu.Lock()
+		rt.viewCache[key] = poss
+		rt.mu.Unlock()
+	}
+	return reverseFrom(label, poss, opts)
+}
+
+// reverseFrom builds the URL from the first of poss that fits the arguments,
+// the loop and the error of Django's _reverse_with_prefix. view names the
+// route in the error.
+func reverseFrom(view string, poss []*possibility, opts ReverseOptions) (string, error) {
 	if len(opts.Args) > 0 && len(opts.Kwargs) > 0 {
 		return "", ErrMixedArgs
 	}

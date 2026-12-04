@@ -42,11 +42,13 @@ type Router struct {
 	// root is the top of the URLconf tree, Django's resolver for "^/".
 	root *node
 
-	// mu guards revCache.
+	// mu guards revCache and viewCache.
 	mu sync.RWMutex
 	// revCache holds the prepared reverse candidates per namespace path and
 	// route name.
 	revCache map[string][]*possibility
+	// viewCache holds the prepared reverse candidates per view key.
+	viewCache map[any][]*possibility
 
 	// muxOnce guards mux.
 	muxOnce sync.Once
@@ -86,7 +88,10 @@ func NewRouterChecked(routes ...Route) (*Router, error) {
 		return nil, err
 	}
 	root.populate()
-	return &Router{AppendSlash: true, root: root, revCache: map[string][]*possibility{}}, nil
+	return &Router{
+		AppendSlash: true, root: root,
+		revCache: map[string][]*possibility{}, viewCache: map[any][]*possibility{},
+	}, nil
 }
 
 // ServeMux returns an http.ServeMux that serves the router.
@@ -165,12 +170,20 @@ func (rt *Router) lookupAllowed(method, path string) (*ResolverMatch, []string) 
 
 // ServeHTTP dispatches the request to the first route that matches its path
 // and method. The handler finds the ResolverMatch with Match and the captured
-// text with http.Request.PathValue.
+// text with http.Request.PathValue. A request that WithURLconf gave to another
+// router is served by that router.
 func (rt *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	if other := requestURLconf(req); other != nil && other != rt {
+		// A middleware gave the request a URLconf of its own (WithURLconf).
+		// The routers that serve it from there on do not look for it again.
+		other.ServeHTTP(w, WithURLconf(req, nil))
+		return
+	}
 	path := req.URL.Path
 	m, allowed := rt.lookupAllowed(req.Method, path)
 	if m != nil {
 		m.noAppendSlash = !rt.AppendSlash
+		m.router = rt
 		req = req.WithContext(WithMatch(req.Context(), m))
 		for _, rv := range m.raw {
 			req.SetPathValue(rv.name, rv.value)

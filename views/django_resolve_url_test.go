@@ -95,9 +95,9 @@ func TestResolveURLDomain(t *testing.T) {
 
 // Ported from Django: tests/resolve_url/tests.py::ResolveUrlTests.test_non_view_callable_raises_no_reverse_match
 //
-// Go: Django's test_view_function has no counterpart, because Go cannot
-// reverse a URL from a handler value. Every func value, a view or not, is an
-// error.
+// Go: Resolve takes no view values, so every func value, a view or not, is
+// an error. Router.ReverseView reverses a handler value; Django's
+// test_view_function has no counterpart here.
 func TestResolveURLNonViewCallable(t *testing.T) {
 	rd, _ := resolveURLRedirector()
 	if _, err := rd.Resolve(func() string { return "asdf" }); err == nil {

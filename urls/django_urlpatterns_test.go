@@ -15,9 +15,13 @@ import (
 
 // emptyView is the handler every ported URLconf routes to (Django's
 // views.empty_view).
-var emptyView http.Handler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+var emptyView http.Handler = http.HandlerFunc(emptyViewFunc)
+
+// emptyViewFunc is the function of emptyView, a named function so that
+// ResolverMatch.FuncPath names it.
+func emptyViewFunc(w http.ResponseWriter, _ *http.Request) {
 	w.WriteHeader(http.StatusOK)
-})
+}
 
 // base64Converter ports tests/urlpatterns/converters.py::Base64Converter.
 type base64Converter struct{}

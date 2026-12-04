@@ -51,6 +51,8 @@ type ResolverMatch struct {
 	// noAppendSlash records a Router whose AppendSlash is off, for
 	// AppendSlash.
 	noAppendSlash bool
+	// router is the Router that served the request, for URLconf.
+	router *Router
 }
 
 // TriedPattern is one step on the way to a route: an include prefix or the
@@ -90,6 +92,43 @@ func (m *ResolverMatch) AppName() string { return strings.Join(m.AppNames, ":") 
 // Namespace returns the instance namespaces joined with colons (Django's
 // namespace).
 func (m *ResolverMatch) Namespace() string { return strings.Join(m.Namespaces, ":") }
+
+// String formats the match as Django's repr of a ResolverMatch does, for
+// logs and test failures:
+//
+//	ResolverMatch(func=example.com/blog.index, args=(), kwargs={}, url_name='index', app_names=[], namespaces=[], route='blog/')
+//
+// The view is named by FuncPath. The keyword arguments are written in the
+// order of their names, where Django keeps the order of its dict.
+// captured_kwargs and extra_kwargs follow when they are not empty.
+func (m *ResolverMatch) String() string {
+	var urlName any
+	if m.URLName != "" {
+		urlName = m.URLName
+	}
+	s := "ResolverMatch(func=" + m.FuncPath() +
+		", args=" + pyTuple(m.Args) +
+		", kwargs=" + pyDict(m.Kwargs) +
+		", url_name=" + pyRepr(urlName) +
+		", app_names=" + pyRepr(nonNil(m.AppNames)) +
+		", namespaces=" + pyRepr(nonNil(m.Namespaces)) +
+		", route=" + pyQuote(m.Route)
+	if len(m.CapturedKwargs) > 0 {
+		s += ", captured_kwargs=" + pyDict(m.CapturedKwargs)
+	}
+	if len(m.ExtraKwargs) > 0 {
+		s += ", extra_kwargs=" + pyDict(m.ExtraKwargs)
+	}
+	return s + ")"
+}
+
+// nonNil returns s, or an empty slice for nil, which pyRepr writes as [].
+func nonNil(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
+}
 
 // matchKey is the context key the router stores the match under.
 type matchKey struct{}
