@@ -449,7 +449,7 @@ func instanceAdding(m *Model, rv reflect.Value, cfg cleanConfig) bool {
 		return cfg.adding
 	}
 	pk := m.PrimaryKey()
-	return pk == nil || pkFieldIsZero(pk, rv.FieldByIndex(pk.Index))
+	return pk == nil || pkUnset(pk, rv.FieldByIndex(pk.Index))
 }
 
 // validate checks the condition against the values of the instance. A
@@ -557,7 +557,7 @@ func (c UniqueConstraint) validate(ctx context.Context, db *DB, m *Model, rv ref
 		}
 		q = q.filter(conds, false)
 	}
-	if pk := m.PrimaryKey(); !adding && pk != nil && !pkFieldIsZero(pk, rv.FieldByIndex(pk.Index)) {
+	if pk := m.PrimaryKey(); !adding && pk != nil && !pkUnset(pk, rv.FieldByIndex(pk.Index)) {
 		q = q.filter([]any{attname(pk), rv.FieldByIndex(pk.Index).Interface()}, true)
 	}
 	if c.Condition.empty() {

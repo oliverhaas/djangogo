@@ -359,6 +359,36 @@ func TestCustomPKZeroNonAutoincrementPk(t *testing.T) {
 	})
 }
 
+// No Django test exists: Save of a new object whose primary key is no auto
+// field and holds 0 inserts the row, a second Save updates that row, and
+// PKOf reports the key as set, as Django treats only None as an unset key.
+func TestCustomPKZeroNonAutoincrementPkSave(t *testing.T) {
+	djangotest.EachDB(t, cpkModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		qs := orm.Query[cpkEmployee](db)
+		employee := &cpkEmployee{EmployeeCode: 0, FirstName: "Frank", LastName: "Jones"}
+		if err := qs.Save(ctx, employee); err != nil {
+			t.Fatalf("Save: %v", err)
+		}
+		employee.LastName = "Smith"
+		if err := qs.Save(ctx, employee); err != nil {
+			t.Fatalf("second Save: %v", err)
+		}
+		n, err := qs.Count(ctx)
+		if err != nil {
+			t.Fatalf("Count: %v", err)
+		}
+		djangotest.AssertEqual(t, n, int64(1))
+		got := mustGet(t, qs, "pk", 0)
+		djangotest.AssertEqual(t, got.EmployeeCode, int64(0))
+		djangotest.AssertEqual(t, got.LastName, "Smith")
+		m, _ := db.Registry().ModelOf(employee)
+		pk, ok := m.PKOf(employee)
+		djangotest.AssertEqual(t, ok, true)
+		djangotest.AssertEqual(t, pk, any(int64(0)))
+	})
+}
+
 // Go: the related bar loads with SelectRelated, where Django loads f.bar on
 // access.
 //

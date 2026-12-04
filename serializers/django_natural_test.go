@@ -425,5 +425,24 @@ func TestNaturalKeySerializerPKWithDefault(t *testing.T) {
 // Ported from Django: tests/serializers/test_natural.py::fk_as_pk_natural_key_not_called
 // Check that deserializing a model whose primary key is a ForeignKey does not invoke its natural_key method.
 func TestNaturalKeySerializerFKAsPKNaturalKeyNotCalled(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: ForeignKey with primary_key=True, Django: fk_as_pk_natural_key_not_called serializes and deserializes FKAsPKNoNaturalKey with a ForeignKey primary key")
+	for _, format := range testFormats {
+		t.Run(format, func(t *testing.T) {
+			djangotest.EachDB(t, serializerModels(), func(t *testing.T, db *orm.DB) {
+				ctx := context.Background()
+				o1 := mustCreate(t, db, &NaturalKeyAnchor{Data: "978-1590599969"})
+				o2 := mustCreate(t, db, &FKAsPKNoNaturalKey{PkFk: fkTo[NaturalKeyAnchor](o1.ID)})
+				serializedData, err := serializers.Serialize(ctx, db, format, []any{o1, o2})
+				if err != nil {
+					t.Fatalf("Serialize: %v", err)
+				}
+				objs, err := collectDeserialized(ctx, db, format, serializedData)
+				if err != nil {
+					t.Fatalf("Deserialize: %v", err)
+				}
+				djangotest.AssertEqual(t, len(objs), 2)
+				djangotest.AssertEqual(t, objs[0].Object.(*NaturalKeyAnchor).ID, o1.ID)
+				djangotest.AssertEqual(t, objs[1].Object.(*FKAsPKNoNaturalKey).PkFk.PK(), o1.ID)
+			})
+		})
+	}
 }

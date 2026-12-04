@@ -907,7 +907,7 @@ func validateUniqueInternal(ctx context.Context, db *DB, m *Model, instance any,
 		// The columns of a check are the ones of uc.model, which declares
 		// the fields; its primary key is the field of m that holds it.
 		q := newQuery(db, uc.model).filter(filterArgs, false)
-		if key := m.keyOf(uc.model); !adding && key != nil && !pkFieldIsZero(key, rv.FieldByIndex(key.Index)) {
+		if key := m.keyOf(uc.model); !adding && key != nil && !pkUnset(key, rv.FieldByIndex(key.Index)) {
 			q = q.filter([]any{attname(uc.model.pk), rv.FieldByIndex(key.Index).Interface()}, true)
 		}
 		exists, err := queryExists(ctx, q)

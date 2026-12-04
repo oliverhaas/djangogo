@@ -265,9 +265,10 @@ type FloatPKData struct {
 	Data float64 `orm:"pk"`
 }
 
-// IntegerPKData is Django's serializers.IntegerPKData.
+// IntegerPKData is Django's serializers.IntegerPKData, whose primary key is
+// an IntegerField and no auto field.
 type IntegerPKData struct {
-	Data int64 `orm:"pk"`
+	Data int64 `orm:"pk;type=int"`
 }
 
 // GenericIPAddressPKData is Django's serializers.GenericIPAddressPKData.

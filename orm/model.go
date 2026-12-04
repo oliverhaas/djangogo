@@ -295,7 +295,9 @@ func (m *Model) PrimaryKey() *Field { return m.pk }
 // one (Django's obj.pk): an int64 for an integer key, the key of the related
 // row for a key that is a relation, else the value of the field. The second
 // result is false when the key is unset, as for a row that is not saved, or
-// when instance is not an instance of m.
+// when instance is not an instance of m. The zero value of a key that is no
+// auto field, relation or pointer and has no default is a key of its own,
+// as Django's IntegerField primary key of 0.
 func (m *Model) PKOf(instance any) (any, bool) {
 	v := reflect.ValueOf(instance)
 	if v.Kind() == reflect.Pointer && !v.IsNil() {
@@ -304,8 +306,8 @@ func (m *Model) PKOf(instance any) (any, bool) {
 	if m.pk == nil || v.Kind() != reflect.Struct || v.Type() != m.goType {
 		return nil, false
 	}
-	key, zero := fieldKey(m.pk, v)
-	return key, !zero
+	key, _ := fieldKey(m.pk, v)
+	return key, !pkUnset(m.pk, v.FieldByIndex(m.pk.Index))
 }
 
 // Relations returns the model's relation fields (those with a non-nil Rel) in

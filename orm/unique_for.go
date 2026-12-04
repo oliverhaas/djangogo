@@ -174,7 +174,7 @@ func performDateChecks(ctx context.Context, db *DB, m *Model, rv reflect.Value, 
 			model = f.inheritedFrom
 		}
 		q := newQuery(db, model).filter(filterArgs, false)
-		if key := m.keyOf(model); !adding && key != nil && !pkFieldIsZero(key, rv.FieldByIndex(key.Index)) {
+		if key := m.keyOf(model); !adding && key != nil && !pkUnset(key, rv.FieldByIndex(key.Index)) {
 			q = q.filter([]any{attname(model.pk), rv.FieldByIndex(key.Index).Interface()}, true)
 		}
 		exists, err := queryExists(ctx, q)

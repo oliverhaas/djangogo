@@ -293,6 +293,24 @@ func (*NaturalPKWithDefault) GetByNaturalKey(ctx context.Context, db *orm.DB, ke
 	return &row, nil
 }
 
+// FKAsPKNoNaturalKey is Django's serializers.FKAsPKNoNaturalKey, whose
+// primary key is a foreign key to NaturalKeyAnchor.
+type FKAsPKNoNaturalKey struct {
+	orm.RelCache
+	PkFk orm.FK[NaturalKeyAnchor] `orm:"pk;on_delete=cascade"`
+}
+
+// NaturalKey panics, as the serializers must not call it.
+func (FKAsPKNoNaturalKey) NaturalKey() []any {
+	panic("This method was not expected to be called.")
+}
+
+// GetByNaturalKey returns an error, as Django's FKAsPKNoNaturalKeyManager
+// defers to a Manager without get_by_natural_key.
+func (*FKAsPKNoNaturalKey) GetByNaturalKey(context.Context, *orm.DB, ...any) (any, error) {
+	return nil, errors.New("FKAsPKNoNaturalKey has no get_by_natural_key")
+}
+
 // BaseModel is Django's serializers.BaseModel.
 type BaseModel struct {
 	ID         int64
@@ -366,6 +384,7 @@ func serializerModels() []any {
 				&FKDataNaturalKey{},
 				&NaturalKeyThing{},
 				&NaturalPKWithDefault{},
+				&FKAsPKNoNaturalKey{},
 				&BaseModel{},
 				&ProxyBaseModel{},
 				&ProxyProxyBaseModel{},

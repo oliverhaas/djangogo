@@ -385,7 +385,7 @@ func saveObject(ctx context.Context, db *DB, m *Model, v reflect.Value, opts []S
 	if cfg.updateFieldsSet && len(cfg.updateFields) == 0 {
 		return runAfterSaver(context.WithValue(ctx, createdKey{}, false), v)
 	}
-	if pk == nil || pkFieldIsZero(pk, v.FieldByIndex(pk.Index)) {
+	if pk == nil || pkUnset(pk, v.FieldByIndex(pk.Index)) {
 		if len(cfg.updateFields) > 0 || cfg.forceUpdate {
 			return fmt.Errorf("orm: save %s: cannot force an update in save() with no primary key", m.Name())
 		}
@@ -540,7 +540,7 @@ func (db *DB) insertParts(ctx context.Context, m *Model, v reflect.Value, from i
 	for i := from; i < len(parts); i++ {
 		part := parts[i]
 		if update && i < len(parts)-1 && !x.insertInto[part.model] && !part.pk.HasDefault && part.pk.DBDefault == nil &&
-			!pkFieldIsZero(part.pk, v.FieldByIndex(part.pk.Index)) {
+			!pkUnset(part.pk, v.FieldByIndex(part.pk.Index)) {
 			updated, err := db.updatePart(ctx, m, part, v, part.nonKey(), false, x.exprs)
 			if err != nil {
 				return err
@@ -1073,6 +1073,18 @@ func pkFieldIsZero(pk *Field, fv reflect.Value) bool {
 		}
 	}
 	return fv.IsZero()
+}
+
+// pkUnset reports whether fv, the struct field of the primary key pk of an
+// instance, holds no key, as Django's "pk is None". The zero value is unset
+// for an auto key, a relation, a pointer and a key that a default fills.
+// The zero value of any other key is a key of its own, as Django saves an
+// IntegerField primary key of 0.
+func pkUnset(pk *Field, fv reflect.Value) bool {
+	if !pkFieldIsZero(pk, fv) {
+		return false
+	}
+	return pk.Kind == KindAuto || pk.Rel != nil || fv.Kind() == reflect.Pointer || pk.HasDefault || pk.DBDefault != nil
 }
 
 // rowExists reports whether a row with v's key exists in the table of part.

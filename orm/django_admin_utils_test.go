@@ -243,6 +243,3 @@ func TestNestedObjectsRelationOnAbstract(t *testing.T) {
 		djangotest.AssertEqual(t, n, int64(1))
 	})
 }
-
-// FIXME-PORT: tests/admin_utils/tests.py::DBNestedObjectsTests needs
-// on_delete=DB_CASCADE, which the ORM does not support.

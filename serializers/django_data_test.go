@@ -32,16 +32,6 @@ type dataTestRow struct {
 	data   any
 }
 
-// unsupportedDataTestRow records a Django test_data row that needs an
-// unimplemented Go or ORM feature.
-type unsupportedDataTestRow struct {
-	feature   string
-	helper    string
-	pk        any
-	modelName string
-	data      any
-}
-
 // imRowData holds the left, right, and optional extra fields for an
 // Intermediate row in test_data.
 type imRowData struct {
@@ -688,7 +678,7 @@ var serializerTestData = []dataTestRow{
 	{pkObj, 675, &FloatPKData{}, 0.0},
 	{pkObj, 680, &IntegerPKData{}, int64(123456789)},
 	{pkObj, 681, &IntegerPKData{}, int64(-123456789)},
-	// Row 682 (IntegerPKData, 0) is in unsupportedSerializerTestData.
+	{pkObj, 682, &IntegerPKData{}, int64(0)},
 	{pkObj, 695, &GenericIPAddressPKData{}, "fe80:1424:2223:6cff:fe8a:2e8a:2151:abcd"},
 	{pkObj, 720, &PositiveIntegerPKData{}, int64(123456789)},
 	{pkObj, 730, &PositiveSmallIntegerPKData{}, int16(12)},
@@ -705,7 +695,6 @@ var serializerTestData = []dataTestRow{
 	{inheritedObj, 900, &InheritAbstractModel{}, inheritedData{childData: 37, parentData: 42}},
 	// No Go counterpart: (inherited_obj, 910, ExplicitInheritBaseModel, ...): a parent link declared as a field with parent_link=True; the parent link of a Go child is always the embedded struct.
 	{inheritedObj, 920, &InheritBaseModel{}, inheritedData{childData: 37, parentData: 42}},
-	// Rows 910 (ExplicitInheritBaseModel) and 920 (InheritBaseModel) are in unsupportedSerializerTestData.
 	{dataObj, 1000, &BigIntegerData{}, int64(9223372036854775807)},
 	{dataObj, 1001, &BigIntegerData{}, int64(-9223372036854775808)},
 	{dataObj, 1002, &BigIntegerData{}, int64(0)},
@@ -714,12 +703,6 @@ var serializerTestData = []dataTestRow{
 	// No Go counterpart: (data_obj, 1005, LengthModel, 1): companion row to PK=1004 for Python's __len__ truthiness on LengthModel.
 	{dataObj, 86, &ImageData{}, "file:///foo/bar/whiz.png"},
 	{dataObj, 88, &ImageData{}, ""},
-}
-
-// unsupportedSerializerTestData holds the rows from Django's test_data that
-// need features not implemented in djangogo.
-var unsupportedSerializerTestData = []unsupportedDataTestRow{
-	{feature: "an integer primary key that is not an auto field (an int64 pk is always auto, and an auto key of 0 counts as unset)", helper: "pk_obj", pk: 682, modelName: "IntegerPKData", data: int64(0)},
 }
 
 // assertSerializer ports Django's tests/serializers/test_data.py::assert_serializer.
@@ -821,17 +804,6 @@ func TestSerializerDataSerializer(t *testing.T) {
 			djangotest.EachDB(t, serializerModels(), func(t *testing.T, db *orm.DB) {
 				assertSerializer(t, db, format, serializerTestData)
 			})
-		})
-	}
-}
-
-// Ported from Django: tests/serializers/test_data.py::serializerTest
-// Check that the Django test_data rows that need unimplemented features are recorded and skipped.
-func TestSerializerDataSerializerUnsupported(t *testing.T) {
-	for _, row := range unsupportedSerializerTestData {
-		subName := fmt.Sprintf("%s/pk=%v", row.modelName, row.pk)
-		t.Run(subName, func(t *testing.T) {
-			t.Skipf("FIXME-PORT: Go: %s, Django: (%s, %v, %s, %v)", row.feature, row.helper, row.pk, row.modelName, row.data)
 		})
 	}
 }
