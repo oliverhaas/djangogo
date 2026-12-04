@@ -56,6 +56,23 @@ func TestMaxLengthValidatorMessage(t *testing.T) {
 	assertInvalid(t, v, "djangoproject.com", "max_length", `"djangoproject.com" has more than 16 characters.`)
 }
 
+// No Go counterpart: tests/validators/tests.py::TestValidators.test_regex_validator_flags: RegexValidator takes a compiled *regexp.Regexp, whose flags are part of the pattern, as (?i); there is no flags argument to conflict with it
+
+// Django compares validators so that the migration autodetector sees no change
+// in a field whose validators are equal. A Validator is a Go func, which the
+// language does not compare, and djangogo's migrations do not record
+// validators.
+//
+// No Go counterpart: tests/validators/tests.py::TestValidatorEquality.test_regex_equality: Go funcs are not comparable, see above
+// No Go counterpart: tests/validators/tests.py::TestValidatorEquality.test_regex_equality_nocache: same reason; Go has no regex cache to purge
+// No Go counterpart: tests/validators/tests.py::TestValidatorEquality.test_regex_equality_blank: same reason
+// No Go counterpart: tests/validators/tests.py::TestValidatorEquality.test_email_equality: same reason
+// No Go counterpart: tests/validators/tests.py::TestValidatorEquality.test_basic_equality: same reason
+// No Go counterpart: tests/validators/tests.py::TestValidatorEquality.test_decimal_equality: same reason
+// No Go counterpart: tests/validators/tests.py::TestValidatorEquality.test_file_extension_equality: same reason; that FileExtensionValidator ignores the case of the allowed extensions is checked by TestSharedValidatorsCore
+// No Go counterpart: tests/validators/tests.py::TestValidatorEquality.test_prohibit_null_characters_validator_equality: same reason
+// No Go counterpart: tests/validators/tests.py::TestValidatorEquality.test_domain_name_equality: same reason
+
 // Ported from Django: tests/validators/tests.py::EmailValidatorTests.test_invalid_domain_error
 func TestEmailValidatorInvalidDomainError(t *testing.T) {
 	err := validators.EmailValidator()("local@invalid_domain")
