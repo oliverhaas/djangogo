@@ -182,9 +182,7 @@ func TestSafeMakeDirsExistingDirectory(t *testing.T) {
 	assertDirMode(t, p, 0o700)
 }
 
-// No Go counterpart: tests/utils_tests/test_os_utils.py::SafeMakeDirsTests.test_existing_directory_exist_ok_false_raises
-// and test_race_condition_exist_ok_false: the storage calls safe_makedirs
-// with exist_ok=True only, which mkdirAllMode always is.
+// No Go counterpart: tests/utils_tests/test_os_utils.py::SafeMakeDirsTests.test_existing_directory_exist_ok_false_raises: the storage calls safe_makedirs with exist_ok=True only, which mkdirAllMode always is.
 
 // Ported from Django: tests/utils_tests/test_os_utils.py::SafeMakeDirsTests.test_existing_file_at_target_raises
 func TestSafeMakeDirsExistingFileAtTarget(t *testing.T) {
@@ -238,7 +236,33 @@ func TestSafeMakeDirsPermissionsUnaffectedByUmask(t *testing.T) {
 	assertDirMode(t, p, 0o755)
 }
 
-// No Go counterpart: tests/utils_tests/test_os_utils.py::SafeMakeDirsTests.test_permissions_correct_despite_concurrent_umask_change
-// and test_race_condition_exist_ok_true replace os.mkdir with a mock; the
-// chmod after each mkdir and the check of an existing directory after a
-// failed mkdir in mkdirAllMode cover both.
+// No Go counterpart: tests/utils_tests/test_os_utils.py::SafeMakeDirsTests.test_permissions_correct_despite_concurrent_umask_change: the umask is process-wide and changing it from a mocked mkdir races with the other tests; the chmod after each mkdir covers it.
+// No Go counterpart: tests/utils_tests/test_os_utils.py::SafeMakeDirsTests.test_race_condition_exist_ok_false: the storage calls safe_makedirs with exist_ok=True only, which mkdirAllMode always is.
+// No Go counterpart: tests/utils_tests/test_os_utils.py::ToPathTests.test_to_path: a Go path is a string, there is no pathlib.Path to convert to.
+// No Go counterpart: tests/utils_tests/test_os_utils.py::ToPathTests.test_to_path_invalid_value: a Go path is a string, so no other type reaches the storage.
+
+// Ported from Django: tests/utils_tests/test_os_utils.py::SafeMakeDirsTests.test_race_condition_exist_ok_true
+// Go: the mkdir variable takes the place of the patched os.mkdir.
+func TestSafeMakeDirsRaceConditionExistOK(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "a", "b")
+	calls := 0
+	orig := mkdir
+	t.Cleanup(func() { mkdir = orig })
+	// mkdirAllMode calls mkdir for each level of the path: once for "a",
+	// once for "b".
+	mkdir = func(name string, perm fs.FileMode) error {
+		calls++
+		if err := orig(name, perm); err != nil {
+			return err
+		}
+		if calls == 1 {
+			return nil
+		}
+		// Another process created the directory during the race.
+		return &fs.PathError{Op: "mkdir", Path: name, Err: fs.ErrExist}
+	}
+	must(t, mkdirAllMode(p, 0o755))
+	if info, err := os.Stat(p); err != nil || !info.IsDir() {
+		t.Errorf("%s is no directory: %v", p, err)
+	}
+}

@@ -18,6 +18,15 @@ func ToURI(iri string) string {
 	return Quote(iri, uriSafe)
 }
 
+// EscapeURIPath percent-encodes the unsafe characters of a URI path as
+// Django's escape_uri_path does. It keeps the reserved characters that RFC
+// 3986 allows in a path segment, "/:@&+$,", and the marks "!*'()". It escapes
+// ";", "=", "?" and "#", so that a path does not read as path parameters, a
+// query or a fragment.
+func EscapeURIPath(path string) string {
+	return Quote(path, "/:@&+$,!*'()")
+}
+
 // Quote percent-encodes the bytes of s as Python's urllib.parse.quote does:
 // letters, digits, "_.-~" and the bytes of safe stay as they are, every
 // other byte becomes %XX.

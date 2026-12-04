@@ -143,3 +143,26 @@ package djangogo_test
 //
 // No Go counterpart: tests/utils_tests/test_connection.py::BaseConnectionHandlerTests.test_create_connection: no lazy connection handler
 // No Go counterpart: tests/utils_tests/test_connection.py::BaseConnectionHandlerTests.test_all_initialized_only: no lazy connection handler
+
+// django.utils.deconstruct: the deconstructible class decorator records the
+// arguments of a Python constructor and the import path of the class for the
+// migration writer. A Go value has no constructor call to record; the
+// migration writer renders a Go value as a Go literal.
+//
+// No Go counterpart: tests/utils_tests/test_deconstruct.py::DeconstructibleTests.test_deconstruct: no deconstructible class decorator
+// No Go counterpart: tests/utils_tests/test_deconstruct.py::DeconstructibleTests.test_deconstruct_with_path: no deconstructible class decorator
+// No Go counterpart: tests/utils_tests/test_deconstruct.py::DeconstructibleTests.test_deconstruct_child: no deconstructible class decorator
+// No Go counterpart: tests/utils_tests/test_deconstruct.py::DeconstructibleTests.test_deconstruct_child_with_path: no deconstructible class decorator
+// No Go counterpart: tests/utils_tests/test_deconstruct.py::DeconstructibleTests.test_invalid_path: no deconstructible class decorator
+// No Go counterpart: tests/utils_tests/test_deconstruct.py::DeconstructibleTests.test_parent_invalid_path: no deconstructible class decorator
+
+// django.utils.decorators: decorator_from_middleware turns a middleware class
+// into a view decorator. A Go middleware is a func(http.Handler)
+// http.Handler, which wraps one view the same way it wraps the whole site,
+// so there is nothing to adapt. There is no TemplateResponse that renders
+// after the middleware.
+//
+// No Go counterpart: tests/utils_tests/test_decorators.py::DecoratorFromMiddlewareTests.test_process_view_middleware: a Go middleware wraps a view directly
+// No Go counterpart: tests/utils_tests/test_decorators.py::DecoratorFromMiddlewareTests.test_callable_process_view_middleware: a Go middleware wraps a view directly
+// No Go counterpart: tests/utils_tests/test_decorators.py::DecoratorFromMiddlewareTests.test_full_dec_normal: a Go middleware wraps a view directly
+// No Go counterpart: tests/utils_tests/test_decorators.py::DecoratorFromMiddlewareTests.test_full_dec_templateresponse: no deferred TemplateResponse rendering

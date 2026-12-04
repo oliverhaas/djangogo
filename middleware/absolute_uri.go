@@ -15,7 +15,7 @@ import (
 // forceAppendSlash a path that does not end in a slash gains one.
 func FullPath(r *http.Request, forceAppendSlash bool) string {
 	path := urls.RequestPath(r)
-	full := iri.Quote(path, "/:@&+$,!*'()")
+	full := iri.EscapeURIPath(path)
 	if forceAppendSlash && !strings.HasSuffix(path, "/") {
 		full += "/"
 	}

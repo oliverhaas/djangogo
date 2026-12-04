@@ -173,6 +173,10 @@ func writeLocked(f *os.File, content io.Reader) error {
 	return errors.Join(err, unlockErr, closeErr)
 }
 
+// mkdir is os.Mkdir; a test replaces it to create a directory between the
+// check and the mkdir of mkdirAllMode, as another process does.
+var mkdir = os.Mkdir
+
 // mkdirAllMode creates dir and its missing parents, each with mode exactly,
 // whatever the umask (Django's django.utils._os.safe_makedirs with
 // exist_ok). A file at dir gives an error that matches fs.ErrExist, a file
@@ -192,7 +196,7 @@ func mkdirAllMode(dir string, mode fs.FileMode) error {
 			}
 		}
 	}
-	if err := os.Mkdir(dir, mode); err != nil {
+	if err := mkdir(dir, mode); err != nil {
 		// Another process created it in the meantime.
 		if info, statErr := os.Stat(dir); statErr == nil && info.IsDir() {
 			return nil
