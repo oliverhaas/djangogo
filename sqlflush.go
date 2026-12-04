@@ -111,12 +111,10 @@ func (c *sqlsequenceresetCommand) Run(labels []string) error {
 	}
 	var output []string
 	for _, label := range labels {
-		models := appModelsWithThrough(a.Models, label)
-		if len(models) == 0 {
-			// Django skips an app without a models module.
-			continue
-		}
-		statements := db.SequenceResetSQL(models...)
+		// Go: an app has no models module, so an app without models reports
+		// "No sequences found." as Django's app with an empty models module
+		// does, where Django skips an app without a models module.
+		statements := db.SequenceResetSQL(appModelsWithThrough(a.Models, label)...)
 		if len(statements) == 0 {
 			if c.verbosity >= 1 {
 				_, _ = fmt.Fprintln(a.errOut(), "No sequences found.")

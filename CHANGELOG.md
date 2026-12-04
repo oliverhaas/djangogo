@@ -2468,6 +2468,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `1 day -0:00:01`. The date and time model fields read the basic ISO forms
   `YYYYMMDD` and `HHMMSS` and a time with a UTC offset, as Django's parsers
   do.
+- `csrf.Options.UseXForwardedPort`: the Referer check of an HTTPS request
+  with `CookieDomain` reads the port from the X-Forwarded-Port header. The
+  application sets it from `Settings.UseXForwardedPort`, as Django does
+  under `USE_X_FORWARDED_PORT`.
 
 ### Changed
 

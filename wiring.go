@@ -474,19 +474,20 @@ func secretFallbacks(s *conf.Settings) [][]byte {
 func (a *Application) csrfOptions(resolve func(*http.Request) http.Handler) csrf.Options {
 	s := a.Settings
 	return csrf.Options{
-		UseSessions:    s.CSRFUseSessions,
-		CookieName:     s.CSRFCookieName,
-		CookieAge:      s.CSRFCookieAge,
-		CookieDomain:   s.CSRFCookieDomain,
-		CookiePath:     s.CSRFCookiePath,
-		CookieSecure:   s.CSRFCookieSecure,
-		CookieHTTPOnly: s.CSRFCookieHTTPOnly,
-		CookieSameSite: sameSite(s.CSRFCookieSameSite),
-		HeaderName:     s.CSRFHeaderName,
-		TrustedOrigins: s.CSRFTrustedOrigins,
-		IsSecure:       a.isSecure,
-		Resolve:        resolve,
-		FailureHandler: a.csrfFailure,
+		UseSessions:       s.CSRFUseSessions,
+		CookieName:        s.CSRFCookieName,
+		CookieAge:         s.CSRFCookieAge,
+		CookieDomain:      s.CSRFCookieDomain,
+		CookiePath:        s.CSRFCookiePath,
+		CookieSecure:      s.CSRFCookieSecure,
+		CookieHTTPOnly:    s.CSRFCookieHTTPOnly,
+		CookieSameSite:    sameSite(s.CSRFCookieSameSite),
+		HeaderName:        s.CSRFHeaderName,
+		TrustedOrigins:    s.CSRFTrustedOrigins,
+		IsSecure:          a.isSecure,
+		UseXForwardedPort: s.UseXForwardedPort,
+		Resolve:           resolve,
+		FailureHandler:    a.csrfFailure,
 	}
 }
 
