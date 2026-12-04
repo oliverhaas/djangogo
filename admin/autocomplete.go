@@ -94,9 +94,9 @@ func (s *AdminSite) autocompleteView(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	spec.filters = append(spec.filters, f.Rel.LimitChoicesTo())
-	if cond, distinct, ok := buildSearchCond(target.model, searchFields, q.Get("term")); ok {
-		spec.filters = append(spec.filters, cond)
-		spec.distinct = distinct
+	if search := target.searchResults(r, searchFields, q.Get("term")); search.Apply {
+		spec.filters = append(spec.filters, search.Cond)
+		spec.distinct = search.MayHaveDuplicates
 	}
 	spec.ordering = ordering
 	if len(spec.ordering) == 0 && len(target.model.Ordering()) == 0 {

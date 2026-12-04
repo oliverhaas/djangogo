@@ -502,36 +502,13 @@ func TestPwdChangeCustomTemplate(t *testing.T) {
 // TODO-PORT: tests/admin_views/tests.py::AdminCustomTemplateTests.test_filter_with_custom_template: list filters have no template option
 // TODO-PORT: tests/admin_views/tests.py::AdminViewFormUrlTest.test_change_form_URL_has_correct_value: change_view takes no form_url
 // TODO-PORT: tests/admin_views/tests.py::CustomModelAdminTest.test_custom_admin_site_view: AdminSite has no get_urls hook for extra site views
-// TODO-PORT: tests/admin_views/tests.py::AdminViewPermissionsTest.test_add_view_with_view_only_inlines: not ported yet (inline permission counts with SectionedPost)
-// TODO-PORT: tests/admin_views/tests.py::AdminViewPermissionsTest.test_change_view_with_view_only_inlines: not ported yet (inline permission counts with SectionedPost)
-// TODO-PORT: tests/admin_views/tests.py::AdminViewPermissionsTest.test_change_view_with_view_only_last_inline: not ported yet (inline permission counts with SectionedPost)
-// TODO-PORT: tests/admin_views/tests.py::AdminViewPermissionsTest.test_change_view_with_view_and_add_inlines: not ported yet (inline permission counts with SectionedPost)
-// TODO-PORT: tests/admin_views/tests.py::AdminViewPermissionsTest.test_change_view_with_view_and_delete_inlines: not ported yet (inline permission counts with SectionedPost)
-// TODO-PORT: tests/admin_views/tests.py::AdminViewPermissionsTest.test_conditionally_show_add_section_link: the article model with section and sub_section keys is not ported
-// TODO-PORT: tests/admin_views/tests.py::AdminViewPermissionsTest.test_conditionally_show_change_section_link: the article model with section and sub_section keys is not ported
-// TODO-PORT: tests/admin_views/tests.py::AdminViewPermissionsTest.test_conditionally_show_delete_section_link: the article model with section and sub_section keys is not ported
-// TODO-PORT: tests/admin_views/tests.py::AdminViewProxyModelPermissionsTests.test_add: the UserProxy model and its split date_joined form data are not ported
-// TODO-PORT: tests/admin_views/tests.py::AdminViewProxyModelPermissionsTests.test_view: the UserProxy model is not ported
-// TODO-PORT: tests/admin_views/tests.py::AdminViewProxyModelPermissionsTests.test_change: the UserProxy model and its split date_joined form data are not ported
-// TODO-PORT: tests/admin_views/tests.py::AdminViewProxyModelPermissionsTests.test_delete: the UserProxy model is not ported
 // TODO-PORT: tests/admin_views/tests.py::AdminViewDeletedObjectsTest.test_generic_relations_with_related_query_name: the generic relation test models (FunkyTag, Plot with tags) are not ported here
 // TODO-PORT: tests/admin_views/tests.py::TestGenericRelations.test_generic_content_object_in_list_display: the generic relation test models (FunkyTag) are not ported here
 // TODO-PORT: tests/admin_views/tests.py::AdminViewUnicodeTest.test_unicode_edit: the Book/Chapter/ChapterXtra1 unicode fixtures are not ported
 // TODO-PORT: tests/admin_views/tests.py::AdminViewUnicodeTest.test_unicode_delete: the Book/Chapter/ChapterXtra1 unicode fixtures are not ported
-// TODO-PORT: tests/admin_views/tests.py::AdminSearchTest.test_search_on_sibling_models: the Recommendation/Recommender search models are not ported
-// TODO-PORT: tests/admin_views/tests.py::AdminSearchTest.test_with_fk_to_field: the search fixtures of AdminSearchTest are not ported
-// TODO-PORT: tests/admin_views/tests.py::AdminSearchTest.test_exact_matches: the search fixtures of AdminSearchTest are not ported
-// TODO-PORT: tests/admin_views/tests.py::AdminSearchTest.test_beginning_matches: the search fixtures of AdminSearchTest are not ported
-// TODO-PORT: tests/admin_views/tests.py::AdminSearchTest.test_pluggable_search: the PluggableSearchPerson admin with get_search_results is not ported
-// TODO-PORT: tests/admin_views/tests.py::AdminSearchTest.test_reset_link: the search fixtures of AdminSearchTest are not ported
-// TODO-PORT: tests/admin_views/tests.py::AdminSearchTest.test_no_total_count: the search fixtures and query counts of AdminSearchTest are not ported
-// TODO-PORT: tests/admin_views/tests.py::AdminSearchTest.test_search_with_spaces: the search fixtures of AdminSearchTest are not ported
 // TODO-PORT: tests/admin_views/tests.py::AdminInheritedInlinesTest.test_inline: the Persona/Account inheritance inline models are not ported
 // TODO-PORT: tests/admin_views/tests.py::TestCustomChangeList.test_custom_changelist: ModelAdmin has no get_changelist hook for a ChangeList subclass
 // TODO-PORT: tests/admin_views/tests.py::TestInlineNotEditable.test_GET_parent_add: the Parent/Child inline with a non-editable field is not ported
-// TODO-PORT: tests/admin_views/tests.py::ReadonlyTest.test_user_password_change_limited_queryset: not ported yet (readonly User admin with a limited queryset)
-// TODO-PORT: tests/admin_views/tests.py::ReadonlyTest.test_readonly_onetoone_backwards_ref: the Plot/PlotProxy one-to-one readonly models are not ported
-// TODO-PORT: tests/admin_views/tests.py::ReadonlyTest.test_readonly_field_overrides: the FieldOverridePost model is not ported
 // TODO-PORT: tests/admin_views/tests.py::UserAdminTest.test_user_permission_performance: counts the queries of the change page, which differ in the Go admin
 // TODO-PORT: tests/admin_views/tests.py::GroupAdminTest.test_group_permission_performance: counts the queries of the change page, which differ in the Go admin
 // TODO-PORT: tests/admin_views/tests.py::UserAdminTest.test_form_url_present_in_context: UserAdmin has no user_change_password method to override with a form_url

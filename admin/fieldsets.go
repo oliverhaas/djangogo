@@ -318,6 +318,10 @@ func readonlyLabel(e *entry, opts []forms.ModelFormOption, f *orm.Field, name st
 	label = prettyName(name)
 	if f != nil {
 		label, help = fieldVerboseName(f), f.HelpText
+	} else if rev := reverseOneToOne(e.model, name); rev != nil {
+		// Django's label_for_field falls back to the verbose name of the
+		// related model, as a reverse relation has none of its own.
+		label = rev.Source.VerboseName()
 	} else if col, ok := e.admin.DisplayColumns[name]; ok && col.Description != "" {
 		label = col.Description
 	} else if mm, ok := findModelMethod(e.model, name); ok {
@@ -355,10 +359,23 @@ func readonlyModelField(m *orm.Model, name string) *orm.Field {
 	return manyToManyField(m, name)
 }
 
+// reverseOneToOne returns the reverse one-to-one relation of m that name
+// refers to by its accessor name, or nil. Django's readonly_fields accept
+// such a relation, which Options.get_field returns as a OneToOneRel. The
+// relations of a proxy model are those of its concrete model.
+func reverseOneToOne(m *orm.Model, name string) *orm.ReverseRelation {
+	rev, ok := m.ConcreteModel().ReverseRelation(name)
+	if !ok || rev.Kind != orm.RelO2O {
+		return nil
+	}
+	return rev
+}
+
 // readonlyContents returns the HTML of the value of a read-only field,
 // Django's AdminReadonlyField.contents: the related objects of a many-to-many
-// field separated by commas, a foreign key as a link to the change page of
-// the related object when its model has an admin on the site, the value of
+// field separated by commas, a foreign key or a reverse one-to-one relation
+// as a link to the change page of the related object when its model has an
+// admin on the site, the value of
 // a DisplayColumn or of a model method, and any other field as the
 // changelist shows it. Line breaks become <br>. A model method that fails
 // and a generated field of an unsaved object show the empty value, as
@@ -384,6 +401,9 @@ func (s *AdminSite) readonlyContents(ctx context.Context, e *entry, obj any, f *
 	case f != nil:
 		out, _ := formatFieldHTML(e.model, obj, f, reflect.ValueOf(obj).Elem().FieldByIndex(f.Index), empty, false, currentZone(ctx))
 		return linebreaksbr(out)
+	}
+	if rev := reverseOneToOne(e.model, name); rev != nil {
+		return s.readonlyReverse(ctx, e, obj, rev, empty)
 	}
 	col, ok := e.admin.DisplayColumns[name]
 	var value any
@@ -428,13 +448,40 @@ func (s *AdminSite) readonlyRelated(ctx context.Context, fv reflect.Value, f *or
 	if err != nil || obj == nil {
 		return forms.Escape(empty)
 	}
-	text, err := orm.LabelContext(ctx, s.db, target, obj)
+	return s.readonlyLink(ctx, target, obj, empty)
+}
+
+// readonlyReverse returns the HTML of the read-only reverse one-to-one
+// relation rev of obj, as readonlyRelated does for a foreign key. Without a
+// row that refers to obj it is the empty value, as Django shows the
+// ObjectDoesNotExist of the descriptor.
+func (s *AdminSite) readonlyReverse(ctx context.Context, e *entry, obj any, rev *orm.ReverseRelation, empty string) string {
+	local, ok := e.model.FieldByName(rev.Field.Rel.TargetKey().Name)
+	if !ok || !hasPK(e, obj) {
+		return forms.Escape(empty)
+	}
+	key := keyOf(reflect.ValueOf(obj).Elem(), local)
+	if key == nil {
+		return forms.Escape(empty)
+	}
+	// Django's descriptor reads the related row from the base manager.
+	objs, err := orm.BaseQueryModel(s.db, rev.Source).Filter(rev.Field.Attr, key).All(ctx)
+	if err != nil || len(objs) == 0 {
+		return forms.Escape(empty)
+	}
+	return s.readonlyLink(ctx, rev.Source, objs[0], empty)
+}
+
+// readonlyLink returns the HTML of the related object obj of the model m: a
+// link to its change page when m has an admin on the site, else its label.
+func (s *AdminSite) readonlyLink(ctx context.Context, m *orm.Model, obj any, empty string) string {
+	text, err := orm.LabelContext(ctx, s.db, m, obj)
 	if err != nil {
 		return forms.Escape(empty)
 	}
 	label := forms.Escape(text)
-	if rel := s.entryByModel(target); rel != nil {
-		pk := keyOf(reflect.ValueOf(obj).Elem(), target.PrimaryKey())
+	if rel := s.entryByModel(m); rel != nil {
+		pk := keyOf(reflect.ValueOf(obj).Elem(), m.PrimaryKey())
 		return `<a href="` + forms.Escape(s.changeURL(rel, pk)) + `">` + label + `</a>`
 	}
 	return linebreaksbr(label)

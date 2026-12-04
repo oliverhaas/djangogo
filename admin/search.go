@@ -3,6 +3,7 @@ package admin
 import (
 	"encoding/json"
 	"math"
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -10,6 +11,31 @@ import (
 
 	"github.com/oliverhaas/djangogo/orm"
 )
+
+// SearchResult is the search of the changelist and of the autocomplete view,
+// the value that ModelAdmin.GetSearchResults receives and returns.
+type SearchResult struct {
+	// Cond is the condition that the rows must meet.
+	Cond orm.Cond
+	// Apply reports whether Cond filters the rows. It is false for an empty
+	// search term and without search fields.
+	Apply bool
+	// MayHaveDuplicates makes the query select distinct rows, as a search
+	// across a multi-valued relation does.
+	MayHaveDuplicates bool
+}
+
+// searchResults returns the search of term for the changelist and the
+// autocomplete view: the one that searchFields gives, passed through
+// ModelAdmin.GetSearchResults.
+func (e *entry) searchResults(r *http.Request, searchFields []string, term string) SearchResult {
+	cond, dups, ok := buildSearchCond(e.model, searchFields, term)
+	res := SearchResult{Cond: cond, Apply: ok, MayHaveDuplicates: dups}
+	if e.admin.GetSearchResults != nil {
+		res = e.admin.GetSearchResults(r, term, res)
+	}
+	return res
+}
 
 // searchSpec is one compiled entry of ModelAdmin.SearchFields.
 type searchSpec struct {

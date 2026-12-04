@@ -592,6 +592,10 @@ type ModelAdmin struct {
 	GetListSelectRelated func(r *http.Request) []string
 	// GetSearchFields dynamically returns the search_fields for r.
 	GetSearchFields func(r *http.Request) []string
+	// GetSearchResults returns the search of searchTerm for the changelist
+	// and the autocomplete view in place of defaults, the search that the
+	// search fields give (Django's get_search_results).
+	GetSearchResults func(r *http.Request, searchTerm string, defaults SearchResult) SearchResult
 	// GetOrdering dynamically returns the default ordering for r.
 	GetOrdering func(r *http.Request) []string
 	// GetPaginator returns the paginator of the changelist rows list for r

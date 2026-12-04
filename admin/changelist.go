@@ -393,12 +393,12 @@ func (s *AdminSite) buildChangeList(r *http.Request, e *entry, actions []Action)
 	spec.filters = append(spec.filters, fr.conds()...)
 
 	// Apply search terms.
-	searchCond, searchDups, hasSearch := buildSearchCond(e.model, searchFields, searchTerm)
-	if hasSearch {
-		spec.filters = append(spec.filters, searchCond)
-		cl.otherConds = append(cl.otherConds, searchCond)
+	search := e.searchResults(r, searchFields, searchTerm)
+	if search.Apply {
+		spec.filters = append(spec.filters, search.Cond)
+		cl.otherConds = append(cl.otherConds, search.Cond)
 	}
-	if searchDups {
+	if search.MayHaveDuplicates {
 		spec.distinct = true
 	}
 
