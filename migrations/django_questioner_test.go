@@ -205,3 +205,6 @@ func TestQuestionerNoChoiceKeyboardInterrupt(t *testing.T) {
 	assertExit(t, err, "Cancelled.", 1)
 	djangotest.AssertEqual(t, prompt.String(), question+"\n 1) a\n 2) b\n 3) c\nSelect an option: ")
 }
+
+// No Go counterpart: tests/migrations/test_questioner.py::QuestionerTests.test_ask_initial_with_disabled_migrations: there is no ask_initial and no MIGRATION_MODULES setting to disable the migrations of an app
+// No Go counterpart: tests/migrations/test_questioner.py::QuestionerHelperMethodsTests.test_questioner_default_no_user_entry: the questioner suggests no default; Django suggests one only for an auto_now_add field, which Go fills with the time of the migration without asking

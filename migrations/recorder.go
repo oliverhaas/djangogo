@@ -22,6 +22,9 @@ const legacyTableName = "djangogo_migrations"
 // of Django's MigrationRecorder.
 type Recorder struct {
 	db *orm.DB
+	// hasTable caches a positive answer of HasTable, as Django does, since
+	// the table is not dropped while a command runs.
+	hasTable bool
 }
 
 // NewRecorder returns a recorder for db.
@@ -43,11 +46,15 @@ func tableExists(ctx context.Context, run sqlRunner, d orm.Dialect, table string
 }
 
 // HasTable reports whether the tracking table exists, under its current or
-// its legacy name.
+// its legacy name. Once it has found the table, it does not query again.
 func (r *Recorder) HasTable(ctx context.Context) (bool, error) {
+	if r.hasTable {
+		return true, nil
+	}
 	for _, name := range []string{TableName, legacyTableName} {
 		ok, err := tableExists(ctx, r.db.SQL(), r.db.Dialect(), name)
 		if err != nil || ok {
+			r.hasTable = ok
 			return ok, err
 		}
 	}
