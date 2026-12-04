@@ -492,18 +492,10 @@ func TestPwdChangeCustomTemplate(t *testing.T) {
 // TODO-PORT: tests/admin_views/test_actions.py::AdminActionsTest.test_media_from_actions_form: ModelAdmin has no ActionForm with its own media
 // TODO-PORT: tests/admin_views/test_autocomplete_view.py::AutocompleteJsonViewTests.test_serialize_result: the autocomplete view has no serialize_result hook
 // TODO-PORT: tests/admin_views/tests.py::AdminViewBasicTest.test_display_decorator_with_boolean_and_empty_value: no check rejects a DisplayColumn with both Boolean and EmptyValue (Django raises ValueError)
-// TODO-PORT: tests/admin_views/tests.py::AdminViewBasicTest.test_relation_spanning_filters: the ChapterXtra1 and Book/Promo/Chapter test models are not ported
-// TODO-PORT: tests/admin_views/tests.py::AdminViewBasicTest.test_named_group_field_choices_change_list: the Fabric test model with grouped choices is not ported
-// TODO-PORT: tests/admin_views/tests.py::AdminViewBasicTest.test_named_group_field_choices_filter: the Fabric test model with grouped choices is not ported
-// TODO-PORT: tests/admin_views/tests.py::AdminViewBasicTest.test_disallowed_filtering: the Album owner and Person/WorkHour lookups of the test are not ported
-// TODO-PORT: tests/admin_views/tests.py::AdminViewBasicTest.test_allowed_filtering_15103: the Inquisition leader lookups of the test are not ported
-// TODO-PORT: tests/admin_views/tests.py::AdminViewBasicTest.test_date_hierarchy_empty_queryset: the Answer2 proxy with a date_hierarchy across a relation is not ported
 // TODO-PORT: tests/admin_views/tests.py::AdminCustomTemplateTests.test_change_password_template_helptext_no_id: UserAdmin has no change_password_form option
 // TODO-PORT: tests/admin_views/tests.py::AdminCustomTemplateTests.test_filter_with_custom_template: list filters have no template option
 // TODO-PORT: tests/admin_views/tests.py::AdminViewFormUrlTest.test_change_form_URL_has_correct_value: change_view takes no form_url
 // TODO-PORT: tests/admin_views/tests.py::CustomModelAdminTest.test_custom_admin_site_view: AdminSite has no get_urls hook for extra site views
-// TODO-PORT: tests/admin_views/tests.py::AdminViewUnicodeTest.test_unicode_edit: the Book/Chapter/ChapterXtra1 unicode fixtures are not ported
-// TODO-PORT: tests/admin_views/tests.py::AdminViewUnicodeTest.test_unicode_delete: the Book/Chapter/ChapterXtra1 unicode fixtures are not ported
 // TODO-PORT: tests/admin_views/tests.py::AdminInheritedInlinesTest.test_inline: the Persona/Account inheritance inline models are not ported
 // TODO-PORT: tests/admin_views/tests.py::TestCustomChangeList.test_custom_changelist: ModelAdmin has no get_changelist hook for a ChangeList subclass
 // TODO-PORT: tests/admin_views/tests.py::TestInlineNotEditable.test_GET_parent_add: the Parent/Child inline with a non-editable field is not ported
