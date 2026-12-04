@@ -505,6 +505,65 @@ func (o RemoveIndex) NameFragment() string {
 	return "remove_" + lowerName(o.Model) + "_" + strings.ToLower(o.Name)
 }
 
+// RenameIndex gives a named index of a model a new name, Django's
+// RenameIndex. Django's old_fields form, which names an unnamed
+// index_together index, has no counterpart: Go models have no
+// index_together.
+type RenameIndex struct {
+	Model   string
+	OldName string
+	NewName string
+}
+
+// StateForwards renames the index in the model state.
+func (o RenameIndex) StateForwards(app string, state *ProjectState) error {
+	if o.OldName == "" || o.NewName == "" {
+		return errors.New("migrations: RenameIndex requires OldName and NewName to be set")
+	}
+	ms, err := state.mustModel(app, o.Model)
+	if err != nil {
+		return err
+	}
+	idx, ok := ms.IndexByName(o.OldName)
+	if !ok {
+		return fmt.Errorf("migrations: %s has no index named %q", ms.Label(), o.OldName)
+	}
+	if _, exists := ms.IndexByName(o.NewName); exists && o.NewName != o.OldName {
+		return fmt.Errorf("migrations: %s already has an index named %q", ms.Label(), o.NewName)
+	}
+	idx.Name = o.NewName
+	return nil
+}
+
+// DatabaseForwards renames the index in the database.
+func (o RenameIndex) DatabaseForwards(ctx context.Context, app string, e *SchemaEditor, from, to *ProjectState) error {
+	if !e.allowModel(to, app, o.Model) {
+		return nil
+	}
+	return e.renameIndex(ctx, app, o.Model, from, to, o.OldName, o.NewName)
+}
+
+// DatabaseBackwards gives the index its old name again.
+func (o RenameIndex) DatabaseBackwards(ctx context.Context, app string, e *SchemaEditor, from, to *ProjectState) error {
+	if !e.allowModel(to, app, o.Model) {
+		return nil
+	}
+	return e.renameIndex(ctx, app, o.Model, from, to, o.NewName, o.OldName)
+}
+
+// Describe returns Django's description.
+func (o RenameIndex) Describe() string {
+	return "Rename index " + o.OldName + " on " + o.Model + " to " + o.NewName
+}
+
+// Category marks the operation as an alteration.
+func (RenameIndex) Category() Category { return CategoryAlteration }
+
+// NameFragment returns "rename_<old>_<new>".
+func (o RenameIndex) NameFragment() string {
+	return "rename_" + strings.ToLower(o.OldName) + "_" + strings.ToLower(o.NewName)
+}
+
 // AlterModelTableComment sets the comment of the table of a model (a changed
 // Meta.TableComment), Django's AlterModelTableComment. An empty TableComment
 // removes it. On SQLite, which has no comments, it changes the state only.

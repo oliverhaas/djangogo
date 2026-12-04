@@ -3,6 +3,7 @@ package migrations
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/oliverhaas/djangogo/orm"
 )
@@ -18,6 +19,13 @@ import (
 type RunSQL struct {
 	SQL        []string
 	ReverseSQL []string
+	// Args holds the bind arguments of the statement at the same position in
+	// SQL, Django's (sql, params) pairs. A missing or nil entry runs its
+	// statement without arguments. Write the placeholders as "?": they are
+	// rewritten to the dialect's, as orm.DB.Exec does.
+	Args [][]any
+	// ReverseArgs holds the bind arguments of the statements of ReverseSQL.
+	ReverseArgs [][]any
 	// StateOperations describe the effect of the SQL on the models, so later
 	// migrations see the right state. They change the state only.
 	StateOperations []Operation
@@ -44,7 +52,7 @@ func (o RunSQL) DatabaseForwards(ctx context.Context, app string, e *SchemaEdito
 	if !e.allowMigrate(app, o.Hints) {
 		return nil
 	}
-	return o.run(ctx, e, o.SQL)
+	return o.run(ctx, e, o.SQL, o.Args)
 }
 
 // DatabaseBackwards executes ReverseSQL when the database routers allow it.
@@ -55,16 +63,28 @@ func (o RunSQL) DatabaseBackwards(ctx context.Context, app string, e *SchemaEdit
 	if !e.allowMigrate(app, o.Hints) {
 		return nil
 	}
-	return o.run(ctx, e, o.ReverseSQL)
+	return o.run(ctx, e, o.ReverseSQL, o.ReverseArgs)
 }
 
-// run executes the statements in order.
-func (RunSQL) run(ctx context.Context, e *SchemaEditor, stmts []string) error {
-	for _, s := range stmts {
+// run executes the statements in order, each with its arguments. More
+// argument lists than statements is a mistake in the migration, the
+// counterpart of Django's "Expected a 2-tuple" error.
+func (RunSQL) run(ctx context.Context, e *SchemaEditor, stmts []string, args [][]any) error {
+	if len(args) > len(stmts) {
+		return fmt.Errorf("migrations: RunSQL has %d argument lists for %d statements", len(args), len(stmts))
+	}
+	for i, s := range stmts {
 		if s == "" {
 			continue
 		}
-		if err := e.Execute(ctx, s); err != nil {
+		var a []any
+		if i < len(args) {
+			a = args[i]
+		}
+		if len(a) > 0 && e.base != nil {
+			s = e.base.Rebind(s)
+		}
+		if err := e.Execute(ctx, s, a...); err != nil {
 			return err
 		}
 	}

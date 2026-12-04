@@ -318,6 +318,8 @@ func (w *writer) operation(op Operation) (string, error) {
 		fmt.Fprintf(&b, "migrations.AddIndex{\nModel: %q,\nIndex: migrations.Index{%s},\n}", o.Model, parts)
 	case RemoveIndex:
 		fmt.Fprintf(&b, "migrations.RemoveIndex{Model: %q, Name: %q}", o.Model, o.Name)
+	case RenameIndex:
+		fmt.Fprintf(&b, "migrations.RenameIndex{Model: %q, OldName: %q, NewName: %q}", o.Model, o.OldName, o.NewName)
 	case AddConstraint:
 		src, err := w.constraint(o.Constraint)
 		if err != nil {
@@ -368,6 +370,19 @@ func (w *writer) operation(op Operation) (string, error) {
 		// An empty list means "nothing to undo", a missing one "irreversible".
 		if o.ReverseSQL != nil {
 			fmt.Fprintf(&b, "ReverseSQL: %s,\n", stringList(o.ReverseSQL))
+		}
+		for _, part := range []struct {
+			name string
+			args [][]any
+		}{{"Args", o.Args}, {"ReverseArgs", o.ReverseArgs}} {
+			if len(part.args) == 0 {
+				continue
+			}
+			src, err := argLists(part.args)
+			if err != nil {
+				return "", err
+			}
+			fmt.Fprintf(&b, "%s: %s,\n", part.name, src)
 		}
 		if len(o.StateOperations) > 0 {
 			ops, err := w.operations(o.StateOperations)
@@ -531,6 +546,44 @@ func literal(v any) string {
 		return strconv.Quote(x)
 	}
 	return fmt.Sprintf("%#v", v)
+}
+
+// argLists renders the Args or ReverseArgs of a RunSQL. An argument is nil,
+// a bool, a string, an int, an int64 or a float64, written with its type so
+// that the value read back from the file is the same.
+func argLists(lists [][]any) (string, error) {
+	var b strings.Builder
+	b.WriteString("[][]any{")
+	for i, list := range lists {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		if list == nil {
+			b.WriteString("nil")
+			continue
+		}
+		b.WriteString("{")
+		for j, v := range list {
+			if j > 0 {
+				b.WriteString(", ")
+			}
+			switch x := v.(type) {
+			case nil:
+				b.WriteString("nil")
+			case bool, string, int:
+				fmt.Fprintf(&b, "%#v", x)
+			case int64:
+				fmt.Fprintf(&b, "int64(%d)", x)
+			case float64:
+				fmt.Fprintf(&b, "float64(%s)", strconv.FormatFloat(x, 'g', -1, 64))
+			default:
+				return "", fmt.Errorf("%w: RunSQL argument of type %T", ErrNotSerializable, x)
+			}
+		}
+		b.WriteString("}")
+	}
+	b.WriteString("}")
+	return b.String(), nil
 }
 
 // hints writes the Hints line of RunSQL and RunGo, with the keys in order.

@@ -887,6 +887,38 @@ func (e *SchemaEditor) addIndex(ctx context.Context, state *ProjectState, ms *Mo
 	return e.Execute(ctx, stmt)
 }
 
+// renameIndex renames the index oldName of the model app.model, as defined in
+// from, to newName, as defined in to. PostgreSQL renames it in place. SQLite
+// cannot rename an index, so it drops the old one and creates the new one,
+// as Django does when the database lacks can_rename_index.
+func (e *SchemaEditor) renameIndex(ctx context.Context, app, model string, from, to *ProjectState, oldName, newName string) error {
+	fromMS, err := from.mustModel(app, model)
+	if err != nil {
+		return err
+	}
+	if _, ok := fromMS.IndexByName(oldName); !ok {
+		return fmt.Errorf("migrations: %s has no index named %q", fromMS.Label(), oldName)
+	}
+	if oldName == newName {
+		return nil
+	}
+	toMS, err := to.mustModel(app, model)
+	if err != nil {
+		return err
+	}
+	idx, ok := toMS.IndexByName(newName)
+	if !ok {
+		return fmt.Errorf("migrations: %s has no index named %q", toMS.Label(), newName)
+	}
+	if e.isSQLite() {
+		if err := e.removeIndex(ctx, oldName); err != nil {
+			return err
+		}
+		return e.addIndex(ctx, to, toMS, *idx)
+	}
+	return e.Execute(ctx, "ALTER INDEX "+e.q(oldName)+" RENAME TO "+e.q(newName))
+}
+
 // removeIndex drops a named index.
 func (e *SchemaEditor) removeIndex(ctx context.Context, name string) error {
 	return e.Execute(ctx, e.dropIndexSQL(name))

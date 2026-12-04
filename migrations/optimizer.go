@@ -2,6 +2,7 @@ package migrations
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/oliverhaas/djangogo/orm"
 )
@@ -163,8 +164,23 @@ func reduce(op, other Operation, app string) ([]Operation, int) {
 		return through(!referencesField(other, o.Model, o.OldName, app) &&
 			!referencesField(other, o.Model, o.NewName, app))
 	case AddIndex:
-		if x, ok := other.(RemoveIndex); ok && x.Model == o.Model && x.Name == o.Index.Name {
-			return nil, reduceReplaced
+		switch x := other.(type) {
+		case RemoveIndex:
+			if x.Model == o.Model && x.Name == o.Index.Name {
+				return nil, reduceReplaced
+			}
+		case RenameIndex:
+			if x.Model == o.Model && x.OldName == o.Index.Name {
+				idx := cloneIndex(o.Index)
+				idx.Name = x.NewName
+				return []Operation{AddIndex{Model: o.Model, Index: idx}}, reduceReplaced
+			}
+		}
+	case RenameIndex:
+		// Two renames in a row become one, Django's RenameIndex.reduce.
+		if x, ok := other.(RenameIndex); ok && x.Model == o.Model && x.OldName != "" &&
+			strings.EqualFold(o.NewName, x.OldName) {
+			return []Operation{RenameIndex{Model: o.Model, OldName: o.OldName, NewName: x.NewName}}, reduceReplaced
 		}
 	case AddConstraint:
 		switch x := other.(type) {
