@@ -27,7 +27,8 @@ type Problem struct {
 // A problem is reported for: a SessionEngine other than SessionEngineDB,
 // SessionEngineFile and SessionEngineSignedCookies; a MessageStorage other than
 // MessageStorageFallback, MessageStorageCookie and MessageStorageSession; a
-// SessionCookieSameSite or CSRFCookieSameSite
+// StaticFilesStorage other than StaticFilesStorageStatic and
+// StaticFilesStorageManifest; a SessionCookieSameSite or CSRFCookieSameSite
 // other than "Lax", "Strict", "None" (in any letter case) or the empty string,
 // which sends no attribute; a database whose driver NormalizeDriver does not
 // know; a TimeZone that Location cannot load; a StaticURL or a MediaURL that
@@ -72,6 +73,12 @@ func (s *Settings) Validate() []Problem {
 	default:
 		v.addf("MESSAGE_STORAGE", "The MESSAGE_STORAGE setting must be %q, %q or %q, but is %q.",
 			MessageStorageFallback, MessageStorageCookie, MessageStorageSession, c.MessageStorage)
+	}
+	switch c.StaticFilesStorage {
+	case StaticFilesStorageStatic, StaticFilesStorageManifest:
+	default:
+		v.addf("STATICFILES_STORAGE", "The STATICFILES_STORAGE setting must be %q or %q, but is %q.",
+			StaticFilesStorageStatic, StaticFilesStorageManifest, c.StaticFilesStorage)
 	}
 	v.notNegative("SESSION_COOKIE_AGE", int64(c.SessionCookieAge))
 	v.sameSite("SESSION_COOKIE_SAMESITE", c.SessionCookieSameSite)

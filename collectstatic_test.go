@@ -38,6 +38,13 @@ func writeStaticFile(t *testing.T, path, content string) {
 // application is answer.
 func newStaticFixture(t *testing.T, withRoot bool, answer string) *staticFixture {
 	t.Helper()
+	return newStaticFixtureWith(t, withRoot, answer, nil)
+}
+
+// newStaticFixtureWith is newStaticFixture with change applied to the
+// settings before New, for the tests of one setting.
+func newStaticFixtureWith(t *testing.T, withRoot bool, answer string, change func(*conf.Settings)) *staticFixture {
+	t.Helper()
 	f := &staticFixture{src: t.TempDir(), out: &bytes.Buffer{}, errb: &bytes.Buffer{}}
 	writeStaticFile(t, filepath.Join(f.src, "test", "file.txt"), "In STATICFILES_DIRS directory.\n")
 	writeStaticFile(t, filepath.Join(f.src, "test", "other.css"), "body {}\n")
@@ -48,6 +55,9 @@ func newStaticFixture(t *testing.T, withRoot bool, answer string) *staticFixture
 			t.Fatal(err)
 		}
 		s.StaticRoot = f.root
+	}
+	if change != nil {
+		change(&s)
 	}
 	app, err := djangogo.New(s)
 	if err != nil {

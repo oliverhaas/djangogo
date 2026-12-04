@@ -68,6 +68,13 @@ type Application struct {
 	// apps, in this order (Django's FileSystemFinder, then
 	// AppDirectoriesFinder).
 	Static *staticfiles.Finder
+	// StaticManifest maps the static files to their hashed copies in
+	// Settings.StaticRoot when Settings.StaticFilesStorage is
+	// conf.StaticFilesStorageManifest (Django's ManifestStaticFilesStorage),
+	// and is nil otherwise or without a StaticRoot. New loads it from the
+	// manifest file and, unless Settings.Debug is on, makes {% static %}
+	// resolve its names; collectstatic updates it in place.
+	StaticManifest *staticfiles.Manifest
 	// stack is the default middleware stack, outermost first, project the
 	// middleware added with Use, and root the handler they wrap.
 	stack, project []func(http.Handler) http.Handler
@@ -369,6 +376,7 @@ func (a *Application) start() error {
 	a.Checks = checks.Default.Clone()
 	a.Checks.Add(a.Apps.Checks()...)
 	a.Static = a.staticFinder()
+	a.StaticManifest = a.staticManifest()
 	return a.buildHandler()
 }
 
@@ -422,6 +430,37 @@ func (a *Application) staticFinder() *staticfiles.Finder {
 		sources = append(sources, staticfiles.Source{Name: "admin", FS: admin.StaticFS()})
 	}
 	return staticfiles.NewFinder(sources...)
+}
+
+// staticManifest loads the manifest of the hashed static files when the
+// manifest storage is configured and makes {% static %} resolve its names,
+// as Django's static tag asks the storage of STORAGES["staticfiles"]. Under
+// Debug, Django's storage returns the plain names, so {% static %} keeps its
+// default then. A manifest file that does not load makes {% static %} fail
+// with its error, as Django's storage fails on first use, until a
+// collectstatic run of this application saves a new one; the other commands,
+// collectstatic among them, still run.
+func (a *Application) staticManifest() *staticfiles.Manifest {
+	s := a.Settings
+	if s.StaticFilesStorage != conf.StaticFilesStorageManifest || s.StaticRoot == "" {
+		return nil
+	}
+	m := staticfiles.NewManifest(s.StaticRoot, s.StaticURL)
+	url := m.URL
+	if err := m.Load(); err != nil {
+		url = func(name string) (string, error) {
+			// Load leaves the hash empty and Save sets it.
+			if m.Hash() == "" {
+				return "", err
+			}
+			return m.URL(name)
+		}
+	}
+	if !s.Debug {
+		// Like StaticBase, the function is global to the templates package.
+		templates.SetStaticURLFunc(url)
+	}
+	return m
 }
 
 // buildHandler builds the router and the default middleware stack and

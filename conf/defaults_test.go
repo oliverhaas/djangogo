@@ -34,11 +34,12 @@ var djangoDefaults = map[string]any{
 	"TIME_ZONE": "UTC", // differs: "America/Chicago"
 	"USE_TZ":    true,
 
-	"STATIC_URL":       "/static/", // differs: None
-	"STATIC_ROOT":      "",
-	"STATICFILES_DIRS": []string(nil),
-	"MEDIA_ROOT":       "",
-	"MEDIA_URL":        "",
+	"STATIC_URL":          "/static/", // differs: None
+	"STATIC_ROOT":         "",
+	"STATICFILES_DIRS":    []string(nil),
+	"STATICFILES_STORAGE": "static", // differs: STORAGES["staticfiles"] "django.contrib.staticfiles.storage.StaticFilesStorage"
+	"MEDIA_ROOT":          "",
+	"MEDIA_URL":           "",
 
 	"FILE_UPLOAD_PERMISSIONS":           fs.FileMode(0o644),
 	"FILE_UPLOAD_DIRECTORY_PERMISSIONS": fs.FileMode(0),

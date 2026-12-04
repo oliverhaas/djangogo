@@ -115,6 +115,19 @@ func TestValidate(t *testing.T) {
 			}},
 		},
 
+		{name: "manifest static files storage", change: func(s *conf.Settings) { s.StaticFilesStorage = conf.StaticFilesStorageManifest }},
+		{
+			name: "Django's dotted path of a static files storage",
+			change: func(s *conf.Settings) {
+				s.StaticFilesStorage = "django.contrib.staticfiles.storage.ManifestStaticFilesStorage"
+			},
+			want: []conf.Problem{{
+				Setting: "STATICFILES_STORAGE",
+				Msg: `The STATICFILES_STORAGE setting must be "static" or "manifest", ` +
+					`but is "django.contrib.staticfiles.storage.ManifestStaticFilesStorage".`,
+			}},
+		},
+
 		{name: "cookie message storage", change: func(s *conf.Settings) { s.MessageStorage = conf.MessageStorageCookie }},
 		{name: "session message storage", change: func(s *conf.Settings) { s.MessageStorage = conf.MessageStorageSession }},
 		{
@@ -266,6 +279,7 @@ func TestValidateReportsEveryProblem(t *testing.T) {
 	s.MediaURL = "media"
 	s.SessionEngine = "cache"
 	s.MessageStorage = "cache"
+	s.StaticFilesStorage = "cache"
 	s.SessionCookieAge = -1
 	s.SessionCookieSameSite = "Loose"
 	s.CSRFTrustedOrigins = []string{"example.com"}
@@ -281,8 +295,8 @@ func TestValidateReportsEveryProblem(t *testing.T) {
 		settings = append(settings, problem.Setting)
 	}
 	djangotest.AssertEqual(t, settings, []string{
-		"PORT", "DATABASES", "TIME_ZONE", "STATIC_URL", "MEDIA_URL", "SESSION_ENGINE", "MESSAGE_STORAGE", "SESSION_COOKIE_AGE",
-		"SESSION_COOKIE_SAMESITE", "CSRF_TRUSTED_ORIGINS", "CSRF_COOKIE_AGE", "CSRF_COOKIE_SAMESITE",
+		"PORT", "DATABASES", "TIME_ZONE", "STATIC_URL", "MEDIA_URL", "SESSION_ENGINE", "MESSAGE_STORAGE", "STATICFILES_STORAGE",
+		"SESSION_COOKIE_AGE", "SESSION_COOKIE_SAMESITE", "CSRF_TRUSTED_ORIGINS", "CSRF_COOKIE_AGE", "CSRF_COOKIE_SAMESITE",
 		"SECURE_HSTS_SECONDS", "SECURE_PROXY_SSL_HEADER", "X_FRAME_OPTIONS",
 	})
 }

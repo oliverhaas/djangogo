@@ -10,14 +10,10 @@ import (
 // The tests in this file are ports of TestInteractiveMessages and of the
 // command-level tests of TestFindStatic in Django's
 // tests/staticfiles_tests/test_management.py. The input of the application
-// replaces Django's mock of input().
-//
-// Not applicable: TestConfiguration.test_local_storage_detection_helper
-// (Django storage classes), TestConfiguration.test_collectstatis_check
-// (STATICFILES_DIRS is a []string here, so "not a tuple or list" cannot
-// occur), TestConfiguration.test_location_empty (ported at package level and
-// covered by TestCollectstaticWithoutStaticRoot) and
-// TestCollectionHelpSubcommand (settings files and admin scripts).
+// replaces Django's mock of input(). The tests with the manifest storage and
+// TestCollectionHelpSubcommand are in django_staticfiles_manifest_test.go;
+// the other tests of test_management.py, and the ones without a Go
+// counterpart, are in the staticfiles package.
 
 const (
 	overwriteWarningMsg = "This will overwrite existing files!"

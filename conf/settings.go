@@ -34,6 +34,19 @@ const (
 	MessageStorageSession = "session"
 )
 
+// Static file storages accepted by Settings.StaticFilesStorage.
+const (
+	// StaticFilesStorageStatic copies the static files into StaticRoot as
+	// they are (Django's default,
+	// django.contrib.staticfiles.storage.StaticFilesStorage).
+	StaticFilesStorageStatic = "static"
+	// StaticFilesStorageManifest also writes a copy of each file with the
+	// hash of its content in the name and a manifest of the names, which
+	// {% static %} then resolves
+	// (django.contrib.staticfiles.storage.ManifestStaticFilesStorage).
+	StaticFilesStorageManifest = "manifest"
+)
+
 // DefaultDatabaseAlias is the alias of the database used when none is named
 // (Django's DEFAULT_DB_ALIAS).
 const DefaultDatabaseAlias = "default"
@@ -105,6 +118,14 @@ type Settings struct {
 	// StaticFilesDirs lists extra directories searched for static files
 	// before the apps' own (STATICFILES_DIRS).
 	StaticFilesDirs []string `env:"STATICFILES_DIRS"`
+	// StaticFilesStorage selects how collectstatic stores the static files:
+	// StaticFilesStorageStatic (default) or StaticFilesStorageManifest (the
+	// BACKEND of STORAGES["staticfiles"]). With the manifest storage,
+	// collectstatic post-processes the files unless --no-post-process is
+	// given, and the application loads the manifest of StaticRoot at startup
+	// so that {% static %} writes the hashed names, except under Debug, where
+	// Django's storage writes the plain ones.
+	StaticFilesStorage string `env:"STATICFILES_STORAGE"`
 	// MediaRoot is the directory of the files that the default file storage
 	// keeps, such as uploads (MEDIA_ROOT). Empty means the current directory.
 	MediaRoot string `env:"MEDIA_ROOT"`

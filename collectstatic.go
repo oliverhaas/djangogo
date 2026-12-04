@@ -12,6 +12,8 @@ import (
 	"strings"
 
 	"github.com/oliverhaas/djangogo/checks"
+	"github.com/oliverhaas/djangogo/conf"
+	"github.com/oliverhaas/djangogo/files"
 	"github.com/oliverhaas/djangogo/manage"
 	"github.com/oliverhaas/djangogo/staticfiles"
 )
@@ -19,8 +21,11 @@ import (
 // collectstaticCommand is Django's collectstatic: it copies the static files
 // of Settings.StaticFilesDirs and of the apps into Settings.StaticRoot, or
 // with --link links the files of Settings.StaticFilesDirs and copies the
-// embedded files of the apps. There is no post-processing: --no-post-process
-// is accepted and does nothing.
+// embedded files of the apps. With the manifest storage
+// (Settings.StaticFilesStorage) it then post-processes the files, unless
+// --no-post-process is given. Copies and new directories take the modes of
+// FILE_UPLOAD_PERMISSIONS and FILE_UPLOAD_DIRECTORY_PERMISSIONS, as Django's
+// StaticFilesStorage gives them.
 type collectstaticCommand struct {
 	app *Application
 
@@ -81,6 +86,11 @@ func (c *collectstaticCommand) Run(_ []string) error {
 		}
 	}
 
+	var manifest *staticfiles.Manifest
+	if !c.noPostProcess {
+		manifest = c.manifest(root)
+	}
+	cfg := files.CurrentConfig()
 	result, err := staticfiles.Collect(a.Static, staticfiles.CollectOptions{
 		Root:            root,
 		Clear:           c.clear,
@@ -90,6 +100,10 @@ func (c *collectstaticCommand) Run(_ []string) error {
 		NoDefaultIgnore: c.noDefaultIgnore,
 		Verbosity:       int(c.verbosity),
 		Out:             a.out(),
+		ErrOut:          a.errOut(),
+		Manifest:        manifest,
+		FileMode:        cfg.FileUploadPermissions,
+		DirMode:         cfg.FileUploadDirectoryPermissions,
 	})
 	if err != nil {
 		return manage.Errorf("%w", err)
@@ -98,6 +112,22 @@ func (c *collectstaticCommand) Run(_ []string) error {
 		_, _ = fmt.Fprintf(a.out(), "\n%s\n", result.Summary(root))
 	}
 	return nil
+}
+
+// manifest returns the manifest to post-process into, nil without the
+// manifest storage. It is Application.StaticManifest, so {% static %}
+// resolves the new names at once, unless StaticRoot changed after New.
+func (c *collectstaticCommand) manifest(root string) *staticfiles.Manifest {
+	s := c.app.Settings
+	if s.StaticFilesStorage != conf.StaticFilesStorageManifest {
+		return nil
+	}
+	if m := c.app.StaticManifest; m != nil {
+		if abs, err := filepath.Abs(m.Root); err == nil && abs == root {
+			return m
+		}
+	}
+	return staticfiles.NewManifest(root, s.StaticURL)
 }
 
 // confirm asks Django's question before files in root are overwritten or

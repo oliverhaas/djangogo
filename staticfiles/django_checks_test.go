@@ -20,9 +20,9 @@ import (
 // No Go counterpart: tests/staticfiles_tests/test_checks.py::FindersCheckTests.test_check_finders: there is no system check framework that collects the checks of the finders.
 // No Go counterpart: tests/staticfiles_tests/test_checks.py::FindersCheckTests.test_no_errors_with_test_settings: there is no system check framework to run.
 // No Go counterpart: tests/staticfiles_tests/test_checks.py::FindersCheckTests.test_dirs_not_tuple_or_list: it sets STATICFILES_DIRS to a string, a wrong Python type that a []Source cannot hold.
-// No Go counterpart: tests/staticfiles_tests/test_checks.py::StoragesCheckTests.test_error_empty_storages: there is no STORAGES setting; the caller passes the static root to Collect.
-// No Go counterpart: tests/staticfiles_tests/test_checks.py::StoragesCheckTests.test_error_missing_staticfiles: there is no STORAGES setting; the caller passes the static root to Collect.
-// No Go counterpart: tests/staticfiles_tests/test_checks.py::StoragesCheckTests.test_staticfiles_no_errors: there is no STORAGES setting; the caller passes the static root to Collect.
+// No Go counterpart: tests/staticfiles_tests/test_checks.py::StoragesCheckTests.test_error_empty_storages: there is no STORAGES map; conf.Settings.StaticFilesStorage names one storage, has a default, and conf.Validate rejects an empty name.
+// No Go counterpart: tests/staticfiles_tests/test_checks.py::StoragesCheckTests.test_error_missing_staticfiles: there is no STORAGES map whose "staticfiles" entry could be missing; conf.Settings.StaticFilesStorage always names one.
+// No Go counterpart: tests/staticfiles_tests/test_checks.py::StoragesCheckTests.test_staticfiles_no_errors: there is no STORAGES map to check; conf.Validate accepts the default StaticFilesStorage.
 
 // staticRootError is the text of Django's check staticfiles.E002.
 const staticRootError = "The STATICFILES_DIRS setting should not contain the STATIC_ROOT setting."

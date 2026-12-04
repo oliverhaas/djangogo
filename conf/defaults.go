@@ -32,6 +32,9 @@ const (
 //     "django.contrib.sessions.backends.db".
 //   - MessageStorage is MessageStorageFallback, the short name of
 //     "django.contrib.messages.storage.fallback.FallbackStorage".
+//   - StaticFilesStorage is StaticFilesStorageStatic, the short name of
+//     "django.contrib.staticfiles.storage.StaticFilesStorage", the BACKEND
+//     of Django's STORAGES["staticfiles"].
 //   - EmailBackend is "smtp", the short name of
 //     "django.core.mail.backends.smtp.EmailBackend".
 //   - Database has the driver "sqlite" and no DSN; Django's DATABASES is empty.
@@ -47,6 +50,7 @@ func Defaults() Settings {
 		UseTZ:     true,
 
 		StaticURL:                 "/static/",
+		StaticFilesStorage:        StaticFilesStorageStatic,
 		FileUploadPermissions:     0o644,
 		DataUploadMaxMemorySize:   2621440,
 		DataUploadMaxNumberFields: 1000,

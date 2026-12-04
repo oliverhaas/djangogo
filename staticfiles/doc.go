@@ -23,6 +23,7 @@
 //	static(MEDIA_URL, document_root=MEDIA_ROOT)    urls.Static(mediaURL, staticfiles.Serve(mediaRoot), debug)
 //	manage.py collectstatic                        staticfiles.Collect(finder, options)
 //	manage.py findstatic                           staticfiles.FindStaticOutput(finder, ...)
+//	STORAGES["staticfiles"]                        conf.Settings.StaticFilesStorage (STATICFILES_STORAGE), "static" or "manifest"
 //	ManifestStaticFilesStorage                     staticfiles.NewManifest(root, staticURL), set as CollectOptions.Manifest
 //	collectstatic --no-post-process                CollectOptions.Manifest left nil
 //	staticfiles_storage.url(name), {% static %}    manifest.URL(name), templates.SetStaticURLFunc(manifest.URL)
@@ -34,6 +35,17 @@
 //	support_js_module_import_aggregation           append staticfiles.JSModulePatterns to Manifest.Patterns
 //	manifest_storage                               Manifest.Dir
 //	FILE_UPLOAD_PERMISSIONS and ..._DIRECTORY_...  CollectOptions.FileMode, CollectOptions.DirMode
+//
+// An application built with djangogo.New wires this from its settings. With
+// STATICFILES_STORAGE set to "manifest" (conf.StaticFilesStorageManifest),
+// New loads the manifest of STATIC_ROOT as Application.StaticManifest and,
+// unless DEBUG is on, passes its URL method to templates.SetStaticURLFunc, as
+// Django's ManifestStaticFilesStorage returns the plain names under DEBUG. Its
+// collectstatic command post-processes into that manifest unless
+// --no-post-process is given, so {% static %} writes the new names at once.
+// The command takes FileMode and DirMode from FILE_UPLOAD_PERMISSIONS and
+// FILE_UPLOAD_DIRECTORY_PERMISSIONS and writes the failures of
+// post-processing to its stderr.
 //
 // A source is an fs.FS, so an app can embed its static files in the binary. A
 // directory on disk is a source with a Root, which is what lets the output
