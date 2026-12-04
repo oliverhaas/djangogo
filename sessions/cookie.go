@@ -56,9 +56,14 @@ func (s *SignedCookieStore) Encode(_ context.Context, sess *Session) (string, er
 		return "", err
 	}
 	sess.stale = nil
-	signed := base64.RawURLEncoding.EncodeToString(raw) + "." + strconv.FormatInt(time.Now().Unix(), 10)
+	return s.signPayload(raw), nil
+}
+
+// signPayload returns the cookie value that carries payload, signed now.
+func (s *SignedCookieStore) signPayload(payload []byte) string {
+	signed := base64.RawURLEncoding.EncodeToString(payload) + "." + strconv.FormatInt(time.Now().Unix(), 10)
 	mac := sign(s.secret, signed)
-	return signed + "." + base64.RawURLEncoding.EncodeToString(mac), nil
+	return signed + "." + base64.RawURLEncoding.EncodeToString(mac)
 }
 
 // Decode checks the signature and the age of a cookie value and returns its

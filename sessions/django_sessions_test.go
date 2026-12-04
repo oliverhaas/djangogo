@@ -2,8 +2,10 @@ package sessions_test
 
 import (
 	"context"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -157,6 +159,10 @@ func TestPopMissingKey(t *testing.T) {
 	})
 }
 
+// No Go counterpart: tests/sessions_tests/tests.py::SessionTestsMixin.test_pop_default_named_argument:
+// passes the default of pop as a Python keyword argument; TestPopDefault
+// covers the behavior.
+
 // Ported from Django: tests/sessions_tests/tests.py::SessionTestsMixin.test_setdefault
 func TestSetDefault(t *testing.T) {
 	eachStore(t, func(t *testing.T, store sessions.Store) {
@@ -188,6 +194,39 @@ func TestHasKey(t *testing.T) {
 		s = reloaded(t, store, s)
 
 		djangotest.AssertEqual(t, s.Has("some key"), true)
+		djangotest.AssertEqual(t, s.Accessed(), true)
+		djangotest.AssertEqual(t, s.Modified(), false)
+	})
+}
+
+// Go: Data stands for Django's values, and a number comes back from JSON as
+// a float64.
+//
+// Ported from Django: tests/sessions_tests/tests.py::SessionTestsMixin.test_values
+func TestValues(t *testing.T) {
+	eachStore(t, func(t *testing.T, store sessions.Store) {
+		s := store.New()
+		djangotest.AssertEqual(t, slices.Collect(maps.Values(s.Data())), []any(nil))
+		djangotest.AssertEqual(t, s.Accessed(), true)
+		s.Set("some key", 1)
+		s = reloaded(t, store, s)
+
+		djangotest.AssertEqual(t, slices.Collect(maps.Values(s.Data())), []any{float64(1)})
+		djangotest.AssertEqual(t, s.Accessed(), true)
+		djangotest.AssertEqual(t, s.Modified(), false)
+	})
+}
+
+// Go: Data stands for Django's keys.
+//
+// Ported from Django: tests/sessions_tests/tests.py::SessionTestsMixin.test_keys
+func TestKeys(t *testing.T) {
+	eachStore(t, func(t *testing.T, store sessions.Store) {
+		s := store.New()
+		s.Set("x", 1)
+		s = reloaded(t, store, s)
+
+		djangotest.AssertEqual(t, slices.Collect(maps.Keys(s.Data())), []string{"x"})
 		djangotest.AssertEqual(t, s.Accessed(), true)
 		djangotest.AssertEqual(t, s.Modified(), false)
 	})
@@ -348,6 +387,37 @@ func TestSessionKeyTooShortInvalid(t *testing.T) {
 	})
 }
 
+// Go: the key comes from the cookie, and a store takes it over only when it
+// holds a session under it, so the session is stored first. The signed-cookie
+// store has no keys.
+//
+// Ported from Django: tests/sessions_tests/tests.py::SessionTestsMixin.test_session_key_valid_string_saved
+//
+// Strings of length 8 and up are accepted and stored.
+func TestSessionKeyValidStringSaved(t *testing.T) {
+	eachDBStore(t, func(t *testing.T, store *sessions.DBStore, db *orm.DB) {
+		rec := sessions.Record{SessionKey: "12345678", SessionData: "{}", ExpireDate: time.Now().Add(time.Hour)}
+		if err := orm.Query[sessions.Record](db).Create(context.Background(), &rec); err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+		djangotest.AssertEqual(t, load(t, store, "12345678").Key(), "12345678")
+	})
+	t.Run("file", func(t *testing.T) {
+		dir := t.TempDir()
+		store, err := sessions.NewFileStore(dir, "sessionid")
+		if err != nil {
+			t.Fatalf("NewFileStore: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "sessionid12345678"), []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, load(t, store, "12345678").Key(), "12345678")
+	})
+}
+
+// No Go counterpart: tests/sessions_tests/tests.py::SessionTestsMixin.test_session_key_is_read_only:
+// Key has no setter; the compiler rejects an assignment.
+
 // Ported from Django: tests/sessions_tests/tests.py::SessionTestsMixin.test_default_expiry
 func TestDefaultExpiry(t *testing.T) {
 	eachStore(t, func(t *testing.T, store sessions.Store) {
@@ -500,10 +570,29 @@ func TestDecodeFailure(t *testing.T) {
 	})
 }
 
+// Go: the database and file stores keep plain JSON without a signature;
+// TestDecodeFailure covers what they hold. The signed-cookie store gets a
+// value with a valid signature whose payload is not JSON, which Django gets
+// from its TimestampSigner and from a mocked signing.loads.
+//
+// Ported from Django: tests/sessions_tests/tests.py::SessionTestsMixin.test_decode_serializer_exception
+// Ported from Django: tests/sessions_tests/tests.py::CookieSessionTests.test_unpickling_exception
+func TestDecodeSerializerException(t *testing.T) {
+	store := sessions.NewSignedCookieStore([]byte("session-test-secret"))
+	s := store.New()
+	s.Set("x", 1)
+	djangotest.AssertEqual(t, load(t, store, save(t, store, s)).Data(), map[string]any{"x": float64(1)})
+
+	s = load(t, store, sessions.SignCookiePayload(store, []byte("invalid data")))
+	djangotest.AssertEqual(t, s.Data(), map[string]any{})
+	djangotest.AssertEqual(t, s.IsEmpty(), true)
+}
+
 // Django marks this test as an expected failure for the signed-cookie backend,
 // which ignores a custom expiry. The Go cookie store honors it.
 //
 // Ported from Django: tests/sessions_tests/tests.py::SessionTestsMixin.test_actual_expiry
+// Ported from Django: tests/sessions_tests/tests.py::CookieSessionTests.test_actual_expiry
 func TestActualExpiry(t *testing.T) {
 	eachStore(t, func(t *testing.T, store sessions.Store) {
 		s := store.New()
@@ -604,6 +693,30 @@ func TestSessionGetDecoded(t *testing.T) {
 	})
 }
 
+// Go: there is no session manager. The row is changed through
+// orm.Query[Record] with the JSON the store writes, and a session loaded
+// afterwards reads the new values from the row.
+//
+// Ported from Django: tests/sessions_tests/tests.py::DatabaseSessionTests.test_sessionmanager_save
+func TestSessionManagerSave(t *testing.T) {
+	eachDBStore(t, func(t *testing.T, store *sessions.DBStore, db *orm.DB) {
+		ctx := context.Background()
+		// Create a session
+		s := store.New()
+		s.Set("y", 1)
+		key := save(t, store, s)
+
+		// Change it
+		n, err := orm.Query[sessions.Record](db).Filter("session_key", key).Update(ctx, "session_data", `{"y": 2}`)
+		if err != nil {
+			t.Fatalf("Update: %v", err)
+		}
+		djangotest.AssertEqual(t, n, int64(1))
+		v, _ := load(t, store, key).Get("y")
+		djangotest.AssertEqual(t, v, any(float64(2)))
+	})
+}
+
 // The clearsessions command has its own test next to the command. This port
 // covers what the command calls.
 //
@@ -669,3 +782,113 @@ func TestBool(t *testing.T) {
 	keyed.CycleKey()
 	djangotest.AssertEqual(t, keyed.IsEmpty(), false)
 }
+
+// customSessionCookieAge is the cookie age of the custom store of Django's
+// CustomDatabaseSessionTests: one day.
+const customSessionCookieAge = 24 * time.Hour
+
+// Go: Django's custom store overrides get_session_cookie_age. The cookie age
+// is Options.CookieAge of the middleware in Go, so the session under test is
+// the one the middleware hands to a handler.
+//
+// Ported from Django: tests/sessions_tests/tests.py::CustomDatabaseSessionTests.test_default_expiry
+func TestCustomDatabaseSessionDefaultExpiry(t *testing.T) {
+	eachDBStore(t, func(t *testing.T, store *sessions.DBStore, _ *orm.DB) {
+		s := sessionFromMiddleware(t, store, sessions.Options{CookieAge: customSessionCookieAge})
+		djangotest.AssertEqual(t, s.GetExpiryAge(), customSessionCookieAge)
+		s.SetExpiry(0)
+		djangotest.AssertEqual(t, s.GetExpiryAge(), customSessionCookieAge)
+	})
+}
+
+// Go: see TestCustomDatabaseSessionDefaultExpiry.
+//
+// Ported from Django: tests/sessions_tests/tests.py::CustomDatabaseSessionTests.test_custom_expiry_reset
+func TestCustomDatabaseSessionCustomExpiryReset(t *testing.T) {
+	eachDBStore(t, func(t *testing.T, store *sessions.DBStore, _ *orm.DB) {
+		s := sessionFromMiddleware(t, store, sessions.Options{CookieAge: customSessionCookieAge})
+		s.ClearExpiry()
+		s.SetExpiry(10 * time.Second)
+		s.ClearExpiry()
+		djangotest.AssertEqual(t, s.GetExpiryAge(), customSessionCookieAge)
+	})
+}
+
+// TODO-PORT: tests/sessions_tests/tests.py::CustomDatabaseSessionTests.test_extra_session_field: DBStore has no custom session model (Django's AbstractBaseSession, get_model_class and create_model_instance) to store extra columns.
+
+// No Go counterpart: DatabaseSessionWithTimeZoneTests reruns
+// DatabaseSessionTests with USE_TZ = True. The database store keeps every
+// expiry date in UTC, whatever the time zone setting.
+//
+// The async methods of Django's SessionBase have no Go counterpart: a Go
+// handler calls the same methods from any goroutine.
+//
+// No Go counterpart: tests/sessions_tests/tests.py::SessionTestsMixin.test_get_empty_async: async
+// No Go counterpart: tests/sessions_tests/tests.py::SessionTestsMixin.test_store_async: async
+// No Go counterpart: tests/sessions_tests/tests.py::SessionTestsMixin.test_pop_async: async
+// No Go counterpart: tests/sessions_tests/tests.py::SessionTestsMixin.test_pop_default_async: async
+// No Go counterpart: tests/sessions_tests/tests.py::SessionTestsMixin.test_pop_default_named_argument_async: async
+// No Go counterpart: tests/sessions_tests/tests.py::SessionTestsMixin.test_pop_no_default_keyerror_raised_async: async
+// No Go counterpart: tests/sessions_tests/tests.py::SessionTestsMixin.test_setdefault_async: async
+// No Go counterpart: tests/sessions_tests/tests.py::SessionTestsMixin.test_update_async: async
+// No Go counterpart: tests/sessions_tests/tests.py::SessionTestsMixin.test_has_key_async: async
+// No Go counterpart: tests/sessions_tests/tests.py::SessionTestsMixin.test_values_async: async
+// No Go counterpart: tests/sessions_tests/tests.py::SessionTestsMixin.test_keys_async: async
+// No Go counterpart: tests/sessions_tests/tests.py::SessionTestsMixin.test_items_async: async
+// No Go counterpart: tests/sessions_tests/tests.py::SessionTestsMixin.test_save_async: async
+// No Go counterpart: tests/sessions_tests/tests.py::SessionTestsMixin.test_delete_async: async
+// No Go counterpart: tests/sessions_tests/tests.py::SessionTestsMixin.test_flush_async: async
+// No Go counterpart: tests/sessions_tests/tests.py::SessionTestsMixin.test_cycle_async: async
+// No Go counterpart: tests/sessions_tests/tests.py::SessionTestsMixin.test_cycle_with_no_session_cache_async: async
+// No Go counterpart: tests/sessions_tests/tests.py::SessionTestsMixin.test_save_doesnt_clear_data_async: async
+// No Go counterpart: tests/sessions_tests/tests.py::SessionTestsMixin.test_invalid_key_async: async
+// No Go counterpart: tests/sessions_tests/tests.py::SessionTestsMixin.test_default_expiry_async: async
+// No Go counterpart: tests/sessions_tests/tests.py::SessionTestsMixin.test_custom_expiry_seconds_async: async
+// No Go counterpart: tests/sessions_tests/tests.py::SessionTestsMixin.test_custom_expiry_timedelta_async: async
+// No Go counterpart: tests/sessions_tests/tests.py::SessionTestsMixin.test_custom_expiry_datetime_async: async
+// No Go counterpart: tests/sessions_tests/tests.py::SessionTestsMixin.test_custom_expiry_reset_async: async
+// No Go counterpart: tests/sessions_tests/tests.py::SessionTestsMixin.test_get_expire_at_browser_close_async: async
+// No Go counterpart: tests/sessions_tests/tests.py::SessionTestsMixin.test_actual_expiry_async: async
+// No Go counterpart: tests/sessions_tests/tests.py::SessionTestsMixin.test_session_load_does_not_create_record_async: async
+// No Go counterpart: tests/sessions_tests/tests.py::SessionTestsMixin.test_session_asave_does_not_resurrect_session_logged_out_in_other_context: async
+// No Go counterpart: tests/sessions_tests/tests.py::CustomDatabaseSessionTests.test_custom_expiry_reset_async: async
+// No Go counterpart: tests/sessions_tests/tests.py::CustomDatabaseSessionTests.test_default_expiry_async: async
+// No Go counterpart: tests/sessions_tests/tests.py::CookieSessionTests.test_save_async: async
+// No Go counterpart: tests/sessions_tests/tests.py::CookieSessionTests.test_cycle_async: async
+// No Go counterpart: tests/sessions_tests/tests.py::CookieSessionTests.test_actual_expiry_async: async
+// No Go counterpart: tests/sessions_tests/tests.py::CookieSessionTests.test_session_load_does_not_create_record_async: async
+// No Go counterpart: tests/sessions_tests/tests.py::CookieSessionTests.test_session_asave_does_not_resurrect_session_logged_out_in_other_context: async
+// No Go counterpart: tests/sessions_tests/tests.py::SessionBaseTests.test_acreate: async
+// No Go counterpart: tests/sessions_tests/tests.py::SessionBaseTests.test_adelete: async
+// No Go counterpart: tests/sessions_tests/tests.py::SessionBaseTests.test_aexists: async
+// No Go counterpart: tests/sessions_tests/tests.py::SessionBaseTests.test_aload: async
+// No Go counterpart: tests/sessions_tests/tests.py::SessionBaseTests.test_asave: async
+// No Go counterpart: tests/sessions_tests/tests.py::SessionBaseTests.test_atest_cookie: async
+
+// The signed-cookie store runs the tests of SessionTestsMixin as subtests of
+// eachStore. Django replaces some of them with empty tests or skips them for
+// this backend.
+//
+// No Go counterpart: tests/sessions_tests/tests.py::CookieSessionTests.test_save: Django's test is empty; the cookie store has no exists
+// No Go counterpart: tests/sessions_tests/tests.py::CookieSessionTests.test_cycle: Django's test is empty; a signed cookie cannot be invalidated
+// No Go counterpart: tests/sessions_tests/tests.py::CookieSessionTests.test_session_load_does_not_create_record: skipped in Django; the cookie store has no external store
+// No Go counterpart: tests/sessions_tests/tests.py::CookieSessionTests.test_session_save_does_not_resurrect_session_logged_out_in_other_context: skipped in Django; the cookie store cannot be queried
+
+// No Go counterpart: tests/sessions_tests/tests.py::SessionBaseTests.test_create: NotImplementedError of an abstract method; Store is an interface the compiler checks
+// No Go counterpart: tests/sessions_tests/tests.py::SessionBaseTests.test_delete: NotImplementedError of an abstract method; Store is an interface the compiler checks
+// No Go counterpart: tests/sessions_tests/tests.py::SessionBaseTests.test_exists: NotImplementedError of an abstract method; Store is an interface the compiler checks
+// No Go counterpart: tests/sessions_tests/tests.py::SessionBaseTests.test_load: NotImplementedError of an abstract method; Store is an interface the compiler checks
+// No Go counterpart: tests/sessions_tests/tests.py::SessionBaseTests.test_save: NotImplementedError of an abstract method; Store is an interface the compiler checks
+
+// Caching backends are out of scope.
+//
+// No Go counterpart: tests/sessions_tests/tests.py::CacheDBSessionTests.test_exists_searches_cache_first: cache backend
+// No Go counterpart: tests/sessions_tests/tests.py::CacheDBSessionTests.test_load_overlong_key: cache backend
+// No Go counterpart: tests/sessions_tests/tests.py::CacheDBSessionTests.test_non_default_cache: cache backend
+// No Go counterpart: tests/sessions_tests/tests.py::CacheDBSessionTests.test_cache_set_failure_non_fatal: cache backend
+// No Go counterpart: tests/sessions_tests/tests.py::CacheDBSessionTests.test_cache_async_set_failure_non_fatal: cache backend
+// No Go counterpart: tests/sessions_tests/tests.py::CacheSessionTests.test_load_overlong_key: cache backend
+// No Go counterpart: tests/sessions_tests/tests.py::CacheSessionTests.test_default_cache: cache backend
+// No Go counterpart: tests/sessions_tests/tests.py::CacheSessionTests.test_non_default_cache: cache backend
+// No Go counterpart: tests/sessions_tests/tests.py::CacheSessionTests.test_create_and_save: cache backend
+// No Go counterpart: tests/sessions_tests/tests.py::CacheSessionTests.test_create_and_save_async: cache backend

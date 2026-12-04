@@ -237,39 +237,64 @@ func TestChangepasswordMetadata(t *testing.T) {
 	}
 }
 
-// TestClearsessionsDeletesExpired checks that clearsessions deletes the
-// expired rows of the database store and keeps the others.
-func TestClearsessionsDeletesExpired(t *testing.T) {
+// Ported from Django: tests/sessions_tests/tests.py::DatabaseSessionTests.test_clearsessions_command
+//
+// Test clearsessions command for clearing expired sessions.
+func TestDatabaseSessionClearsessionsCommand(t *testing.T) {
 	app := newSuperuserApp(t)
 	ctx := context.Background()
-	now := time.Now().UTC().Truncate(time.Second)
-	for key, expiry := range map[string]time.Time{"old": now.Add(-time.Hour), "new": now.Add(time.Hour)} {
-		if err := orm.Query[sessions.Record](app.DB).Create(ctx, &sessions.Record{SessionKey: key, SessionData: "{}", ExpireDate: expiry}); err != nil {
+	store := sessions.NewDBStore(app.DB)
+	keys := func() []string {
+		rows, err := orm.Query[sessions.Record](app.DB).All(ctx)
+		if err != nil {
 			t.Fatal(err)
 		}
+		out := make([]string, 0, len(rows))
+		for _, r := range rows {
+			out = append(out, r.SessionKey)
+		}
+		return out
+	}
+	if got := keys(); len(got) != 0 {
+		t.Fatalf("sessions at the start = %v, want none", got)
 	}
 
-	if err := (&clearsessionsCommand{app: app}).Run(nil); err != nil {
-		t.Fatalf("clearsessions: %v", err)
-	}
-	rows, err := orm.Query[sessions.Record](app.DB).All(ctx)
+	// One object in the future
+	session := store.New()
+	session.Set("foo", "bar")
+	session.SetExpiry(time.Hour)
+	future, err := store.Encode(ctx, session)
 	if err != nil {
 		t.Fatal(err)
 	}
-	keys := make([]string, 0, len(rows))
-	for _, r := range rows {
-		keys = append(keys, r.SessionKey)
+
+	// One object in the past
+	otherSession := store.New()
+	otherSession.Set("foo", "bar")
+	otherSession.SetExpiry(-time.Hour)
+	if _, err := store.Encode(ctx, otherSession); err != nil {
+		t.Fatal(err)
 	}
-	if len(keys) != 1 || keys[0] != "new" {
-		t.Errorf("sessions after clearsessions = %v, want [new]", keys)
+
+	// Two sessions are in the database before clearsessions...
+	if got := keys(); len(got) != 2 {
+		t.Fatalf("sessions before clearsessions = %v, want 2", got)
+	}
+	if err := app.Execute([]string{"clearsessions"}); err != nil {
+		t.Fatalf("clearsessions: %v", err)
+	}
+	// ... and one is deleted.
+	if got := keys(); len(got) != 1 || got[0] != future {
+		t.Errorf("sessions after clearsessions = %v, want [%s]", got, future)
 	}
 }
 
 // noClearStore is a session store without ClearExpired.
 type noClearStore struct{ sessions.Store }
 
-// TestClearsessionsUnsupportedStore checks Django's message for a session
-// store that cannot clear expired sessions.
+// Go: the engine in the message is the Go type of the store.
+//
+// Ported from Django: tests/sessions_tests/tests.py::ClearSessionsCommandTests.test_clearsessions_unsupported
 func TestClearsessionsUnsupportedStore(t *testing.T) {
 	app := newSuperuserApp(t)
 	err := (&clearsessionsCommand{app: app, store: noClearStore{}}).Run(nil)
