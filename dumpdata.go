@@ -49,6 +49,10 @@ func (*dumpdataCommand) Help() string {
 // Usage names the positional arguments.
 func (*dumpdataCommand) Usage() string { return "[app_label[.ModelName] ...]" }
 
+// CompleteArguments returns the labels of the installed apps for shell
+// completion, as Django completes them for dumpdata.
+func (c *dumpdataCommand) CompleteArguments() []string { return c.app.Apps.Labels() }
+
 // Flags declares Django's options of dumpdata. It resets the values of an
 // earlier run first.
 func (c *dumpdataCommand) Flags(fs *flag.FlagSet) {

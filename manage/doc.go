@@ -24,6 +24,8 @@
 //	execute_from_command_line(sys.argv)    os.Exit(registry.Run(os.Args[1:]))
 //	ManagementUtility.main_help_text       Registry.MainHelp
 //	BaseCommand.print_help                 Registry.CommandHelp
+//	ManagementUtility.autocomplete         Registry.Run with DJANGO_AUTO_COMPLETE set (AutoCompleteEnv)
+//	app labels completed for dumpdata      ArgumentCompleter.CompleteArguments
 //
 // # Differences from Django
 //

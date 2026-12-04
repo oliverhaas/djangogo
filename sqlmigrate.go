@@ -19,6 +19,10 @@ type sqlmigrateCommand struct {
 func (*sqlmigrateCommand) Name() string { return "sqlmigrate" }
 func (*sqlmigrateCommand) Help() string { return "Print the SQL statements of a migration" }
 
+// CompleteArguments returns the labels of the installed apps for shell
+// completion, as Django completes them for sqlmigrate.
+func (c *sqlmigrateCommand) CompleteArguments() []string { return c.app.Apps.Labels() }
+
 func (c *sqlmigrateCommand) Run(args []string) error {
 	app := c.app
 	fs := flag.NewFlagSet("sqlmigrate", flag.ContinueOnError)

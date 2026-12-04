@@ -162,7 +162,14 @@ func (r *Registry) Execute(args []string) error {
 // its source has reported it already. An error that implements
 // interface{ Formatted() string } is printed as that text. Any other error
 // is printed as "error: <msg>".
+//
+// When the environment variable AutoCompleteEnv is set, Run prints the
+// suggestions of a shell completion instead and returns 0, whatever args are
+// (see AutoCompleteEnv).
 func (r *Registry) Run(args []string) int {
+	if r.autocomplete() {
+		return 0
+	}
 	err := r.Execute(args)
 	if err != nil {
 		r.report(err)

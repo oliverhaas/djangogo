@@ -78,6 +78,10 @@ func (*sqlsequenceresetCommand) Help() string {
 // Usage names the positional arguments.
 func (*sqlsequenceresetCommand) Usage() string { return "app_label [app_label ...]" }
 
+// CompleteArguments returns the labels of the installed apps for shell
+// completion, as Django completes them for sqlsequencereset.
+func (c *sqlsequenceresetCommand) CompleteArguments() []string { return c.app.Apps.Labels() }
+
 // Flags declares Django's options of sqlsequencereset. It resets the values
 // of an earlier run first.
 func (c *sqlsequenceresetCommand) Flags(fs *flag.FlagSet) {
