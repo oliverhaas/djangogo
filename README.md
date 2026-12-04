@@ -143,6 +143,7 @@ go run . startproject --template https://example.com/blog_template.tgz blog
 | `validators`      | Django's validators and `ValidationError`, shared by models and forms.     |
 | `timezone`        | The default time zone of the settings and the current one of a request.  |
 | `admin`           | The admin site: changelist, actions, add/change/delete, history, permissions. |
+| `admindocs`       | Admin pages that document the models, views and template tags of a project. |
 | `scaffold`        | Project and app scaffolding used by `startproject`/`startapp`.             |
 | `contenttypes`    | Content types of the installed models.                                     |
 | `sites`           | The `Site` model and the current site of a request (Django's sites framework). |

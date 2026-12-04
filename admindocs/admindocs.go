@@ -254,8 +254,8 @@ func (d *docs) engine(site *admin.AdminSite) *templates.Engine {
 // docroot returns the URL of the documentation root, the link base of the
 // reST roles.
 func docroot(r *http.Request) string {
-	if m := urls.Match(r); m != nil && m.Router() != nil {
-		if u, err := m.Router().Reverse("django-admindocs-docroot"); err == nil {
+	if rt := urls.URLconf(r); rt != nil {
+		if u, err := rt.Reverse("django-admindocs-docroot"); err == nil {
 			return u
 		}
 	}
@@ -354,19 +354,18 @@ func funcPath(h http.Handler) string {
 	return (&urls.ResolverMatch{Handler: h}).FuncPath()
 }
 
-// requestViews returns the routes of the router that serves r.
+// requestViews returns the routes of the router that serves r, nil outside a
+// Router.
 func requestViews(r *http.Request) []urls.ViewInfo {
-	if m := urls.Match(r); m != nil {
-		return m.Router().Views()
-	}
-	return nil
+	return urls.URLconf(r).Views()
 }
 
 // viewIndex returns the context of the view index, every route of the
 // URLconf of the request.
 func viewIndex(r *http.Request, _ *admin.AdminSite) (map[string]any, error) {
-	out := []any{}
-	for _, v := range requestViews(r) {
+	views := requestViews(r)
+	out := make([]any, 0, len(views))
+	for _, v := range views {
 		names := slices.Clone(v.Namespaces)
 		if v.Name != "" {
 			names = append(names, v.Name)

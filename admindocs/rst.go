@@ -218,7 +218,7 @@ func (p *rstParser) blocks(lines []string, line int, top bool) []*rstNode {
 			n, i = p.definitionList(lines, i, line)
 			out = append(out, n)
 		default:
-			out, i = p.paragraph(out, lines, i, line)
+			out, i = p.paragraph(out, lines, i)
 		}
 	}
 	return out
@@ -226,7 +226,7 @@ func (p *rstParser) blocks(lines []string, line int, top bool) []*rstNode {
 
 // paragraph appends the paragraph at lines[i] to out, with the literal block
 // that follows a paragraph ending in "::".
-func (p *rstParser) paragraph(out []*rstNode, lines []string, i, line int) ([]*rstNode, int) {
+func (p *rstParser) paragraph(out []*rstNode, lines []string, i int) ([]*rstNode, int) {
 	start := i
 	for i < len(lines) && !blank(lines[i]) && indentOf(lines[i]) == 0 {
 		i++

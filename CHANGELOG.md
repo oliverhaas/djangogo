@@ -2332,6 +2332,22 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `djangotest.ResolverMatch` returns the route of the router that served the
   view, also one that a middleware chose with `urls.WithURLconf`, without a
   resolver argument.
+- `admindocs` package, the port of django.contrib.admindocs. Install
+  `&admindocs.App{}` or mount `admindocs.URLs(opts)` to give admin staff
+  pages that document template tags and filters, models, views and template
+  search paths. Models and views document themselves with a `Doc() string`
+  method, model methods with `MethodDocs()`, and the docs support the reST
+  roles `:model:`, `:view:`, `:template:`, `:tag:` and `:filter:`.
+  `admindocs.XViewMiddleware` answers HEAD requests from staff or internal
+  IPs with the X-View header.
+- `urls.Router.Views` lists the routes of a router with the prefixes and
+  namespaces of their includes.
+- `templates.Engine.LookupAll` lists the file of a template name in each
+  source of an engine.
+- `auth.HasRequestUser` reports whether the authentication middleware ran
+  for a request.
+- `admin.AdminSite.Engine` and `admin.AdminSite.DB` return the template
+  engine and the database of a site.
 
 ### Changed
 
@@ -2764,6 +2780,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `admin.EmptyFilter` on a field that allows neither NULL nor the empty
   string. Other errors of the changelist now go to `views.ServeError`, which
   logs them and shows the debug page under DEBUG.
+- The admin's user tools link to "Documentation" for active staff when the
+  admindocs pages are mounted.
+- `urls.ResolverMatch.FuncPath` names the view that `AdminSite.AdminView` and
+  the admin's own views wrap, such as `admin.(*AdminSite).index`, instead of
+  the wrapper.
 
 ### Fixed
 

@@ -217,8 +217,9 @@ func findGroups(pattern string, matcher *regexp.Regexp) []group {
 // ^(?P<a>\w+)/b/(?P<c>\w+)/$ becomes ^<a>/b/<c>/$.
 func ReplaceNamedGroups(pattern string) string {
 	type replacement struct{ old, name string }
-	var reps []replacement
-	for _, g := range findGroups(pattern, namedGroupMatcher) {
+	groups := findGroups(pattern, namedGroupMatcher)
+	reps := make([]replacement, 0, len(groups))
+	for _, g := range groups {
 		reps = append(reps, replacement{pattern[g.start:g.end], pattern[g.match[2]:g.match[3]]})
 	}
 	for _, r := range reps {

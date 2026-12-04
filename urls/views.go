@@ -51,10 +51,3 @@ func appendViews(out []ViewInfo, nodes []*node, base string, ns []string) []View
 	}
 	return out
 }
-
-// Router returns the Router that matched the request, nil for a match that
-// a Router did not serve. Django's admindocs reads the URLconf of the request
-// this way.
-func (m *ResolverMatch) Router() *Router {
-	return m.router
-}
