@@ -280,6 +280,42 @@ func ModelClass(db *orm.DB, ct ContentType) (*orm.Model, bool) {
 	return nil, false
 }
 
+// GetObjectForThisType returns the object of the model of ct that matches
+// the filter args, read through the base manager of the model, Django's
+// get_object_for_this_type. On a handle made by orm.DB.Routing the routers
+// choose the database; pass db.Using(alias) for Django's using argument.
+// The errors are those of orm.ModelQuerySet.Get, such as orm.ErrDoesNotExist,
+// and an error for a stale content type.
+func GetObjectForThisType(ctx context.Context, db *orm.DB, ct ContentType, args ...any) (any, error) {
+	m, err := modelOf(db, ct)
+	if err != nil {
+		return nil, err
+	}
+	return orm.BaseQueryModel(db, m).Get(ctx, args...)
+}
+
+// GetAllObjectsForThisType returns the objects of the model of ct that match
+// the filter args, a queryset of the base manager of the model, Django's
+// get_all_objects_for_this_type. It returns an error for a stale content
+// type.
+func GetAllObjectsForThisType(db *orm.DB, ct ContentType, args ...any) (*orm.ModelQuerySet, error) {
+	m, err := modelOf(db, ct)
+	if err != nil {
+		return nil, err
+	}
+	return orm.BaseQueryModel(db, m).Filter(args...), nil
+}
+
+// modelOf returns the model of ct, or an error for a stale content type,
+// where Django's model_class returns None.
+func modelOf(db *orm.DB, ct ContentType) (*orm.Model, error) {
+	m, ok := ModelClass(db, ct)
+	if !ok {
+		return nil, fmt.Errorf("contenttypes: no installed model for the content type %s.%s", ct.AppLabel, ct.Model)
+	}
+	return m, nil
+}
+
 // Sync creates the content type of every model in db's registry that has none
 // yet, in registration order, and returns the created rows. It is the
 // counterpart of the create_contenttypes handler Django runs after migrate, and

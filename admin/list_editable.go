@@ -112,7 +112,7 @@ func listEditableSpec(e *entry, base querySpec, pks []string) querySpec {
 // entry.
 func (s *AdminSite) saveChangelistFormSet(r *http.Request, e *entry, set changelistSet) (int, error) {
 	count := 0
-	err := s.db.Atomic(r.Context(), func(ctx context.Context) error {
+	err := s.writeDB(e.model).Atomic(r.Context(), func(ctx context.Context) error {
 		rc := r.WithContext(ctx)
 		objs, adding := set.instances(), set.adding()
 		for i, form := range set.base().Forms() {

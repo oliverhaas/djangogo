@@ -27,6 +27,9 @@ type Book struct {
 // String returns the name.
 func (b Book) String() string { return b.Name }
 
+// GetAbsoluteURL is Django's Book.get_absolute_url.
+func (b Book) GetAbsoluteURL() string { return fmt.Sprintf("/books/%d/", b.ID) }
+
 // Promo stands in for tests/admin_views/models.py::Promo.
 type Promo struct {
 	ID     int64

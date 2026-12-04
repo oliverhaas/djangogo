@@ -680,6 +680,3 @@ func TestUUIDUserAdminPasswordChange(t *testing.T) {
 		djangotest.AssertEqual(t, row.GetChangeMessage(), "Changed password.")
 	})
 }
-
-// TODO-PORT: tests/auth_tests/test_admin_multidb.py::MultiDatabaseTests.test_add_view: the admin opens its transactions with AdminSite's own *orm.DB (views.go, list_editable.go), not with the database the router picks for writes of the model (Django's transaction.atomic(using=router.db_for_write(model))), and there is no two-database admin test environment
-// TODO-PORT: tests/auth_tests/test_admin_multidb.py::MultiDatabaseTests.test_read_only_methods_add_view: needs the router-chosen transaction of the add view (see test_add_view) and a way to observe that a GET, HEAD, OPTIONS or TRACE opens none

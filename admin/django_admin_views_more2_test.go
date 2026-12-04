@@ -491,14 +491,6 @@ func TestPwdChangeCustomTemplate(t *testing.T) {
 // No Go counterpart: tests/admin_views/test_actions.py::AdminActionsTest.test_popup_template_escaping: Python json.dumps output rendered with render_to_string; the Go popup response builds its JSON itself
 // No Go counterpart: tests/admin_views/test_nav_sidebar.py::AdminSidebarTests.test_sidebar_aria_current_page_missing_without_request_context_processor: the Go template engine always adds the request processor
 // No Go counterpart: tests/admin_views/test_nav_sidebar.py::AdminSidebarTests.test_included_app_list_template_context_fully_set: assertNoLogs on the template variable resolution of DTL
-// TODO-PORT: tests/admin_views/test_multidb.py::MultiDatabaseTests.test_add_view: the admin views do not route their transaction and reads through the database routers (Django asserts atomic(using=db) with a mock)
-// TODO-PORT: tests/admin_views/test_multidb.py::MultiDatabaseTests.test_read_only_methods_add_view: the admin views do not route their transaction and reads through the database routers (Django asserts atomic(using=db) with a mock)
-// TODO-PORT: tests/admin_views/test_multidb.py::MultiDatabaseTests.test_change_view: the admin views do not route their transaction and reads through the database routers (Django asserts atomic(using=db) with a mock)
-// TODO-PORT: tests/admin_views/test_multidb.py::MultiDatabaseTests.test_read_only_methods_change_view: the admin views do not route their transaction and reads through the database routers (Django asserts atomic(using=db) with a mock)
-// TODO-PORT: tests/admin_views/test_multidb.py::MultiDatabaseTests.test_delete_view: the admin views do not route their transaction and reads through the database routers (Django asserts atomic(using=db) with a mock)
-// TODO-PORT: tests/admin_views/test_multidb.py::MultiDatabaseTests.test_read_only_methods_delete_view: the admin views do not route their transaction and reads through the database routers (Django asserts atomic(using=db) with a mock)
-//
-// TODO-PORT: tests/admin_views/test_multidb.py::ViewOnSiteTests.test_contenttype_in_separate_db: the view_on_site shortcut reads the object through the content type database, not a router (needs a second database in djangotest.EachDB)
 // TODO-PORT: tests/admin_views/tests.py::AdminViewBasicTest.test_display_decorator_with_boolean_and_empty_value: no check rejects a DisplayColumn with both Boolean and EmptyValue (Django raises ValueError)
 // TODO-PORT: tests/admin_views/tests.py::AdminCustomTemplateTests.test_filter_with_custom_template: list filters have no template option
 // TODO-PORT: tests/admin_views/tests.py::TestCustomChangeList.test_custom_changelist: ModelAdmin has no get_changelist hook for a ChangeList subclass

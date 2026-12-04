@@ -436,7 +436,7 @@ func (s *AdminSite) addForm(w http.ResponseWriter, r *http.Request, e *entry) {
 			return
 		}
 		if valid {
-			err := s.db.Atomic(r.Context(), func(ctx context.Context) error {
+			err := s.writeDB(e.model).Atomic(r.Context(), func(ctx context.Context) error {
 				if hooks != nil && hooks.beforeCreate != nil {
 					if err := hooks.beforeCreate(form, obj); err != nil {
 						return err
@@ -624,7 +624,7 @@ func (s *AdminSite) change(w http.ResponseWriter, r *http.Request, e *entry) {
 			return
 		}
 		if valid {
-			err := s.db.Atomic(r.Context(), func(ctx context.Context) error {
+			err := s.writeDB(e.model).Atomic(r.Context(), func(ctx context.Context) error {
 				update := func(ctx context.Context) error { return e.ops.update(ctx, pk, obj) }
 				if err := s.saveObject(r.WithContext(ctx), e, obj, form, inlines, true, update); err != nil {
 					return err
@@ -723,7 +723,7 @@ func (s *AdminSite) delete(w http.ResponseWriter, r *http.Request, e *entry) {
 		}
 		objID := serializableValue(e, obj, toFieldValue(r))
 		// Log first, as Django's log_deletions must run before the deletion.
-		err := s.db.Atomic(r.Context(), func(ctx context.Context) error {
+		err := s.writeDB(e.model).Atomic(r.Context(), func(ctx context.Context) error {
 			if err := s.logActions(ctx, r, []any{obj}, Deletion, ""); err != nil {
 				return err
 			}

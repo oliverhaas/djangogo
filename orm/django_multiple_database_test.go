@@ -25,7 +25,6 @@ import (
 // No Go counterpart: tests/multiple_database/tests.py::QueryTestCase.test_o2o_cross_database_protection: an instance does not record its database, so nothing refuses a key to an object of another database.
 // No Go counterpart: tests/multiple_database/tests.py::QueryTestCase.test_generic_key_cross_database_protection: an instance does not record its database, so nothing refuses a key to an object of another database.
 // No Go counterpart: tests/multiple_database/tests.py::QueryTestCase.test_select_related: it checks only _state.db, which a Go instance does not have.
-// TODO-PORT: tests/multiple_database/tests.py::QueryTestCase.test_contenttype_in_separate_db: contenttypes has no GetObjectForThisType or GetAllObjectsForThisType.
 // No Go counterpart: tests/multiple_database/tests.py::RouterTestCase.test_invalid_set_foreign_key_assignment: an instance does not record its database, so Set has no "instance isn't saved" check for an object of another database.
 // No Go counterpart: tests/multiple_database/tests.py::RouterTestCase.test_foreign_key_cross_database_protection: it checks the _state.db that an assignment copies between instances.
 // No Go counterpart: tests/multiple_database/tests.py::RouterTestCase.test_m2m_cross_database_protection: it checks the _state.db that an assignment copies between instances.
@@ -1093,6 +1092,72 @@ func TestMultipleDatabaseRouterDBSelection(t *testing.T) {
 		def := routing.Using(orm.DefaultAlias)
 		djangotest.AssertEqual(t, orm.Query[mdbBook](def).DB().Alias(), orm.DefaultAlias)
 		djangotest.AssertEqual(t, orm.Query[mdbBook](def).Filter("pages__gt", 0).DB().Alias(), orm.DefaultAlias)
+	})
+}
+
+// Ported from Django: tests/multiple_database/tests.py::QueryTestCase.test_contenttype_in_separate_db
+//
+// Go: the content type is read on "default" with GetForModel, as the Go
+// test model has no Django model name to look it up by. Django's using
+// argument is the handle of DB.Using.
+func TestMultipleDatabaseContenttypeInSeparateDB(t *testing.T) {
+	mdbEachDB(t, func(t *testing.T, db, other *orm.DB) {
+		ctx := context.Background()
+		routing := mdbRouting(t, db, other, mdbTestRouter{})
+		def, oth := routing.Using(orm.DefaultAlias), routing.Using("other")
+		for _, h := range []*orm.DB{def, oth} {
+			if _, err := contenttypes.Sync(ctx, h); err != nil {
+				t.Fatalf("Sync(%s): %v", h.Alias(), err)
+			}
+		}
+		if _, err := orm.Query[contenttypes.ContentType](oth).Delete(ctx); err != nil {
+			t.Fatal(err)
+		}
+		bookOther := create(t, oth, &mdbBook{Title: "Test title other", Published: orm.NewDate(2009, 5, 4)})
+		bookDefault := create(t, def, &mdbBook{Title: "Test title default", Published: orm.NewDate(2009, 5, 4)})
+		bookModel, _ := routing.Registry().ModelOf(&mdbBook{})
+		bookType, err := contenttypes.GetForModel(ctx, def, bookModel)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		bookID := func(h *orm.DB, title string) (int64, error) {
+			obj, err := contenttypes.GetObjectForThisType(ctx, h, bookType, "title", title)
+			if err != nil {
+				return 0, err
+			}
+			return obj.(*mdbBook).ID, nil
+		}
+		for _, h := range []*orm.DB{routing, oth} {
+			id, err := bookID(h, bookOther.Title)
+			if err != nil {
+				t.Fatalf("GetObjectForThisType on %s: %v", h.Alias(), err)
+			}
+			djangotest.AssertEqual(t, id, bookOther.ID)
+		}
+
+		if _, err := bookID(routing, bookDefault.Title); !errors.Is(err, orm.ErrDoesNotExist) {
+			t.Fatalf("GetObjectForThisType(%q): error %v, want ErrDoesNotExist", bookDefault.Title, err)
+		}
+		id, err := bookID(def, bookDefault.Title)
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, id, bookDefault.ID)
+
+		qs, err := contenttypes.GetAllObjectsForThisType(routing, bookType)
+		if err != nil {
+			t.Fatal(err)
+		}
+		all, err := qs.All(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids := make([]int64, len(all))
+		for i, obj := range all {
+			ids[i] = obj.(*mdbBook).ID
+		}
+		djangotest.AssertEqual(t, ids, []int64{bookOther.ID})
 	})
 }
 
