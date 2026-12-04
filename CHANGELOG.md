@@ -2357,6 +2357,13 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   function that restores them, Django's `override_settings`.
   `conf.SettingChanged` is sent for every changed setting as the override
   starts and ends.
+- `middleware.ExceptionReporterFilter`, Django's
+  `SafeExceptionReporterFilter`, decides which values the technical 500
+  report hides. Set `RecoverOptions.Filter` to change the hidden names or the
+  substitute. `CleanseSetting` and `SafeSettings` cleanse setting values.
+- The technical 500 page and the admin error mails show the project
+  settings, with secrets cleansed, as Django's report does.
+  `RecoverOptions.Settings` supplies them; the application sets it.
 
 ### Changed
 
@@ -2799,6 +2806,13 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   last field. A `DisplayColumn` description starts with a capital letter. A
   column that names the column of a foreign key, such as `site_id`, is
   headed "Site id", shows the raw key, and does not sort.
+- The error of `views.Render`, `RenderFirst` and `RenderToString` for a
+  missing template lists the places the engine searched, so the technical
+  500 page shows them as Django's template-loader postmortem does.
+- `middleware.TechnicalErrorPage` with a nil `Err` renders Django's report
+  without an exception: "No exception message supplied", no traceback, and no
+  rows for the error type and value. The page and the plain text report no
+  longer show a stack trace for it.
 
 ### Fixed
 

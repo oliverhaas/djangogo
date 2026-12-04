@@ -70,8 +70,8 @@ func assertReport(t *testing.T, report string, want, absent []string) {
 
 // Go: a report without a request is the report of a logged error that
 // belongs to no request, which AdminEmailHandler mails. The error carries no
-// stack trace, so the report has no traceback, where Django's has the frames
-// of the exception.
+// stack trace, so the traceback has the frame "Traceback: None", where
+// Django's has the frames of the exception.
 //
 // Ported from Django: tests/view_tests/tests/test_debug.py::ExceptionReporterTests.test_no_request
 func TestNoRequest(t *testing.T) {
@@ -81,6 +81,7 @@ func TestNoRequest(t *testing.T) {
 		`<pre class="exception_value">Can&#x27;t find my keys</pre>`,
 		`<th scope="row">Exception Type:</th>`,
 		`<th scope="row">Exception Value:</th>`,
+		"<h2>Traceback ",
 		"<h2>Request information</h2>",
 		"<p>Request data not supplied</p>",
 	}, []string{
@@ -140,8 +141,8 @@ func TestPlainTextNoException(t *testing.T) {
 // Go: the message is the message of a record of the request without an
 // error, which AdminEmailHandler mails, as Django's handler passes the
 // message of a record without exc_info to ExceptionReporter. The record has
-// no stack trace, so the report has no traceback, where Django's has a frame
-// without one.
+// no stack trace, so the traceback has the frame "Traceback: None", as
+// Django's has.
 //
 // Ported from Django: tests/view_tests/tests/test_debug.py::ExceptionReporterTests.test_request_and_message
 func TestRequestAndMessage(t *testing.T) {
@@ -151,6 +152,7 @@ func TestRequestAndMessage(t *testing.T) {
 		`<pre class="exception_value">I&#x27;m a little teapot</pre>`,
 		`<th scope="row">Request Method:</th>`,
 		`<th scope="row">Request URL:</th>`,
+		"<h2>Traceback ",
 		"<h2>Request information</h2>",
 	}, []string{
 		`<th scope="row">Exception Type:</th>`,
@@ -172,7 +174,8 @@ func TestPlainTextRequestAndMessage(t *testing.T) {
 }
 
 // Go: the message is the message of a record without a request and without
-// an error. The report has no traceback, as in TestRequestAndMessage.
+// an error. The traceback has the frame "Traceback: None", as in
+// TestRequestAndMessage.
 //
 // Ported from Django: tests/view_tests/tests/test_debug.py::ExceptionReporterTests.test_message_only
 func TestMessageOnly(t *testing.T) {
@@ -180,6 +183,7 @@ func TestMessageOnly(t *testing.T) {
 	djangotest.AssertInHTML(t, "<h1>Report</h1>", html)
 	assertReport(t, html, []string{
 		`<pre class="exception_value">I&#x27;m a little teapot</pre>`,
+		"<h2>Traceback ",
 		"<h2>Request information</h2>",
 		"<p>Request data not supplied</p>",
 	}, []string{

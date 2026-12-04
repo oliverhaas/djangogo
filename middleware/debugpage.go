@@ -367,12 +367,16 @@ func renderDebugPage(rep *debugReport) string {
 	writeMetaRow(&b, "Server time:", escapeHTML(rep.now.Format(time.RFC1123Z)))
 	b.WriteString("  </table>\n</header>\n\n<main id=\"info\">\n")
 
-	// Like the plain text page, a report without a stack trace has no
-	// traceback.
-	if len(p.stack) > 0 {
+	// Django's report has a traceback for an error or a message, with the
+	// frame "Traceback: None" when there is no stack, and none without both.
+	if len(p.stack) > 0 || p.typ != "" || p.value != "" {
+		stack := string(p.stack)
+		if stack == "" {
+			stack = "Traceback: None"
+		}
 		b.WriteString("<div id=\"traceback\">\n")
 		b.WriteString("  <h2>Traceback <span class=\"commands\">(most recent call first)</span></h2>\n")
-		b.WriteString("  <pre>" + escapeHTML(p.what+": "+p.title()+": "+p.value+"\n\n"+string(p.stack)) + "</pre>\n")
+		b.WriteString("  <pre>" + escapeHTML(p.what+": "+p.title()+": "+p.value+"\n\n"+stack) + "</pre>\n")
 		b.WriteString("</div>\n\n")
 	}
 
