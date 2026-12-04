@@ -396,7 +396,7 @@ func TestUniqueOverrideUniqueTogetherMessage(t *testing.T) {
 // Ported from Django: tests/model_forms/tests.py::UniqueTest.test_unique_together_exclusion
 func TestUniqueUniqueTogetherExclusion(t *testing.T) {
 	eachMF(t, func(t *testing.T, db *orm.DB) {
-		if err := orm.Query[DerivedBook](db).Create(context.Background(), &DerivedBook{ISBN: "12345"}); err != nil {
+		if err := orm.Query[DerivedBook](db).Create(context.Background(), &DerivedBook{BookXtra: BookXtra{ISBN: "12345"}}); err != nil {
 			t.Fatal(err)
 		}
 		// Only suffix1 is included in the form, so unique_together(suffix1, suffix2) is skipped.

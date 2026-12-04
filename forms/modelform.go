@@ -203,7 +203,9 @@ func FromInstance(db *orm.DB, m *orm.Model, obj any, opts ...ModelFormOption) *F
 
 // InitialFromStruct returns the initial values of a model form for obj, an
 // instance of the model or a pointer to one, Django's model_to_dict. Only the
-// named fields are included; without names, all are.
+// named fields are included; without names, all are. A field that is not
+// editable is left out, as in Django; a parent link of multi-table
+// inheritance stays, as Django's is editable and only has no form field.
 func InitialFromStruct(m *orm.Model, obj any, names ...string) map[string]any {
 	out := map[string]any{}
 	rv, ok := structValue(obj)
@@ -216,6 +218,9 @@ func InitialFromStruct(m *orm.Model, obj any, names ...string) map[string]any {
 	}
 	for _, mf := range m.Fields() {
 		if len(wanted) > 0 && !wanted[mf.Attr] {
+			continue
+		}
+		if !mf.Editable && (mf.Rel == nil || !mf.Rel.ParentLink) {
 			continue
 		}
 		out[mf.Attr] = fieldInitial(mf, rv.FieldByIndex(mf.Index))
@@ -443,6 +448,13 @@ func (mf *ModelForm[T]) newInstance() *T {
 					keyed.SetKey(field.Default)
 				}
 			}
+			continue
+		}
+		// A file field takes the name of its default, as Django's model
+		// instance gets it on construction; setScalar cannot set a
+		// FieldFile.
+		if field.Kind.IsFile() {
+			_ = field.SaveFormData(obj, field.Default)
 			continue
 		}
 		// A default that does not fit the Go field is left to the ORM.

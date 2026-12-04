@@ -137,7 +137,6 @@ func resolveUniqueFor(m *Model) error {
 func performDateChecks(ctx context.Context, db *DB, m *Model, rv reflect.Value, exclude map[string]bool,
 	adding bool, errs map[string][]*ValidationError,
 ) error {
-	pk := m.PrimaryKey()
 	// Read a datetime in the zone that the date lookups of the check read it.
 	loc := newQuery(db, m).at(ctx).location()
 	for _, check := range m.dateChecks(exclude) {
@@ -167,9 +166,16 @@ func performDateChecks(ctx context.Context, db *DB, m *Model, rv reflect.Value, 
 		}
 		filterArgs = append(filterArgs, f.Attr, value)
 
-		q := newQuery(db, m).filter(filterArgs, false)
-		if !adding && pk != nil && !pkFieldIsZero(pk, rv.FieldByIndex(pk.Index)) {
-			q = q.filter([]any{attname(pk), rv.FieldByIndex(pk.Index).Interface()}, true)
+		// A field that m inherits under multi-table inheritance is checked
+		// among the rows of the parent whose table holds it, as Django's
+		// _perform_date_checks queries the model class of the field.
+		model := m
+		if f.inheritedFrom != nil {
+			model = f.inheritedFrom
+		}
+		q := newQuery(db, model).filter(filterArgs, false)
+		if key := m.keyOf(model); !adding && key != nil && !pkFieldIsZero(key, rv.FieldByIndex(key.Index)) {
+			q = q.filter([]any{attname(model.pk), rv.FieldByIndex(key.Index).Interface()}, true)
 		}
 		exists, err := queryExists(ctx, q)
 		if err != nil {

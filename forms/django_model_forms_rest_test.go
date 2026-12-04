@@ -103,20 +103,6 @@ func TestModelFormBaseNoModelClass(t *testing.T) {
 // No Go counterpart: tests/model_forms/tests.py::StrictAssignmentTests.test_setattr_raises_validation_error_field_specific: a Python __setattr__ override on the model.
 // No Go counterpart: tests/model_forms/tests.py::StrictAssignmentTests.test_setattr_raises_validation_error_non_field: a Python __setattr__ override on the model.
 // No Go counterpart: tests/model_forms/tests.py::ModelToDictTests.test_many_to_many: model_to_dict is internal, and the Python concern (a lazy QuerySet evaluated later) does not exist with Go slices.
-// TODO-PORT: tests/model_forms/tests.py::ModelFormBaseTest.test_default_splitdatetime_field: the PublicationDefaults model of the Go tests lacks datetime_published and its default.
-// TODO-PORT: tests/model_forms/tests.py::ModelFormBaseTest.test_default_filefield: the PublicationDefaults model of the Go tests lacks the file field with a default.
-// TODO-PORT: tests/model_forms/tests.py::ModelFormBaseTest.test_default_selectdatewidget: the PublicationDefaults model of the Go tests lacks date_published with a callable default.
-// TODO-PORT: tests/model_forms/tests.py::OtherModelFormTests.test_callable_field_default: the PublicationDefaults model of the Go tests lacks date_published, category and file with callable defaults.
-// TODO-PORT: tests/model_forms/tests.py::UniqueTest.test_inherited_unique: the forms tests have no multi-table inheritance models (Book/DerivedBook with a parent link).
-// TODO-PORT: tests/model_forms/tests.py::UniqueTest.test_inherited_unique_together: the forms tests have no multi-table inheritance models.
-// TODO-PORT: tests/model_forms/tests.py::UniqueTest.test_abstract_inherited_unique: the forms tests have no abstract-base models with unique fields.
-// TODO-PORT: tests/model_forms/tests.py::UniqueTest.test_abstract_inherited_unique_together: the forms tests have no abstract-base models with unique_together.
-// TODO-PORT: tests/model_forms/tests.py::UniqueTest.test_inherited_unique_for_date: the forms tests have no multi-table inheritance models.
-// TODO-PORT: tests/model_forms/tests.py::ModelOneToOneFieldTests.test_modelform_onetoonefield: the forms tests have no one-to-one models (ImprovedArticle, ImprovedArticleWithParentLink).
-// TODO-PORT: tests/model_forms/tests.py::ModelOneToOneFieldTests.test_modelform_subclassed_model: the forms tests have no multi-table inheritance models (BetterWriter).
-// TODO-PORT: tests/model_forms/tests.py::ModelOneToOneFieldTests.test_onetoonefield: the forms tests have no one-to-one models (WriterProfile).
-// TODO-PORT: tests/model_forms/tests.py::ModelOneToOneFieldTests.test_assignment_of_none: the forms tests have no one-to-one models (Publication, Author).
-// TODO-PORT: tests/model_forms/tests.py::ModelOneToOneFieldTests.test_assignment_of_none_null_false: the forms tests have no one-to-one models (Author1).
 
 // No Go counterpart: tests/model_forms/test_modelchoicefield.py::ModelChoiceFieldTests.test_choice_value_hash: Python __hash__ of ModelChoiceIteratorValue.
 

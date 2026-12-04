@@ -1,7 +1,9 @@
 package forms_test
 
 import (
+	"context"
 	"database/sql/driver"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -104,17 +106,35 @@ func (Book) Meta() orm.Meta {
 	return orm.Meta{UniqueTogether: [][]string{{"Title", "Author"}}}
 }
 
-// DerivedBook mirrors Django's DerivedBook for unique_together exclusion tests.
-type DerivedBook struct {
-	ID      int64
-	ISBN    string `orm:"max_length=20"`
-	Suffix1 int    `orm:"default=0"`
-	Suffix2 int    `orm:"default=0"`
+// BookXtra is the abstract BookXtra model of Django's
+// tests/model_forms/models.py.
+type BookXtra struct {
+	ISBN    string `orm:"max_length=16;unique"`
+	Suffix1 int    `orm:"blank;default=0"`
+	Suffix2 int    `orm:"blank;default=0"`
 }
 
-// Meta declares unique_together on (suffix1, suffix2).
+// Meta makes BookXtra an abstract base and declares unique_together on
+// (suffix1, suffix2).
+func (BookXtra) Meta() orm.Meta {
+	return orm.Meta{Abstract: true, UniqueTogether: [][]string{{"Suffix1", "Suffix2"}}}
+}
+
+// DerivedBook is the DerivedBook model of Django's
+// tests/model_forms/models.py: a child of Book under multi-table inheritance
+// with the fields of the abstract BookXtra.
+type DerivedBook struct {
+	Book
+	BookXtra
+}
+
+// Meta takes the options of BookXtra, as Django's DerivedBook inherits the
+// Meta of its abstract base. Go promotes neither Meta method of the two
+// embedded structs, so DerivedBook declares its own.
 func (DerivedBook) Meta() orm.Meta {
-	return orm.Meta{UniqueTogether: [][]string{{"Suffix1", "Suffix2"}}}
+	m := BookXtra{}.Meta()
+	m.Abstract = false
+	return m
 }
 
 // Triple mirrors Django's Triple model with overlapping unique_together tuples.
@@ -152,6 +172,11 @@ type Post struct {
 
 // String returns the title, the __str__ of Django's Post.
 func (p Post) String() string { return p.Title }
+
+// DerivedPost is the DerivedPost model of Django's
+// tests/model_forms/models.py, a child of Post under multi-table
+// inheritance.
+type DerivedPost struct{ Post }
 
 // DateTimePost is the DateTimePost model of Django's
 // tests/model_forms/models.py.
@@ -202,18 +227,92 @@ type Award struct {
 }
 
 // PublicationDefaults is the PublicationDefaults model of Django's
-// tests/model_forms/models.py with the defaults a tag can express: the ORM has
-// no callable defaults, DateField or FileField.
+// tests/model_forms/models.py. Mode has the tag default "di" where Django's
+// default is the function default_mode, as the ported default tests read the
+// default of mode on the instance before a save, and the ORM calls a
+// function of Meta.DefaultFunc only when it saves.
 type PublicationDefaults struct {
-	ID     int64
-	Title  string `orm:"max_length=30"`
-	Mode   string `orm:"max_length=2;default=di"`
-	Active bool   `orm:"default=true"`
+	ID                int64
+	Title             string `orm:"max_length=30"`
+	DatePublished     orm.Date
+	DatetimePublished time.Time
+	Mode              string `orm:"max_length=2;default=di"`
+	Category          int
+	Active            bool          `orm:"default=true"`
+	File              orm.FieldFile `orm:"default=default.txt"`
 }
 
-// Choices returns the choices of PublicationDefaults.MODE_CHOICES.
-func (PublicationDefaults) Choices() map[string][]orm.Choice {
-	return map[string][]orm.Choice{"Mode": {{Value: "di", Label: "direct"}, {Value: "de", Label: "delayed"}}}
+// Meta declares the choices of mode and category and the function defaults
+// of date_published (today), datetime_published and category
+// (default_category).
+func (PublicationDefaults) Meta() orm.Meta {
+	return orm.Meta{
+		Choices: map[string][]orm.Choice{
+			"Mode":     {orm.ChoiceOf("di", "direct"), orm.ChoiceOf("de", "delayed")},
+			"Category": {orm.ChoiceOf(1, "Games"), orm.ChoiceOf(2, "Comics"), orm.ChoiceOf(3, "Novel")},
+		},
+		DefaultFunc: map[string]orm.ValueFunc{
+			"DatePublished": func(context.Context) (any, error) { return orm.DateFromTime(time.Now()), nil },
+			"DatetimePublished": func(context.Context) (any, error) {
+				return time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC), nil
+			},
+			"Category": func(context.Context) (any, error) { return 3, nil },
+		},
+	}
+}
+
+// ImprovedArticle is the ImprovedArticle model of Django's
+// tests/model_forms/models.py.
+type ImprovedArticle struct {
+	ID      int64
+	Article orm.O2O[Article]
+}
+
+// BetterWriter is the BetterWriter model of Django's
+// tests/model_forms/models.py, a child of Writer under multi-table
+// inheritance.
+type BetterWriter struct {
+	Writer
+	Score int
+}
+
+// WriterProfile is the WriterProfile model of Django's
+// tests/model_forms/models.py.
+type WriterProfile struct {
+	Writer orm.O2O[Writer] `orm:"pk"`
+	Age    int             `orm:"type=positive_int"`
+}
+
+// String returns "<writer> is <age>", the __str__ of Django's WriterProfile.
+// The writer is the one the relation holds.
+func (p WriterProfile) String() string {
+	name := ""
+	if w, ok := p.Writer.Object(); ok && w != nil {
+		name = w.Name
+	}
+	return fmt.Sprintf("%s is %d", name, p.Age)
+}
+
+// Publication is the Publication model of Django's
+// tests/model_forms/models.py.
+type Publication struct {
+	ID            int64
+	Title         string `orm:"max_length=30"`
+	DatePublished orm.Date
+}
+
+// Author is the Author model of Django's tests/model_forms/models.py.
+type Author struct {
+	ID          int64
+	Publication orm.O2O[Publication] `orm:"null;blank;on_delete=set_null"`
+	FullName    string               `orm:"max_length=255"`
+}
+
+// Author1 is the Author1 model of Django's tests/model_forms/models.py.
+type Author1 struct {
+	ID          int64
+	Publication orm.O2O[Publication]
+	FullName    string `orm:"max_length=255"`
 }
 
 // ArticleStatus is the ArticleStatus model of Django's
@@ -368,7 +467,7 @@ type CostItem struct {
 func mfModels() []any {
 	return []any{
 		&Person{}, &Category{}, &Writer{}, &Article{}, &Product{}, &Price{}, &Book{},
-		&DerivedBook{}, &Triple{}, &ExplicitPK{}, &Post{}, &DateTimePost{}, &FlexibleDatePost{},
+		&DerivedBook{}, &Triple{}, &ExplicitPK{}, &Post{}, &DerivedPost{}, &DateTimePost{}, &FlexibleDatePost{},
 		&Character{}, &Student{},
 		&Award{}, &PublicationDefaults{}, &ArticleStatus{}, &CustomErrorMessage{},
 		&NullableUniqueCharFieldModel{}, &ConstraintsModel{}, &AttnameConstraintsModel{},
