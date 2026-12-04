@@ -54,8 +54,55 @@ func (d Dialect) ColumnType(f *orm.Field) string {
 		return "BIGSERIAL PRIMARY KEY"
 	}
 
-	var base, check string
+	base, check := d.baseType(f)
+	if f.DBType != "" {
+		base = f.DBType
+	}
 
+	var b strings.Builder
+
+	b.WriteString(base)
+
+	if f.DBCollation != "" {
+		b.WriteString(" COLLATE ")
+		b.WriteString(d.Quote(f.DBCollation))
+	}
+
+	// An invalid database default renders nothing here; CreateTable reports
+	// its error before it writes the statement.
+	if def, err := orm.DBDefaultSQL(d, f); err == nil && def != "" {
+		b.WriteByte(' ')
+		b.WriteString(def)
+	}
+
+	// A generated column takes the generated clause in place of NOT NULL,
+	// as Django writes it. An invalid expression renders nothing here;
+	// CreateTable reports its error before it writes the statement.
+	switch gen, err := orm.GeneratedSQL(d, f); {
+	case gen != "" && err == nil:
+		b.WriteByte(' ')
+		b.WriteString(gen)
+	case f.Generated == nil && !f.Null:
+		b.WriteString(" NOT NULL")
+	}
+
+	if f.PrimaryKey {
+		b.WriteString(" PRIMARY KEY")
+	} else if f.Unique {
+		b.WriteString(" UNIQUE")
+	}
+
+	if check != "" {
+		b.WriteByte(' ')
+		b.WriteString(check)
+	}
+
+	return b.String()
+}
+
+// baseType returns the type of the column of f by its kind, without the
+// DBType of f, and the CHECK constraint of a positive integer kind.
+func (d Dialect) baseType(f *orm.Field) (base, check string) {
 	switch f.Kind {
 	case orm.KindInt:
 		base = "BIGINT"
@@ -114,49 +161,30 @@ func (d Dialect) ColumnType(f *orm.Field) string {
 	default:
 		base = "TEXT"
 	}
+	return base, check
+}
+
+// UnnestArrayType returns the type of the elements of the array that
+// carries the values of f in a bulk insert through UNNEST: the type of the
+// column without its parameters, VARCHAR for VARCHAR(30), so that the column
+// and not the cast checks the length of a value, as in Django's
+// assemble_as_sql. A field with its own DBType, and the JSON, binary,
+// interval and inet columns, are inserted through VALUES.
+func (d Dialect) UnnestArrayType(f *orm.Field) (string, bool) {
 	if f.DBType != "" {
-		base = f.DBType
+		return "", false
 	}
-
-	var b strings.Builder
-
-	b.WriteString(base)
-
-	if f.DBCollation != "" {
-		b.WriteString(" COLLATE ")
-		b.WriteString(d.Quote(f.DBCollation))
+	switch f.Kind {
+	case orm.KindAuto:
+		return "BIGINT", true
+	case orm.KindJSON, orm.KindBinary, orm.KindDuration, orm.KindGenericIPAddress:
+		return "", false
 	}
-
-	// An invalid database default renders nothing here; CreateTable reports
-	// its error before it writes the statement.
-	if def, err := orm.DBDefaultSQL(d, f); err == nil && def != "" {
-		b.WriteByte(' ')
-		b.WriteString(def)
+	base, _ := d.baseType(f)
+	if i := strings.IndexByte(base, '('); i >= 0 {
+		base = base[:i]
 	}
-
-	// A generated column takes the generated clause in place of NOT NULL,
-	// as Django writes it. An invalid expression renders nothing here;
-	// CreateTable reports its error before it writes the statement.
-	switch gen, err := orm.GeneratedSQL(d, f); {
-	case gen != "" && err == nil:
-		b.WriteByte(' ')
-		b.WriteString(gen)
-	case f.Generated == nil && !f.Null:
-		b.WriteString(" NOT NULL")
-	}
-
-	if f.PrimaryKey {
-		b.WriteString(" PRIMARY KEY")
-	} else if f.Unique {
-		b.WriteString(" UNIQUE")
-	}
-
-	if check != "" {
-		b.WriteByte(' ')
-		b.WriteString(check)
-	}
-
-	return b.String()
+	return base, true
 }
 
 // CreateTableSQL returns a CREATE TABLE statement for m in field-declaration

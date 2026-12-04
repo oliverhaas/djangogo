@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/orm"
@@ -90,23 +91,82 @@ func TestBackendsPostgreSQLLookupCastIsnullNoop(t *testing.T) {
 // No Go counterpart: tests/backends/postgresql/tests.py::Tests.test_bypass_timezone_configuration: Go has no connection setup to override and sets no session time zone.
 // No Go counterpart: tests/backends/postgresql/tests.py::Tests.test_bypass_role_configuration: Go has no connection setup to override and no assume_role option.
 
-// TODO-PORT: tests/backends/postgresql/test_compilation.py::BulkCreateUnnestTests.test_single_object: BulkCreate writes a multi-row VALUES list; the UNNEST insert of PostgreSQL is not implemented.
-// TODO-PORT: tests/backends/postgresql/test_compilation.py::BulkCreateUnnestTests.test_non_literal: BulkCreate has no UNNEST insert, and a struct field cannot hold RawSQL.
-// TODO-PORT: tests/backends/postgresql/test_compilation.py::BulkCreateUnnestTests.test_unnest_eligible: BulkCreate writes a multi-row VALUES list; the UNNEST insert of PostgreSQL is not implemented.
-// TODO-PORT: tests/backends/postgresql/test_compilation.py::BulkCreateUnnestTests.test_unnest_eligible_foreign_keys: BulkCreate writes a multi-row VALUES list; the UNNEST insert of PostgreSQL is not implemented.
+// unnestBulkCreate runs the BulkCreate of objs with opts on db, checks that
+// it is one statement and returns its SQL.
+func unnestBulkCreate[T any](t *testing.T, db *orm.DB, objs []*T, opts ...orm.BulkOption) string {
+	t.Helper()
+	capture := djangotest.CaptureQueries(db)
+	err := orm.Query[T](db).BulkCreate(context.Background(), objs, opts...)
+	capture.Stop()
+	if err != nil {
+		t.Fatalf("BulkCreate: %v", err)
+	}
+	queries := capture.Queries()
+	if len(queries) != 1 {
+		t.Fatalf("BulkCreate ran %d queries, want 1", len(queries))
+	}
+	return queries[0].SQL
+}
+
+// Ported from Django: tests/backends/postgresql/test_compilation.py::BulkCreateUnnestTests.test_single_object
+func TestBackendsPostgreSQLUnnestSingleObject(t *testing.T) {
+	db := djangotest.NewPostgresDB(t, bkSquareModels()...)
+	sql := unnestBulkCreate(t, db, []*bkSquare{{Root: 2, Square: 4}})
+	if strings.Contains(sql, "UNNEST") {
+		t.Errorf("SQL = %q, want no UNNEST", sql)
+	}
+}
+
+// Ported from Django: tests/backends/postgresql/test_compilation.py::BulkCreateUnnestTests.test_non_literal
+// Go: a struct field cannot hold RawSQL; AssignTo gives the object the
+// expression, as Django's model attribute holds it.
+func TestBackendsPostgreSQLUnnestNonLiteral(t *testing.T) {
+	db := djangotest.NewPostgresDB(t, bkSquareModels()...)
+	squares := []*bkSquare{{Root: 2}, {Root: 3, Square: 9}}
+	sql := unnestBulkCreate(t, db, squares, orm.AssignTo(squares[0], "square", orm.RawSQL("?", 4)))
+	if strings.Contains(sql, "UNNEST") {
+		t.Errorf("SQL = %q, want no UNNEST", sql)
+	}
+}
+
+// Ported from Django: tests/backends/postgresql/test_compilation.py::BulkCreateUnnestTests.test_unnest_eligible
+func TestBackendsPostgreSQLUnnestEligible(t *testing.T) {
+	db := djangotest.NewPostgresDB(t, bkSquareModels()...)
+	sql := unnestBulkCreate(t, db, []*bkSquare{{Root: 2, Square: 4}, {Root: 3, Square: 9}})
+	if !strings.Contains(sql, "UNNEST") {
+		t.Errorf("SQL = %q, want UNNEST", sql)
+	}
+}
 
 // Ported from Django: tests/backends/postgresql/test_compilation.py::BulkCreateUnnestTests.test_unnest_eligible_db_default
-// Go: BulkCreate has no UNNEST insert, so the test checks the one statement
-// and the database defaults that it returns.
 func TestBackendsPostgreSQLUnnestEligibleDBDefault(t *testing.T) {
 	db := djangotest.NewPostgresDB(t, bkSquareModels()...)
 	squares := []*bkSquare{{Root: 3}, {Root: 3}}
-	djangotest.AssertNumQueries(t, db, 1, func() {
-		if err := orm.Query[bkSquare](db).BulkCreate(context.Background(), squares); err != nil {
-			t.Fatalf("BulkCreate: %v", err)
-		}
-	})
+	sql := unnestBulkCreate(t, db, squares)
+	if !strings.Contains(sql, "UNNEST") {
+		t.Errorf("SQL = %q, want UNNEST", sql)
+	}
 	djangotest.AssertEqual(t, []int{squares[0].Square, squares[1].Square}, []int{9, 9})
+}
+
+// Ported from Django: tests/backends/postgresql/test_compilation.py::BulkCreateUnnestTests.test_unnest_eligible_foreign_keys
+func TestBackendsPostgreSQLUnnestEligibleForeignKeys(t *testing.T) {
+	db := djangotest.NewPostgresDB(t, bkModels()...)
+	reporter := create(t, db, &bkReporter{})
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+	articles := []*bkArticle{
+		{PubDate: today, Reporter: fkOf(reporter)},
+		{PubDate: today, Reporter: fkOf(reporter)},
+	}
+	sql := unnestBulkCreate(t, db, articles)
+	if !strings.Contains(sql, "UNNEST") {
+		t.Errorf("SQL = %q, want UNNEST", sql)
+	}
+	for i, article := range articles {
+		if got, ok := article.Reporter.Object(); !ok || got != reporter {
+			t.Errorf("articles[%d].Reporter = %v, %v, want the reporter", i, got, ok)
+		}
+	}
 }
 
 // Ported from Django: tests/backends/postgresql/test_compilation.py::BulkCreateUnnestTests.test_parametrized_db_type

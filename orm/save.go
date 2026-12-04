@@ -687,13 +687,18 @@ func (db *DB) insert(ctx context.Context, m *Model, part tablePart, objs []refle
 	w := newSQLWriter(d)
 	w.write("INSERT INTO ")
 	w.ident(part.model.Table())
-	if len(fields) == 0 {
+	switch {
+	case len(fields) == 0:
 		if len(objs) != 1 {
 			return fmt.Errorf("orm: insert %s: a model without columns to insert is created one row at a time", m.Name())
 		}
 		w.write(" DEFAULT VALUES")
-	} else if err := writeInsertValues(w, fields, objs, exprs); err != nil {
-		return fmt.Errorf("orm: insert %s: %w", m.Name(), err)
+	case writeUnnestValues(w, fields, objs, exprs):
+		// The rows travel as one array per column.
+	default:
+		if err := writeInsertValues(w, fields, objs, exprs); err != nil {
+			return fmt.Errorf("orm: insert %s: %w", m.Name(), err)
+		}
 	}
 	ignore := conflict != nil && conflict.ignore
 	switch {
