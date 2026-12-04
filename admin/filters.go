@@ -50,6 +50,13 @@ type filterSpec interface {
 	Facets() []facet
 }
 
+// templatedSpec is a filter that renders with its own template, the
+// Template of a FieldFilter or SimpleListFilter.
+type templatedSpec struct {
+	filterSpec
+	template string
+}
+
 // facet is one count of a filter choice: the rows of the facet query that
 // match cond. With subquery, cond filters the facet query, and the count is
 // of the rows whose primary key the filtered query selects, as Django counts
@@ -264,6 +271,7 @@ func (s *AdminSite) buildFilters(
 		var (
 			spec      filterSpec
 			fieldPath string
+			template  string
 			err       error
 		)
 		switch v := item.(type) {
@@ -272,13 +280,13 @@ func (s *AdminSite) buildFilters(
 			if err := checkSimpleListFilter(&sf); err != nil {
 				return nil, err
 			}
-			spec = newSimpleFilterSpec(r, &sf, lookupParams)
+			spec, template = newSimpleFilterSpec(r, &sf, lookupParams), v.Template
 		case *SimpleListFilter:
 			if v != nil {
 				if err := checkSimpleListFilter(v); err != nil {
 					return nil, err
 				}
-				spec = newSimpleFilterSpec(r, v, lookupParams)
+				spec, template = newSimpleFilterSpec(r, v, lookupParams), v.Template
 			}
 		case string:
 			fieldPath = normalizeFieldPath(e.model, v)
@@ -286,11 +294,15 @@ func (s *AdminSite) buildFilters(
 		case FieldFilter:
 			fieldPath = normalizeFieldPath(e.model, v.Field)
 			spec, err = s.newFieldFilterSpec(ctx, r, e, fieldPath, v.Kind, v.Title, lookupParams, baseSpec)
+			template = v.Template
 		default:
 			continue
 		}
 		if err != nil {
 			return nil, err
+		}
+		if spec != nil && template != "" {
+			spec = &templatedSpec{filterSpec: spec, template: template}
 		}
 		if fieldPath != "" && len(lookupParams) < before {
 			if orm.LookupSpawnsDuplicates(e.model, fieldPath) {

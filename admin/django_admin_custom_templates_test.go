@@ -110,6 +110,14 @@ var adminViewsTemplates = map[string]string{
 {{ block.super }}
 {% endblock %}
 `,
+	"custom_filter_template.html": `<h3>By {{ filter_title }} (custom)</h3>
+<ul>
+{% for choice in choices %}
+    <li{% if choice.selected %} class="selected"{% endif %}>
+    <a href="{{ choice.query_string|iriencode }}">{{ choice.display }}</a></li>
+{% endfor %}
+</ul>
+`,
 }
 
 // customAdminTemplates are the templates of tests/templates/custom_admin.

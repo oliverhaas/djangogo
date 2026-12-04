@@ -335,7 +335,8 @@ func (s *AdminSite) emptyValue() string {
 // when T has no registered model or is an abstract base, with an
 // *AlreadyRegistered when site has T already, and when an inline was not made
 // by TabularInline or StackedInline with T as the parent, or by a generic
-// inline function, since that is a boot-time programmer error. Call
+// inline function, and for a DisplayColumn with both Boolean and
+// EmptyValue, since those are boot-time programmer errors. Call
 // Unregister first to register T again. A model that orm.Registry.Swap
 // swapped out is left out, as Django's AdminSite.register ignores it.
 func Register[T any](site *AdminSite, ma ModelAdmin) {
@@ -347,6 +348,7 @@ func Register[T any](site *AdminSite, ma ModelAdmin) {
 		}
 		panic(fmt.Sprintf("admin: Register: no ORM model registered for %T", zero))
 	}
+	checkDisplayColumns(ma.DisplayColumns)
 	for _, inline := range ma.Inlines {
 		if inline.resolve == nil {
 			panic("admin: Register: an Inline must be made by TabularInline, StackedInline or their generic counterparts")
@@ -354,6 +356,7 @@ func Register[T any](site *AdminSite, ma ModelAdmin) {
 		if inline.parent != nil && inline.parent != reflect.TypeFor[T]() {
 			panic(fmt.Sprintf("admin: Register: an inline of %v cannot edit %T", inline.parent, zero))
 		}
+		checkDisplayColumns(inline.cfg.DisplayColumns)
 	}
 	if m.Swapped() != "" {
 		return
@@ -373,6 +376,17 @@ func Register[T any](site *AdminSite, ma ModelAdmin) {
 	site.entries = append(site.entries, e)
 	site.byKey[key] = e
 	site.invalidateReverseRouter()
+}
+
+// checkDisplayColumns panics for a column with both Boolean and EmptyValue,
+// as Django's @admin.display raises a ValueError for boolean and empty_value
+// together: a boolean column has no empty value to show.
+func checkDisplayColumns(cols map[string]DisplayColumn) {
+	for name, col := range cols {
+		if col.Boolean && col.EmptyValue != "" {
+			panic(fmt.Sprintf("admin: Register: the Boolean and EmptyValue of the DisplayColumn %q are mutually exclusive", name))
+		}
+	}
 }
 
 // HasPermission reports whether the request's user has access to the admin

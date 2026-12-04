@@ -69,6 +69,11 @@ type SimpleListFilter struct {
 	// active parameter value (selected is false when the parameter is absent).
 	// Return ok=false to leave the queryset unchanged.
 	Filter func(r *http.Request, value string, selected bool) (orm.Cond, bool)
+	// Template names the template that renders the filter in the sidebar
+	// in place of the built-in markup, Django's ListFilter.template. It
+	// renders with title, choices (each with selected, query_string and
+	// display) and spec, which holds both.
+	Template string
 }
 
 // FieldFilterKind selects a specific built-in FieldListFilter class for a
@@ -106,6 +111,11 @@ type FieldFilter struct {
 	Kind FieldFilterKind
 	// Title optionally overrides the sidebar heading for this filter.
 	Title string
+	// Template names the template that renders the filter in the sidebar
+	// in place of the built-in markup, Django's ListFilter.template. It
+	// renders with title, choices (each with selected, query_string and
+	// display) and spec, which holds both.
+	Template string
 }
 
 // RelatedOnlyFilter constructs a FieldFilter using RelatedOnlyFieldListFilter.

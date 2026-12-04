@@ -67,14 +67,14 @@
           </h3>{% endif %}
         </div>{% endif %}
         {% for spec in filter_specs %}
-        <details data-filter-title="{{ spec.title }}" open>
+        {% if spec.template %}{% include spec.template with title=spec.title choices=spec.choices spec=spec only %}{% else %}<details data-filter-title="{{ spec.title }}" open>
           <summary> By {{ spec.title }} </summary>
           <ul>
             {% for choice in spec.choices %}
             <li{% if choice.selected %} class="selected"{% endif %}><a href="{{ choice.query_string }}">{{ choice.display }}</a></li>
             {% endfor %}
           </ul>
-        </details>
+        </details>{% endif %}
         {% endfor %}
       </search>
       {% endif %}

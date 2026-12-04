@@ -513,10 +513,14 @@ func (cl *changeList) filterContext(ctx context.Context) ([]map[string]any, erro
 				"display":      ch.Display,
 			}
 		}
-		out = append(out, map[string]any{
+		specCtx := map[string]any{
 			"title":   spec.Title(),
 			"choices": chMaps,
-		})
+		}
+		if ts, ok := spec.(*templatedSpec); ok {
+			specCtx["template"] = ts.template
+		}
+		out = append(out, specCtx)
 	}
 	return out, nil
 }
