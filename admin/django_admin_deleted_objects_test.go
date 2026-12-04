@@ -264,35 +264,32 @@ func TestDeletedObjectsNesting(t *testing.T) {
 }
 
 // Ported from Django: tests/admin_views/tests.py::AdminViewDeletedObjectsTest.test_cyclic
-//
-// FIXME-PORT: the test runs on SQLite only. djangotest creates each table
-// with its foreign key constraints, so Postgres cannot create CyclicOne and
-// CyclicTwo, which reference each other. Django adds the constraints after
-// the tables, DEFERRABLE INITIALLY DEFERRED.
 func TestDeletedObjectsCyclic(t *testing.T) {
-	db := djangotest.NewDB(t, auth.App{}, contenttypes.App{}, admin.App{}, djangotest.App("admin_views", &CyclicOne{}, &CyclicTwo{}))
-	superuser := createTestUser(t, db, "super", "secret", true, true)
-	cy1 := mustCreate(t, db, &CyclicOne{Name: "I am recursive"})
-	cy2 := &CyclicTwo{Name: "I am recursive too"}
-	cy2.One.SetPK(cy1.ID)
-	mustCreate(t, db, cy2)
-	cy1.Two.SetPK(cy2.ID)
-	if err := orm.Query[CyclicOne](db).Save(context.Background(), cy1); err != nil {
-		t.Fatalf("Save cy1: %v", err)
-	}
-	env := newAdminTestEnv(t, db, func(site *admin.AdminSite) {
-		admin.Register[CyclicOne](site, admin.ModelAdmin{})
-		admin.Register[CyclicTwo](site, admin.ModelAdmin{})
-	})
-	env.client.ForceLogin(superuser)
+	models := []any{auth.App{}, contenttypes.App{}, admin.App{}, djangotest.App("admin_views", &CyclicOne{}, &CyclicTwo{})}
+	djangotest.EachDB(t, models, func(t *testing.T, db *orm.DB) {
+		superuser := createTestUser(t, db, "super", "secret", true, true)
+		cy1 := mustCreate(t, db, &CyclicOne{Name: "I am recursive"})
+		cy2 := &CyclicTwo{Name: "I am recursive too"}
+		cy2.One.SetPK(cy1.ID)
+		mustCreate(t, db, cy2)
+		cy1.Two.SetPK(cy2.ID)
+		if err := orm.Query[CyclicOne](db).Save(context.Background(), cy1); err != nil {
+			t.Fatalf("Save cy1: %v", err)
+		}
+		env := newAdminTestEnv(t, db, func(site *admin.AdminSite) {
+			admin.Register[CyclicOne](site, admin.ModelAdmin{})
+			admin.Register[CyclicTwo](site, admin.ModelAdmin{})
+		})
+		env.client.ForceLogin(superuser)
 
-	one := fmt.Sprintf(`<li>Cyclic one: <a href="%s">I am recursive</a>`,
-		mustReverse(t, env.router, "admin:admin_views_cyclicone_change", cy1.ID))
-	two := fmt.Sprintf(`<li>Cyclic two: <a href="%s">I am recursive too</a>`,
-		mustReverse(t, env.router, "admin:admin_views_cyclictwo_change", cy2.ID))
-	resp := env.client.Get(mustReverse(t, env.router, "admin:admin_views_cyclicone_delete", cy1.ID))
-	djangotest.AssertContains(t, resp, one, djangotest.Count(1))
-	djangotest.AssertContains(t, resp, two, djangotest.Count(1))
+		one := fmt.Sprintf(`<li>Cyclic one: <a href="%s">I am recursive</a>`,
+			mustReverse(t, env.router, "admin:admin_views_cyclicone_change", cy1.ID))
+		two := fmt.Sprintf(`<li>Cyclic two: <a href="%s">I am recursive too</a>`,
+			mustReverse(t, env.router, "admin:admin_views_cyclictwo_change", cy2.ID))
+		resp := env.client.Get(mustReverse(t, env.router, "admin:admin_views_cyclicone_delete", cy1.ID))
+		djangotest.AssertContains(t, resp, one, djangotest.Count(1))
+		djangotest.AssertContains(t, resp, two, djangotest.Count(1))
+	})
 }
 
 // Ported from Django: tests/admin_views/tests.py::AdminViewDeletedObjectsTest.test_perms_needed
