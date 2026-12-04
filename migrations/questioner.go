@@ -29,6 +29,17 @@ type Questioner interface {
 	AskNotNullAlteration(model *ModelState, field FieldState) (any, error)
 }
 
+// UniqueCallableDefaultAsker is implemented by a Questioner that warns
+// before a unique field with a function default is added, the counterpart
+// of Django's ask_unique_callable_default_addition. The function runs once
+// for the existing rows, so they all get the same value. A Questioner
+// without the method lets the addition go ahead, as Django's base class does.
+type UniqueCallableDefaultAsker interface {
+	// AskUniqueCallableDefaultAddition returns an error to stop the
+	// migration from being made.
+	AskUniqueCallableDefaultAddition(model *ModelState, field FieldState) error
+}
+
 // CommandError is an error of a management command whose message is meant for
 // the user as it is. Code is the exit status Django uses for the error.
 type CommandError struct {
@@ -361,4 +372,36 @@ func (q *InteractiveQuestioner) AskNotNullAlteration(model *ModelState, field Fi
 		return nil, errQuit
 	}
 	return q.askDefault(field)
+}
+
+// errQuitUnique is returned when the developer chooses to quit and change
+// the options of a unique field with a function default.
+var errQuitUnique = &CommandError{
+	Message: "No migration was made. Edit the field options in the model and run makemigrations again.",
+	Code:    3,
+}
+
+// AskUniqueCallableDefaultAddition warns that a function default fills the
+// existing rows with one value, which a unique field rejects, and lets the
+// developer continue or quit.
+func (q *InteractiveQuestioner) AskUniqueCallableDefaultAddition(model *ModelState, field FieldState) error {
+	if q.dryRun {
+		return nil
+	}
+	choice, err := q.choiceInput(
+		fmt.Sprintf("Callable default on unique field %s.%s will not generate unique values upon migrating.\n"+
+			"Please choose how to proceed:", lowerName(model.Name), field.Attr()),
+		[]string{
+			"Continue making this migration as the first step in writing a manual migration to generate " +
+				"unique values described here: " +
+				"https://docs.djangoproject.com/en/6.0/howto/writing-migrations/#migrations-that-add-unique-fields.",
+			"Quit and edit field options in the model.",
+		})
+	if err != nil {
+		return err
+	}
+	if choice == 2 {
+		return errQuitUnique
+	}
+	return nil
 }

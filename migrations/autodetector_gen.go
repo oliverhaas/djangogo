@@ -625,6 +625,14 @@ func (a *Autodetector) generateAddedFields() error {
 			}
 			op.Default = oneOff
 		}
+		// Django's field.unique is also true for a primary key.
+		if (field.Unique || field.PrimaryKey) && field.Default == orm.DefaultUUID4 {
+			if asker, ok := a.questioner.(UniqueCallableDefaultAsker); ok {
+				if err := asker.AskUniqueCallableDefaultAddition(ms, *field); err != nil {
+					return err
+				}
+			}
+		}
 		a.addOperation(key.app, op, deps, false)
 	}
 	return nil

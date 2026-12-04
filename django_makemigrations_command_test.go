@@ -634,9 +634,7 @@ func TestMakemigrationsMergeDontOutputDependencyOperations(t *testing.T) {
 			"should these migration branches be merged? [y/n] ")
 }
 
-// No Go counterpart: MakeMigrationsTests.test_merge_makemigrations_failure_to_format_code
-// runs the code formatters on the merge migration; the writer formats with
-// go/format itself.
+// No Go counterpart: tests/migrations/test_commands.py::MakeMigrationsTests.test_merge_makemigrations_failure_to_format_code: the writer formats the file with go/format and runs no formatter command
 
 // writeFiles writes the files of migs below the migrations directory, so a
 // command that deletes or keeps them finds them, as Django's tests copy the
@@ -889,24 +887,12 @@ func TestMakemigrationsContinuesNumberSequenceAfterSquash(t *testing.T) {
 	assertIn(t, c.call("makemigrations", "migrations", "--noinput", "--empty"), "0003_auto")
 }
 
-// No Go counterpart: these MakeMigrationsTests cover Python concepts.
-//   - test_failing_migration: a model default comes from a struct tag, which
-//     the writer can always render, and the file is written only after it is
-//     rendered.
-//   - test_makemigrations_disabled_migrations_for_app and
-//     test_makemigrations_migrations_modules_nonexistent_toplevel_package:
-//     there is no MIGRATION_MODULES setting; the migrations of an app live in
-//     a directory below MigrationsDir.
-//   - test_makemigrations_no_init and test_makemigrations_no_init_ambiguous:
-//     a Go package needs no __init__ file.
-//   - test_makemigrations_failure_to_format_code: the writer formats with
-//     go/format itself.
-//   - test_makemigrations_migration_path_output_valueerror: filepath.Rel fails
-//     only between Windows volumes, which a test cannot set up; displayPath
-//     prints the absolute path then.
-//   - test_makemigrations_interactive_unique_callable_default_addition and
-//     test_makemigrations_non_interactive_unique_callable_default_addition: a
-//     field default is a constant, never a callable.
+// No Go counterpart: tests/migrations/test_commands.py::MakeMigrationsTests.test_makemigrations_disabled_migrations_for_app: there is no MIGRATION_MODULES setting; the migrations of an app live below MigrationsDir
+// No Go counterpart: tests/migrations/test_commands.py::MakeMigrationsTests.test_makemigrations_migrations_modules_nonexistent_toplevel_package: there is no MIGRATION_MODULES setting; the migrations of an app live below MigrationsDir
+// No Go counterpart: tests/migrations/test_commands.py::MakeMigrationsTests.test_makemigrations_no_init: a Go package needs no __init__ file
+// No Go counterpart: tests/migrations/test_commands.py::MakeMigrationsTests.test_makemigrations_no_init_ambiguous: a Go package needs no __init__ file
+// No Go counterpart: tests/migrations/test_commands.py::MakeMigrationsTests.test_makemigrations_failure_to_format_code: the writer formats the file with go/format and runs no formatter command
+// No Go counterpart: tests/migrations/test_commands.py::MakeMigrationsTests.test_makemigrations_migration_path_output_valueerror: filepath.Rel fails only between Windows volumes, and displayPath then prints the absolute path
 
 // migrationsTestRouter is tests/migrations/routers.py::TestRouter.
 type migrationsTestRouter struct{}

@@ -108,8 +108,7 @@ func TestOptimizemigrationUnknownPrefix(t *testing.T) {
 	assertCommandError(t, err, "Cannot find a migration matching 'nonexistent' from app 'migrations'.", 1)
 }
 
-// No Go counterpart: OptimizeMigrationTests.test_failure_to_format_code. The
-// migration writer formats the file itself and runs no formatter command.
+// No Go counterpart: tests/migrations/test_commands.py::OptimizeMigrationTests.test_failure_to_format_code: the writer formats the file with go/format and runs no formatter command
 
 // Ported from Django: tests/migrations/test_commands.py::AppLabelErrorTests.test_optimizemigration_nonexistent_app_label
 func TestOptimizemigrationNonexistentAppLabel(t *testing.T) {

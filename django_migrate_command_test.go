@@ -878,10 +878,7 @@ func TestMigrateCheckPlan(t *testing.T) {
 			"    Raw Go operation\n")
 }
 
-// No Go counterpart: MigrateTests.test_showmigrations_no_migrations. An app
-// has migrations once the registry holds one; a migrations package without
-// migrations registers nothing, so the app counts as unmigrated and is not
-// listed without its label.
+// No Go counterpart: tests/migrations/test_commands.py::MigrateTests.test_showmigrations_no_migrations: migrations come from the registry, so an empty migrations package registers nothing and its app counts as unmigrated
 
 // regressionTribble stands for the Tribble that SillyModel of Django's
 // unmigrated_app refers to.

@@ -519,8 +519,7 @@ func TestSquashmigrationsManualPorting(t *testing.T) {
 		"// Functions from the following migrations need manual copying.\n")
 }
 
-// No Go counterpart: SquashMigrationsTests.test_failure_to_format_code. The
-// migration writer formats the file itself and runs no formatter command.
+// No Go counterpart: tests/migrations/test_commands.py::SquashMigrationsTests.test_failure_to_format_code: the writer formats the file with go/format and runs no formatter command
 
 // Ported from Django: tests/migrations/test_commands.py::AppLabelErrorTests.test_squashmigrations_nonexistent_app_label
 func TestSquashmigrationsNonexistentAppLabel(t *testing.T) {

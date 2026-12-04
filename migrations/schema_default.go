@@ -68,6 +68,11 @@ func quoteValue(d orm.Dialect, v any) (string, error) {
 	case timeNowDefault:
 		return "CURRENT_TIME", nil
 	}
+	if v == orm.DefaultUUID4 {
+		// Django calls the default function once, so the existing rows share
+		// one value.
+		v = orm.NewUUID()
+	}
 	s, err := orm.QuoteValue(d, v)
 	if err != nil {
 		return "", fmt.Errorf("migrations: default value: %w", err)
