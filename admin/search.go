@@ -309,17 +309,18 @@ func formatAny(v any) string {
 	}
 }
 
-// smartSplitRe is Django's smart_split_re: a run of text with quoted parts,
-// where a quote that does not close ends the quoted part, or else any run
-// without whitespace.
-var smartSplitRe = regexp.MustCompile(`(?:[^\s'"]*(?:(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')[^\s'"]*)+)|\S+`)
+// smartSplitRE is Django's smart_split_re: a run of text with quoted strings
+// in it, or else a run of characters other than white space. A quote that
+// does not close starts a bit of its own, so 'John O'Hara' splits into
+// 'John O'Hara and '. The white space is Python's: Go's \s lacks the vertical
+// tab, the separators \x1c to \x1f and the Unicode spaces.
+var smartSplitRE = regexp.MustCompile(`(?:[^\s\v\x1c-\x1f\x{85}\p{Z}'"]*(?:(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')[^\s\v\x1c-\x1f\x{85}\p{Z}'"]*)+)|[^\s\v\x1c-\x1f\x{85}\p{Z}]+`)
 
-// smartSplit splits text on whitespace while keeping single- and double-quoted
-// substrings intact (handling backslash escapes), Django's
-// django.utils.text.smart_split. A quote that does not close starts a bit of
-// its own, so 'John O'Hara' splits into 'John O'Hara and '.
+// smartSplit splits text on white space while keeping single- and
+// double-quoted substrings intact (handling backslash escapes), porting
+// Django's django.utils.text.smart_split.
 func smartSplit(text string) []string {
-	return smartSplitRe.FindAllString(text, -1)
+	return smartSplitRE.FindAllString(text, -1)
 }
 
 // unescapeStringLiteral strips outer matching quotes from s and unescapes
