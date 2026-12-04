@@ -527,6 +527,9 @@ func (w *writer) fieldParts(f FieldState) (string, error) {
 	if f.RelThrough != "" {
 		parts = append(parts, fmt.Sprintf("RelThrough: %q", f.RelThrough))
 	}
+	if f.RelThroughFields != ([2]string{}) {
+		parts = append(parts, fmt.Sprintf("RelThroughFields: [2]string{%q, %q}", f.RelThroughFields[0], f.RelThroughFields[1]))
+	}
 	if f.RelDBTable != "" {
 		parts = append(parts, fmt.Sprintf("RelDBTable: %q", f.RelDBTable))
 	}

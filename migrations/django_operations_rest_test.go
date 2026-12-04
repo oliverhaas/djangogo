@@ -749,4 +749,15 @@ func TestReferencesFieldByThrough(t *testing.T) {
 	djangotest.AssertEqual(t, migrations.ReferencesField(operation, "Missing", "whatever", "migrations"), false)
 }
 
-// TODO-PORT: tests/migrations/test_operations.py::FieldOperationTests.test_reference_field_by_through_fields: FieldState records no through_fields of a many-to-many field, so references_field cannot tell the through fields from the other fields of the through model.
+// Go: the through fields are the Go names of the foreign keys.
+//
+// Ported from Django: tests/migrations/test_operations.py::FieldOperationTests.test_reference_field_by_through_fields
+func TestReferenceFieldByThroughFields(t *testing.T) {
+	field := m2mThroughField("Field", "migrations.Other", "migrations.Through")
+	field.RelThroughFields = [2]string{"First", "Second"}
+	operation := migrations.AddField{Model: "Model", Field: field}
+	djangotest.AssertEqual(t, migrations.ReferencesField(operation, "Other", "whatever", "migrations"), true)
+	djangotest.AssertEqual(t, migrations.ReferencesField(operation, "Through", "whatever", "migrations"), false)
+	djangotest.AssertEqual(t, migrations.ReferencesField(operation, "Through", "First", "migrations"), true)
+	djangotest.AssertEqual(t, migrations.ReferencesField(operation, "Through", "Second", "migrations"), true)
+}

@@ -486,13 +486,21 @@ func referencesModel(op Operation, name, app string) bool {
 // referencesField reports whether op touches the field of the model in app. A
 // foreign key with a to_field references that field only. A foreign key to
 // the primary key counts as a reference to each field of the model, because
-// the primary key is not known here. A generated field references the
-// fields that its expression reads.
+// the primary key is not known here. A many-to-many field with
+// through_fields references those two fields of its through model, and one
+// without them each field of the through model. A generated field references
+// the fields that its expression reads.
 func referencesField(op Operation, model, field, app string) bool {
 	label := ModelLabel(app, model)
 	pointsTo := func(f FieldState) bool {
-		return f.IsRelation() && (f.RelThrough == label ||
-			(f.RelTo == label && (f.RelToField == "" || f.RelToField == field)))
+		if !f.IsRelation() {
+			return false
+		}
+		if f.RelTo == label && (f.RelToField == "" || f.RelToField == field) {
+			return true
+		}
+		return f.RelThrough == label &&
+			(f.RelThroughFields == [2]string{} || slices.Contains(f.RelThroughFields[:], field))
 	}
 	reads := func(f FieldState) bool {
 		return f.Generated != nil && slices.ContainsFunc(orm.ReferencedBaseFields(*f.Generated),

@@ -76,6 +76,10 @@ type FieldState struct {
 	// RelThrough is the label of an explicit M2M through model ("app.Model"),
 	// or "" when the join table is auto-created.
 	RelThrough string
+	// RelThroughFields holds the Go names of the two foreign keys of the
+	// through model that through_fields= names: the key to the model of the
+	// field and the key to RelTo. Both are "" without through_fields=.
+	RelThroughFields [2]string
 	// RelDBTable overrides the auto-created M2M join table name when non-empty.
 	RelDBTable string
 	// RelSymmetrical records whether a self-referential M2M is symmetrical.
@@ -162,6 +166,11 @@ func fieldStateFromField(f *orm.Field) FieldState {
 		}
 		if !f.Rel.AutoCreated && f.Rel.Through != nil {
 			fs.RelThrough = ModelLabel(f.Rel.Through.App(), f.Rel.Through.Name())
+			// The tag can name a foreign key by its attribute or column; the
+			// state keeps the Go names of the resolved keys.
+			if f.Rel.ThroughFields != ([2]string{}) && f.Rel.SourceField != nil && f.Rel.TargetField != nil {
+				fs.RelThroughFields = [2]string{f.Rel.SourceField.Name, f.Rel.TargetField.Name}
+			}
 		}
 		return fs
 	}

@@ -423,17 +423,17 @@ type fdMembership struct {
 
 // Ported from Django: tests/field_deconstruction/tests.py::FieldDeconstructionTests.test_many_to_many_field
 //
-// Go: through_fields, related_name, related_query_name and limit_choices_to
-// stay out of the state.
+// Go: related_name, related_query_name and limit_choices_to stay out of the
+// state. through_fields are the Go names of the two foreign keys.
 func TestFieldDeconstructionManyToManyField(t *testing.T) {
 	got := fdSources(t, "fdM2M", &fdPermission{}, &fdM2M{}, &fdMembership{})
 	for _, name := range []string{"A", "E", "F", "G"} {
 		djangotest.AssertEqual(t, got[name], `Name: "`+name+`", RelKind: orm.RelM2M, `+fdFKTarget)
 	}
-	for _, name := range []string{"B", "C"} {
-		djangotest.AssertEqual(t, got[name], `Name: "`+name+`", RelKind: orm.RelM2M, `+fdFKTarget+
-			`, RelThrough: "field_deconstruction.fdMembership"`)
-	}
+	djangotest.AssertEqual(t, got["B"], `Name: "B", RelKind: orm.RelM2M, `+fdFKTarget+
+		`, RelThrough: "field_deconstruction.fdMembership"`)
+	djangotest.AssertEqual(t, got["C"], `Name: "C", RelKind: orm.RelM2M, `+fdFKTarget+
+		`, RelThrough: "field_deconstruction.fdMembership", RelThroughFields: [2]string{"Owner", "Permission"}`)
 	djangotest.AssertEqual(t, got["D"], `Name: "D", RelKind: orm.RelM2M, `+fdFKTarget+`, RelDBTable: "custom_table"`)
 }
 
