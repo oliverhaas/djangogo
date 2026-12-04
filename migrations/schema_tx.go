@@ -21,19 +21,37 @@ import (
 // the editor (Execute, DB) and not through the original handle; on a
 // single-connection database, such as SQLite in memory, a query on the
 // original handle would wait forever.
+//
+// Inside an Atomic block of db the editor joins its transaction, with a
+// savepoint, as Django nests the atomic block of its schema editor. SQLite
+// cannot switch its foreign key checks off inside a transaction, so there
+// the editor returns ErrForeignKeyChecksEnabled unless
+// orm.DB.ConstraintChecksDisabled turned them off before the block began.
 func WithSchemaEditor(ctx context.Context, db *orm.DB, fn func(e *SchemaEditor) error) error {
 	return withSchemaEditor(ctx, db, true, fn)
 }
+
+// ErrForeignKeyChecksEnabled is the error of a schema editor in an Atomic
+// block on SQLite while the foreign key checks are on, Django's
+// NotSupportedError of the SQLite schema editor.
+var ErrForeignKeyChecksEnabled = errors.New("SQLite schema editor cannot be used while foreign key " + //nolint:revive,staticcheck // The texts are Django's messages.
+	"constraint checks are enabled. Make sure to disable them " +
+	"before entering a transaction.atomic() context because " +
+	"SQLite does not support disabling them in the middle of " +
+	"a multi-statement transaction.")
 
 // withSchemaEditor is WithSchemaEditor. With atomic false the editor runs its
 // statements outside a transaction, for a non-atomic migration; the foreign
 // keys are still checked on SQLite at the end.
 func withSchemaEditor(ctx context.Context, db *orm.DB, atomic bool, fn func(e *SchemaEditor) error) (err error) {
-	conn, err := db.SQL().Conn(ctx)
+	if db.Tx(ctx) != nil {
+		return joinSchemaEditor(ctx, db, atomic, fn)
+	}
+	conn, release, err := db.Conn(ctx)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = conn.Close() }()
+	defer release()
 
 	enforce := false
 	if db.Dialect().Name() == "sqlite" {
@@ -91,6 +109,31 @@ func withSchemaEditor(ctx context.Context, db *orm.DB, atomic bool, fn func(e *S
 	}
 	committed = true
 	return nil
+}
+
+// joinSchemaEditor runs fn with a schema editor in the transaction of the
+// Atomic block of db that ctx is in: in a savepoint when atomic is set, and
+// else in the transaction itself, as Django's schema editor does inside an
+// atomic block. On SQLite the foreign key checks must be off already.
+func joinSchemaEditor(ctx context.Context, db *orm.DB, atomic bool, fn func(e *SchemaEditor) error) error {
+	if db.Dialect().Name() == "sqlite" {
+		var on int
+		if err := db.Tx(ctx).QueryRowContext(ctx, "PRAGMA foreign_keys").Scan(&on); err != nil {
+			return err
+		}
+		if on == 1 {
+			return ErrForeignKeyChecksEnabled
+		}
+	}
+	run := func(ctx context.Context) error {
+		e := &SchemaEditor{dialect: db.Dialect(), run: db.Tx(ctx), base: db, alias: db.Alias(), router: db.Router()}
+		defer e.close()
+		return fn(e)
+	}
+	if !atomic {
+		return run(ctx)
+	}
+	return db.Atomic(ctx, run)
 }
 
 // runOperation runs fn, the database step of op, with e. In a non-atomic

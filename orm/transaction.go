@@ -205,10 +205,14 @@ func (db *DB) conn(ctx context.Context) querier {
 	return db.hooked(ctx)
 }
 
-// hooked is conn as the concrete hookedQuerier.
+// hooked is conn as the concrete hookedQuerier. Outside a transaction it
+// runs on the connection that ConstraintChecksDisabled holds for ctx.
 func (db *DB) hooked(ctx context.Context) hookedQuerier {
 	if st := db.txState(ctx); st != nil {
 		return hookedQuerier{db: db, q: st.tx, st: st}
+	}
+	if c := db.heldConn(ctx); c != nil {
+		return hookedQuerier{db: db, q: c}
 	}
 	return hookedQuerier{db: db, q: db.sqlDB}
 }
@@ -269,9 +273,16 @@ func (db *DB) AtomicDurable(ctx context.Context, fn func(ctx context.Context) er
 }
 
 // atomicBegin runs fn inside a fresh transaction begun on the underlying pool,
-// and runs the OnCommit callbacks after the commit.
+// or on the connection that ConstraintChecksDisabled holds for ctx, and runs
+// the OnCommit callbacks after the commit.
 func (db *DB) atomicBegin(ctx context.Context, fn func(ctx context.Context) error) error {
-	tx, err := db.sqlDB.BeginTx(ctx, nil)
+	var tx *sql.Tx
+	var err error
+	if c := db.heldConn(ctx); c != nil {
+		tx, err = c.BeginTx(ctx, nil)
+	} else {
+		tx, err = db.sqlDB.BeginTx(ctx, nil)
+	}
 	if err != nil {
 		return fmt.Errorf("orm: begin transaction: %w", err)
 	}

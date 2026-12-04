@@ -282,9 +282,9 @@ func (q *query) cursorConn(ctx context.Context) (conn querier, hold bool, releas
 		}
 		return st.tx, false, func() {}, nil
 	}
-	c, err := q.db.sqlDB.Conn(ctx)
+	c, release, err := q.db.Conn(ctx)
 	if err != nil {
 		return nil, false, nil, fmt.Errorf("orm: query %s: %w", q.model.Name(), err)
 	}
-	return c, true, func() { _ = c.Close() }, nil
+	return c, true, release, nil
 }

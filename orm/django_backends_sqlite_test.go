@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/oliverhaas/djangogo/djangotest"
+	"github.com/oliverhaas/djangogo/migrations"
 	"github.com/oliverhaas/djangogo/orm"
 	"github.com/oliverhaas/djangogo/orm/backends/sqlite"
 )
@@ -155,8 +156,70 @@ func TestBackendsSQLiteAutoincrement(t *testing.T) {
 	djangotest.AssertEqual(t, match[1], "INTEGER PRIMARY KEY AUTOINCREMENT")
 }
 
-// TODO-PORT: tests/backends/sqlite/tests.py::SchemaTests.test_disable_constraint_checking_failure_disallowed: WithSchemaEditor neither joins an enclosing Atomic nor refuses one while foreign key checks are on.
-// TODO-PORT: tests/backends/sqlite/tests.py::SchemaTests.test_constraint_checks_disabled_atomic_allowed: Go has no constraint_checks_disabled to turn foreign key checks off around an Atomic.
+// Ported from Django: tests/backends/sqlite/tests.py::SchemaTests.test_disable_constraint_checking_failure_disallowed
+func TestBackendsSQLiteDisableConstraintCheckingFailureDisallowed(t *testing.T) {
+	db := djangotest.NewDB(t)
+	const msg = "SQLite schema editor cannot be used while foreign key " +
+		"constraint checks are enabled. Make sure to disable them " +
+		"before entering a transaction.atomic() context because " +
+		"SQLite does not support disabling them in the middle of " +
+		"a multi-statement transaction."
+	err := db.Atomic(context.Background(), func(ctx context.Context) error {
+		return migrations.WithSchemaEditor(ctx, db, func(*migrations.SchemaEditor) error { return nil })
+	})
+	djangotest.AssertErrorIs(t, err, migrations.ErrForeignKeyChecksEnabled)
+	djangotest.AssertErrorContains(t, err, msg)
+}
+
+// Ported from Django: tests/backends/sqlite/tests.py::SchemaTests.test_constraint_checks_disabled_atomic_allowed
+// Go: ConstraintChecksDisabled takes a function, where Django's is a context
+// manager, and its context holds the connection whose checks it turned off.
+func TestBackendsSQLiteConstraintChecksDisabledAtomicAllowed(t *testing.T) {
+	db := djangotest.NewDB(t)
+	ctx := context.Background()
+	err := db.ConstraintChecksDisabled(ctx, func(ctx context.Context) error {
+		return db.Atomic(ctx, func(ctx context.Context) error {
+			err := migrations.WithSchemaEditor(ctx, db, func(*migrations.SchemaEditor) error {
+				if bkForeignKeysOn(ctx, t, db) {
+					t.Error("the foreign key checks are on in the schema editor")
+				}
+				return nil
+			})
+			if err != nil {
+				return err
+			}
+			if bkForeignKeysOn(ctx, t, db) {
+				t.Error("the foreign key checks are on after the schema editor")
+			}
+			return nil
+		})
+	})
+	if err != nil {
+		t.Fatalf("ConstraintChecksDisabled: %v", err)
+	}
+	if !bkForeignKeysOn(ctx, t, db) {
+		t.Error("the foreign key checks are off after ConstraintChecksDisabled")
+	}
+}
+
+// bkForeignKeysOn reports whether the foreign key checks of the SQLite
+// connection that db uses for ctx are on.
+func bkForeignKeysOn(ctx context.Context, t *testing.T, db *orm.DB) bool {
+	t.Helper()
+	rows, err := db.QueryRows(ctx, "PRAGMA foreign_keys")
+	if err != nil {
+		t.Fatalf("PRAGMA foreign_keys: %v", err)
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		t.Fatalf("PRAGMA foreign_keys: no row: %v", rows.Err())
+	}
+	var on int
+	if err := rows.Scan(&on); err != nil {
+		t.Fatalf("PRAGMA foreign_keys: scan: %v", err)
+	}
+	return on == 1
+}
 
 // Ported from Django: tests/backends/sqlite/tests.py::LastExecutedQueryTest.test_no_interpolation
 // Go: CaptureQueries stands in for connection.queries, which needs no DEBUG.
