@@ -211,15 +211,15 @@ func writeServersFile(t *testing.T, path, content string) {
 	}
 }
 
-// mediaApp serves the media files under MediaURL.
-type mediaApp struct{ s conf.Settings }
+// mediaApp serves the files of root under the URL prefix.
+type mediaApp struct{ prefix, root string }
 
 // Name returns the name of the app.
 func (mediaApp) Name() string { return "media" }
 
 // URLs returns the route of urls.Static for the media files.
 func (a mediaApp) URLs() []urls.Route {
-	return urls.Static(a.s.MediaURL, staticfiles.Serve(a.s.MediaRoot), a.s.Debug)
+	return urls.Static(a.prefix, staticfiles.Serve(a.root), true)
 }
 
 // serversLiveApp returns the application of LiveServerBase with the people
@@ -229,7 +229,7 @@ func serversLiveApp(t *testing.T) *djangogo.Application {
 	s := serversSettings(t)
 	s.SecretKey = "k"
 	sa := &serversApp{}
-	app, err := djangogo.New(s, sa, mediaApp{s: s})
+	app, err := djangogo.New(s, sa, mediaApp{prefix: s.MediaURL, root: s.MediaRoot})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -262,9 +262,9 @@ func liveServer(t *testing.T, app *djangogo.Application, do func(liveServerURL s
 type srvResponse struct {
 	status int
 	body   string
-	// close is HTTPResponse.will_close: the server closes the connection
-	// after the response.
-	close bool
+	// willClose is HTTPResponse.will_close: the server closes the
+	// connection after the response.
+	willClose bool
 	// connection is the Connection header.
 	connection string
 	// contentLength is the Content-Length, -1 when the response has none.
@@ -306,7 +306,7 @@ func exchange(t *testing.T, liveServerURL string, raws ...string) []srvResponse 
 		out = append(out, srvResponse{
 			status:        resp.StatusCode,
 			body:          string(b),
-			close:         resp.Close,
+			willClose:     resp.Close,
 			connection:    resp.Header.Get("Connection"),
 			contentLength: resp.ContentLength,
 			proto:         resp.Proto,
@@ -361,10 +361,10 @@ func TestLiveServerClosesConnectionWithoutContentLength(t *testing.T) {
 			rawRequest("GET", "/streaming_example_view/", "close", ""))
 	})
 	got = wantResponses(t, got, 2)
-	if r := got[0]; r.close || r.body != "Iamastream" || r.status != http.StatusOK || r.connection != "" {
+	if r := got[0]; r.willClose || r.body != "Iamastream" || r.status != http.StatusOK || r.connection != "" {
 		t.Errorf("keep-alive response = %+v, want 200 \"Iamastream\" on an open connection", r)
 	}
-	if r := got[1]; !r.close || r.body != "Iamastream" || r.status != http.StatusOK || r.connection != "close" {
+	if r := got[1]; !r.willClose || r.body != "Iamastream" || r.status != http.StatusOK || r.connection != "close" {
 		t.Errorf("close response = %+v, want 200 \"Iamastream\" and Connection: close", r)
 	}
 }
@@ -382,10 +382,10 @@ func TestLiveServerKeepAliveOnConnectionWithContentLength(t *testing.T) {
 			rawRequest("GET", "/example_view/", "close", ""))
 	})
 	got = wantResponses(t, got, 2)
-	if r := got[0]; r.close || r.body != "example view" || r.status != http.StatusOK || r.connection != "" {
+	if r := got[0]; r.willClose || r.body != "example view" || r.status != http.StatusOK || r.connection != "" {
 		t.Errorf("keep-alive response = %+v, want 200 \"example view\" without a Connection header", r)
 	}
-	if r := got[1]; !r.close || r.body != "example view" || r.status != http.StatusOK || r.connection != "close" {
+	if r := got[1]; !r.willClose || r.body != "example view" || r.status != http.StatusOK || r.connection != "close" {
 		t.Errorf("close response = %+v, want 200 \"example view\" and Connection: close", r)
 	}
 }
@@ -402,10 +402,10 @@ func TestLiveServerKeepAliveConnectionClearsPreviousRequestData(t *testing.T) {
 			rawRequest("POST", "/method_view/", "close", "{}"))
 	})
 	got = wantResponses(t, got, 2)
-	if r := got[0]; r.close || r.status != http.StatusOK || r.body != "POST" {
+	if r := got[0]; r.willClose || r.status != http.StatusOK || r.body != "POST" {
 		t.Errorf("keep-alive response = %+v, want 200 \"POST\" on an open connection", r)
 	}
-	if r := got[1]; !r.close || r.status != http.StatusOK || r.body != "POST" {
+	if r := got[1]; !r.willClose || r.status != http.StatusOK || r.body != "POST" {
 		t.Errorf("close response = %+v, want 200 \"POST\" and a closed connection", r)
 	}
 }
