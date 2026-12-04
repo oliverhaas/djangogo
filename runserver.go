@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -173,6 +174,7 @@ func (c *runserverCommand) Run(args []string) error {
 		IdleTimeout:       idleTimeout,
 	}
 	c.printBanner(host, ln.Addr())
+	ln = httpsNoticeListener{Listener: ln, notice: c.httpsNotice}
 	return serve(ctx, srv, ln, func() {
 		if c.ready != nil {
 			c.ready(ln.Addr())
@@ -253,6 +255,96 @@ func (c *runserverCommand) handler() http.Handler {
 	return middleware.RequestLog(middleware.RequestLogOptions{
 		Out: a.errOut(), Style: c.style.HTTPStatus, Logger: a.ServerLog,
 	})(h)
+}
+
+// httpsNoticeMessage is the line of runserver about a client that speaks
+// HTTPS to it.
+const httpsNoticeMessage = "You're accessing the development server over HTTPS, but it only supports HTTP." //nolint:revive,staticcheck // The texts are Django's messages.
+
+// httpsNotice logs httpsNoticeMessage as an error with the status 500, as
+// Django's WSGIRequestHandler.log_message does: to Application.ServerLog,
+// or as a line of the request log to Err.
+func (c *runserverCommand) httpsNotice() {
+	a := c.app
+	if a.ServerLog != nil {
+		a.ServerLog.Log(context.Background(), slog.LevelError, httpsNoticeMessage,
+			"status", http.StatusInternalServerError)
+		return
+	}
+	now := time.Now
+	if c.now != nil {
+		now = c.now
+	}
+	line := "[" + now().Format("02/Jan/2006 15:04:05") + "] " +
+		c.style.HTTPStatus(http.StatusInternalServerError, httpsNoticeMessage) + "\n"
+	_, _ = io.WriteString(a.errOut(), line)
+}
+
+// httpsNoticeListener calls notice for each connection whose first bytes
+// are a TLS handshake record: 0x16, then 0x03, the major version of SSL 3.0
+// and TLS 1.x. Django's development server checks the same bytes in the
+// request line it fails to parse. net/http answers such a connection with
+// 400 and does not log it.
+type httpsNoticeListener struct {
+	net.Listener
+	notice func()
+}
+
+// Accept returns the next connection, which checks its first bytes.
+func (l httpsNoticeListener) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	return &httpsNoticeConn{Conn: conn, notice: l.notice}, nil
+}
+
+// httpsNoticeConn is a connection that checks the first two bytes it reads.
+// net/http reads a connection from one goroutine at a time, so the fields
+// need no lock.
+type httpsNoticeConn struct {
+	net.Conn
+	notice func()
+	// head holds the first bytes read, until there are two.
+	head []byte
+	// checked reports that the first two bytes were checked.
+	checked bool
+}
+
+// Read reads from the connection and checks the first two bytes.
+func (c *httpsNoticeConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if n > 0 && !c.checked {
+		c.head = append(c.head, p[:min(n, 2-len(c.head))]...)
+		if len(c.head) == 2 {
+			c.checked = true
+			if c.head[0] == 0x16 && c.head[1] == 0x03 {
+				c.notice()
+			}
+		}
+	}
+	return n, err
+}
+
+// CloseWrite shuts down the writing side of the TCP connection. net/http
+// does that before it closes a connection with unread input, so the client
+// reads the response before a reset; it finds the method only on the
+// connection the listener returns.
+func (c *httpsNoticeConn) CloseWrite() error {
+	if cw, ok := c.Conn.(interface{ CloseWrite() error }); ok {
+		return cw.CloseWrite()
+	}
+	return nil
+}
+
+// ReadFrom copies r to the connection with the ReadFrom of the TCP
+// connection, which net/http uses for the bodies of file responses
+// (sendfile).
+func (c *httpsNoticeConn) ReadFrom(r io.Reader) (int64, error) {
+	if rf, ok := c.Conn.(io.ReaderFrom); ok {
+		return rf.ReadFrom(r)
+	}
+	return io.Copy(c.Conn, r)
 }
 
 // productionWarning is the line runserver prints after its banner, as

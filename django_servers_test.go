@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -12,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -60,11 +62,6 @@ import (
 // is ported as TestLogMessage in middleware/django_servers_test.go, where
 // RequestLogOptions.Logger chooses the level; runserver passes
 // Application.ServerLog there.
-//
-// TODO-PORT: tests/servers/test_basehttp.py::WSGIRequestHandlerTestCase.test_https:
-// net/http answers a TLS handshake on the plain port with 400 and logs
-// nothing; runserver does not log Django's "You're accessing the development
-// server over HTTPS, but it only supports HTTP.".
 
 // srvPerson is the Person model of tests/servers/models.py.
 type srvPerson struct {
@@ -634,4 +631,107 @@ func getURL(t *testing.T, rawURL string) (status int, body string) {
 		t.Errorf("read the body of %s: %v", rawURL, err)
 	}
 	return resp.StatusCode, string(b)
+}
+
+// serverLogRecorder is a slog.Handler that keeps the records of
+// Application.ServerLog, the counterpart of assertLogs("django.server").
+type serverLogRecorder struct {
+	mu      sync.Mutex
+	records []slog.Record
+}
+
+// Enabled accepts every level.
+func (*serverLogRecorder) Enabled(context.Context, slog.Level) bool { return true }
+
+// Handle keeps the record.
+func (h *serverLogRecorder) Handle(_ context.Context, r slog.Record) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.records = append(h.records, r.Clone())
+	return nil
+}
+
+// WithAttrs returns the recorder itself.
+func (h *serverLogRecorder) WithAttrs([]slog.Attr) slog.Handler { return h }
+
+// WithGroup returns the recorder itself.
+func (h *serverLogRecorder) WithGroup(string) slog.Handler { return h }
+
+// all returns the records kept so far.
+func (h *serverLogRecorder) all() []slog.Record {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.records)
+}
+
+// httpsNotice is the line runserver logs for a client that speaks HTTPS.
+const httpsNotice = "You're accessing the development server over HTTPS, but it only supports HTTP."
+
+// sendTLSHello sends the start of a TLS ClientHello record to the server,
+// as a browser does that opens https:// on the port of runserver, and reads
+// until the server closes the connection. It runs in the goroutine of the
+// server hook, so it reports an error with Errorf.
+func sendTLSHello(t *testing.T, liveServerURL string) {
+	conn, err := net.Dial("tcp", strings.TrimPrefix(liveServerURL, "http://"))
+	if err != nil {
+		t.Errorf("dial %s: %v", liveServerURL, err)
+		return
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+	// A handshake record (0x16) of TLS 1.0 (0x03 0x01) with a ClientHello.
+	if _, err := conn.Write([]byte("\x16\x03\x01\x00\x05\x01\x00\x00\x01\x00")); err != nil {
+		t.Errorf("write the handshake: %v", err)
+		return
+	}
+	// Without more bytes the server would wait for the end of the request
+	// line; the end of the stream lets it answer and close at once.
+	_ = conn.(*net.TCPConn).CloseWrite()
+	// The answer does not matter; reading it waits until the server is done
+	// with the connection.
+	_, _ = io.Copy(io.Discard, conn)
+}
+
+// Ported from Django: tests/servers/test_basehttp.py::WSGIRequestHandlerTestCase.test_https
+// Go: Django calls log_message with a request line that starts with the
+// bytes of a TLS handshake. Here a client sends such bytes to runserver,
+// which sees them on the connection and logs to Application.ServerLog.
+func TestHTTPS(t *testing.T) {
+	app := serversLiveApp(t)
+	logs := &serverLogRecorder{}
+	app.ServerLog = slog.New(logs)
+	liveServer(t, app, func(u string) { sendTLSHello(t, u) })
+
+	var errRecords []slog.Record
+	for _, r := range logs.all() {
+		if r.Level >= slog.LevelError {
+			errRecords = append(errRecords, r)
+		}
+	}
+	if len(errRecords) == 0 {
+		t.Fatal("no error record")
+	}
+	if errRecords[0].Message != httpsNotice {
+		t.Errorf("message = %q, want %q", errRecords[0].Message, httpsNotice)
+	}
+}
+
+// No Django test exists: without Application.ServerLog the notice about
+// HTTPS is a line of Err, once for the connection, and a plain HTTP request
+// gets no notice.
+func TestHTTPSNoticeWithoutServerLog(t *testing.T) {
+	app := serversLiveApp(t)
+	errOut := app.Err.(*lockedBuffer)
+	liveServer(t, app, func(u string) {
+		if got := exchange(t, u, rawRequest("GET", "/example_view/", "close", "")); len(got) != 1 {
+			t.Errorf("got %d responses, want 1", len(got))
+		}
+		if strings.Contains(errOut.String(), httpsNotice) {
+			t.Errorf("notice after a plain HTTP request:\n%s", errOut.String())
+		}
+		sendTLSHello(t, u)
+	})
+	if got := strings.Count(errOut.String(), "] "+httpsNotice+"\n"); got != 1 {
+		t.Errorf("Err has the notice %d times, want 1:\n%s", got, errOut.String())
+	}
 }
