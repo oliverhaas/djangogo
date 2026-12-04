@@ -1062,23 +1062,18 @@ func TestFixtureLoadingDumpdataWithFileGzipOutput(t *testing.T) {
 	})
 }
 
-// Ported from Django: tests/fixtures/tests.py::FixtureLoadingTests.test_dumpdata_with_file_bz2_output
-// Check that dumpdata -o with a .bz2 extension writes bzip2-compressed output.
-func TestFixtureLoadingDumpdataWithFileBz2Output(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: writing bz2 is not in the standard library (compress/bzip2 is read-only), Django: dumps bz2-compressed fixture file")
-}
+// No Go counterpart: tests/fixtures/tests.py::FixtureLoadingTests.test_dumpdata_with_file_bz2_output:
+// Go's standard library has no bzip2 writer, so dumpdata writes the
+// fixture uncompressed with Django's warning, as Django does without the bz2 module
+// (HAS_BZ2 False skips this test there); TestFixtureLoadingDumpdataWithFileZipOutput covers the warning.
 
-// Ported from Django: tests/fixtures/tests.py::FixtureLoadingTests.test_dumpdata_with_file_lzma_output
-// Check that dumpdata -o with a .lzma extension writes lzma-compressed output.
-func TestFixtureLoadingDumpdataWithFileLzmaOutput(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: lzma compression is not in the standard library, Django: dumps lzma-compressed fixture file")
-}
+// No Go counterpart: tests/fixtures/tests.py::FixtureLoadingTests.test_dumpdata_with_file_lzma_output:
+// Go's standard library has no lzma or xz codec, so dumpdata and
+// loaddata behave as Django does without the lzma module (HAS_LZMA False skips this test there).
 
-// Ported from Django: tests/fixtures/tests.py::FixtureLoadingTests.test_dumpdata_with_file_xz_output
-// Check that dumpdata -o with a .xz extension writes xz-compressed output.
-func TestFixtureLoadingDumpdataWithFileXzOutput(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: xz compression is not in the standard library, Django: dumps xz-compressed fixture file")
-}
+// No Go counterpart: tests/fixtures/tests.py::FixtureLoadingTests.test_dumpdata_with_file_xz_output:
+// Go's standard library has no lzma or xz codec, so dumpdata and
+// loaddata behave as Django does without the lzma module (HAS_LZMA False skips this test there).
 
 // Ported from Django: tests/fixtures/tests.py::FixtureLoadingTests.test_dumpdata_with_file_zip_output
 // Check that dumpdata -o with a .zip extension warns that .zip is unsupported and saves uncompressed output to dumpdata.json.
@@ -1291,17 +1286,13 @@ func TestFixtureLoadingCompressedLoadingBz2(t *testing.T) {
 	})
 }
 
-// Ported from Django: tests/fixtures/tests.py::FixtureLoadingTests.test_compressed_loading_lzma
-// Check that loaddata loads an lzma-compressed fixture.
-func TestFixtureLoadingCompressedLoadingLzma(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: lzma compression is not in the standard library, Django: loads fixture5.json.lzma")
-}
+// No Go counterpart: tests/fixtures/tests.py::FixtureLoadingTests.test_compressed_loading_lzma:
+// Go's standard library has no lzma or xz codec, so dumpdata and
+// loaddata behave as Django does without the lzma module (HAS_LZMA False skips this test there).
 
-// Ported from Django: tests/fixtures/tests.py::FixtureLoadingTests.test_compressed_loading_xz
-// Check that loaddata loads an xz-compressed fixture.
-func TestFixtureLoadingCompressedLoadingXz(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: xz compression is not in the standard library, Django: loads fixture5.json.xz")
-}
+// No Go counterpart: tests/fixtures/tests.py::FixtureLoadingTests.test_compressed_loading_xz:
+// Go's standard library has no lzma or xz codec, so dumpdata and
+// loaddata behave as Django does without the lzma module (HAS_LZMA False skips this test there).
 
 // Ported from Django: tests/fixtures/tests.py::FixtureLoadingTests.test_ambiguous_compressed_fixture
 // Check that loaddata returns a CommandError when a fixture name matches multiple compressed files in one directory.
