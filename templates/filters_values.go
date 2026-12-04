@@ -48,7 +48,7 @@ func filterAdd(in, param *pongo2.Value) (*pongo2.Value, *pongo2.Error) {
 		case templateDate:
 			return pongo2.AsValue(templateDate{orm.DateFromTime(x.Time().Add(d.Duration))}), nil
 		case templateTime:
-			x.Time = x.Time.Add(d.Duration)
+			x.Time = x.Add(d.Duration)
 			return pongo2.AsValue(x), nil
 		}
 	}

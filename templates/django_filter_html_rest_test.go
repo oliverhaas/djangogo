@@ -124,7 +124,7 @@ type urlizeCase struct {
 // limit not negative through urlizetrunc.
 func runURLizeCases(t *testing.T, name string, limit int, cases []urlizeCase) {
 	t.Helper()
-	var rc []renderCase
+	rc := make([]renderCase, 0, len(cases))
 	for i, c := range cases {
 		src := "{{ a|urlize }}"
 		if limit >= 0 {

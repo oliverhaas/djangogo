@@ -145,7 +145,7 @@ func TestForTagUnpackCount(t *testing.T) {
 
 // Ported from Django: tests/template_tests/syntax_tests/test_for.py::ForTagTests.test_forloop_length
 func TestForloopLength(t *testing.T) {
-	var cases []renderCase
+	cases := make([]renderCase, 0, 6)
 	for _, tc := range []struct {
 		values []int
 		want   string
@@ -462,7 +462,7 @@ func TestNowTagDateFormat(t *testing.T) {
 // Ported from Django: tests/template_tests/syntax_tests/test_querystring.py::QueryStringTagTests.test_querystring_remove_querydict
 // Ported from Django: tests/template_tests/syntax_tests/test_querystring.py::QueryStringTagTests.test_querystring_remove_querydict_many
 func TestQuerystringLists(t *testing.T) {
-	cases := []querystringCase{
+	fixed := []querystringCase{
 		{name: "test_querystring_multiple_lists", src: "{% querystring %}", target: "/?x=y&x=z&a=b&a=c", want: "?x=y&amp;x=z&amp;a=b&amp;a=c"},
 		{name: "test_querystring_lists_with_replacement", src: "{% querystring a=1 %}", target: "/?x=y&x=z&a=b&a=c", want: "?x=y&amp;x=z&amp;a=1"},
 		{
@@ -470,6 +470,8 @@ func TestQuerystringLists(t *testing.T) {
 			ctx: map[string]any{"request": url.Values{"x": {"1"}}, "my_query_dict": map[string]any{"x": nil}}, want: "?",
 		},
 	}
+	cases := make([]querystringCase, 0, len(fixed)+3)
+	cases = append(cases, fixed...)
 	for i, qd := range []map[string]any{{"test": nil}, {"test": []any{nil, nil}}, {"test": []any{}}} {
 		cases = append(cases, querystringCase{
 			name: "test_querystring_remove_querydict_many/" + strconv.Itoa(i), src: "{% querystring request my_query_dict %}",

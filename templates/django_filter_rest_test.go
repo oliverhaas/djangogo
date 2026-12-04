@@ -102,7 +102,7 @@ func TestDictsortPropertyResolver(t *testing.T) {
 		}}
 	}
 	ok := []struct{ name, arg string }{{"a.b1.c", "a.b1.c"}, {"a.b3.0", "a.b3.0"}}
-	var cases []renderCase
+	cases := make([]renderCase, 0, len(ok)+5)
 	for _, tc := range ok {
 		cases = append(cases, renderCase{name: "ok_" + tc.name, src: "{{ data|dictsort:arg|length }}", ctx: map[string]any{"data": []any{dictData()}, "arg": tc.arg}, want: "1"})
 	}
@@ -182,8 +182,8 @@ func TestDivisiblebyFunction(t *testing.T) {
 // Ported from Django: tests/template_tests/filter_tests/test_escapejs.py::FunctionTests.test_script
 func TestEscapejsQuotesScript(t *testing.T) {
 	runRenderCases(t, []renderCase{
-		{name: "test_quotes", src: "{{ a|escapejs }}", ctx: map[string]any{"a": `"double quotes" and 'single quotes'`}, want: `"double quotes" and 'single quotes'`},
-		{name: "test_script", src: "{{ a|escapejs }}", ctx: map[string]any{"a": `<script>and this</script>`}, want: `<script>and this</script>`},
+		{name: "test_quotes", src: "{{ a|escapejs }}", ctx: map[string]any{"a": `"double quotes" and 'single quotes'`}, want: `\u0022double quotes\u0022 and \u0027single quotes\u0027`},
+		{name: "test_script", src: "{{ a|escapejs }}", ctx: map[string]any{"a": `<script>and this</script>`}, want: `\u003Cscript\u003Eand this\u003C/script\u003E`},
 	})
 }
 
@@ -218,7 +218,7 @@ func TestFilesizeformatFormats(t *testing.T) {
 		{-100, "-100" + nb + "bytes"},
 		{-1024 * 1024 * 50, "-50.0" + nb + "MB"},
 	}
-	var cases []renderCase
+	cases := make([]renderCase, 0, len(rows))
 	for i, row := range rows {
 		cases = append(cases, renderCase{name: fmt.Sprintf("row_%d", i), src: "{{ a|filesizeformat }}", ctx: map[string]any{"a": row.value}, want: row.want})
 	}
@@ -231,7 +231,10 @@ func TestFilesizeformatFormats(t *testing.T) {
 // Go: object() is a struct value.
 func TestFloatformatInvalidInputs(t *testing.T) {
 	values := []any{
-		nil, []any{}, map[string]any{}, plainObject{},
+		nil,
+		[]any{},
+		map[string]any{},
+		plainObject{},
 		"abc123", "123abc", "foo", "error", "¿Cómo esta usted?",
 		"1e", "1e+", "1e-",
 		"e400", "e+400", "e-400",
@@ -239,7 +242,7 @@ func TestFloatformatInvalidInputs(t *testing.T) {
 		"1e.2", "1e2.",
 		"1+e2", "1e2+",
 	}
-	var cases []renderCase
+	cases := make([]renderCase, 0, 2*len(values))
 	for i, v := range values {
 		name := fmt.Sprintf("value_%d", i)
 		cases = append(cases,

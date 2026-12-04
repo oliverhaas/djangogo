@@ -2455,6 +2455,15 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   arguments, which an include passes with `urls.IncludeOptions.Kwargs`.
 - `forms.Form.SkipValidation` makes a bound form valid without validating
   it.
+- `templates.URLizeAssumeHTTPS`, Django's `URLIZE_ASSUME_HTTPS`: `urlize`
+  links a bare domain with `https://`.
+- `{% get_static_prefix %}` and `{% get_media_prefix %}`, with
+  `templates.MediaBase`, which the application sets from
+  `Settings.MediaURL`.
+- `Settings.FileUploadTempDir` (`FILE_UPLOAD_TEMP_DIR`) sets the directory
+  of the temporary upload files. The check `files.E001` reports a value that
+  is not a directory.
+- The `add` filter adds a duration to a date or a time.
 
 ### Changed
 
@@ -2947,9 +2956,25 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   own import group and sort their dependencies.
 - `migrations.Recorder.HasTable` caches a found tracking table, so a
   `Recorder` is not safe for concurrent use.
+- `{% lorem %}` writes Django's text and takes Django's arguments.
+- An unknown template tag fails with Django's message, "Invalid block tag
+  on line N: 'x'. Did you forget to register or load this tag?".
+- `urlize` quotes the links it makes as Django's `smart_urlquote` does: it
+  lowercases the scheme and encodes the query string again. It does not
+  link a URL longer than 2048 characters.
+- A `{% for %}` loop whose items have the wrong number of values to unpack
+  fails with Django's message.
+- `{% querystring %}` keeps every value of a repeated parameter and drops
+  the `None` items of a list.
+- `{% ifchanged %}` keeps a separate state in each `{% include %}`.
+- `pluralize` treats an `orm.Decimal` as a number, `floatformat` returns a
+  value with more than 200 digits unchanged, and `wordwrap` runs in linear
+  time.
 
 ### Fixed
 
+- A template string literal with `\'` failed to parse. It now works as in
+  Django.
 - Saving an admin change page failed with "This field is required." on the
   rows of an inline that the user can only view. The admin now skips the
   validation of those rows, as Django does.
