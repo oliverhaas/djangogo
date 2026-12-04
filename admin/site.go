@@ -162,6 +162,11 @@ type AdminSite struct {
 	// index show, Django's AdminSite.get_log_entries. It receives the default
 	// entries and returns the ones to show. Nil shows all of them.
 	GetLogEntries func(r *http.Request, entries *orm.QuerySet[LogEntry]) *orm.QuerySet[LogEntry]
+	// AppList changes the list of apps and models that GetAppList returns,
+	// as an override of Django's AdminSite.get_app_list does. It receives
+	// the sorted list and returns the one to show. Nil keeps the sorted
+	// list.
+	AppList func(r *http.Request, appList []map[string]any) []map[string]any
 	// ExtraContext returns values to add to the template context of a page
 	// of the site, Django's extra_context argument of the views of
 	// AdminSite. view is "index", "app_index", "login", "logout",
@@ -620,6 +625,9 @@ func (s *AdminSite) GetAppList(r *http.Request, appLabel ...string) []map[string
 	sort.Slice(appList, func(i, j int) bool {
 		return strings.ToLower(appList[i]["name"].(string)) < strings.ToLower(appList[j]["name"].(string))
 	})
+	if s.AppList != nil {
+		appList = s.AppList(r, appList)
+	}
 	return appList
 }
 

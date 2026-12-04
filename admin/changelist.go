@@ -891,7 +891,12 @@ func (cl *changeList) buildRows(ctx context.Context, rowForms []*forms.Form) ([]
 		elem := reflect.ValueOf(obj).Elem()
 		pk := pkOf(elem, cl.entry)
 		pks[i] = pk
-		changeURL := cl.site.addPreservedFilters(cl.entry, cl.site.changeURL(cl.entry, pk), cl.preservedFilters, nil, false, "")
+		// A GetURLs without the change route leaves the row without a link,
+		// as Django's items_for_result does on NoReverseMatch.
+		changeURL := cl.site.reverse(cl.entry.urlName("change"), quotePK(pk))
+		if changeURL != "" {
+			changeURL = cl.site.addPreservedFilters(cl.entry, changeURL, cl.preservedFilters, nil, false, "")
+		}
 		objLabel := orm.Label(cl.entry.model, obj)
 		if objLabel == "" {
 			objLabel = emptyVal
@@ -932,7 +937,10 @@ func (cl *changeList) buildRows(ctx context.Context, rowForms []*forms.Form) ([]
 				if cl.isPopup {
 					opener = ` data-popup-opener="` + forms.Escape(serializableValue(cl.entry, obj, cl.toField)) + `"`
 				}
-				linkHTML := fmt.Sprintf(`<a href="%s"%s>%s</a>`, forms.Escape(changeURL), opener, valHTML)
+				linkHTML := valHTML
+				if changeURL != "" {
+					linkHTML = fmt.Sprintf(`<a href="%s"%s>%s</a>`, forms.Escape(changeURL), opener, valHTML)
+				}
 				cellsHTML = append(cellsHTML, fmt.Sprintf(`<%s class="%s">%s</%s>`, tag, classAttr, linkHTML, tag))
 			} else {
 				if form != nil {

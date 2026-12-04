@@ -357,7 +357,9 @@ func (s *AdminSite) collectDeletedObjects(ctx context.Context, r *http.Request, 
 			out.PermsNeeded = append(out.PermsNeeded, singular)
 		}
 		pk := pkOf(reflect.ValueOf(obj).Elem(), relEntry)
-		changeURL := s.changeURL(relEntry, pk)
+		// A GetURLs without the change route gives no link, as Django's
+		// NoReverseMatch does.
+		changeURL := s.reverse(relEntry.urlName("change"), quotePK(pk))
 		if changeURL == "" {
 			return noEditLink
 		}
