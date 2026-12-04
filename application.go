@@ -89,6 +89,12 @@ type Application struct {
 	Models        *orm.Registry        // frozen registry built from app models
 	Migrations    *migrations.Registry // known migrations, seeded from the default registry
 	MigrationsDir string               // base dir for generated migration files (default "migrations")
+	// Autodetector replaces the autodetector of makemigrations and of the
+	// check of migrate for model changes that no migration reflects
+	// (Django's Command.autodetector). It gets the state of the migrations,
+	// the state of the models and the questioner of makemigrations, which
+	// is nil for migrate. nil means migrations.NewAutodetector.
+	Autodetector func(from, to *migrations.ProjectState, q migrations.Questioner) migrations.ChangeDetector
 
 	// PreMigrate goes out before the migrate command applies its plan, once
 	// for every installed app with models (Django's pre_migrate signal).

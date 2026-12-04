@@ -98,5 +98,47 @@ func TestSqlmigrateTransactionKeywordsNotColorized(t *testing.T) {
 
 // No Go counterpart: tests/migrations/test_commands.py::MigrateTests.test_sqlmigrate_system_checks_colorized: the commands write no terminal colors
 
-// TODO-PORT: tests/migrations/test_commands.py::CustomMigrationCommandTests.test_makemigrations_custom_autodetector: the commands build the autodetector themselves; a hook on Application to replace it is missing
-// TODO-PORT: tests/migrations/test_commands.py::CustomMigrationCommandTests.test_migrate_custom_autodetector: the commands build the autodetector themselves; a hook on Application to replace it is missing
+// noChangesDetector finds no changes, Django's CustomAutodetector of
+// CustomMigrationCommandTests.
+type noChangesDetector struct{}
+
+// Changes returns no migrations.
+func (noChangesDetector) Changes(*migrations.Graph, []string, string) (map[string][]*migrations.Migration, error) {
+	return nil, nil
+}
+
+// noChanges is an Application.Autodetector that returns a noChangesDetector.
+func noChanges(_, _ *migrations.ProjectState, _ migrations.Questioner) migrations.ChangeDetector {
+	return noChangesDetector{}
+}
+
+// Go: Django's command subclass with an autodetector class attribute is the
+// Autodetector hook of the Application.
+//
+// Ported from Django: tests/migrations/test_commands.py::CustomMigrationCommandTests.test_makemigrations_custom_autodetector
+func TestMakemigrationsCustomAutodetector(t *testing.T) {
+	type NewModel struct{ ID int64 }
+	c := newCommand(t, nil, migratedAppsMigrations()[:1], djangotest.App("migrated_app", &NewModel{}))
+	c.app.Autodetector = noChanges
+	assertIn(t, c.call("makemigrations", "migrated_app"), "No changes detected")
+	djangotest.AssertEqual(t, len(c.files()), 0)
+}
+
+// Go: Django's command subclass with an autodetector class attribute is the
+// Autodetector hook of the Application. The output keeps its case.
+//
+// Ported from Django: tests/migrations/test_commands.py::CustomMigrationCommandTests.test_migrate_custom_autodetector
+func TestMigrateCustomAutodetector(t *testing.T) {
+	type NewModel struct{ ID int64 }
+	djangotest.EachDB(t, nil, func(t *testing.T, db *orm.DB) {
+		c := newCommand(t, db, migratedAppsMigrations()[:1], djangotest.App("migrated_app", &NewModel{}))
+		c.app.Autodetector = noChanges
+		c.call("migrate", "--verbosity", "0")
+		djangotest.AssertEqual(t, c.call("migrate"),
+			"Operations to perform:\n"+
+				"  Apply all migrations: migrated_app\n"+
+				"Running migrations:\n"+
+				"  No migrations to apply.\n")
+		c.call("migrate", "migrated_app", "zero", "--verbosity", "0")
+	})
+}

@@ -187,6 +187,14 @@ type Autodetector struct {
 	constraintChanges []constraintChange
 }
 
+// ChangeDetector works out the migrations that lead from one project state to
+// another, by app label, as Autodetector.Changes does. The makemigrations and
+// migrate commands of a djangogo Application take another implementation
+// from its Autodetector hook, Django's Command.autodetector class attribute.
+type ChangeDetector interface {
+	Changes(graph *Graph, trimToApps []string, migrationName string) (map[string][]*Migration, error)
+}
+
 // NewAutodetector returns an autodetector for the change from the state from
 // to the state to. A nil questioner answers no to every question.
 func NewAutodetector(from, to *ProjectState, q Questioner) *Autodetector {

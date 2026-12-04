@@ -104,13 +104,18 @@ func findMigration(loader *migrations.Loader, app, prefix, notFoundHint string) 
 }
 
 // newAutodetector returns the autodetector that leads from the state of the
-// migrations to the state of the registered models.
-func (a *Application) newAutodetector(loader *migrations.Loader, q migrations.Questioner) (*migrations.Autodetector, error) {
+// migrations to the state of the registered models: the one of the
+// Autodetector hook, or migrations.NewAutodetector without it.
+func (a *Application) newAutodetector(loader *migrations.Loader, q migrations.Questioner) (migrations.ChangeDetector, error) {
 	from, err := loader.ProjectState(nil, true)
 	if err != nil {
 		return nil, err
 	}
-	return migrations.NewAutodetector(from, migrations.StateFromRegistry(a.Models), q), nil
+	to := migrations.StateFromRegistry(a.Models)
+	if a.Autodetector != nil {
+		return a.Autodetector(from, to, q), nil
+	}
+	return migrations.NewAutodetector(from, to, q), nil
 }
 
 // pendingModelChanges returns the sorted apps whose models differ from the
