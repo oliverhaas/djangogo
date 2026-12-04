@@ -12,15 +12,17 @@ import (
 )
 
 // Patterns of the accepted duration spellings, after Django's
-// standard_duration_re and iso8601_duration_re.
+// standard_duration_re, iso8601_duration_re and postgres_interval_re.
 var (
 	standardDurationRE = regexp.MustCompile(`^(?:(-?\d+) (?:days?, )?)?(-?)(?:(?:(\d+):)?(\d+):)?(\d+)(?:[.,](\d{1,6})\d{0,6})?$`)
 	isoDurationRE      = regexp.MustCompile(`^([-+]?)P(?:(\d+(?:[.,]\d+)?)D)?(?:T(?:(\d+(?:[.,]\d+)?)H)?(?:(\d+(?:[.,]\d+)?)M)?(?:(\d+(?:[.,]\d+)?)S)?)?$`)
+	postgresIntervalRE = regexp.MustCompile(`^(?:(-?\d+) days? ?)?(?:([-+])?(\d+):(\d\d):(\d\d)(?:\.(\d{1,6}))?)?$`)
 )
 
 // Parse parses a duration in Django's standard "[days] [[hours:]minutes:]seconds"
-// or ISO 8601 format; ok is false for an unknown spelling and overflow is true
-// for a value outside the range of time.Duration.
+// format, ISO 8601 or PostgreSQL's day-time interval format "3 days 04:05:06";
+// ok is false for an unknown spelling and overflow is true for a value outside
+// the range of time.Duration.
 func Parse(s string) (d time.Duration, ok, overflow bool) {
 	var seconds float64
 	if m := standardDurationRE.FindStringSubmatch(s); m != nil {
@@ -43,6 +45,21 @@ func Parse(s string) (d time.Duration, ok, overflow bool) {
 		if m[1] == "-" {
 			seconds = -seconds
 		}
+	} else if m := postgresIntervalRE.FindStringSubmatch(s); m != nil && s != "" {
+		// Every part of the interval pattern is optional, and Django's
+		// parse_duration reads "" as a zero duration. Go reads it as no
+		// duration, like the other spellings.
+		days, _ := strconv.ParseFloat(orZero(m[1]), 64)
+		hours, _ := strconv.ParseFloat(orZero(m[3]), 64)
+		minutes, _ := strconv.ParseFloat(orZero(m[4]), 64)
+		secs, _ := strconv.ParseFloat(orZero(m[5]), 64)
+		micro, _ := strconv.ParseFloat(orZero((m[6] + "000000")[:6]), 64)
+		rest := hours*3600 + minutes*60 + secs + micro/1e6
+		// The sign is the one of the time; the day count has its own.
+		if m[2] == "-" {
+			rest = -rest
+		}
+		seconds = days*86400 + rest
 	} else {
 		return 0, false, false
 	}

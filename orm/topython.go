@@ -332,6 +332,12 @@ var (
 	dateRE     = regexp.MustCompile(`^(\d{4})-(\d{1,2})-(\d{1,2})$`)
 	timeRE     = regexp.MustCompile(`^(\d{1,2}):(\d{1,2})(?::(\d{1,2})(?:[.,](\d{1,6})\d{0,6})?)?$`)
 	dateTimeRE = regexp.MustCompile(`^(\d{4})-(\d{1,2})-(\d{1,2})[T ](\d{1,2}):(\d{1,2})(?::(\d{1,2})(?:[.,](\d{1,6})\d{0,6})?)?\s*(Z|[+-]\d{2}(?::?\d{2})?)?$`)
+
+	// isoBasicDateRE and isoTimeRE are the forms of Python's
+	// date.fromisoformat and time.fromisoformat that date_re and time_re do
+	// not read. parse_date and parse_time try fromisoformat first.
+	isoBasicDateRE = regexp.MustCompile(`^(\d{4})(\d{2})(\d{2})$`)
+	isoTimeRE      = regexp.MustCompile(`^(\d{2})(?:(:?)(\d{2})(?:(:?)(\d{2})(?:[.,](\d+))?)?)?(?:Z|([+-])(\d{2})(?::?(\d{2}))?)?$`)
 )
 
 // toPythonDate implements DateField.to_python.
@@ -373,24 +379,39 @@ func toPythonDate(f *Field, value any) (any, error) {
 	}
 }
 
-// parseDateString parses s with Django's date_re, distinguishing format errors
-// from out-of-range calendar dates.
+// parseDateString parses s as Django's parse_date does, distinguishing format
+// errors from out-of-range calendar dates. Python's date.fromisoformat, which
+// parse_date tries first, also reads the basic form YYYYMMDD; an invalid
+// basic date falls through to date_re, which does not match it. The ISO week
+// forms of fromisoformat are not read.
 func parseDateString(s string) (d Date, wellFormatted, validDate bool) {
+	if m := isoBasicDateRE.FindStringSubmatch(s); m != nil {
+		if basic, ok := dateOfParts(m[1], m[2], m[3]); ok {
+			return basic, true, true
+		}
+	}
 	m := dateRE.FindStringSubmatch(s)
 	if m == nil {
 		return Date{}, false, false
 	}
-	year, _ := strconv.Atoi(m[1])
-	month, _ := strconv.Atoi(m[2])
-	day, _ := strconv.Atoi(m[3])
+	d, validDate = dateOfParts(m[1], m[2], m[3])
+	return d, true, validDate
+}
+
+// dateOfParts builds the date of the year, month and day digits; ok is false
+// for a date that does not exist.
+func dateOfParts(y, mo, da string) (d Date, ok bool) {
+	year, _ := strconv.Atoi(y)
+	month, _ := strconv.Atoi(mo)
+	day, _ := strconv.Atoi(da)
 	if year < 1 || month < 1 || month > 12 || day < 1 || day > 31 {
-		return Date{}, true, false
+		return Date{}, false
 	}
 	t := time.Date(year, time.Month(month), day, 0, 0, 0, 0, time.UTC)
 	if t.Year() != year || int(t.Month()) != month || t.Day() != day {
-		return Date{}, true, false
+		return Date{}, false
 	}
-	return NewDate(year, time.Month(month), day), true, true
+	return NewDate(year, time.Month(month), day), true
 }
 
 // toPythonDateTime implements DateTimeField.to_python.
@@ -547,9 +568,13 @@ func toPythonTime(f *Field, value any) (any, error) {
 	}
 }
 
-// parseTimeString parses s with Django's time_re, distinguishing format errors
-// from out-of-range hour, minute, or second values.
+// parseTimeString parses s as Django's parse_time does, distinguishing format
+// errors from out-of-range hour, minute, or second values. parse_time tries
+// Python's time.fromisoformat first, then time_re.
 func parseTimeString(s string) (tm Time, wellFormatted, validTime bool) {
+	if t, ok := parseISOTime(s); ok {
+		return t, true, true
+	}
 	m := timeRE.FindStringSubmatch(s)
 	if m == nil {
 		return Time{}, false, false
@@ -570,6 +595,36 @@ func parseTimeString(s string) (tm Time, wellFormatted, validTime bool) {
 		return Time{}, true, false
 	}
 	return NewTime(hour, minute, second, nanos), true, true
+}
+
+// parseISOTime reads s as Python's time.fromisoformat does: HH[:MM[:SS[.f]]]
+// or the basic HH[MM[SS[.f]]], then an optional UTC offset, which parse_time
+// drops. ok is false where fromisoformat raises ValueError, so that
+// parse_time falls back to time_re.
+func parseISOTime(s string) (tm Time, ok bool) {
+	m := isoTimeRE.FindStringSubmatch(s)
+	// The separator after the minutes matches the one after the hour.
+	if m == nil || m[5] != "" && m[2] != m[4] {
+		return Time{}, false
+	}
+	atoi := func(s string) int {
+		n, _ := strconv.Atoi(s)
+		return n
+	}
+	hour, minute, second := atoi(m[1]), atoi(m[3]), atoi(m[5])
+	if hour > 23 || minute > 59 || second > 59 {
+		return Time{}, false
+	}
+	nanos := 0
+	if frac := m[6]; frac != "" {
+		// fromisoformat reads the first six digits.
+		nanos = atoi((frac + "000000")[:6]) * 1000
+	}
+	// Python's timezone takes an offset strictly between -24 and 24 hours.
+	if m[7] != "" && atoi(m[8])*60+atoi(m[9]) >= 24*60 {
+		return Time{}, false
+	}
+	return NewTime(hour, minute, second, nanos), true
 }
 
 // toPythonDuration implements DurationField.to_python.
