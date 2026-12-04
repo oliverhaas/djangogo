@@ -265,9 +265,14 @@ func TestBadRequestInViewReturns400(t *testing.T) {
 // No Go counterpart: tests/handlers/tests.py::HandlerRequestTests.test_async_streaming.
 // Go has no async iterators.
 
-// No Go counterpart: tests/handlers/tests.py::AsyncHandlerRequestTests.
-// Go has no ASGI handler: test_sync_view, test_async_view,
-// test_suspiciousop_in_view_returns_400, test_bad_request_in_view_returns_400,
-// test_no_response, test_unawaited_response, test_sync_streaming and
-// test_async_streaming. test_root_path is ported in the urls package,
-// test_force_script_name in script_prefix_test.go.
+// No Go counterpart: tests/handlers/tests.py::AsyncHandlerRequestTests.test_sync_view,
+// tests/handlers/tests.py::AsyncHandlerRequestTests.test_async_view,
+// tests/handlers/tests.py::AsyncHandlerRequestTests.test_suspiciousop_in_view_returns_400,
+// tests/handlers/tests.py::AsyncHandlerRequestTests.test_bad_request_in_view_returns_400,
+// tests/handlers/tests.py::AsyncHandlerRequestTests.test_no_response,
+// tests/handlers/tests.py::AsyncHandlerRequestTests.test_unawaited_response,
+// tests/handlers/tests.py::AsyncHandlerRequestTests.test_sync_streaming,
+// tests/handlers/tests.py::AsyncHandlerRequestTests.test_async_streaming:
+// Go has no ASGI handler; the HandlerRequestTests ports above cover the same
+// views. test_root_path is ported in the urls package, test_force_script_name
+// in script_prefix_test.go.

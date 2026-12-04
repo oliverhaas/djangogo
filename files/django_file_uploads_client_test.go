@@ -350,9 +350,11 @@ func TestLargeUpload(t *testing.T) {
 }
 
 // No Go counterpart: tests/file_uploads/tests.py::FileUploadTests.test_base64_upload,
-// test_big_base64_upload, test_big_base64_newlines_upload and
-// test_base64_invalid_upload. RFC 7578 forbids Content-Transfer-Encoding in
-// multipart/form-data, and the multipart reader of Go does not decode it.
+// tests/file_uploads/tests.py::FileUploadTests.test_big_base64_upload,
+// tests/file_uploads/tests.py::FileUploadTests.test_big_base64_newlines_upload,
+// tests/file_uploads/tests.py::FileUploadTests.test_base64_invalid_upload:
+// RFC 7578 forbids Content-Transfer-Encoding in multipart/form-data, and the
+// multipart reader of Go does not decode it.
 
 // Ported from Django: tests/file_uploads/tests.py::FileUploadTests.test_unicode_file_name
 func TestUploadUnicodeFileName(t *testing.T) {
@@ -487,10 +489,34 @@ func TestUploadEmptyMultipartHandledGracefully(t *testing.T) {
 }
 
 // No Go counterpart: tests/file_uploads/tests.py::FileUploadTests.test_custom_upload_handler,
-// test_broken_custom_upload_handler, test_stop_upload_temporary_file_handler,
-// test_upload_interrupted_temporary_file_handler and
-// test_filename_traversal_upload. Go has no upload handlers: net/http
-// parses the multipart body.
+// tests/file_uploads/tests.py::FileUploadTests.test_broken_custom_upload_handler,
+// tests/file_uploads/tests.py::FileUploadTests.test_stop_upload_temporary_file_handler,
+// tests/file_uploads/tests.py::FileUploadTests.test_upload_interrupted_temporary_file_handler:
+// Go has no upload handlers: net/http parses the multipart body.
+
+// Ported from Django: tests/file_uploads/tests.py::FileUploadTests.test_filename_traversal_upload
+// Go: Go has no upload handlers, so the echo view stands in for Django's
+// TraversalUploadHandler and shows the name that the parse gives the file.
+// The name keeps no directory, so a storage saves the file in its own folder.
+func TestUploadFilenameTraversal(t *testing.T) {
+	for _, fileName := range []string{"..&#x2F;test.txt", "..&sol;test.txt"} {
+		t.Run(fileName, func(t *testing.T) {
+			payload := strings.Join([]string{
+				"--" + djangotest.Boundary,
+				`Content-Disposition: form-data; name="my_file"; filename="` + fileName + `";`,
+				"Content-Type: text/plain",
+				"",
+				"file contents.\r\n",
+				"\r\n--" + djangotest.Boundary + "--\r\n",
+			}, "\r\n")
+			resp := postMultipart(newUploadClient(t, nil), "/echo/", payload)
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("status = %d: %s", resp.StatusCode, resp.Body)
+			}
+			djangotest.AssertEqual(t, jsonOf[map[string]string](t, resp)["my_file"], "test.txt")
+		})
+	}
+}
 
 // Ported from Django: tests/file_uploads/tests.py::FileUploadTests.test_upload_large_header_fields
 func TestUploadLargeHeaderFields(t *testing.T) {
@@ -541,10 +567,11 @@ func TestUploadGetlist(t *testing.T) {
 	}
 }
 
-// No Go counterpart: tests/file_uploads/tests.py::FileUploadTests.test_fileuploads_closed_at_request_end
-// and test_no_parsing_triggered_by_fd_closing. An UploadedFile holds no open
-// file between reads; the client removes the temporary files of a parsed
-// form after the request, as the server of net/http does.
+// No Go counterpart: tests/file_uploads/tests.py::FileUploadTests.test_fileuploads_closed_at_request_end,
+// tests/file_uploads/tests.py::FileUploadTests.test_no_parsing_triggered_by_fd_closing:
+// an UploadedFile holds no open file between reads; the client removes the
+// temporary files of a parsed form after the request, as the server of
+// net/http does.
 
 // No Go counterpart: tests/file_uploads/tests.py::FileUploadTests.test_file_error_blocking.
 // Go has no upload handlers that raise during the parse.
@@ -625,6 +652,7 @@ func TestUploadNotADirectory(t *testing.T) {
 }
 
 // No Go counterpart: tests/file_uploads/tests.py::MultiParserTests.test_empty_upload_handlers,
-// test_invalid_content_type, test_negative_content_length and
-// test_bad_type_content_length. net/http parses the multipart body, and Go
-// has no MultiPartParser.
+// tests/file_uploads/tests.py::MultiParserTests.test_invalid_content_type,
+// tests/file_uploads/tests.py::MultiParserTests.test_negative_content_length,
+// tests/file_uploads/tests.py::MultiParserTests.test_bad_type_content_length:
+// net/http parses the multipart body, and Go has no MultiPartParser.

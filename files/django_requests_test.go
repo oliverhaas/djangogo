@@ -309,7 +309,7 @@ func TestRequestPostMultipartWithFile(t *testing.T) {
 }
 
 // No Go counterpart: tests/requests_tests/tests.py::RequestsTests.test_base64_invalid_encoding,
-// test_multipart_post_field_with_base64: RFC 7578 forbids
+// tests/requests_tests/tests.py::RequestsTests.test_multipart_post_field_with_base64: RFC 7578 forbids
 // Content-Transfer-Encoding in multipart/form-data, and mime/multipart does
 // not decode it (see test_base64_upload in tests/file_uploads).
 
@@ -354,7 +354,9 @@ func TestRequestPostBinaryOnly(t *testing.T) {
 }
 
 // No Go counterpart: tests/requests_tests/tests.py::RequestsTests.test_read_by_lines,
-// test_stream_read, test_stream_readline and test_limited_stream: r.Body is
+// tests/requests_tests/tests.py::RequestsTests.test_stream_read,
+// tests/requests_tests/tests.py::RequestsTests.test_stream_readline,
+// tests/requests_tests/tests.py::RequestsTests.test_limited_stream: r.Body is
 // the stream, an io.Reader that net/http limits to the Content-Length, and
 // bufio reads it by lines.
 
@@ -450,7 +452,7 @@ func TestRequestFilesConnectionError(t *testing.T) {
 }
 
 // No Go counterpart: tests/requests_tests/tests.py::RequestsTests.test_set_encoding_clears_POST,
-// test_set_encoding_clears_GET: there is no request.encoding; form values
+// tests/requests_tests/tests.py::RequestsTests.test_set_encoding_clears_GET: there is no request.encoding; form values
 // and the query string are read as UTF-8.
 
 // No Django test exists: a JSON body stays readable after ParseForm, and
