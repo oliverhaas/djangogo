@@ -3,18 +3,23 @@ package djangotest_test
 import (
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strconv"
 	"testing"
 
 	"github.com/oliverhaas/djangogo/auth"
 	"github.com/oliverhaas/djangogo/djangotest"
+	"github.com/oliverhaas/djangogo/files"
+	"github.com/oliverhaas/djangogo/mail"
+	"github.com/oliverhaas/djangogo/sessions"
+	"github.com/oliverhaas/djangogo/urls"
+	"github.com/oliverhaas/djangogo/views"
 )
 
 // The tests in this file are ports of Django's tests/test_client/tests.py. They
 // run the Go test client against the Go port of the same views (see
-// django_views_test.go). Tests of features this client does not have (file
-// uploads, mail, signals, the resolver match, async) are not ported; the form
+// django_views_test.go). The async tests have no Go counterpart; the form
 // tests are ported with the forms package.
 
 // send issues a request through the client method named like the Django one,
@@ -495,7 +500,13 @@ func TestURLParameters(t *testing.T) {
 //
 // Ported from Django: tests/test_client/tests.py::ClientTest.test_view_with_login
 func TestViewWithLogin(t *testing.T) {
-	s := newSite(t, false)
+	viewWithLogin(t, newSite(t, false))
+}
+
+// viewWithLogin is the body of ClientTest.test_view_with_login, which other
+// tests repeat with other settings.
+func viewWithLogin(t *testing.T, s *site) {
+	t.Helper()
 	s.createUsers(t)
 	c := s.client(t)
 
@@ -588,7 +599,13 @@ func TestViewWithInactiveForceLogin(t *testing.T) {
 //
 // Ported from Django: tests/test_client/tests.py::ClientTest.test_logout
 func TestLogout(t *testing.T) {
-	s := newSite(t, false)
+	logout(t, newSite(t, false))
+}
+
+// logout is the body of ClientTest.test_logout, which other tests repeat
+// with other settings.
+func logout(t *testing.T, s *site) {
+	t.Helper()
 	s.createUsers(t)
 	c := s.client(t)
 
@@ -678,7 +695,14 @@ func TestExternalRedirectWithFetchErrorMsg(t *testing.T) {
 //
 // Ported from Django: tests/test_client/tests.py::ClientTest.test_session_modifying_view
 func TestSessionModifyingView(t *testing.T) {
-	c := newSite(t, false).client(t)
+	sessionModifyingView(t, newSite(t, false))
+}
+
+// sessionModifyingView is the body of ClientTest.test_session_modifying_view,
+// which other tests repeat with other settings.
+func sessionModifyingView(t *testing.T, s *site) {
+	t.Helper()
+	c := s.client(t)
 	// Session value isn't set initially.
 	if _, ok := c.Session().Get("tobacconist"); ok {
 		t.Fatal("session value is set before the view ran")
@@ -757,3 +781,585 @@ func TestCSRFEnabledClient(t *testing.T) {
 	resp = csrfClient.Post("/post_view/", url.Values{})
 	djangotest.AssertStatus(t, resp, 403)
 }
+
+// Ported from Django: tests/test_client/tests.py::ClientTest.test_copy_response
+//
+// Go: a copy of the Response struct shares the request and the resolver match
+// of the original. Python's repr has no counterpart.
+func TestCopyResponse(t *testing.T) {
+	c := newSite(t, false).client(t)
+	for _, path := range []string{"/cbv_view/", "/get_view/"} {
+		t.Run(path, func(t *testing.T) {
+			resp := c.Get(path)
+			cp := *resp
+			if cp.Request != resp.Request {
+				t.Error("the copy has another request")
+			}
+			if djangotest.ResolverMatch(t, &cp) != djangotest.ResolverMatch(t, resp) {
+				t.Error("the copy has another resolver match")
+			}
+		})
+	}
+}
+
+// Ported from Django: tests/test_client/tests.py::ClientTest.test_json_encoder_argument
+func TestJSONEncoderArgument(t *testing.T) {
+	called := false
+	c := newSite(t, false).client(t, djangotest.WithJSONEncoder(func(any) ([]byte, error) {
+		called = true
+		return []byte(`{"value": 37}`), nil
+	}))
+	// Vendored tree JSON content types are accepted.
+	c.Post("/json_view/", map[string]any{"value": 37}, djangotest.ContentType("application/vnd.api+json"))
+	if !called {
+		t.Error("the JSON encoder of the client was not called")
+	}
+}
+
+// Ported from Django: tests/test_client/tests.py::ClientTest.test_response_resolver_match
+func TestResponseResolverMatch(t *testing.T) {
+	c := newSite(t, false).client(t)
+	if djangotest.ResolverMatch(t, c.Get("/header_view/")) == nil {
+		t.Error("the response has no resolver match")
+	}
+}
+
+// Ported from Django: tests/test_client/tests.py::ClientTest.test_response_resolver_match_redirect_follow
+func TestResponseResolverMatchRedirectFollow(t *testing.T) {
+	c := newSite(t, false).client(t)
+	resp := c.Get("/redirect_view/", djangotest.Follow())
+	djangotest.AssertEqual(t, djangotest.ResolverMatch(t, resp).URLName, "get_view")
+}
+
+// Ported from Django: tests/test_client/tests.py::ClientTest.test_response_resolver_match_regular_view
+func TestResponseResolverMatchRegularView(t *testing.T) {
+	c := newSite(t, false).client(t)
+	djangotest.AssertEqual(t, djangotest.ResolverMatch(t, c.Get("/get_view/")).URLName, "get_view")
+}
+
+// Ported from Django: tests/test_client/tests.py::ClientTest.test_response_resolver_match_class_based_view
+//
+// Go: the handler of the match is the RedirectView value itself, Django's
+// func.view_class.
+func TestResponseResolverMatchClassBasedView(t *testing.T) {
+	c := newSite(t, false).client(t)
+	m := djangotest.ResolverMatch(t, c.Get("/accounts/"))
+	if _, ok := m.Handler.(views.RedirectView); !ok {
+		t.Errorf("handler = %T, want views.RedirectView", m.Handler)
+	}
+}
+
+// Ported from Django: tests/test_client/tests.py::ClientTest.test_response_resolver_match_middleware_urlconf
+//
+// Go: the middleware hands the request to another Router with
+// urls.WithURLconf, Django's request.urlconf.
+func TestResponseResolverMatchMiddlewareURLconf(t *testing.T) {
+	s := newSite(t, false)
+	other := urls.NewRouter(urls.PathFunc("middleware_urlconf_view/", s.getView, "middleware_urlconf_view"))
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.handler.ServeHTTP(w, urls.WithURLconf(r, other))
+	})
+	c := djangotest.NewClient(t, handler, djangotest.WithDB(s.db), djangotest.WithSessions(s.store, ""))
+	resp := c.Get("/middleware_urlconf_view/")
+	djangotest.AssertEqual(t, djangotest.ResolverMatch(t, resp).URLName, "middleware_urlconf_view")
+}
+
+// Ported from Django: tests/test_client/tests.py::ClientTest.test_view_with_login_when_sessions_app_is_not_installed
+//
+// Go: the sessions live in a FileStore, Django's file session engine.
+func TestViewWithLoginWhenSessionsAppIsNotInstalled(t *testing.T) {
+	viewWithLogin(t, newSiteWithStore(t, false, fileStore(t)))
+}
+
+// fileStore returns a session store that keeps the sessions in files.
+func fileStore(t *testing.T) sessions.Store {
+	t.Helper()
+	store, err := sessions.NewFileStore(t.TempDir(), djangotest.DefaultSessionCookie)
+	if err != nil {
+		t.Fatalf("NewFileStore: %v", err)
+	}
+	return store
+}
+
+// Ported from Django: tests/test_client/tests.py::ClientTest.test_view_with_method_login
+func TestViewWithMethodLogin(t *testing.T) {
+	s := newSite(t, false)
+	s.createUsers(t)
+	c := s.client(t)
+
+	// Get the page without logging in. Should result in 302.
+	resp := c.Get("/login_protected_method_view/")
+	djangotest.AssertRedirects(t, resp, "/accounts/login/?next=/login_protected_method_view/")
+
+	if !c.Login("testclient", "password") {
+		t.Fatal("Could not log in")
+	}
+
+	// Request a page that requires a login.
+	resp = c.Get("/login_protected_method_view/")
+	djangotest.AssertStatus(t, resp, 200)
+	djangotest.AssertEqual(t, contextUsername(t, resp), "testclient")
+}
+
+// Ported from Django: tests/test_client/tests.py::ClientTest.test_view_with_method_force_login
+func TestViewWithMethodForceLogin(t *testing.T) {
+	s := newSite(t, false)
+	u := s.createUsers(t)
+	c := s.client(t)
+
+	resp := c.Get("/login_protected_method_view/")
+	djangotest.AssertRedirects(t, resp, "/accounts/login/?next=/login_protected_method_view/")
+
+	c.ForceLogin(u.active)
+
+	resp = c.Get("/login_protected_method_view/")
+	djangotest.AssertStatus(t, resp, 200)
+	djangotest.AssertEqual(t, contextUsername(t, resp), "testclient")
+}
+
+// Ported from Django: tests/test_client/tests.py::ClientTest.test_view_with_login_and_custom_redirect
+func TestViewWithLoginAndCustomRedirect(t *testing.T) {
+	s := newSite(t, false)
+	s.createUsers(t)
+	c := s.client(t)
+
+	resp := c.Get("/login_protected_view_custom_redirect/")
+	djangotest.AssertRedirects(t, resp, "/accounts/login/?redirect_to=/login_protected_view_custom_redirect/")
+
+	if !c.Login("testclient", "password") {
+		t.Fatal("Could not log in")
+	}
+
+	resp = c.Get("/login_protected_view_custom_redirect/")
+	djangotest.AssertStatus(t, resp, 200)
+	djangotest.AssertEqual(t, contextUsername(t, resp), "testclient")
+}
+
+// Ported from Django: tests/test_client/tests.py::ClientTest.test_view_with_force_login_and_custom_redirect
+func TestViewWithForceLoginAndCustomRedirect(t *testing.T) {
+	s := newSite(t, false)
+	u := s.createUsers(t)
+	c := s.client(t)
+
+	resp := c.Get("/login_protected_view_custom_redirect/")
+	djangotest.AssertRedirects(t, resp, "/accounts/login/?redirect_to=/login_protected_view_custom_redirect/")
+
+	c.ForceLogin(u.active)
+
+	resp = c.Get("/login_protected_view_custom_redirect/")
+	djangotest.AssertStatus(t, resp, 200)
+	djangotest.AssertEqual(t, contextUsername(t, resp), "testclient")
+}
+
+// testClientBackend is Django's test_client.auth_backends.TestClientBackend,
+// a ModelBackend under another name.
+type testClientBackend struct{ auth.ModelBackend }
+
+// Name names the backend.
+func (testClientBackend) Name() string { return "test_client.TestClientBackend" }
+
+// useAuthBackends configures the authentication backends for the rest of the
+// test (Django's AUTHENTICATION_BACKENDS).
+func useAuthBackends(t *testing.T, backends ...auth.Backend) {
+	t.Helper()
+	cfg := auth.CurrentConfig()
+	cfg.Backends = backends
+	t.Cleanup(auth.Configure(cfg))
+}
+
+// Ported from Django: tests/test_client/tests.py::ClientTest.test_force_login_with_backend
+func TestForceLoginWithBackend(t *testing.T) {
+	useAuthBackends(t, auth.ModelBackend{}, testClientBackend{})
+	s := newSite(t, false)
+	u := s.createUsers(t)
+	c := s.client(t)
+
+	resp := c.Get("/login_protected_view/")
+	djangotest.AssertRedirects(t, resp, "/accounts/login/?next=/login_protected_view/")
+
+	c.ForceLogin(u.active, testClientBackend{}.Name())
+	djangotest.AssertEqual(t, u.active.Backend(), "test_client.TestClientBackend")
+
+	resp = c.Get("/login_protected_view/")
+	djangotest.AssertStatus(t, resp, 200)
+	djangotest.AssertEqual(t, contextUsername(t, resp), "testclient")
+}
+
+// Ported from Django: tests/test_client/tests.py::ClientTest.test_force_login_without_backend
+func TestForceLoginWithoutBackend(t *testing.T) {
+	useAuthBackends(t, auth.ModelBackend{}, testClientBackend{})
+	s := newSite(t, false)
+	u := s.createUsers(t)
+	c := s.client(t)
+
+	c.ForceLogin(u.active)
+	resp := c.Get("/login_protected_view/")
+	djangotest.AssertStatus(t, resp, 200)
+	djangotest.AssertEqual(t, contextUsername(t, resp), "testclient")
+	djangotest.AssertEqual(t, u.active.Backend(), "auth.ModelBackend")
+}
+
+// Ported from Django: tests/test_client/tests.py::ClientTest.test_logout_cookie_sessions
+func TestLogoutCookieSessions(t *testing.T) {
+	logout(t, newSiteWithStore(t, false, sessions.NewSignedCookieStore([]byte("secret"))))
+}
+
+// Ported from Django: tests/test_client/tests.py::ClientTest.test_view_with_permissions
+//
+// Go: the permission guards answer a logged-in user without the permission
+// with 403, like Django's PermissionRequiredMixin, where Django's decorator
+// redirects to the login page again.
+func TestViewWithPermissions(t *testing.T) {
+	s := newSite(t, false)
+	s.createUsers(t)
+	c := s.client(t)
+
+	// Get the page without logging in. Should result in 302.
+	resp := c.Get("/permission_protected_view/")
+	djangotest.AssertRedirects(t, resp, "/accounts/login/?next=/permission_protected_view/")
+
+	if !c.Login("testclient", "password") {
+		t.Fatal("Could not log in")
+	}
+
+	// Log in with wrong permissions. Should result in 403.
+	djangotest.AssertStatus(t, c.Get("/permission_protected_view/"), 403)
+}
+
+// Ported from Django: tests/test_client/tests.py::ClientTest.test_view_with_permissions_exception
+func TestViewWithPermissionsException(t *testing.T) {
+	s := newSite(t, false)
+	s.createUsers(t)
+	c := s.client(t)
+
+	// Get the page without logging in. Should result in 403.
+	djangotest.AssertStatus(t, c.Get("/permission_protected_view_exception/"), 403)
+
+	if !c.Login("testclient", "password") {
+		t.Fatal("Could not log in")
+	}
+
+	// Log in with wrong permissions. Should result in 403.
+	djangotest.AssertStatus(t, c.Get("/permission_protected_view_exception/"), 403)
+}
+
+// Ported from Django: tests/test_client/tests.py::ClientTest.test_view_with_method_permissions
+//
+// Go: a logged-in user without the permission gets 403, as in
+// TestViewWithPermissions.
+func TestViewWithMethodPermissions(t *testing.T) {
+	s := newSite(t, false)
+	s.createUsers(t)
+	c := s.client(t)
+
+	resp := c.Get("/permission_protected_method_view/")
+	djangotest.AssertRedirects(t, resp, "/accounts/login/?next=/permission_protected_method_view/")
+
+	if !c.Login("testclient", "password") {
+		t.Fatal("Could not log in")
+	}
+
+	djangotest.AssertStatus(t, c.Get("/permission_protected_method_view/"), 403)
+}
+
+// Ported from Django: tests/test_client/tests.py::ClientTest.test_sessions_app_is_not_installed
+//
+// Go: the sessions live in a FileStore, Django's file session engine.
+func TestSessionsAppIsNotInstalled(t *testing.T) {
+	sessionModifyingView(t, newSiteWithStore(t, false, fileStore(t)))
+}
+
+// Ported from Django: tests/test_client/tests.py::ClientTest.test_exc_info
+//
+// Go: Response.Panic and Response.PanicStack hold what exc_info holds.
+func TestExcInfo(t *testing.T) {
+	c := newSite(t, false).client(t, djangotest.RaiseRequestException(false))
+	resp := c.Get("/broken_view/")
+	djangotest.AssertStatus(t, resp, 500)
+	err, _ := resp.Panic.(error)
+	if !errors.Is(err, errBrokenView) {
+		t.Errorf("Panic = %v, want the panic of the view", resp.Panic)
+	}
+	if len(resp.PanicStack) == 0 {
+		t.Error("the response has no stack of the panic")
+	}
+}
+
+// Ported from Django: tests/test_client/tests.py::ClientTest.test_exc_info_none
+func TestExcInfoNone(t *testing.T) {
+	resp := newSite(t, false).client(t).Get("/get_view/")
+	if resp.Panic != nil || resp.PanicStack != nil {
+		t.Errorf("Panic = %v, want nil", resp.Panic)
+	}
+}
+
+// Ported from Django: tests/test_client/tests.py::ClientTest.test_mail_sending
+func TestMailSending(t *testing.T) {
+	c := newSite(t, false).client(t)
+	djangotest.LocmemMail(t)
+	djangotest.AssertStatus(t, c.Get("/mail_sending_view/"), 200)
+
+	outbox := mail.Outbox()
+	if len(outbox) != 1 {
+		t.Fatalf("outbox has %d messages, want 1", len(outbox))
+	}
+	djangotest.AssertEqual(t, outbox[0].Subject, "Test message")
+	djangotest.AssertEqual(t, outbox[0].Body, "This is a test email")
+	djangotest.AssertEqual(t, outbox[0].From, "from@example.com")
+	djangotest.AssertEqual(t, outbox[0].To, []string{"first@example.com", "second@example.com"})
+}
+
+// Ported from Django: tests/test_client/tests.py::ClientTest.test_reverse_lazy_decodes
+//
+// Go: there are no lazy strings; the path comes from Router.Reverse.
+func TestReverseLazyDecodes(t *testing.T) {
+	s := newSite(t, false)
+	path, err := s.router.Reverse("get_view")
+	if err != nil {
+		t.Fatalf("Reverse: %v", err)
+	}
+	resp := s.client(t).Get(path, djangotest.Query(url.Values{"var": {"data"}}))
+	djangotest.AssertContains(t, resp, "This is a test")
+}
+
+// Ported from Django: tests/test_client/tests.py::ClientTest.test_mass_mail_sending
+func TestMassMailSending(t *testing.T) {
+	c := newSite(t, false).client(t)
+	djangotest.LocmemMail(t)
+	djangotest.AssertStatus(t, c.Get("/mass_mail_sending_view/"), 200)
+
+	outbox := mail.Outbox()
+	if len(outbox) != 2 {
+		t.Fatalf("outbox has %d messages, want 2", len(outbox))
+	}
+	djangotest.AssertEqual(t, outbox[0].Subject, "First Test message")
+	djangotest.AssertEqual(t, outbox[0].Body, "This is the first test email")
+	djangotest.AssertEqual(t, outbox[0].From, "from@example.com")
+	djangotest.AssertEqual(t, outbox[0].To, []string{"first@example.com", "second@example.com"})
+
+	djangotest.AssertEqual(t, outbox[1].Subject, "Second Test message")
+	djangotest.AssertEqual(t, outbox[1].Body, "This is the second test email")
+	djangotest.AssertEqual(t, outbox[1].From, "from@example.com")
+	djangotest.AssertEqual(t, outbox[1].To, []string{"second@example.com", "third@example.com"})
+}
+
+// TestExceptionFollowingNestedClientRequest checks that a nested request of
+// the test client does not swallow the panic of the outer request.
+//
+// Ported from Django: tests/test_client/tests.py::ClientTest.test_exception_following_nested_client_request
+func TestExceptionFollowingNestedClientRequest(t *testing.T) {
+	c := newSite(t, false).client(t)
+	defer func() {
+		err, _ := recover().(error)
+		if !errors.Is(err, errNestingException) {
+			t.Errorf("recovered %v, want the panic of the outer view", err)
+		}
+	}()
+	c.Get("/nesting_exception_view/")
+	t.Error("the panic of the view did not reach the test")
+}
+
+// Ported from Django: tests/test_client/tests.py::ClientTest.test_response_raises_multi_arg_exception
+func TestResponseRaisesMultiArgException(t *testing.T) {
+	c := newSite(t, false).client(t)
+	defer func() {
+		v := recover()
+		if v != (twoArgException{"one", "two"}) {
+			t.Errorf("recovered %#v, want twoArgException{one, two}", v)
+		}
+	}()
+	c.Get("/two_arg_exception/")
+	t.Error("the panic of the view did not reach the test")
+}
+
+// Ported from Django: tests/test_client/tests.py::ClientTest.test_uploading_temp_file
+//
+// Go: a file without a name stands for Python's TemporaryFile, whose name
+// is not a string; the part is named after the field.
+func TestUploadingTempFile(t *testing.T) {
+	c := newSite(t, false).client(t)
+	upload := files.NewSimpleUploadedFile("", nil, "")
+	resp := c.Post("/upload_view/", djangotest.Multipart{Files: files.UploadedFiles{"temp_file": {upload}}})
+	djangotest.AssertEqual(t, resp.Content(), "temp_file")
+}
+
+// Ported from Django: tests/test_client/tests.py::ClientTest.test_uploading_named_temp_file
+func TestUploadingNamedTempFile(t *testing.T) {
+	c := newSite(t, false).client(t)
+	upload, err := files.NewTemporaryUploadedFile("named.txt", nil, "")
+	if err != nil {
+		t.Fatalf("NewTemporaryUploadedFile: %v", err)
+	}
+	t.Cleanup(func() { _ = upload.Close() })
+	resp := c.Post("/upload_view/", djangotest.Multipart{Files: files.UploadedFiles{"named_temp_file": {upload}}})
+	djangotest.AssertEqual(t, resp.Content(), "named_temp_file")
+}
+
+// factoryViews are the methods and views of
+// RequestFactoryTest.http_methods_and_views.
+func factoryViews(s *site) []struct {
+	method string
+	view   http.HandlerFunc
+} {
+	return []struct {
+		method string
+		view   http.HandlerFunc
+	}{
+		{"get", s.getView},
+		{"post", s.postView},
+		{"put", genericView},
+		{"patch", genericView},
+		{"delete", genericView},
+		{"head", genericView},
+		{"options", genericView},
+		{"trace", s.traceView},
+	}
+}
+
+// factoryRequest builds a request through the RequestFactory method named
+// like the Django one, without data.
+func factoryRequest(rf *djangotest.RequestFactory, method, path string, opts ...djangotest.RequestOption) *http.Request {
+	switch method {
+	case "get":
+		return rf.Get(path, opts...)
+	case "head":
+		return rf.Head(path, opts...)
+	case "options":
+		return rf.Options(path, opts...)
+	case "trace":
+		return rf.Trace(path, opts...)
+	case "post":
+		return rf.Post(path, nil, opts...)
+	case "put":
+		return rf.Put(path, nil, opts...)
+	case "patch":
+		return rf.Patch(path, nil, opts...)
+	case "delete":
+		return rf.Delete(path, nil, opts...)
+	}
+	panic("factoryRequest: unknown method " + method)
+}
+
+// recorded turns what a view wrote into a Response for the assertions.
+func recorded(rec *httptest.ResponseRecorder) *djangotest.Response {
+	return &djangotest.Response{StatusCode: rec.Code, Header: rec.Header(), Body: rec.Body.Bytes()}
+}
+
+// Ported from Django: tests/test_client/tests.py::RequestFactoryTest.test_request_factory
+func TestRequestFactory(t *testing.T) {
+	s := newSite(t, false)
+	rf := djangotest.NewRequestFactory(t)
+	for _, mv := range factoryViews(s) {
+		t.Run(mv.method, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			mv.view(rec, factoryRequest(rf, mv.method, "/somewhere/"))
+			djangotest.AssertEqual(t, rec.Code, 200)
+		})
+	}
+}
+
+// Ported from Django: tests/test_client/tests.py::RequestFactoryTest.test_get_request_from_factory
+func TestGetRequestFromFactory(t *testing.T) {
+	s := newSite(t, false)
+	rec := httptest.NewRecorder()
+	s.getView(rec, djangotest.NewRequestFactory(t).Get("/somewhere/"))
+	djangotest.AssertContains(t, recorded(rec), "This is a test")
+}
+
+// Ported from Django: tests/test_client/tests.py::RequestFactoryTest.test_trace_request_from_factory
+func TestTraceRequestFromFactory(t *testing.T) {
+	s := newSite(t, false)
+	req := djangotest.NewRequestFactory(t).Trace("/somewhere/")
+	rec := httptest.NewRecorder()
+	s.traceView(rec, req)
+	djangotest.AssertContains(t, recorded(rec), "TRACE /somewhere/ "+req.Proto)
+}
+
+// assertFactoryHeaders checks the two headers of the RequestFactory header
+// tests.
+func assertFactoryHeaders(t *testing.T, req *http.Request) {
+	t.Helper()
+	djangotest.AssertEqual(t, req.Header.Get("authorization"), "Bearer faketoken")
+	djangotest.AssertEqual(t, req.Header["Authorization"], []string{"Bearer faketoken"})
+	djangotest.AssertEqual(t, req.Header.Get("x-another-header"), "some other value")
+	djangotest.AssertEqual(t, req.Header["X-Another-Header"], []string{"some other value"})
+}
+
+// Ported from Django: tests/test_client/tests.py::RequestFactoryTest.test_request_factory_default_headers
+func TestRequestFactoryDefaultHeaders(t *testing.T) {
+	req := djangotest.NewRequestFactory(t,
+		djangotest.WithHeader("authorization", "Bearer faketoken"),
+		djangotest.WithHeader("x-another-header", "some other value"),
+	).Get("/somewhere/")
+	assertFactoryHeaders(t, req)
+
+	req = djangotest.NewRequestFactory(t,
+		djangotest.WithHeader("Authorization", "Bearer faketoken"),
+		djangotest.WithHeader("X-Another-Header", "some other value"),
+	).Get("/somewhere/")
+	assertFactoryHeaders(t, req)
+}
+
+// Ported from Django: tests/test_client/tests.py::RequestFactoryTest.test_request_factory_sets_headers
+func TestRequestFactorySetsHeaders(t *testing.T) {
+	s := newSite(t, false)
+	rf := djangotest.NewRequestFactory(t)
+	for _, mv := range factoryViews(s) {
+		t.Run(mv.method, func(t *testing.T) {
+			req := factoryRequest(rf, mv.method, "/somewhere/",
+				djangotest.Header("authorization", "Bearer faketoken"),
+				djangotest.Header("x-another-header", "some other value"))
+			assertFactoryHeaders(t, req)
+
+			req = factoryRequest(rf, mv.method, "/somewhere/",
+				djangotest.Header("Authorization", "Bearer faketoken"),
+				djangotest.Header("X-Another-Header", "some other value"))
+			assertFactoryHeaders(t, req)
+		})
+	}
+}
+
+// Ported from Django: tests/test_client/tests.py::RequestFactoryTest.test_request_factory_query_params
+func TestRequestFactoryQueryParams(t *testing.T) {
+	rf := djangotest.NewRequestFactory(t)
+	for _, method := range []string{"get", "post", "put", "patch", "delete", "head", "options", "trace"} {
+		t.Run(method, func(t *testing.T) {
+			req := factoryRequest(rf, method, "/somewhere", djangotest.Query(url.Values{"example": {"data"}}))
+			djangotest.AssertEqual(t, req.URL.Query().Get("example"), "data")
+		})
+	}
+}
+
+// No Go counterpart: tests/test_client/tests.py::ClientTest.test_get_data_none,
+// ClientTest.test_post_data_none: url.Values holds strings, so there is no None
+// value to refuse.
+//
+// No Go counterpart: tests/test_client/tests.py::ClientTest.test_force_login_with_backend_missing_get_user:
+// GetUser is a method of the auth.Backend interface, so every backend has one.
+//
+// No Go counterpart: tests/test_client/tests.py::ClientTest.test_session_engine_is_invalid:
+// the session store is a Go value, not a dotted path to import.
+//
+// No Go counterpart: tests/test_client/tests.py::ClientTest.test_cannot_use_data_and_query_params_together:
+// Get and Head take no data argument; Query is their data.
+//
+// No Go counterpart: tests/test_client/tests.py::CustomTestClientTest.test_custom_test_client:
+// a Go test builds its own client; there is no client_class attribute.
+//
+// No Go counterpart: tests/test_client/tests.py::ClientTest.test_copy_response_async,
+// AsyncClientTest.test_response_resolver_match,
+// AsyncClientTest.test_response_resolver_match_middleware_urlconf,
+// AsyncClientTest.test_follow_double_redirect, AsyncClientTest.test_get_data,
+// AsyncClientTest.test_body_read_on_get_data, AsyncClientTest.test_redirect,
+// AsyncClientTest.test_follow_redirect, AsyncClientTest.test_post_data,
+// AsyncClientTest.test_query_params,
+// AsyncRequestFactoryTest.test_request_factory,
+// AsyncRequestFactoryTest.test_request_factory_data,
+// AsyncRequestFactoryTest.test_request_limited_read,
+// AsyncRequestFactoryTest.test_request_factory_sets_headers,
+// AsyncRequestFactoryTest.test_async_request_factory_default_headers,
+// AsyncRequestFactoryTest.test_request_factory_query_string,
+// AsyncRequestFactoryTest.test_request_factory_query_params,
+// AsyncRequestFactoryTest.test_cannot_use_data_and_query_params_together: async
+// views and clients are out of scope; a Go handler serves every request the same
+// way.

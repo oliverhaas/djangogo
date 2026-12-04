@@ -11,9 +11,12 @@ type URLResolver interface {
 }
 
 // ResolverMatch returns the route the request behind resp resolved to,
-// Django's response.resolver_match. It resolves the request path again, so it
-// needs the URL configuration: pass the router, or leave it out when the
-// handler the client was built with is one (or implements URLResolver).
+// Django's response.resolver_match. The client records the match of the
+// urls.Router that served the view, also one that a middleware or a wrapping
+// handler chose. Without such a match, for a request that no route matched,
+// it resolves the request path again: pass the router, or leave it out when
+// the handler the client was built with is one (or implements URLResolver).
+// A resolver that is passed is always asked.
 //
 //	c := djangotest.NewClient(t, router)
 //	m := djangotest.ResolverMatch(t, c.Get("/articles/2024/"))
@@ -31,6 +34,8 @@ func ResolverMatch(t TB, resp *Response, resolver ...URLResolver) *urls.Resolver
 	switch {
 	case len(resolver) > 0 && resolver[0] != nil:
 		r = resolver[0]
+	case resp.match != nil:
+		return resp.match
 	case resp.client != nil:
 		r, _ = resp.client.handler.(URLResolver)
 	}

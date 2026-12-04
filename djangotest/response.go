@@ -3,9 +3,12 @@ package djangotest
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 
 	"github.com/oliverhaas/djangogo/templates"
+	"github.com/oliverhaas/djangogo/urls"
 )
 
 // Redirect is one hop of a followed redirect chain: the URL the client was sent
@@ -34,8 +37,17 @@ type Response struct {
 	// response. It is nil unless the request was made with Follow, and empty
 	// (but non-nil) when Follow was given and nothing redirected.
 	RedirectChain []Redirect
+	// Panic is the value the handler panicked with, for a client built with
+	// RaiseRequestException(false) (Django's response.exc_info). It is nil
+	// when the handler returned normally.
+	Panic any
+	// PanicStack is the stack of the goroutine that panicked, or nil.
+	PanicStack []byte
 
 	client *Client
+	// match is the route a Router resolved the request to, nil when no
+	// Router served it.
+	match *urls.ResolverMatch
 	// headers are the per-request headers the response was requested with, which
 	// AssertRedirects repeats when it fetches the redirect target.
 	headers http.Header
@@ -62,23 +74,48 @@ func (r *Response) TemplateNames() []string {
 
 // Context returns the value stored under key in the context of a rendered
 // template. Like Django's response.context[key] it searches every rendered
-// context, most recent first, and reports whether the key was found.
+// context in render order, and reports whether the key was found.
 func (r *Response) Context(key string) (any, bool) {
-	for i := len(r.Templates) - 1; i >= 0; i-- {
-		if v, ok := r.Templates[i].Context[key]; ok {
+	for _, t := range r.Templates {
+		if v, ok := t.Context[key]; ok {
 			return v, true
 		}
 	}
 	return nil, false
 }
 
-// JSON decodes the response body into v. Like Django's response.json() it
-// refuses a response whose Content-Type is not JSON.
+// ContextKeys returns the keys of every rendered context, sorted (Django's
+// ContextList.keys()).
+func (r *Response) ContextKeys() []string {
+	keys := map[string]bool{}
+	for _, t := range r.Templates {
+		for k := range t.Context {
+			keys[k] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(keys))
+}
+
+// Charset returns the charset of the Content-Type header, or "utf-8" when it
+// names none (Django's response.charset).
+func (r *Response) Charset() string {
+	if m := responseCharsetRE.FindStringSubmatch(r.Header.Get("Content-Type")); m != nil {
+		return m[1]
+	}
+	return "utf-8"
+}
+
+// JSON decodes the response body, read in its Charset, into v. Like Django's
+// response.json() it refuses a response whose Content-Type is not JSON.
 func (r *Response) JSON(v any) error {
 	if ct := r.Header.Get("Content-Type"); !isJSONContentType(ct) {
 		return fmt.Errorf("djangotest: Content-Type header is %q, not %q", ct, JSONContentType)
 	}
-	if err := json.Unmarshal(r.Body, v); err != nil {
+	body, err := decodeString(r.Body, r.Charset())
+	if err != nil {
+		return fmt.Errorf("djangotest: %w", err)
+	}
+	if err := json.Unmarshal(body, v); err != nil {
 		return fmt.Errorf("djangotest: decode JSON response: %w", err)
 	}
 	return nil

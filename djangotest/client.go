@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"runtime/debug"
 	"slices"
 	"sort"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	"github.com/oliverhaas/djangogo/orm"
 	"github.com/oliverhaas/djangogo/sessions"
 	"github.com/oliverhaas/djangogo/templates"
+	"github.com/oliverhaas/djangogo/urls"
 )
 
 // DefaultHost is the Host header the client sends, the same name Django's test
@@ -53,7 +55,7 @@ const (
 // redirect loop) stop the test through t.Fatalf. Like Django's client it skips
 // CSRF checks unless built with WithCSRFChecks. A panic in the handler is not
 // recovered and fails the test, which matches Django's default of re-raising
-// view exceptions.
+// view exceptions; RaiseRequestException(false) turns it into a 500 response.
 type Client struct {
 	t             TB
 	handler       http.Handler
@@ -65,6 +67,8 @@ type Client struct {
 	store         sessions.Store
 	sessionCookie string
 	allowedHosts  map[string]bool
+	jsonEncoder   func(v any) ([]byte, error)
+	noRaise       bool
 }
 
 // ClientOption configures a Client built by NewClient.
@@ -115,6 +119,20 @@ func WithHeader(key, value string) ClientOption {
 	return func(c *Client) { c.headers.Add(key, value) }
 }
 
+// WithJSONEncoder makes the client encode a JSON request body with encode
+// instead of json.Marshal (Django's json_encoder argument).
+func WithJSONEncoder(encode func(v any) ([]byte, error)) ClientOption {
+	return func(c *Client) { c.jsonEncoder = encode }
+}
+
+// RaiseRequestException sets whether a panic of the handler goes on to the
+// test, the default. With false the client recovers the panic (Django's
+// raise_request_exception=False): the response is then a 500 that carries
+// the panic value in Response.Panic.
+func RaiseRequestException(raise bool) ClientOption {
+	return func(c *Client) { c.noRaise = !raise }
+}
+
 // NewClient returns a Client that sends its requests to handler.
 func NewClient(t TB, handler http.Handler, opts ...ClientOption) *Client {
 	t.Helper()
@@ -163,8 +181,9 @@ func Header(key, value string) RequestOption {
 	return func(rc *requestConfig) { rc.headers.Add(key, value) }
 }
 
-// Query appends query-string parameters to the path (Django's query_params
-// argument, and the data argument of get and head).
+// Query sets the query string of the request (Django's query_params
+// argument, and the data argument of get and head). As in Django, it replaces
+// the query string of the path.
 func Query(values url.Values) RequestOption {
 	return func(rc *requestConfig) {
 		for k, vs := range values {
@@ -266,6 +285,17 @@ func (c *Client) Request(method, path string, data any, opts ...RequestOption) *
 // do builds and sends one request, then follows redirects when asked to.
 func (c *Client) do(method, path string, data any, defaultContentType string, opts []RequestOption) *Response {
 	c.t.Helper()
+	body, contentType, rc := c.prepare(method, path, data, defaultContentType, opts)
+	resp := c.send(method, path, body, contentType, rc)
+	if rc.follow {
+		resp = c.followRedirects(resp, body, contentType, rc)
+	}
+	return resp
+}
+
+// prepare applies the request options and encodes the body of a request.
+func (c *Client) prepare(method, path string, data any, defaultContentType string, opts []RequestOption) ([]byte, string, *requestConfig) {
+	c.t.Helper()
 	rc := newRequestConfig(opts)
 	contentType := rc.contentType
 	if _, ok := data.(Multipart); ok && contentType == "" {
@@ -274,23 +304,98 @@ func (c *Client) do(method, path string, data any, defaultContentType string, op
 	if contentType == "" {
 		contentType = defaultContentType
 	}
-	body, err := encodeBody(data, contentType)
+	body, err := encodeBody(data, contentType, c.jsonEncoder)
 	if err != nil {
 		c.t.Fatalf("djangotest: %s %s: %v", method, path, err)
 	}
 	if data == nil {
 		contentType = ""
 	}
-	resp := c.send(method, path, body, contentType, rc)
-	if rc.follow {
-		resp = c.followRedirects(resp, body, contentType, rc)
-	}
-	return resp
+	return body, contentType, rc
 }
 
 // send performs exactly one request against the handler and records the
-// response, the rendered templates, and any cookies the handler set.
+// response, the rendered templates, the route the request resolved to, and
+// any cookies the handler set.
 func (c *Client) send(method, path string, body []byte, contentType string, rc *requestConfig) *Response {
+	c.t.Helper()
+	req := c.newRequest(method, path, body, contentType, rc)
+	recorder := &templates.Recorder{}
+	ctx := templates.WithRecorder(req.Context(), recorder)
+	if !c.enforceCSRF {
+		ctx = csrf.WithoutEnforcement(ctx)
+	}
+
+	// The match is recorded by a view hook, so it is the one of the Router
+	// that served the view, whichever URL configuration that is. Django
+	// resolves the path again with request.urlconf. The hook goes into the
+	// context of the request itself: the handler gets the request that
+	// Response carries, which WithMessages relies on.
+	var match *urls.ResolverMatch
+	urls.ProcessView(func(_ http.ResponseWriter, _ *http.Request, m *urls.ResolverMatch) bool {
+		match = m
+		return false
+	})(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		ctx = r.Context()
+	})).ServeHTTP(nil, req.WithContext(ctx))
+	req = req.WithContext(ctx)
+
+	rec := httptest.NewRecorder()
+	panicValue, panicStack := c.serve(c.handler, rec, req)
+	if panicValue != nil {
+		// What the handler wrote before it panicked is dropped: Django's
+		// handler answers with its error page instead.
+		rec = httptest.NewRecorder()
+		http.Error(rec, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+	}
+	// The server of net/http removes the temporary files of a parsed multipart
+	// form after the request; do the same.
+	if req.MultipartForm != nil {
+		_ = req.MultipartForm.RemoveAll()
+	}
+
+	result := rec.Result()
+	defer func() { _ = result.Body.Close() }()
+	c.storeCookies(result.Cookies())
+
+	// The response to a HEAD request has no body: net/http discards what the
+	// handler writes, and Django's test client does the same.
+	content := rec.Body.Bytes()
+	if method == http.MethodHead {
+		content = nil
+	}
+
+	return &Response{
+		StatusCode: rec.Code,
+		Header:     result.Header,
+		Body:       content,
+		Request:    req,
+		Templates:  recorder.Rendered(),
+		Panic:      panicValue,
+		PanicStack: panicStack,
+		client:     c,
+		headers:    rc.headers,
+		match:      match,
+	}
+}
+
+// serve runs the handler. Under RaiseRequestException(false) it recovers a
+// panic and returns its value and the stack of the panicking goroutine.
+func (c *Client) serve(h http.Handler, w http.ResponseWriter, r *http.Request) (value any, stack []byte) {
+	if c.noRaise {
+		defer func() {
+			if value = recover(); value != nil {
+				stack = debug.Stack()
+			}
+		}()
+	}
+	h.ServeHTTP(w, r)
+	return nil, nil
+}
+
+// newRequest builds the request for path with the host, headers and cookies
+// of the client, as Django's RequestFactory builds its WSGI environ.
+func (c *Client) newRequest(method, path string, body []byte, contentType string, rc *requestConfig) *http.Request {
 	c.t.Helper()
 	target, err := c.target(path, rc)
 	if err != nil {
@@ -324,65 +429,26 @@ func (c *Client) send(method, path string, body []byte, contentType string, rc *
 		req.Header.Del("Host")
 	}
 	for _, name := range c.cookieNames() {
-		req.AddCookie(&http.Cookie{Name: name, Value: c.cookies[name].Value})
+		ck := c.cookies[name]
+		// A quoted value keeps its quotes, as in the Cookie header that
+		// Django's SimpleCookie writes.
+		req.AddCookie(&http.Cookie{Name: name, Value: ck.Value, Quoted: ck.Quoted})
 	}
-
-	base := req.Context()
 	if rc.ctx != nil {
-		base = rc.ctx
+		req = req.WithContext(rc.ctx)
 	}
-	recorder := &templates.Recorder{}
-	ctx := templates.WithRecorder(base, recorder)
-	if !c.enforceCSRF {
-		ctx = csrf.WithoutEnforcement(ctx)
-	}
-	req = req.WithContext(ctx)
-
-	rec := httptest.NewRecorder()
-	c.handler.ServeHTTP(rec, req)
-	// The server of net/http removes the temporary files of a parsed multipart
-	// form after the request; do the same.
-	if req.MultipartForm != nil {
-		_ = req.MultipartForm.RemoveAll()
-	}
-
-	result := rec.Result()
-	defer func() { _ = result.Body.Close() }()
-	c.storeCookies(result.Cookies())
-
-	// The response to a HEAD request has no body: net/http discards what the
-	// handler writes, and Django's test client does the same.
-	content := rec.Body.Bytes()
-	if method == http.MethodHead {
-		content = nil
-	}
-
-	return &Response{
-		StatusCode: rec.Code,
-		Header:     result.Header,
-		Body:       content,
-		Request:    req,
-		Templates:  recorder.Rendered(),
-		client:     c,
-		headers:    rc.headers,
-	}
+	return req
 }
 
-// target builds the absolute request URL for path, adding the request's query
-// parameters and choosing the scheme. An absolute URL keeps its own host.
+// target builds the absolute request URL for path, setting the query string
+// of the request and choosing the scheme. An absolute URL keeps its own host.
 func (c *Client) target(path string, rc *requestConfig) (string, error) {
 	u, err := url.Parse(path)
 	if err != nil {
 		return "", fmt.Errorf("parse path: %w", err)
 	}
 	if len(rc.query) > 0 {
-		q := u.Query()
-		for k, vs := range rc.query {
-			for _, v := range vs {
-				q.Add(k, v)
-			}
-		}
-		u.RawQuery = q.Encode()
+		u.RawQuery = rc.query.Encode()
 	}
 	if u.Scheme == "" {
 		u.Scheme = "http"
@@ -490,8 +556,10 @@ func resolveLocation(req *http.Request, location string) (*url.URL, error) {
 	return base.ResolveReference(u), nil
 }
 
-// encodeBody turns the data argument of a request method into body bytes.
-func encodeBody(data any, contentType string) ([]byte, error) {
+// encodeBody turns the data argument of a request method into body bytes. A
+// string is encoded in the charset of the content type, as Django's
+// _encode_data does. encodeJSON replaces json.Marshal when it is not nil.
+func encodeBody(data any, contentType string, encodeJSON func(any) ([]byte, error)) ([]byte, error) {
 	switch v := data.(type) {
 	case nil:
 		return nil, nil
@@ -504,7 +572,7 @@ func encodeBody(data any, contentType string) ([]byte, error) {
 		}
 		return []byte(values.Encode()), nil
 	case string:
-		return []byte(v), nil
+		return encodeString(v, contentType)
 	case []byte:
 		return v, nil
 	case io.Reader:
@@ -513,7 +581,10 @@ func encodeBody(data any, contentType string) ([]byte, error) {
 		return EncodeMultipart(multipartBoundary(contentType), v)
 	}
 	if isJSONContentType(contentType) {
-		b, err := json.Marshal(data)
+		if encodeJSON == nil {
+			encodeJSON = json.Marshal
+		}
+		b, err := encodeJSON(data)
 		if err != nil {
 			return nil, fmt.Errorf("encode JSON body: %w", err)
 		}
@@ -587,15 +658,38 @@ func (c *Client) Login(username, password string) bool {
 	if err != nil {
 		return false
 	}
-	c.ForceLogin(user)
+	// The user keeps the backend that authenticated it, as in Django's login.
+	c.login(user)
 	return true
 }
 
 // ForceLogin logs user in without checking credentials (Django's force_login).
-// With WithDB it then sends auth.UserLoggedIn with a request that carries
-// the session, which stores the time of the login in last_login. It needs
-// WithSessions, and WithDB for a user of a custom user model.
-func (c *Client) ForceLogin(user auth.BaseUser) {
+// The user is logged in through backend, the name of a configured backend,
+// or through the first configured backend when backend is left out; ForceLogin
+// records it with user.SetBackend. With WithDB it then sends
+// auth.UserLoggedIn with a request that carries the session, which stores the
+// time of the login in last_login. It needs WithSessions, and WithDB for a
+// user of a custom user model.
+func (c *Client) ForceLogin(user auth.BaseUser, backend ...string) {
+	c.t.Helper()
+	switch {
+	case len(backend) > 0 && backend[0] != "":
+		user.SetBackend(backend[0])
+	default:
+		backends := auth.CurrentConfig().Backends
+		if backends == nil {
+			backends = []auth.Backend{auth.ModelBackend{}}
+		}
+		if len(backends) > 0 {
+			user.SetBackend(backends[0].Name())
+		}
+	}
+	c.login(user)
+}
+
+// login writes user into the session, sends auth.UserLoggedIn and stores the
+// session cookie (Django's Client._login).
+func (c *Client) login(user auth.BaseUser) {
 	c.t.Helper()
 	sess := c.Session()
 	if err := auth.Login(sess, c.db, user); err != nil {
@@ -614,22 +708,32 @@ func (c *Client) ForceLogin(user auth.BaseUser) {
 // Logout logs the user out by deleting the session from the store and dropping
 // every cookie the client holds, as Django's client does. Before that it
 // sends auth.UserLoggedOut with a request that carries the session, and
-// with WithDB the user of the session.
+// with WithDB the user of the session. As in Django the signal is sent when
+// nobody is logged in too, with a nil user and a new session.
 func (c *Client) Logout() {
 	c.t.Helper()
 	store := c.requireStore("Logout")
 	ctx := context.Background()
+	var sess *sessions.Session
 	if ck, ok := c.cookies[c.sessionCookie]; ok {
-		if sess, err := store.Decode(ctx, ck.Value); err == nil {
-			ev := auth.LoggedOutEvent{Request: sessionRequest(sess), DB: c.db}
-			if c.db != nil {
-				ev.User, _ = auth.UserFromSession(ctx, c.db, sess)
-			}
-			if err := auth.UserLoggedOut.Send(ctx, ev); err != nil {
-				c.t.Fatalf("djangotest: log out: %v", err)
-			}
-			_ = store.Delete(ctx, sess)
+		if s, err := store.Decode(ctx, ck.Value); err == nil {
+			sess = s
 		}
+	}
+	ev := auth.LoggedOutEvent{DB: c.db}
+	if sess != nil {
+		ev.Request = sessionRequest(sess)
+		if c.db != nil {
+			ev.User, _ = auth.UserFromSession(ctx, c.db, sess)
+		}
+	} else {
+		ev.Request = sessionRequest(store.New())
+	}
+	if err := auth.UserLoggedOut.Send(ctx, ev); err != nil {
+		c.t.Fatalf("djangotest: log out: %v", err)
+	}
+	if sess != nil {
+		_ = store.Delete(ctx, sess)
 	}
 	c.cookies = make(map[string]*http.Cookie)
 }

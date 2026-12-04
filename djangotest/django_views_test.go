@@ -6,17 +6,25 @@ import (
 	"encoding/xml"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
+	"net/url"
+	"regexp"
+	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"testing/fstest"
 
 	"github.com/oliverhaas/djangogo/auth"
 	"github.com/oliverhaas/djangogo/csrf"
 	"github.com/oliverhaas/djangogo/djangotest"
+	"github.com/oliverhaas/djangogo/files"
+	"github.com/oliverhaas/djangogo/mail"
 	"github.com/oliverhaas/djangogo/orm"
 	"github.com/oliverhaas/djangogo/sessions"
 	"github.com/oliverhaas/djangogo/templates"
+	"github.com/oliverhaas/djangogo/urls"
 	"github.com/oliverhaas/djangogo/views"
 )
 
@@ -49,6 +57,9 @@ var clientTemplates = fstest.MapFS{
 	"Session Modifying View Template": {Data: []byte("This is a view that modifies the session.")},
 	"login.html":                      {Data: []byte(`<form method="post">{% csrf_token %}<input name="username"></form>`)},
 	"base.html":                       {Data: []byte("base template")},
+	"Login Method Template":           {Data: []byte("This is a login protected test using a method. Username is {{ user.Username }}.")},
+	"Permissions Template":            {Data: []byte("This is a permission protected test. Username is {{ user.Username }}.")},
+	"request_context.html":            {Data: []byte("Path: {{ path }}")},
 	"unicode.html": {Data: []byte("* 峠 (とうげ tōge \"mountain pass\")\n" +
 		"* 榊 (さかき sakaki \"tree, genus Cleyera\")\n")},
 }
@@ -65,20 +76,37 @@ type site struct {
 	db      *orm.DB
 	store   sessions.Store
 	engine  *templates.Engine
+	// router holds the routes, for the tests that reverse a URL.
+	router *urls.Router
+	// t is the test of the site, for the views that make a request with a
+	// client of their own.
+	t *testing.T
 }
 
 // newSite builds the application under test on a fresh database. withCSRF adds
 // the CSRF middleware, as CSRFEnabledClientTests does through its settings.
 func newSite(t *testing.T, withCSRF bool) *site {
 	t.Helper()
+	return newSiteWithStore(t, withCSRF, nil)
+}
+
+// newSiteWithStore is newSite with another session store than the one in the
+// database, as a test that overrides SESSION_ENGINE has. A nil store means the
+// database store.
+func newSiteWithStore(t *testing.T, withCSRF bool, store sessions.Store) *site {
+	t.Helper()
 	engine, err := templates.NewEngineFS(clientTemplates)
 	if err != nil {
 		t.Fatalf("NewEngineFS: %v", err)
 	}
 	db := djangotest.NewDB(t, auth.App{}, &sessions.Record{})
-	s := &site{db: db, store: sessions.NewDBStore(db), engine: engine}
+	if store == nil {
+		store = sessions.NewDBStore(db)
+	}
+	s := &site{db: db, store: store, engine: engine, t: t}
+	s.router = s.routes()
 
-	handler := auth.Middleware(db)(s.routes())
+	handler := auth.Middleware(db)(s.router)
 	if withCSRF {
 		handler = csrf.Middleware(handler)
 	}
@@ -120,70 +148,96 @@ func (s *site) createUsers(t *testing.T) users {
 	return users{active: active, inactive: inactive}
 }
 
-// routes is the port of both urls.py files. A pattern ending in {$} matches
-// exactly that path, as a Django path() does.
-func (s *site) routes() http.Handler {
-	mux := http.NewServeMux()
+// routes is the port of both urls.py files.
+func (s *site) routes() *urls.Router {
 	loginRequired := auth.LoginRequired(loginURL)
+	manager := viewManager{s}
 
-	// tests/test_client/urls.py
-	mux.HandleFunc("/get_view/{$}", s.getView)
-	mux.HandleFunc("/post_view/{$}", s.postView)
-	mux.HandleFunc("/post_then_get_view/{$}", s.postThenGetView)
-	mux.HandleFunc("/put_view/{$}", s.putView)
-	mux.HandleFunc("/trace_view/{$}", s.traceView)
-	mux.HandleFunc("/header_view/{$}", viewWithHeader)
-	mux.HandleFunc("/raw_post_view/{$}", s.rawPostView)
-	mux.HandleFunc("/redirect_view/{$}", redirectView)
-	mux.HandleFunc("/redirect_view_307/{$}", postViewRedirect(http.StatusTemporaryRedirect))
-	mux.HandleFunc("/redirect_view_307_query_string/{$}", redirectTo("/post_view/?hello=world", http.StatusTemporaryRedirect))
-	mux.HandleFunc("/redirect_view_308/{$}", postViewRedirect(http.StatusPermanentRedirect))
-	mux.HandleFunc("/redirect_view_308_query_string/{$}", redirectTo("/post_view/?hello=world", http.StatusPermanentRedirect))
-	mux.HandleFunc("/redirect_to_different_hostname/{$}", redirectTo("https://hostname2/get_host_view/", http.StatusFound))
-	mux.HandleFunc("/get_host_view/{$}", getHostView)
-	mux.HandleFunc("/secure_view/{$}", viewWithSecure)
-	mux.HandleFunc("/permanent_redirect_view/{$}", redirectTo("/get_view/", http.StatusMovedPermanently))
-	mux.HandleFunc("/temporary_redirect_view/{$}", redirectTo("/get_view/", http.StatusFound))
-	mux.HandleFunc("/http_redirect_view/{$}", redirectTo("/secure_view/", http.StatusFound))
-	mux.HandleFunc("/https_redirect_view/{$}", redirectTo("https://testserver/secure_view/", http.StatusFound))
-	mux.HandleFunc("/double_redirect_view/{$}", redirectTo("/permanent_redirect_view/", http.StatusFound))
-	mux.HandleFunc("/bad_view/{$}", badView)
-	mux.HandleFunc("/json_view/{$}", s.jsonView)
-	mux.Handle("/login_protected_view/{$}", loginRequired(http.HandlerFunc(s.loginProtectedView)))
-	mux.HandleFunc("/session_view/{$}", s.sessionView)
-	mux.HandleFunc("/broken_view/{$}", brokenView)
-	mux.HandleFunc("/django_project_redirect/{$}", redirectTo("https://www.djangoproject.com/", http.StatusFound))
-	mux.HandleFunc("/no_trailing_slash_external_redirect/{$}", redirectTo("https://testserver", http.StatusFound))
-	mux.HandleFunc("/{$}", indexView)
-	mux.HandleFunc("/accounts/{$}", redirectTo("login/", http.StatusFound))
-	mux.HandleFunc("/accounts/no_trailing_slash", redirectTo("login/", http.StatusFound))
-	mux.HandleFunc("/accounts/login/{$}", s.loginView)
+	return urls.NewRouter(
+		urls.PathFunc("upload_view/", uploadView, "upload_view"),
+		// tests/test_client/urls.py
+		urls.PathFunc("get_view/", s.getView, "get_view"),
+		urls.Path("cbv_view/", views.TemplateView{Engine: s.engine, TemplateName: "base.html"}, ""),
+		urls.PathFunc("post_view/", s.postView, ""),
+		urls.PathFunc("post_then_get_view/", s.postThenGetView, ""),
+		urls.PathFunc("put_view/", s.putView, ""),
+		urls.PathFunc("trace_view/", s.traceView, ""),
+		urls.PathFunc("header_view/", viewWithHeader, ""),
+		urls.PathFunc("raw_post_view/", s.rawPostView, ""),
+		urls.PathFunc("redirect_view/", redirectView, ""),
+		urls.PathFunc("redirect_view_307/", postViewRedirect(http.StatusTemporaryRedirect), ""),
+		urls.PathFunc("redirect_view_307_query_string/", redirectTo("/post_view/?hello=world", http.StatusTemporaryRedirect), ""),
+		urls.PathFunc("redirect_view_308/", postViewRedirect(http.StatusPermanentRedirect), ""),
+		urls.PathFunc("redirect_view_308_query_string/", redirectTo("/post_view/?hello=world", http.StatusPermanentRedirect), ""),
+		urls.PathFunc("redirect_to_different_hostname/", redirectTo("https://hostname2/get_host_view/", http.StatusFound), "redirect_to_different_hostname"),
+		urls.PathFunc("get_host_view/", getHostView, "get_host_view"),
+		urls.PathFunc("secure_view/", viewWithSecure, ""),
+		urls.PathFunc("permanent_redirect_view/", redirectTo("/get_view/", http.StatusMovedPermanently), ""),
+		urls.PathFunc("temporary_redirect_view/", redirectTo("/get_view/", http.StatusFound), ""),
+		urls.PathFunc("http_redirect_view/", redirectTo("/secure_view/", http.StatusFound), ""),
+		urls.PathFunc("https_redirect_view/", redirectTo("https://testserver/secure_view/", http.StatusFound), ""),
+		urls.PathFunc("double_redirect_view/", redirectTo("/permanent_redirect_view/", http.StatusFound), ""),
+		urls.PathFunc("bad_view/", badView, ""),
+		urls.PathFunc("json_view/", s.jsonView, ""),
+		urls.Path("login_protected_view/", loginRequired(http.HandlerFunc(s.loginProtectedView)), ""),
+		urls.Path("login_protected_method_view/", loginRequired(http.HandlerFunc(manager.loginProtectedView)), ""),
+		urls.Path("login_protected_view_custom_redirect/",
+			auth.LoginRequired(loginURL, auth.WithRedirectFieldName("redirect_to"))(http.HandlerFunc(s.loginProtectedView)), ""),
+		urls.Path("permission_protected_view/",
+			auth.PermissionRequired("permission_not_granted")(http.HandlerFunc(s.permissionProtectedView)), ""),
+		urls.Path("permission_protected_view_exception/",
+			auth.PermissionRequired("permission_not_granted", auth.WithRaiseException())(http.HandlerFunc(s.permissionProtectedView)), ""),
+		urls.Path("permission_protected_method_view/",
+			auth.PermissionRequired("permission_not_granted")(http.HandlerFunc(manager.permissionProtectedView)), ""),
+		urls.PathFunc("session_view/", s.sessionView, ""),
+		urls.PathFunc("broken_view/", brokenView, ""),
+		urls.PathFunc("mail_sending_view/", mailSendingView, ""),
+		urls.PathFunc("mass_mail_sending_view/", massMailSendingView, ""),
+		urls.PathFunc("nesting_exception_view/", s.nestingExceptionView, ""),
+		urls.PathFunc("django_project_redirect/", redirectTo("https://www.djangoproject.com/", http.StatusFound), ""),
+		urls.PathFunc("no_trailing_slash_external_redirect/", redirectTo("https://testserver", http.StatusFound), ""),
+		urls.PathFunc("", indexView, "index"),
+		urls.PathFunc("two_arg_exception/", twoArgExceptionView, ""),
+		urls.Path("accounts/", views.RedirectView{URL: "login/"}, ""),
+		urls.Path("accounts/no_trailing_slash", views.RedirectView{URL: "login/"}, ""),
+		urls.PathFunc("accounts/login/", s.loginView, ""),
 
-	// tests/test_client_regress/urls.py
-	mux.HandleFunc("/no_template_view/{$}", noTemplateView)
-	mux.HandleFunc("/redirects/{$}", redirectTo("/redirects/further/", http.StatusFound))
-	mux.HandleFunc("/redirects/further/{$}", redirectTo("/redirects/further/more/", http.StatusFound))
-	mux.HandleFunc("/redirects/further/more/{$}", redirectTo("/no_template_view/", http.StatusFound))
-	mux.HandleFunc("/redirect_to_non_existent_view/{$}", redirectTo("/non_existent_view/", http.StatusFound))
-	mux.HandleFunc("/redirect_to_non_existent_view2/{$}", redirectTo("/redirect_to_non_existent_view/", http.StatusFound))
-	mux.HandleFunc("/redirect_to_self/{$}", redirectTo("/redirect_to_self/", http.StatusFound))
-	mux.HandleFunc("/redirect_to_self_with_changing_query_view/{$}", redirectToSelfWithChangingQueryView)
-	mux.HandleFunc("/circular_redirect_1/{$}", redirectTo("/circular_redirect_2/", http.StatusFound))
-	mux.HandleFunc("/circular_redirect_2/{$}", redirectTo("/circular_redirect_3/", http.StatusFound))
-	mux.HandleFunc("/circular_redirect_3/{$}", redirectTo("/circular_redirect_1/", http.StatusFound))
-	mux.HandleFunc("/redirect_other_host/{$}", redirectTo("https://otherserver:8443/no_template_view/", http.StatusFound))
-	mux.HandleFunc("/redirect_based_on_extra_headers_1/{$}", redirectOnHeader("/redirect_based_on_extra_headers_2/"))
-	mux.HandleFunc("/redirect_based_on_extra_headers_2/{$}", redirectOnHeader("/redirects/further/more/"))
-	mux.HandleFunc("/set_session/{$}", setSessionView)
-	mux.HandleFunc("/check_session/{$}", checkSessionView)
-	mux.HandleFunc("/request_methods/{$}", requestMethodsView)
-	mux.HandleFunc("/check_unicode/{$}", s.returnUnicode)
-	mux.HandleFunc("/json_response/{$}", returnJSONResponse)
-	mux.HandleFunc("/check_headers/{$}", checkHeaders)
-	mux.HandleFunc("/check_headers_redirect/{$}", redirectTo("/check_headers/", http.StatusFound))
-	mux.HandleFunc("/body/{$}", bodyView)
-	mux.HandleFunc("/render_template_multiple_times/{$}", s.renderTemplateMultipleTimes)
-	return mux
+		// tests/test_client_regress/urls.py
+		urls.PathFunc("no_template_view/", noTemplateView, ""),
+		urls.PathFunc("staff_only/", staffOnlyView, ""),
+		urls.PathFunc("arg_view/<name>/", viewWithArgument, "arg_view"),
+		urls.PathFunc("nested_view/", s.nestedView, "nested_view"),
+		urls.Path("login_protected_redirect_view/", loginRequired(redirectTo("/get_view/", http.StatusFound)), ""),
+		urls.PathFunc("redirects/", redirectTo("/redirects/further/", http.StatusFound), ""),
+		urls.PathFunc("redirects/further/", redirectTo("/redirects/further/more/", http.StatusFound), ""),
+		urls.PathFunc("redirects/further/more/", redirectTo("/no_template_view/", http.StatusFound), ""),
+		urls.PathFunc("redirect_to_non_existent_view/", redirectTo("/non_existent_view/", http.StatusFound), ""),
+		urls.PathFunc("redirect_to_non_existent_view2/", redirectTo("/redirect_to_non_existent_view/", http.StatusFound), ""),
+		urls.PathFunc("redirect_to_self/", redirectTo("/redirect_to_self/", http.StatusFound), ""),
+		urls.PathFunc("redirect_to_self_with_changing_query_view/", redirectToSelfWithChangingQueryView, ""),
+		urls.PathFunc("circular_redirect_1/", redirectTo("/circular_redirect_2/", http.StatusFound), ""),
+		urls.PathFunc("circular_redirect_2/", redirectTo("/circular_redirect_3/", http.StatusFound), ""),
+		urls.PathFunc("circular_redirect_3/", redirectTo("/circular_redirect_1/", http.StatusFound), ""),
+		urls.PathFunc("redirect_other_host/", redirectTo("https://otherserver:8443/no_template_view/", http.StatusFound), ""),
+		urls.PathFunc("redirect_based_on_extra_headers_1/", redirectOnHeader("/redirect_based_on_extra_headers_2/"), ""),
+		urls.PathFunc("redirect_based_on_extra_headers_2/", redirectOnHeader("/redirects/further/more/"), ""),
+		urls.PathFunc("request_data/", s.requestDataView, ""),
+		urls.PathFunc("set_session/", setSessionView, ""),
+		urls.PathFunc("check_session/", checkSessionView, ""),
+		urls.PathFunc("request_methods/", requestMethodsView, ""),
+		urls.PathFunc("check_unicode/", s.returnUnicode, ""),
+		urls.PathFunc("check_binary/", returnUndecodableBinary, ""),
+		urls.PathFunc("json_response/", returnJSONResponse, ""),
+		urls.PathFunc("json_response_latin1/", returnJSONResponseLatin1, ""),
+		urls.PathFunc("parse_encoded_text/", returnTextFile, ""),
+		urls.PathFunc("check_headers/", checkHeaders, ""),
+		urls.PathFunc("check_headers_redirect/", redirectTo("/check_headers/", http.StatusFound), ""),
+		urls.PathFunc("body/", bodyView, ""),
+		urls.PathFunc("read_all/", readAll, ""),
+		urls.PathFunc("read_buffer/", readBuffer, ""),
+		urls.PathFunc("request_context_view/", s.requestContextView, ""),
+		urls.PathFunc("render_template_multiple_times/", s.renderTemplateMultipleTimes, ""),
+	)
 }
 
 // render renders a template for the request, the counterpart of
@@ -491,4 +545,205 @@ func (s *site) renderTemplateMultipleTimes(w http.ResponseWriter, r *http.Reques
 		}
 		_, _ = io.WriteString(w, out)
 	}
+}
+
+// viewManager holds views written as methods, Django's _ViewManager.
+type viewManager struct{ s *site }
+
+// loginProtectedView is a login protected view written as a method.
+func (m viewManager) loginProtectedView(w http.ResponseWriter, r *http.Request) {
+	user, _ := auth.CurrentUser(r.Context())
+	m.s.render(w, r, "Login Method Template", map[string]any{"user": user})
+}
+
+// permissionProtectedView is a permission protected view written as a
+// method.
+func (m viewManager) permissionProtectedView(w http.ResponseWriter, r *http.Request) {
+	m.s.permissionProtectedView(w, r)
+}
+
+// permissionProtectedView is a simple view that is permission protected.
+func (s *site) permissionProtectedView(w http.ResponseWriter, r *http.Request) {
+	user, _ := auth.CurrentUser(r.Context())
+	s.render(w, r, "Permissions Template", map[string]any{"user": user})
+}
+
+// uploadView writes the names of the file fields of the request.
+func uploadView(w http.ResponseWriter, r *http.Request) {
+	_, uploads, err := files.ParseForm(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	_, _ = io.WriteString(w, strings.Join(slices.Sorted(maps.Keys(uploads)), ", "))
+}
+
+// mailSendingView sends one message.
+func mailSendingView(w http.ResponseWriter, _ *http.Request) {
+	m := &mail.Message{
+		Subject: "Test message", Body: "This is a test email", From: "from@example.com",
+		To: []string{"first@example.com", "second@example.com"},
+	}
+	if _, err := m.Send(); err != nil {
+		panic(err)
+	}
+	_, _ = io.WriteString(w, "Mail sent")
+}
+
+// massMailSendingView sends two messages over one connection.
+func massMailSendingView(w http.ResponseWriter, _ *http.Request) {
+	m1 := &mail.Message{
+		Subject: "First Test message", Body: "This is the first test email", From: "from@example.com",
+		To: []string{"first@example.com", "second@example.com"},
+	}
+	m2 := &mail.Message{
+		Subject: "Second Test message", Body: "This is the second test email", From: "from@example.com",
+		To: []string{"second@example.com", "third@example.com"},
+	}
+	conn, err := mail.NewConnection()
+	if err != nil {
+		panic(err)
+	}
+	if _, err := conn.SendMessages([]*mail.Message{m1, m2}); err != nil {
+		panic(err)
+	}
+	_, _ = io.WriteString(w, "Mail sent")
+}
+
+// errNestingException is what nestingExceptionView panics with.
+var errNestingException = errors.New("exception message")
+
+// nestingExceptionView makes a request with a client of its own and then
+// panics.
+func (s *site) nestingExceptionView(http.ResponseWriter, *http.Request) {
+	s.client(s.t).Get("/get_view/")
+	panic(errNestingException)
+}
+
+// twoArgException is an error with two required values, Django's
+// TwoArgException.
+type twoArgException struct{ one, two string }
+
+// Error describes the error.
+func (e twoArgException) Error() string { return e.one + " " + e.two }
+
+// twoArgExceptionView panics with a twoArgException.
+func twoArgExceptionView(http.ResponseWriter, *http.Request) {
+	panic(twoArgException{"one", "two"})
+}
+
+// customTestException is what staffOnlyView panics with for a user that is
+// not staff.
+type customTestException struct{}
+
+// Error describes the error.
+func (customTestException) Error() string { return "CustomTestException" }
+
+// staffOnlyView answers staff users and panics for everyone else.
+func staffOnlyView(_ http.ResponseWriter, r *http.Request) {
+	user, _ := auth.CurrentUser(r.Context())
+	if !auth.IsStaff(user) {
+		panic(customTestException{})
+	}
+}
+
+// viewWithArgument greets the name of its URL; a name with a space checks
+// that the client unescapes %20 before the view sees it.
+func viewWithArgument(w http.ResponseWriter, r *http.Request) {
+	name, _ := urls.StringParam(r, "name")
+	if name == "Arthur Dent" {
+		_, _ = io.WriteString(w, "Hi, Arthur")
+		return
+	}
+	_, _ = io.WriteString(w, "Howdy, "+name)
+}
+
+// nestedView makes a request with a client of its own and then renders a
+// template.
+func (s *site) nestedView(w http.ResponseWriter, r *http.Request) {
+	s.client(s.t).Get("/no_template_view/")
+	s.render(w, r, "base.html", map[string]any{"nested": "yes"})
+}
+
+// returnUndecodableBinary answers with bytes that are not UTF-8.
+func returnUndecodableBinary(w http.ResponseWriter, _ *http.Request) {
+	_, _ = w.Write([]byte("%PDF-1.4\r\n%\x93\x8c\x8b\x9e ReportLab Generated PDF document http://www.reportlab.com"))
+}
+
+// returnJSONResponseLatin1 answers with a JSON document in Latin-1.
+func returnJSONResponseLatin1(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/json; charset=latin1")
+	_, _ = w.Write([]byte("{\"a\":\"\xc5\"}"))
+}
+
+// textCharsetRE is Django's CONTENT_TYPE_RE.
+var textCharsetRE = regexp.MustCompile(`^.*; charset=([\w-]+);?`)
+
+// returnTextFile echoes the body as text in the charset of the request.
+func returnTextFile(w http.ResponseWriter, r *http.Request) {
+	charset := "utf-8"
+	if m := textCharsetRE.FindStringSubmatch(r.Header.Get("Content-Type")); m != nil {
+		charset = m[1]
+	}
+	w.Header().Set("Content-Type", "text/plain; charset="+charset)
+	_, _ = io.Copy(w, r.Body)
+}
+
+// readAll answers with the whole body, Django's request.read().
+func readAll(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	_, _ = w.Write(body)
+}
+
+// readBuffer answers with up to 99999 bytes of the body, Django's
+// request.read(99999).
+func readBuffer(w http.ResponseWriter, r *http.Request) {
+	buf := make([]byte, 99999)
+	n, _ := io.ReadFull(r.Body, buf)
+	_, _ = w.Write(buf[:n])
+}
+
+// specialPathKey is the context key under which requestContextView stores
+// the path for the special context processor.
+type specialPathKey struct{}
+
+// requestContextView renders request_context.html with a request that
+// carries a value the special context processor reads.
+func (s *site) requestContextView(w http.ResponseWriter, r *http.Request) {
+	r = r.WithContext(context.WithValue(r.Context(), specialPathKey{}, r.URL.Path))
+	s.render(w, r, "request_context.html", nil)
+}
+
+// specialProcessor is the special context processor of
+// tests/test_client_regress/context_processors.py.
+func specialProcessor(r *http.Request) map[string]any {
+	return map[string]any{"path": r.Context().Value(specialPathKey{}).(string)}
+}
+
+// requestDataView renders the query and form values foo and bar of the
+// request, nil for a missing one (Django's request_data).
+func (s *site) requestDataView(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	value := func(values url.Values, key string) any {
+		if values.Has(key) {
+			return values.Get(key)
+		}
+		return nil
+	}
+	query := r.URL.Query()
+	s.render(w, r, "base.html", map[string]any{
+		"get_foo":  value(query, "foo"),
+		"get_bar":  value(query, "bar"),
+		"post_foo": value(r.PostForm, "foo"),
+		"post_bar": value(r.PostForm, "bar"),
+		"data":     "sausage",
+	})
+}
+
+// genericView answers every request with 200, Django's _generic_view.
+func genericView(w http.ResponseWriter, _ *http.Request) {
+	w.WriteHeader(http.StatusOK)
 }

@@ -1,13 +1,25 @@
 package djangotest_test
 
 import (
+	"context"
+	"errors"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strconv"
 	"strings"
 	"testing"
+	"testing/fstest"
 
+	"github.com/oliverhaas/djangogo/auth"
 	"github.com/oliverhaas/djangogo/djangotest"
+	"github.com/oliverhaas/djangogo/files"
+	"github.com/oliverhaas/djangogo/orm"
+	"github.com/oliverhaas/djangogo/sessions"
+	"github.com/oliverhaas/djangogo/templates"
+	"github.com/oliverhaas/djangogo/urls"
+	"github.com/oliverhaas/djangogo/views"
 )
 
 // The tests in this file are ports of Django's
@@ -748,3 +760,621 @@ func TestClientHeadersRedirect(t *testing.T) {
 	djangotest.AssertRedirects(t, resp, "/check_headers/",
 		djangotest.StatusCode(302), djangotest.TargetStatusCode(200))
 }
+
+// binaryContent is the start of the body of the check_binary view, bytes that
+// are not UTF-8.
+const binaryContent = "%PDF-1.4\r\n%\x93\x8c\x8b\x9e"
+
+// Ported from Django: tests/test_client_regress/tests.py::AssertContainsTests.test_binary_contains
+func TestBinaryContains(t *testing.T) {
+	resp := newSite(t, false).client(t).Get("/check_binary/")
+	djangotest.AssertContains(t, resp, binaryContent)
+	mustFail(t, "", func(ft djangotest.TB) {
+		djangotest.AssertContains(ft, resp, binaryContent, djangotest.Count(2))
+	})
+}
+
+// Ported from Django: tests/test_client_regress/tests.py::AssertContainsTests.test_binary_not_contains
+func TestBinaryNotContains(t *testing.T) {
+	resp := newSite(t, false).client(t).Get("/check_binary/")
+	djangotest.AssertNotContains(t, resp, "%ODF-1.4\r\n%\x93\x8c\x8b\x9e")
+	mustFail(t, "", func(ft djangotest.TB) {
+		djangotest.AssertNotContains(ft, resp, binaryContent)
+	})
+}
+
+// createStaff creates the staff user of TestDataMixin, "staff" with the
+// password "password".
+func (s *site) createStaff(t *testing.T) *auth.User {
+	t.Helper()
+	u, err := auth.CreateUser(context.Background(), s.db, "staff", "", "password", true, false, true)
+	if err != nil {
+		t.Fatalf("create staff: %v", err)
+	}
+	return u
+}
+
+// Ported from Django: tests/test_client_regress/tests.py::LoginTests.test_login_different_client
+func TestLoginDifferentClient(t *testing.T) {
+	s := newSite(t, false)
+	s.createUsers(t)
+	_ = s.client(t)
+
+	// Create a second client, and log in.
+	c := s.client(t)
+	if !c.Login("testclient", "password") {
+		t.Fatal("Could not log in")
+	}
+
+	// Get a redirection page with the second client. AssertRedirects fetches
+	// the target with the client of the response, the second one.
+	resp := c.Get("/login_protected_redirect_view/")
+	djangotest.AssertRedirects(t, resp, "/get_view/")
+}
+
+// reverseArgView reverses arg_view with name.
+func reverseArgView(t *testing.T, s *site, name string) string {
+	t.Helper()
+	path, err := s.router.Reverse("arg_view", name)
+	if err != nil {
+		t.Fatalf("Reverse: %v", err)
+	}
+	return path
+}
+
+// Ported from Django: tests/test_client_regress/tests.py::URLEscapingTests.test_simple_argument_get
+func TestSimpleArgumentGet(t *testing.T) {
+	s := newSite(t, false)
+	resp := s.client(t).Get(reverseArgView(t, s, "Slartibartfast"))
+	djangotest.AssertStatus(t, resp, 200)
+	djangotest.AssertEqual(t, resp.Content(), "Howdy, Slartibartfast")
+}
+
+// Ported from Django: tests/test_client_regress/tests.py::URLEscapingTests.test_argument_with_space_get
+func TestArgumentWithSpaceGet(t *testing.T) {
+	s := newSite(t, false)
+	resp := s.client(t).Get(reverseArgView(t, s, "Arthur Dent"))
+	djangotest.AssertStatus(t, resp, 200)
+	djangotest.AssertEqual(t, resp.Content(), "Hi, Arthur")
+}
+
+// Ported from Django: tests/test_client_regress/tests.py::URLEscapingTests.test_simple_argument_post
+func TestSimpleArgumentPost(t *testing.T) {
+	s := newSite(t, false)
+	resp := s.client(t).Post(reverseArgView(t, s, "Slartibartfast"), nil)
+	djangotest.AssertStatus(t, resp, 200)
+	djangotest.AssertEqual(t, resp.Content(), "Howdy, Slartibartfast")
+}
+
+// Ported from Django: tests/test_client_regress/tests.py::URLEscapingTests.test_argument_with_space_post
+func TestArgumentWithSpacePost(t *testing.T) {
+	s := newSite(t, false)
+	resp := s.client(t).Post(reverseArgView(t, s, "Arthur Dent"), nil)
+	djangotest.AssertStatus(t, resp, 200)
+	djangotest.AssertEqual(t, resp.Content(), "Hi, Arthur")
+}
+
+// TestExceptionCleared checks that a stale panic of a view does not come back
+// on a later request (#5836).
+//
+// Ported from Django: tests/test_client_regress/tests.py::ExceptionTests.test_exception_cleared
+func TestExceptionCleared(t *testing.T) {
+	s := newSite(t, false)
+	s.createUsers(t)
+	s.createStaff(t)
+	c := s.client(t)
+
+	if !c.Login("testclient", "password") {
+		t.Fatal("Could not log in")
+	}
+	func() {
+		defer func() {
+			if _, ok := recover().(customTestException); !ok {
+				t.Error("the view did not panic with customTestException")
+			}
+		}()
+		c.Get("/staff_only/")
+	}()
+
+	// This next operation should be successful.
+	if !c.Login("staff", "password") {
+		t.Fatal("Could not log in")
+	}
+	djangotest.AssertStatus(t, c.Get("/staff_only/"), 200)
+}
+
+// Ported from Django: tests/test_client_regress/tests.py::TemplateExceptionTests.test_bad_404_template
+//
+// Go: the router answers a path without a route on its own; the port renders
+// the broken 404.html with views.NotFoundPage, which returns the error of the
+// template instead of falling back to the default page.
+func TestBad404Template(t *testing.T) {
+	engine, err := templates.NewEngineFS(fstest.MapFS{"404.html": {Data: []byte(
+		"{% block foo %}\n\nThis template is deliberately bad - we want it to raise an exception when it is used.\n")}})
+	if err != nil {
+		t.Fatalf("NewEngineFS: %v", err)
+	}
+	req := djangotest.NewRequestFactory(t).Get("/no_such_view/")
+	err = views.NotFoundPage(httptest.NewRecorder(), req, engine, urls.ErrResolver404, "")
+	if err == nil || errors.Is(err, views.ErrTemplateDoesNotExist) {
+		t.Errorf("NotFoundPage error = %v, want the syntax error of 404.html", err)
+	}
+}
+
+// Ported from Django: tests/test_client_regress/tests.py::UrlconfSubstitutionTests.test_urlconf_was_changed
+func TestURLconfWasChanged(t *testing.T) {
+	djangotest.AssertEqual(t, reverseArgView(t, newSite(t, false), "somename"), "/arg_view/somename/")
+}
+
+// Ported from Django: tests/test_client_regress/tests.py::ContextTests.test_contextlist_keys
+//
+// Go: the keys hold no None, True and False, which are literals of the
+// template language here and not entries of every context.
+func TestContextlistKeys(t *testing.T) {
+	resp := &djangotest.Response{Templates: []templates.Rendered{
+		{Context: map[string]any{"hello": "dolly", "goodbye": "john", "dolly": "parton"}},
+		{Context: map[string]any{"goodbye": "dolly", "python": "rocks"}},
+	}}
+	djangotest.AssertEqual(t, resp.ContextKeys(), []string{"dolly", "goodbye", "hello", "python"})
+}
+
+// Ported from Django: tests/test_client_regress/tests.py::ContextTests.test_contextlist_get
+func TestContextlistGet(t *testing.T) {
+	resp := &djangotest.Response{Templates: []templates.Rendered{
+		{Context: map[string]any{"hello": "world", "goodbye": "john"}},
+		{Context: map[string]any{"goodbye": "world", "python": "rocks"}},
+	}}
+	for key, want := range map[string]string{"hello": "world", "goodbye": "john", "python": "rocks"} {
+		v, ok := resp.Context(key)
+		if !ok || v != want {
+			t.Errorf("Context(%q) = %v, %v, want %q", key, v, ok, want)
+		}
+	}
+	if _, ok := resp.Context("nonexistent"); ok {
+		t.Error("Context found a key that no context has")
+	}
+}
+
+// Ported from Django: tests/test_client_regress/tests.py::ContextTests.test_15368
+func Test15368(t *testing.T) {
+	s := newSite(t, false)
+	s.engine.AddContextProcessor(specialProcessor)
+	resp := s.client(t).Get("/request_context_view/")
+	djangotest.AssertContains(t, resp, "Path: /request_context_view/")
+}
+
+// Ported from Django: tests/test_client_regress/tests.py::ContextTests.test_nested_requests
+func TestNestedRequests(t *testing.T) {
+	resp := newSite(t, false).client(t).Get("/nested_view/")
+	djangotest.AssertEqual(t, contextValue(t, resp, "nested"), any("yes"))
+}
+
+// CustomUser is the user model of tests/test_client_regress/models.py, a
+// user without a username whose email address logs in.
+type CustomUser struct {
+	ID int64
+	auth.AbstractBaseUser
+	Email string `orm:"max_length=255;unique;verbose_name=email address"`
+}
+
+// UsernameField names the email address as the username.
+func (*CustomUser) UsernameField() string { return "email" }
+
+// customUserBackend is Django's test_client_regress.auth_backends.CustomUserBackend:
+// it logs in a CustomUser that is not the user model.
+type customUserBackend struct{ auth.ModelBackend }
+
+// Name names the backend.
+func (customUserBackend) Name() string { return "test_client_regress.CustomUserBackend" }
+
+// Authenticate returns the CustomUser with the email address username.
+func (customUserBackend) Authenticate(ctx context.Context, db *orm.DB, username, password string) (auth.BaseUser, error) {
+	u, err := orm.Query[CustomUser](db).Get(ctx, "email", username)
+	switch {
+	case errors.Is(err, orm.ErrDoesNotExist):
+		return nil, nil
+	case err != nil:
+		return nil, err
+	case !u.CheckPassword(password):
+		return nil, nil
+	}
+	return &u, nil
+}
+
+// GetUser returns the CustomUser with the primary key pk.
+func (customUserBackend) GetUser(ctx context.Context, db *orm.DB, pk any) (auth.BaseUser, error) {
+	u, err := orm.Query[CustomUser](db).Get(ctx, "id", pk)
+	switch {
+	case errors.Is(err, orm.ErrDoesNotExist):
+		return nil, nil
+	case err != nil:
+		return nil, err
+	}
+	return &u, nil
+}
+
+// customUserClient returns a client on a database with CustomUser installed,
+// as the user model when swapped is true, and the CustomUser
+// test@test.com with the password "password".
+func customUserClient(t *testing.T, swapped bool) *djangotest.Client {
+	t.Helper()
+	apps := []any{auth.App{}, &sessions.Record{}, djangotest.App("test_client_regress", &CustomUser{})}
+	if swapped {
+		apps = append([]any{djangotest.Swap("AUTH_USER_MODEL", "test_client_regress.CustomUser")}, apps...)
+	}
+	db := djangotest.NewDB(t, apps...)
+	u := &CustomUser{Email: "test@test.com"}
+	if err := u.SetPassword("password"); err != nil {
+		t.Fatalf("SetPassword: %v", err)
+	}
+	if err := orm.Query[CustomUser](db).Create(t.Context(), u); err != nil {
+		t.Fatalf("create the user: %v", err)
+	}
+	return djangotest.NewClient(t, http.NotFoundHandler(), djangotest.WithDB(db), djangotest.WithSessions(sessions.NewDBStore(db), ""))
+}
+
+// connectLoggedOut records the events of UserLoggedOut for the rest of the
+// test.
+func connectLoggedOut(t *testing.T) *[]auth.LoggedOutEvent {
+	t.Helper()
+	var events []auth.LoggedOutEvent
+	t.Cleanup(auth.UserLoggedOut.Connect(func(_ context.Context, ev auth.LoggedOutEvent) error {
+		events = append(events, ev)
+		return nil
+	}))
+	return &events
+}
+
+// assertLoggedOutUser checks that UserLoggedOut was sent once, with a user of
+// the type of want (Django's sender).
+func assertLoggedOutUser[U auth.BaseUser](t *testing.T, events []auth.LoggedOutEvent) {
+	t.Helper()
+	if len(events) != 1 {
+		t.Fatalf("UserLoggedOut was sent %d times, want once", len(events))
+	}
+	if _, ok := events[0].User.(U); !ok {
+		t.Errorf("the user of UserLoggedOut is %T", events[0].User)
+	}
+}
+
+// Ported from Django: tests/test_client_regress/tests.py::SessionTests.test_logout_with_user
+func TestLogoutWithUser(t *testing.T) {
+	s := newSite(t, false)
+	s.createUsers(t)
+	c := s.client(t)
+	events := connectLoggedOut(t)
+	c.Login("testclient", "password")
+	c.Logout()
+	assertLoggedOutUser[*auth.User](t, *events)
+}
+
+// Ported from Django: tests/test_client_regress/tests.py::SessionTests.test_logout_with_custom_user
+func TestLogoutWithCustomUser(t *testing.T) {
+	c := customUserClient(t, true)
+	events := connectLoggedOut(t)
+	if !c.Login("test@test.com", "password") {
+		t.Fatal("Could not log in")
+	}
+	c.Logout()
+	assertLoggedOutUser[*CustomUser](t, *events)
+}
+
+// Ported from Django: tests/test_client_regress/tests.py::SessionTests.test_logout_with_custom_auth_backend
+func TestLogoutWithCustomAuthBackend(t *testing.T) {
+	useAuthBackends(t, auth.ModelBackend{}, customUserBackend{})
+	c := customUserClient(t, false)
+	events := connectLoggedOut(t)
+	if !c.Login("test@test.com", "password") {
+		t.Fatal("Could not log in")
+	}
+	c.Logout()
+	assertLoggedOutUser[*CustomUser](t, *events)
+}
+
+// Ported from Django: tests/test_client_regress/tests.py::SessionTests.test_logout_without_user
+func TestLogoutWithoutUser(t *testing.T) {
+	c := newSite(t, false).client(t)
+	events := connectLoggedOut(t)
+	c.Login("incorrect", "password")
+	c.Logout()
+	if len(*events) != 1 {
+		t.Fatalf("UserLoggedOut was sent %d times, want once", len(*events))
+	}
+	if u := (*events)[0].User; u != nil {
+		t.Errorf("the user of UserLoggedOut is %v, want nil", u)
+	}
+}
+
+// Ported from Django: tests/test_client_regress/tests.py::SessionTests.test_login_with_user
+func TestLoginWithUser(t *testing.T) {
+	s := newSite(t, false)
+	s.createUsers(t)
+	c := s.client(t)
+	executed := false
+	t.Cleanup(auth.UserLoggedIn.Connect(func(context.Context, auth.LoggedInEvent) error {
+		executed = true
+		return nil
+	}))
+	c.Login("testclient", "password")
+	if !executed {
+		t.Error("UserLoggedIn was not sent")
+	}
+}
+
+// Ported from Django: tests/test_client_regress/tests.py::SessionTests.test_login_without_signal
+func TestLoginWithoutSignal(t *testing.T) {
+	c := newSite(t, false).client(t)
+	executed := false
+	t.Cleanup(auth.UserLoggedIn.Connect(func(context.Context, auth.LoggedInEvent) error {
+		executed = true
+		return nil
+	}))
+	c.Login("incorrect", "password")
+	if executed {
+		t.Error("UserLoggedIn was sent for a failed login")
+	}
+}
+
+// Ported from Django: tests/test_client_regress/tests.py::SessionEngineTests.test_login
+//
+// Go: Django's test engine keeps the session data in the session key, so a
+// save changes the key; the signed cookie store does the same.
+func TestSessionEngineLogin(t *testing.T) {
+	s := newSiteWithStore(t, false, sessions.NewSignedCookieStore([]byte("secret")))
+	s.createUsers(t)
+	c := s.client(t)
+	if !c.Login("testclient", "password") {
+		t.Fatal("Could not log in")
+	}
+
+	// Try to access a login protected page.
+	resp := c.Get("/login_protected_view/")
+	djangotest.AssertStatus(t, resp, 200)
+	djangotest.AssertEqual(t, contextUsername(t, resp), "testclient")
+}
+
+// Ported from Django: tests/test_client_regress/tests.py::RequestMethodStringDataTests.test_json_charset
+func TestJSONCharset(t *testing.T) {
+	resp := newSite(t, false).client(t).Get("/json_response_latin1/")
+	djangotest.AssertEqual(t, resp.Charset(), "latin1")
+	var got map[string]any
+	if err := resp.JSON(&got); err != nil {
+		t.Fatal(err)
+	}
+	djangotest.AssertEqual(t, got, map[string]any{"a": "Å"})
+}
+
+// requestData returns the values of the context of the request_data view.
+func requestData(t *testing.T, resp *djangotest.Response, keys ...string) []any {
+	t.Helper()
+	out := make([]any, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, contextValue(t, resp, k))
+	}
+	return out
+}
+
+// Ported from Django: tests/test_client_regress/tests.py::QueryStringTests.test_get_like_requests
+func TestGetLikeRequests(t *testing.T) {
+	c := newSite(t, false).client(t)
+	for _, method := range []string{"get", "head"} {
+		t.Run(method, func(t *testing.T) {
+			// A GET-like request can pass a query string as data (#10571).
+			resp := send(c, method, "/request_data/", url.Values{"foo": {"whiz"}})
+			djangotest.AssertEqual(t, requestData(t, resp, "get_foo"), []any{"whiz"})
+
+			// A GET-like request can pass a query string as part of the URL.
+			resp = send(c, method, "/request_data/?foo=whiz", nil)
+			djangotest.AssertEqual(t, requestData(t, resp, "get_foo"), []any{"whiz"})
+
+			// Data provided in the URL to a GET-like request is overridden by
+			// actual form data.
+			resp = send(c, method, "/request_data/?foo=whiz", url.Values{"foo": {"bang"}})
+			djangotest.AssertEqual(t, requestData(t, resp, "get_foo"), []any{"bang"})
+
+			resp = send(c, method, "/request_data/?foo=whiz", url.Values{"bar": {"bang"}})
+			djangotest.AssertEqual(t, requestData(t, resp, "get_foo", "get_bar"), []any{nil, "bang"})
+		})
+	}
+}
+
+// Ported from Django: tests/test_client_regress/tests.py::QueryStringTests.test_post_like_requests
+func TestPostLikeRequests(t *testing.T) {
+	c := newSite(t, false).client(t)
+	keys := []string{"get_foo", "get_bar", "post_foo", "post_bar"}
+
+	// A POST-like request can pass a query string as data.
+	resp := c.Post("/request_data/", url.Values{"foo": {"whiz"}})
+	djangotest.AssertEqual(t, requestData(t, resp, keys...), []any{nil, nil, "whiz", nil})
+
+	// A POST-like request can pass a query string as part of the URL.
+	resp = c.Post("/request_data/?foo=whiz", nil)
+	djangotest.AssertEqual(t, requestData(t, resp, keys...), []any{"whiz", nil, nil, nil})
+
+	resp = c.Post("/request_data/", nil, djangotest.Query(url.Values{"foo": {"whiz"}}))
+	djangotest.AssertEqual(t, requestData(t, resp, keys...), []any{"whiz", nil, nil, nil})
+
+	// POST data provided in the URL augments actual form data.
+	resp = c.Post("/request_data/?foo=whiz", url.Values{"foo": {"bang"}})
+	djangotest.AssertEqual(t, requestData(t, resp, keys...), []any{"whiz", nil, "bang", nil})
+
+	resp = c.Post("/request_data/?foo=whiz", url.Values{"bar": {"bang"}})
+	djangotest.AssertEqual(t, requestData(t, resp, keys...), []any{"whiz", nil, nil, "bang"})
+}
+
+// postText posts text with contentType to the view that echoes the body.
+func postText(t *testing.T, text, contentType string) string {
+	t.Helper()
+	return newSite(t, false).client(t).Post("/parse_encoded_text/", text, djangotest.ContentType(contentType)).Content()
+}
+
+// Ported from Django: tests/test_client_regress/tests.py::PayloadEncodingTests.test_simple_payload
+func TestSimplePayload(t *testing.T) {
+	text := "English: mountain pass"
+	djangotest.AssertEqual(t, postText(t, text, "text/plain"), text)
+}
+
+// Ported from Django: tests/test_client_regress/tests.py::PayloadEncodingTests.test_utf8_payload
+func TestUTF8Payload(t *testing.T) {
+	text := "dog: собака"
+	djangotest.AssertEqual(t, postText(t, text, "text/plain; charset=utf-8"), text)
+}
+
+// Ported from Django: tests/test_client_regress/tests.py::PayloadEncodingTests.test_utf16_payload
+//
+// Go: the expected bytes are Python's text.encode("utf-16"): a byte order
+// mark and little endian units.
+func TestUTF16Payload(t *testing.T) {
+	text := "dog: собака"
+	want := make([]byte, 0, 2+2*len(text))
+	want = append(want, 0xff, 0xfe)
+	for _, r := range text {
+		want = append(want, byte(r), byte(r>>8))
+	}
+	djangotest.AssertEqual(t, postText(t, text, "text/plain; charset=utf-16"), string(want))
+}
+
+// Ported from Django: tests/test_client_regress/tests.py::PayloadEncodingTests.test_non_utf_payload
+//
+// Go: the expected bytes are Python's text.encode("koi8-r").
+func TestNonUTFPayload(t *testing.T) {
+	text := "dog: собака"
+	djangotest.AssertEqual(t, postText(t, text, "text/plain; charset=koi8-r"), "dog: \xd3\xcf\xc2\xc1\xcb\xc1")
+}
+
+// encodedFileLines encodes a file named name, with no content type of its
+// own, as the only part of a multipart body, and returns the lines of the
+// part (Django's encode_file).
+func encodedFileLines(t *testing.T, boundary, key, name string) []string {
+	t.Helper()
+	f := files.NewSimpleUploadedFile(name, []byte("TEST_FILE_CONTENT"), "")
+	f.ContentType = ""
+	body, err := djangotest.EncodeMultipart(boundary, djangotest.Multipart{Files: files.UploadedFiles{key: {f}}})
+	if err != nil {
+		t.Fatalf("EncodeMultipart: %v", err)
+	}
+	lines := strings.Split(string(body), "\r\n")
+	// Drop the closing boundary and the empty line after it.
+	return lines[:len(lines)-2]
+}
+
+// Ported from Django: tests/test_client_regress/tests.py::UploadedFileEncodingTest.test_file_encoding
+func TestFileEncoding(t *testing.T) {
+	lines := encodedFileLines(t, "TEST_BOUNDARY", "TEST_KEY", "test_name.bin")
+	djangotest.AssertEqual(t, lines[0], "--TEST_BOUNDARY")
+	djangotest.AssertEqual(t, lines[1], `Content-Disposition: form-data; name="TEST_KEY"; filename="test_name.bin"`)
+	djangotest.AssertEqual(t, lines[len(lines)-1], "TEST_FILE_CONTENT")
+}
+
+// Ported from Django: tests/test_client_regress/tests.py::UploadedFileEncodingTest.test_guesses_content_type_on_file_encoding
+func TestGuessesContentTypeOnFileEncoding(t *testing.T) {
+	djangotest.AssertEqual(t, encodedFileLines(t, "IGNORE", "IGNORE", "file.bin")[2], "Content-Type: application/octet-stream")
+	djangotest.AssertEqual(t, encodedFileLines(t, "IGNORE", "IGNORE", "file.txt")[2], "Content-Type: text/plain")
+	zip := encodedFileLines(t, "IGNORE", "IGNORE", "file.zip")[2]
+	switch zip {
+	case "Content-Type: application/x-compress", "Content-Type: application/x-zip",
+		"Content-Type: application/x-zip-compressed", "Content-Type: application/zip":
+	default:
+		t.Errorf("zip part has %q", zip)
+	}
+	djangotest.AssertEqual(t, encodedFileLines(t, "IGNORE", "IGNORE", "file.unknown")[2], "Content-Type: application/octet-stream")
+}
+
+// Ported from Django: tests/test_client_regress/tests.py::ReadLimitedStreamTest.test_body_from_empty_request
+func TestBodyFromEmptyRequest(t *testing.T) {
+	djangotest.AssertEqual(t, newSite(t, false).client(t).Get("/body/").Content(), "")
+}
+
+// Ported from Django: tests/test_client_regress/tests.py::ReadLimitedStreamTest.test_read_from_empty_request
+func TestReadFromEmptyRequest(t *testing.T) {
+	djangotest.AssertEqual(t, newSite(t, false).client(t).Get("/read_all/").Content(), "")
+}
+
+// Ported from Django: tests/test_client_regress/tests.py::ReadLimitedStreamTest.test_read_numbytes_from_empty_request
+func TestReadNumbytesFromEmptyRequest(t *testing.T) {
+	djangotest.AssertEqual(t, newSite(t, false).client(t).Get("/read_buffer/").Content(), "")
+}
+
+// Ported from Django: tests/test_client_regress/tests.py::ReadLimitedStreamTest.test_read_from_nonempty_request
+func TestReadFromNonemptyRequest(t *testing.T) {
+	c := newSite(t, false).client(t)
+	resp := c.Put("/read_all/", []byte("foobar"), djangotest.ContentType("text/plain"))
+	djangotest.AssertEqual(t, resp.Content(), "foobar")
+}
+
+// Ported from Django: tests/test_client_regress/tests.py::ReadLimitedStreamTest.test_read_numbytes_from_nonempty_request
+func TestReadNumbytesFromNonemptyRequest(t *testing.T) {
+	c := newSite(t, false).client(t)
+	resp := c.Put("/read_buffer/", []byte("foobar"), djangotest.ContentType("text/plain"))
+	djangotest.AssertEqual(t, resp.Content(), "foobar")
+}
+
+// requestFactoryHasNoUser is RequestFactoryStateTest.common_test_that_should_always_pass:
+// a request of the factory carries no user, whatever a client did before.
+func requestFactoryHasNoUser(t *testing.T) {
+	t.Helper()
+	req := djangotest.NewRequestFactory(t).Get("/")
+	if _, ok := auth.CurrentUser(req.Context()); ok {
+		t.Error("the request of the factory has a user")
+	}
+}
+
+// Ported from Django: tests/test_client_regress/tests.py::RequestFactoryStateTest.test_request
+func TestRequestFactoryStateRequest(t *testing.T) {
+	requestFactoryHasNoUser(t)
+}
+
+// Ported from Django: tests/test_client_regress/tests.py::RequestFactoryStateTest.test_request_after_client
+func TestRequestFactoryStateRequestAfterClient(t *testing.T) {
+	newSite(t, false).client(t).Get("/")
+	requestFactoryHasNoUser(t)
+}
+
+// Ported from Django: tests/test_client_regress/tests.py::RequestFactoryStateTest.test_request_after_client_2
+func TestRequestFactoryStateRequestAfterClient2(t *testing.T) {
+	requestFactoryHasNoUser(t)
+}
+
+// Ported from Django: tests/test_client_regress/tests.py::RequestFactoryEnvironmentTests.test_should_set_correct_env_variables
+//
+// Go: the fields of http.Request hold what Django keeps in META.
+func TestShouldSetCorrectEnvVariables(t *testing.T) {
+	req := djangotest.NewRequestFactory(t).Get("/path/")
+	host, _, err := net.SplitHostPort(req.RemoteAddr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	djangotest.AssertEqual(t, host, "127.0.0.1")
+	djangotest.AssertEqual(t, req.Host, "testserver")
+	djangotest.AssertEqual(t, req.Proto, "HTTP/1.1")
+	djangotest.AssertEqual(t, req.URL.Path, "/path/")
+}
+
+// Ported from Django: tests/test_client_regress/tests.py::RequestFactoryEnvironmentTests.test_cookies
+func TestRequestFactoryCookies(t *testing.T) {
+	rf := djangotest.NewRequestFactory(t)
+	cookies, err := http.ParseCookie(`A="B"; C="D"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ck := range cookies {
+		rf.SetCookie(ck)
+	}
+	djangotest.AssertEqual(t, rf.Get("/").Header.Get("Cookie"), `A="B"; C="D"`)
+}
+
+// No Go counterpart: tests/test_client_regress/tests.py::AssertContainsTests.test_nontext_contains,
+// AssertContainsTests.test_nontext_not_contains: lazy translation strings are
+// out of scope (i18n).
+//
+// No Go counterpart: tests/test_client_regress/tests.py::AssertContainsTests.test_assert_contains_renders_template_response,
+// AssertContainsTests.test_assert_not_contains_renders_template_response: a Go
+// response is written when the handler returns; there is no unrendered
+// SimpleTemplateResponse.
+//
+// No Go counterpart: tests/test_client_regress/tests.py::zzUrlconfSubstitutionTests.test_urlconf_was_reverted:
+// there is no global ROOT_URLCONF to revert; each Router is a value.
+//
+// No Go counterpart: tests/test_client_regress/tests.py::RequestMethodStringDataTests.test_json_multiple_access:
+// Response.JSON decodes into the value of the caller; there is no cached
+// result.

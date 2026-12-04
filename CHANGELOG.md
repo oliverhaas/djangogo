@@ -2318,6 +2318,20 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `urls.URLconf(r)` returns the router that serves a request.
   `urls.Router.IsCallback` reports whether a router serves a view, and
   `ResolverMatch.String` formats a match as Django's repr.
+- `djangotest.RequestFactory` builds requests without serving them, with the
+  host, headers, cookies and body encoding of a client (Django's
+  `RequestFactory`). New client options: `djangotest.WithJSONEncoder` sets
+  the encoder of JSON request bodies, and `djangotest.RaiseRequestException(false)`
+  turns a panic of the handler into a 500 response whose `Response.Panic` and
+  `Response.PanicStack` hold the panic (Django's `exc_info`).
+  `Client.ForceLogin` takes the name of the backend to log in through.
+  `Response.ContextKeys` lists the keys of every rendered context, and
+  `Response.Charset` returns the charset of the response; `Response.JSON`
+  decodes a body in that charset. A string body is sent in the charset of
+  its Content-Type, for example koi8-r or utf-16.
+  `djangotest.ResolverMatch` returns the route of the router that served the
+  view, also one that a middleware chose with `urls.WithURLconf`, without a
+  resolver argument.
 
 ### Changed
 
@@ -2737,6 +2751,16 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - Log messages of responses (403, 405, 410, 412, 500) escape the request
   values as Django does: "café" is logged as `caf\xe9`, not `café`. The
   500 log of the password reset views escapes the path too.
+- **BREAKING**: `djangotest.Query` replaces the query string of the path
+  instead of adding to it, as Django's `query_params` does. A test that
+  passes a query in the path and in `Query` now sends only the `Query`
+  values.
+- **BREAKING**: `djangotest.Response.Context` returns the value of the first
+  rendered context that holds the key, in render order, as Django's
+  `response.context[key]` does. It returned the value of the last one
+  before.
+- `djangotest.Client.Logout` sends `auth.UserLoggedOut` also when nobody is
+  logged in, with a nil user, as Django does.
 
 ### Fixed
 

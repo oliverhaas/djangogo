@@ -30,17 +30,24 @@ func TestResolverMatchOnRequest(t *testing.T) {
 	}
 }
 
-// TestResolverMatchWithExplicitResolver checks the form for a client whose
-// handler wraps the router, where the router has to be passed.
+// TestResolverMatchWithExplicitResolver checks a client whose handler wraps
+// the router: the client records the match of the router that served the
+// view, and a router that is passed is asked again.
+//
+// No Django test exists: the Go accessor's choice of URL configuration.
 func TestResolverMatchWithExplicitResolver(t *testing.T) {
 	router := resolverMatchRouter()
 	wrapped := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { router.ServeHTTP(w, r) })
 	c := djangotest.NewClient(t, wrapped)
 	resp := c.Get("/articles/2024/")
-	m := djangotest.ResolverMatch(t, resp, router)
-	if m == nil || m.URLName != "article-year" || m.Kwargs["year"] != 2024 {
-		t.Fatalf("resolver match = %+v, want article-year with year 2024", m)
+	for _, m := range []*urls.ResolverMatch{djangotest.ResolverMatch(t, resp), djangotest.ResolverMatch(t, resp, router)} {
+		if m == nil || m.URLName != "article-year" || m.Kwargs["year"] != 2024 {
+			t.Fatalf("resolver match = %+v, want article-year with year 2024", m)
+		}
 	}
+
+	plain := djangotest.NewClient(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	resp = plain.Get("/articles/2024/")
 	mustFail(t, `ResolverMatch has no URL configuration to resolve "/articles/2024/" with`, func(ft djangotest.TB) {
 		djangotest.ResolverMatch(ft, resp)
 	})
