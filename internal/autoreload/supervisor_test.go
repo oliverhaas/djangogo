@@ -429,8 +429,12 @@ func TestProgramBuildAndSources(t *testing.T) {
 }
 
 // TestPollSourcesSeesAddedAndRemovedFiles reports a .go file that appears in
-// or disappears from a package directory: either changes the build. No Django
-// test exists: Django watches only the modules it has imported.
+// or disappears from a package directory: either changes the build.
+//
+// Ported from Django: tests/utils_tests/test_autoreload.py::TestIterModulesAndFiles.test_file_added
+// Go: Django watches a module file once it is imported. The Go reloader
+// watches the package directories of the program, so a new .go file there is
+// reported, and so is a removed one.
 func TestPollSourcesSeesAddedAndRemovedFiles(t *testing.T) {
 	dir := t.TempDir()
 	writeFiles(t, dir, map[string]string{"a.go": "package p\n"})

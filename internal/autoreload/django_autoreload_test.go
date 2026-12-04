@@ -14,12 +14,87 @@ import (
 	"github.com/oliverhaas/djangogo/manage"
 )
 
-// No Go counterpart: most tests of Django's utils_tests/test_autoreload.py
-// cover Python's module system (iter_modules_and_files, sys.path, zip
-// imports, bytecode, __main__.__spec__, interpreter flags such as -W, -X and
-// -u), Watchman, and the reloader thread that waits for the app registry. A
-// Go program has none of them: the go command lists the sources and builds
-// the program, and the reloader runs in the supervising process.
+// Most tests of Django's utils_tests/test_autoreload.py have no Go
+// counterpart. "Python module files", "Python module paths" and "Python
+// import errors": Django watches the files of the imported modules and of
+// sys.path, and a module that fails to import; the go command lists the Go
+// sources of the program, and a failed go build keeps the old server
+// running. "Python interpreter arguments": the restarted child is the built
+// binary (TestRestartWithReloaderManagePy). "server thread": Django serves in
+// a thread of the reloader process, steps a generator and waits for the app
+// registry there; the Go server is a child process of the supervisor.
+// "no Watchman reloader": djangogo has only the StatReloader. "no
+// watch_dir": watch_dir with glob patterns serves the autoreload_started
+// signal of Python apps; the Go reloader watches the .go files of the
+// program.
+//
+// No Go counterpart: tests/utils_tests/test_autoreload.py::TestIterModulesAndFiles.test_paths_are_pathlib_instances: Python module files
+// No Go counterpart: tests/utils_tests/test_autoreload.py::TestIterModulesAndFiles.test_zip_reload: Python module files
+// No Go counterpart: tests/utils_tests/test_autoreload.py::TestIterModulesAndFiles.test_bytecode_conversion_to_source: Python module files
+// No Go counterpart: tests/utils_tests/test_autoreload.py::TestIterModulesAndFiles.test_weakref_in_sys_module: Python module files
+// No Go counterpart: tests/utils_tests/test_autoreload.py::TestIterModulesAndFiles.test_module_without_spec: Python module files
+// No Go counterpart: tests/utils_tests/test_autoreload.py::TestIterModulesAndFiles.test_main_module_is_resolved: Python module files
+// No Go counterpart: tests/utils_tests/test_autoreload.py::TestIterModulesAndFiles.test_main_module_without_file_is_not_resolved: Python module files
+// No Go counterpart: tests/utils_tests/test_autoreload.py::TestIterModulesAndFiles.test_path_with_embedded_null_bytes: Python module files
+// No Go counterpart: tests/utils_tests/test_autoreload.py::TestIterModulesAndFiles.test_check_errors: Python import errors
+// No Go counterpart: tests/utils_tests/test_autoreload.py::TestIterModulesAndFiles.test_check_errors_catches_all_exceptions: Python import errors
+// No Go counterpart: tests/utils_tests/test_autoreload.py::TestCheckErrors.test_mutates_error_files: Python import errors
+// No Go counterpart: tests/utils_tests/test_autoreload.py::StartDjangoTests.test_check_errors_called: Python import errors
+// No Go counterpart: tests/utils_tests/test_autoreload.py::TestChildArguments.test_run_as_module: Python interpreter arguments
+// No Go counterpart: tests/utils_tests/test_autoreload.py::TestChildArguments.test_run_as_non_django_module: Python interpreter arguments
+// No Go counterpart: tests/utils_tests/test_autoreload.py::TestChildArguments.test_run_as_non_django_module_non_package: Python interpreter arguments
+// No Go counterpart: tests/utils_tests/test_autoreload.py::TestChildArguments.test_warnoptions: Python interpreter arguments
+// No Go counterpart: tests/utils_tests/test_autoreload.py::TestChildArguments.test_xoptions: Python interpreter arguments
+// No Go counterpart: tests/utils_tests/test_autoreload.py::TestChildArguments.test_exe_fallback: Python interpreter arguments
+// No Go counterpart: tests/utils_tests/test_autoreload.py::TestChildArguments.test_use_exe_when_main_spec: Python interpreter arguments
+// No Go counterpart: tests/utils_tests/test_autoreload.py::TestChildArguments.test_entrypoint_fallback: Python interpreter arguments
+// No Go counterpart: tests/utils_tests/test_autoreload.py::TestChildArguments.test_raises_runtimeerror: Python interpreter arguments
+// No Go counterpart: tests/utils_tests/test_autoreload.py::TestChildArguments.test_module_no_spec: Python interpreter arguments
+// No Go counterpart: tests/utils_tests/test_autoreload.py::RestartWithReloaderTests.test_python_m_django: Python interpreter arguments
+// No Go counterpart: tests/utils_tests/test_autoreload.py::RestartWithReloaderTests.test_propagates_unbuffered_from_parent: Python interpreter arguments
+// No Go counterpart: tests/utils_tests/test_autoreload.py::RestartWithReloaderTests.test_does_not_propagate_unbuffered_from_parent: Python interpreter arguments
+// No Go counterpart: tests/utils_tests/test_autoreload.py::TestUtilities.test_is_django_module: Python module paths
+// No Go counterpart: tests/utils_tests/test_autoreload.py::TestUtilities.test_is_django_path: Python module paths
+// No Go counterpart: tests/utils_tests/test_autoreload.py::TestCommonRoots.test_common_roots: Python module paths
+// No Go counterpart: tests/utils_tests/test_autoreload.py::TestSysPathDirectories.test_sys_paths_with_directories: Python module paths
+// No Go counterpart: tests/utils_tests/test_autoreload.py::TestSysPathDirectories.test_sys_paths_non_existing: Python module paths
+// No Go counterpart: tests/utils_tests/test_autoreload.py::TestSysPathDirectories.test_sys_paths_absolute: Python module paths
+// No Go counterpart: tests/utils_tests/test_autoreload.py::TestSysPathDirectories.test_sys_paths_directories: Python module paths
+// No Go counterpart: tests/utils_tests/test_autoreload.py::GetReloaderTests.test_watchman_unavailable: no Watchman reloader
+// No Go counterpart: tests/utils_tests/test_autoreload.py::GetReloaderTests.test_watchman_available: no Watchman reloader
+// No Go counterpart: tests/utils_tests/test_autoreload.py::WatchmanReloaderTests.test_watch_glob_ignores_non_existing_directories_two_levels: no Watchman reloader
+// No Go counterpart: tests/utils_tests/test_autoreload.py::WatchmanReloaderTests.test_watch_glob_uses_existing_parent_directories: no Watchman reloader
+// No Go counterpart: tests/utils_tests/test_autoreload.py::WatchmanReloaderTests.test_watch_glob_multiple_patterns: no Watchman reloader
+// No Go counterpart: tests/utils_tests/test_autoreload.py::WatchmanReloaderTests.test_watched_roots_contains_files: no Watchman reloader
+// No Go counterpart: tests/utils_tests/test_autoreload.py::WatchmanReloaderTests.test_watched_roots_contains_directory_globs: no Watchman reloader
+// No Go counterpart: tests/utils_tests/test_autoreload.py::WatchmanReloaderTests.test_watched_roots_contains_sys_path: no Watchman reloader
+// No Go counterpart: tests/utils_tests/test_autoreload.py::WatchmanReloaderTests.test_check_server_status: no Watchman reloader
+// No Go counterpart: tests/utils_tests/test_autoreload.py::WatchmanReloaderTests.test_check_server_status_raises_error: no Watchman reloader
+// No Go counterpart: tests/utils_tests/test_autoreload.py::WatchmanReloaderTests.test_check_availability: no Watchman reloader
+// No Go counterpart: tests/utils_tests/test_autoreload.py::WatchmanReloaderTests.test_check_availability_lower_version: no Watchman reloader
+// No Go counterpart: tests/utils_tests/test_autoreload.py::WatchmanReloaderTests.test_pywatchman_not_available: no Watchman reloader
+// No Go counterpart: tests/utils_tests/test_autoreload.py::WatchmanReloaderTests.test_update_watches_raises_exceptions: no Watchman reloader
+// No Go counterpart: tests/utils_tests/test_autoreload.py::WatchmanReloaderTests.test_setting_timeout_from_environment_variable: no Watchman reloader
+// No Go counterpart: tests/utils_tests/test_autoreload.py::StartDjangoTests.test_echo_on_called: server thread
+// No Go counterpart: tests/utils_tests/test_autoreload.py::StartDjangoTests.test_starts_thread_with_args: server thread
+// No Go counterpart: tests/utils_tests/test_autoreload.py::TestRaiseLastException.test_no_exception: server thread
+// No Go counterpart: tests/utils_tests/test_autoreload.py::TestRaiseLastException.test_raises_exception: server thread
+// No Go counterpart: tests/utils_tests/test_autoreload.py::TestRaiseLastException.test_raises_custom_exception: server thread
+// No Go counterpart: tests/utils_tests/test_autoreload.py::TestRaiseLastException.test_raises_exception_with_context: server thread
+// No Go counterpart: tests/utils_tests/test_autoreload.py::BaseReloaderTests.test_run_loop_catches_stopiteration: server thread
+// No Go counterpart: tests/utils_tests/test_autoreload.py::BaseReloaderTests.test_run_loop_stop_and_return: server thread
+// No Go counterpart: tests/utils_tests/test_autoreload.py::BaseReloaderTests.test_wait_for_apps_ready_checks_for_exception: server thread
+// No Go counterpart: tests/utils_tests/test_autoreload.py::BaseReloaderTests.test_wait_for_apps_ready_without_exception: server thread
+// No Go counterpart: tests/utils_tests/test_autoreload.py::IntegrationTests.test_glob: no watch_dir
+// No Go counterpart: tests/utils_tests/test_autoreload.py::IntegrationTests.test_multiple_globs: no watch_dir
+// No Go counterpart: tests/utils_tests/test_autoreload.py::IntegrationTests.test_overlapping_globs: no watch_dir
+// No Go counterpart: tests/utils_tests/test_autoreload.py::IntegrationTests.test_glob_recursive: no watch_dir
+// No Go counterpart: tests/utils_tests/test_autoreload.py::IntegrationTests.test_multiple_recursive_globs: no watch_dir
+// No Go counterpart: tests/utils_tests/test_autoreload.py::IntegrationTests.test_nested_glob_recursive: no watch_dir
+// No Go counterpart: tests/utils_tests/test_autoreload.py::IntegrationTests.test_overlapping_glob_recursive: no watch_dir
+// No Go counterpart: tests/utils_tests/test_autoreload.py::BaseReloaderTests.test_watch_dir_with_unresolvable_path: no watch_dir
+// No Go counterpart: tests/utils_tests/test_autoreload.py::BaseReloaderTests.test_watch_with_glob: no watch_dir
+// No Go counterpart: tests/utils_tests/test_autoreload.py::BaseReloaderTests.test_watch_files_with_recursive_glob: no watch_dir
 
 // reloaderFiles returns a file that exists, with the current time as its
 // modification time, and one that does not (the setUp of ReloaderTests).
@@ -168,11 +243,6 @@ func TestRestartWithReloaderManagePy(t *testing.T) {
 		t.Error("the child does not use the standard streams of the program")
 	}
 }
-
-// No Go counterpart: RestartWithReloaderTests.test_python_m_django,
-// test_propagates_unbuffered_from_parent and
-// test_does_not_propagate_unbuffered_from_parent cover the interpreter
-// options of the restarted Python process.
 
 // Ported from Django: tests/utils_tests/test_autoreload.py::RunWithReloaderTests.test_swallows_keyboard_interrupt
 func TestRunWithReloaderSwallowsKeyboardInterrupt(t *testing.T) {
