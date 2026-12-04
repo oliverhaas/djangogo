@@ -2399,6 +2399,15 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   day from the path or the query string with Django's strptime formats (`%Y`,
   `%b`, `%m`, `%d`, `%U`, `%W`, `%V` and others) and answer with Django's 404
   texts.
+- `djangotest.AssertTemplateUsedIn` and `AssertTemplateNotUsedIn` check the
+  templates that an engine renders while a function runs.
+  `templates.(*Engine).Record` reports those renders.
+- `djangotest.AssertFormSetError`, `AssertFieldOutput`, `AssertErrorContains`
+  and `AssertWarnsMessage`, Django's `assertFormSetError`,
+  `assertFieldOutput`, `assertRaisesMessage` and `assertWarnsMessage`.
+- `djangotest.CaptureOnCommitCallbacks` with the `Execute` option, Django's
+  `captureOnCommitCallbacks`, and `orm.(*DB).PendingOnCommit`, the callbacks
+  that wait for the transaction of a context.
 
 ### Changed
 
@@ -2868,6 +2877,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   lookup that `orm.RegisterLookup` registered, such as `"group__name__cc"`, as
   Django's search fields do. Before, the admin searched with
   `"group__name__cc__icontains"` and failed.
+- `djangotest.AssertTemplateUsed` and `AssertTemplateNotUsed` stop the test
+  on a response that no `Client` fetched, as Django raises. Before, they
+  checked an empty list of templates, so `AssertTemplateNotUsed` passed.
 
 ### Fixed
 
