@@ -13,6 +13,42 @@ import (
 // StaticBase is the URL prefix for {% static %} (default "/static/").
 var StaticBase = "/static/"
 
+// StaticURLFunc returns the URL of a static file, the url method of Django's
+// staticfiles storage. staticfiles.Manifest.URL is one: it resolves the
+// hashed names of collected files.
+type StaticURLFunc func(path string) (string, error)
+
+// staticURLMu guards the process-global StaticURLFunc, which the app sets at
+// boot and {% static %} reads while rendering.
+var (
+	staticURLMu sync.RWMutex
+	staticURLFn StaticURLFunc
+)
+
+// SetStaticURLFunc makes {% static %}, StaticURL and Static resolve paths
+// with fn, as Django's static tag asks the configured staticfiles storage.
+// Nil restores the default, StaticBase joined with the percent-encoded path.
+// It is safe for concurrent use.
+func SetStaticURLFunc(fn StaticURLFunc) {
+	staticURLMu.Lock()
+	defer staticURLMu.Unlock()
+	staticURLFn = fn
+}
+
+// StaticURL returns the URL of the static file at path, what {% static path %}
+// writes: the result of the function of SetStaticURLFunc, or StaticBase
+// joined with the percent-encoded path (Django's
+// django.templatetags.static.static).
+func StaticURL(path string) (string, error) {
+	staticURLMu.RLock()
+	fn := staticURLFn
+	staticURLMu.RUnlock()
+	if fn == nil {
+		return joinStatic(StaticBase, percentEncode(path, "/")), nil
+	}
+	return fn(path)
+}
+
 // Resolver reverses a named route to a URL path, the signature behind {% url %}.
 // It matches urls.Router.Reverse so a router can be wired in directly. The
 // positional arguments of the tag arrive as args; keyword arguments follow as
@@ -119,18 +155,23 @@ func mustReplace(name string, fn pongo2.TagParser) {
 //	{% static "css/app.css" %}
 //	{% static path as url %}
 type staticTagNode struct {
+	start    *pongo2.Token
 	pathExpr pongo2.IEvaluator
 	asVar    string
 }
 
-// Execute writes StaticBase joined with the percent-encoded path, or stores
-// it under the "as" name.
+// Execute writes the URL of StaticURL, or stores it under the "as" name. An
+// error of the function of SetStaticURLFunc, such as a path missing from
+// the manifest, fails the render as Django's ValueError does.
 func (n *staticTagNode) Execute(ctx *pongo2.ExecutionContext, w pongo2.TemplateWriter) *pongo2.Error {
 	val, err := n.pathExpr.Evaluate(ctx)
 	if err != nil {
 		return err
 	}
-	url := Static(val.String())
+	url, urlErr := StaticURL(val.String())
+	if urlErr != nil {
+		return ctx.OrigError(urlErr, n.start)
+	}
 	if n.asVar != "" {
 		ctx.Private[n.asVar] = url
 		return nil
@@ -138,10 +179,13 @@ func (n *staticTagNode) Execute(ctx *pongo2.ExecutionContext, w pongo2.TemplateW
 	return writeOutput(ctx, w, pongo2.AsValue(url))
 }
 
-// Static returns the URL of the static file at path, what {% static path %}
-// writes: StaticBase joined with the percent-encoded path, Django's
-// django.templatetags.static.static.
+// Static is StaticURL for callers that cannot fail, such as form media: when
+// the function of SetStaticURLFunc fails, it returns StaticBase joined with
+// the percent-encoded path.
 func Static(path string) string {
+	if url, err := StaticURL(path); err == nil {
+		return url
+	}
 	return joinStatic(StaticBase, percentEncode(path, "/"))
 }
 
@@ -152,7 +196,7 @@ func joinStatic(base, path string) string {
 
 // staticTagParser parses {% static "css/app.css" [as name] %}. The argument
 // may be a string literal or any expression resolving to a string.
-func staticTagParser(_ *pongo2.Parser, _ *pongo2.Token, args *pongo2.Parser) (pongo2.INodeTag, *pongo2.Error) {
+func staticTagParser(_ *pongo2.Parser, start *pongo2.Token, args *pongo2.Parser) (pongo2.INodeTag, *pongo2.Error) {
 	pathExpr, err := args.ParseExpression()
 	if err != nil {
 		return nil, err
@@ -164,7 +208,7 @@ func staticTagParser(_ *pongo2.Parser, _ *pongo2.Token, args *pongo2.Parser) (po
 	if args.Remaining() > 0 {
 		return nil, args.Error("templates: 'static' takes exactly one argument", nil)
 	}
-	return &staticTagNode{pathExpr: pathExpr, asVar: asVar}, nil
+	return &staticTagNode{start: start, pathExpr: pathExpr, asVar: asVar}, nil
 }
 
 // csrfTokenTagNode implements {% csrf_token %}.

@@ -35,6 +35,23 @@ type CollectOptions struct {
 	Verbosity int
 	// Out receives the log lines; nil discards them.
 	Out io.Writer
+	// ErrOut receives Django's line "Post-processing '<path>' failed!" and
+	// a blank line when post-processing fails; nil discards them.
+	ErrOut io.Writer
+	// Manifest turns on post-processing (Django's ManifestStaticFilesStorage
+	// as the static files storage): after collecting, every file gets a
+	// hashed copy, the references in the files that its patterns select are
+	// rewritten, and the manifest file is saved. Its Root must be the static
+	// root. A dry run does not post-process. Nil collects the files only, as
+	// --no-post-process or Django's StaticFilesStorage does.
+	Manifest *Manifest
+	// FileMode is the mode of the files that the run writes
+	// (FILE_UPLOAD_PERMISSIONS for the static files storage). Zero means
+	// 0o666 less the umask.
+	FileMode fs.FileMode
+	// DirMode is the mode of the directories that the run creates
+	// (FILE_UPLOAD_DIRECTORY_PERMISSIONS). Zero means 0o777 less the umask.
+	DirMode fs.FileMode
 }
 
 // CollectResult counts what Collect did. The paths are relative to the static
@@ -56,6 +73,9 @@ type CollectResult struct {
 	// file of the first source is collected. A path is listed once per
 	// ignored file.
 	Skipped []string
+	// PostProcessed lists the paths that post-processing wrote a hashed copy
+	// of, the rewritten files last.
+	PostProcessed []string
 	// link records CollectOptions.Link for the wording of Summary.
 	link bool
 }
@@ -83,8 +103,8 @@ var (
 )
 
 // Collect copies or links every static file into opts.Root (Django's
-// collectstatic without post-processing). Of the files that several sources hold under one
-// path, the file of the first source is copied and the others are counted as
+// collectstatic), then post-processes them when opts.Manifest is set. Of the
+// files that several sources hold under one path, the file of the first source is copied and the others are counted as
 // skipped. A destination file that is not older than its source is left alone
 // and counted as unmodified; a source without modification times, such as an
 // embed.FS, is always copied.
@@ -108,6 +128,12 @@ func Collect(finder *Finder, opts CollectOptions) (CollectResult, error) {
 			return CollectResult{}, ErrStaticRootInSources
 		}
 	}
+	if opts.Manifest != nil {
+		if dir, err := filepath.Abs(opts.Manifest.Root); err != nil || dir != root {
+			return CollectResult{}, fmt.Errorf("staticfiles: the manifest root %q is not the static root %q",
+				opts.Manifest.Root, opts.Root)
+		}
+	}
 	c := &collector{root: root, opts: opts, found: map[string]bool{}}
 	c.result.link = opts.Link
 	if opts.Clear {
@@ -115,8 +141,36 @@ func Collect(finder *Finder, opts CollectOptions) (CollectResult, error) {
 			return c.result, err
 		}
 	}
-	err = finder.walk(opts.patterns(), c.collect)
-	return c.result, err
+	if err := finder.walk(opts.patterns(), c.collect); err != nil {
+		return c.result, err
+	}
+	if opts.Manifest == nil || opts.DryRun {
+		return c.result, nil
+	}
+	return c.result, c.postProcess()
+}
+
+// postProcess runs the post-processing of the manifest over the collected
+// files and logs each file as Django's collectstatic does.
+func (c *collector) postProcess() error {
+	err := c.opts.Manifest.postProcess(c.files, c.perms(), func(name, hashed string, processed bool) {
+		if !processed {
+			c.log(2, "Skipped post-processing '%s'", name)
+			return
+		}
+		c.log(2, "Post-processed '%s' as '%s'", name, hashed)
+		c.result.PostProcessed = append(c.result.PostProcessed, name)
+	})
+	var failed *PostProcessError
+	if errors.As(err, &failed) && c.opts.ErrOut != nil {
+		_, _ = fmt.Fprintf(c.opts.ErrOut, "Post-processing '%s' failed!\n\n", failed.Path)
+	}
+	return err
+}
+
+// perms returns the modes of the files and directories of the run.
+func (c *collector) perms() perms {
+	return perms{file: c.opts.FileMode, dir: c.opts.DirMode}
 }
 
 // patterns returns the ignore patterns of a run, normalized as collectstatic
@@ -138,7 +192,10 @@ type collector struct {
 	root string
 	opts CollectOptions
 	// found holds the destination paths that a source has already provided.
-	found  map[string]bool
+	found map[string]bool
+	// files are the matches of the paths in found, in order: the files that
+	// post-processing handles.
+	files  []Match
 	result CollectResult
 }
 
@@ -200,6 +257,7 @@ func (c *collector) collect(m Match) error {
 		return nil
 	}
 	c.found[m.Path] = true
+	c.files = append(c.files, m)
 	dest, err := c.destination(m)
 	if err != nil {
 		return err
@@ -216,7 +274,7 @@ func (c *collector) collect(m Match) error {
 		c.log(1, "Pretending to copy '%s'", m.Location)
 	} else {
 		c.log(2, "Copying '%s'", m.Location)
-		if err := copyFile(m, dest); err != nil {
+		if err := copyFile(m, dest, c.perms()); err != nil {
 			return err
 		}
 	}
@@ -232,7 +290,7 @@ func (c *collector) link(m Match, dest string) error {
 		c.log(1, "Pretending to link '%s'", m.Location)
 	} else {
 		c.log(2, "Linking '%s'", m.Location)
-		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+		if err := c.perms().mkdirAll(filepath.Dir(dest)); err != nil {
 			return fmt.Errorf("staticfiles: link %s: %w", m.Location, err)
 		}
 		if err := os.Symlink(m.Location, dest); err != nil {
@@ -300,30 +358,14 @@ func (c *collector) removeStale(m Match, dest string, link bool) (bool, error) {
 	return true, nil
 }
 
-// copyFile writes the file of a match to dest, which must not exist. Creating
-// the file exclusively keeps the copy from following a symbolic link that
-// appeared at the destination.
-func copyFile(m Match, dest string) error {
+// copyFile writes the file of a match to dest, which must not exist.
+func copyFile(m Match, dest string, p perms) error {
 	src, err := m.open()
 	if err != nil {
 		return fmt.Errorf("staticfiles: copy %s: %w", m.Location, err)
 	}
 	defer func() { _ = src.Close() }()
-	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
-		return fmt.Errorf("staticfiles: copy %s: %w", m.Location, err)
-	}
-	dst, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
-	if err != nil {
-		return fmt.Errorf("staticfiles: copy %s: %w", m.Location, err)
-	}
-	_, err = io.Copy(dst, src)
-	if closeErr := dst.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		// Leave no half-written file behind: the next run would take it for
-		// an unmodified copy.
-		_ = os.Remove(dest)
+	if err := p.write(dest, src); err != nil {
 		return fmt.Errorf("staticfiles: copy %s: %w", m.Location, err)
 	}
 	return nil
@@ -331,8 +373,9 @@ func copyFile(m Match, dest string) error {
 
 // Summary is the closing line of Django's collectstatic, without the blank
 // line before it: "N static files copied to '/root'." with "M static files
-// deleted, " in front after a Clear, and ", M unmodified" and ", M skipped due
-// to conflict" appended when M is not zero. A run with Link counts the links:
+// deleted, " in front after a Clear, and ", M unmodified", ", M
+// post-processed" and ", M skipped due to conflict" appended when M is not
+// zero. A run with Link counts the links:
 // "N static files symlinked", followed by ", M copied" when files of an
 // embedded source were copied. A dry run has the same wording. The root is
 // printed as an absolute path and left out when it is empty.
@@ -357,6 +400,9 @@ func (r CollectResult) Summary(root string) string {
 	}
 	if n := len(r.Unmodified); n > 0 {
 		summary += fmt.Sprintf(", %d unmodified", n)
+	}
+	if n := len(r.PostProcessed); n > 0 {
+		summary += fmt.Sprintf(", %d post-processed", n)
 	}
 	if n := len(r.Skipped); n > 0 {
 		summary += fmt.Sprintf(", %d skipped due to conflict", n)

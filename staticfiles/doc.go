@@ -1,5 +1,6 @@
 // Package staticfiles finds, serves and collects static files, the counterpart
-// of django.contrib.staticfiles. It imports the standard library only.
+// of django.contrib.staticfiles. It imports the standard library and the
+// module's internal JSON writer only.
 //
 // # Mapping from Django
 //
@@ -22,6 +23,17 @@
 //	static(MEDIA_URL, document_root=MEDIA_ROOT)    urls.Static(mediaURL, staticfiles.Serve(mediaRoot), debug)
 //	manage.py collectstatic                        staticfiles.Collect(finder, options)
 //	manage.py findstatic                           staticfiles.FindStaticOutput(finder, ...)
+//	ManifestStaticFilesStorage                     staticfiles.NewManifest(root, staticURL), set as CollectOptions.Manifest
+//	collectstatic --no-post-process                CollectOptions.Manifest left nil
+//	staticfiles_storage.url(name), {% static %}    manifest.URL(name), templates.SetStaticURLFunc(manifest.URL)
+//	load_manifest, save_manifest, read_manifest    manifest.Load(), manifest.Save(), manifest.Read()
+//	hashed_files, manifest_hash                    manifest.Paths(), manifest.Hash()
+//	manifest_strict, max_post_process_passes       Manifest.Strict, Manifest.MaxPasses
+//	keep_intermediate_files, file_hash             Manifest.KeepIntermediateFiles, Manifest.FileHash
+//	patterns                                       Manifest.Patterns, staticfiles.DefaultPatterns
+//	support_js_module_import_aggregation           append staticfiles.JSModulePatterns to Manifest.Patterns
+//	manifest_storage                               Manifest.Dir
+//	FILE_UPLOAD_PERMISSIONS and ..._DIRECTORY_...  CollectOptions.FileMode, CollectOptions.DirMode
 //
 // A source is an fs.FS, so an app can embed its static files in the binary. A
 // directory on disk is a source with a Root, which is what lets the output
@@ -35,10 +47,20 @@
 // methods other than GET and HEAD, where Django's view ignores the method.
 //
 // Collect copies or links into a directory. With Link, a file of an embedded
-// source is copied, because it has no path to link to. Storage backends and
-// post-processing (hashed file names, the manifest) are not part of this
-// package, and neither are the confirmation prompt and the argument parsing
-// of the collectstatic command, which belong to the caller.
+// source is copied, because it has no path to link to. Storage backends are
+// not part of this package, and neither are the confirmation prompt and the
+// argument parsing of the collectstatic command, which belong to the caller.
+//
+// Post-processing is not a storage class but the Manifest option of Collect;
+// it writes the hashed copies and the manifest into the static root. Its
+// patterns are Django's, with two changes that Go's regexp syntax needs: a
+// closing quote that Django matches with a backreference is spelled out as
+// alternatives, and the flags of re.IGNORECASE are written into each pattern
+// as (?i). A dry run leaves the manifest in memory alone, where Django empties
+// it, and a failed run keeps the previous mapping. Manifest.URL takes a file
+// path as it is and returns a percent-encoded URL, where Django decodes the
+// name and returns the URL decoded, so a file whose name holds a "%" or a
+// space resolves to a working URL.
 //
 // Django reports a misconfigured STATICFILES_DIRS through its system checks.
 // Here a directory that does not exist is an empty source, a prefix may end
