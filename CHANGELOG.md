@@ -2541,6 +2541,18 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `checks.DeprecatedField` or `checks.RemovedField`: `check` then reports
   its fields as `fields.WXXX` or `fields.EXXX`, Django's
   `system_check_deprecated_details` and `system_check_removed_details`.
+- The "yaml" serializer format, Django's PyYAML serializer:
+  `dumpdata --format yaml` and `.yaml` fixtures, with PyYAML's quoting and
+  scalar resolution, anchors and merge keys. djangogo now requires
+  `go.yaml.in/yaml/v3`.
+- `Application.ServerLog` and `middleware.RequestLogOptions.Logger` send the
+  request log of runserver to an `slog.Logger`, at Django's levels: error
+  for a 5xx response, warning for a 4xx response, info otherwise.
+- runserver logs "You're accessing the development server over HTTPS, but
+  it only supports HTTP." when a browser opens `https://` on its port.
+- `templates.Truncator`, Django's `django.utils.text.Truncator`: `Chars`,
+  `Words`, `CharsHTML` and `WordsHTML`, with an end text that can hold
+  `%(truncated_text)s`.
 
 ### Changed
 
@@ -3081,9 +3093,22 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   many-to-many field for the optimizer and the migration writer.
 - Migration files group the imports of other modules after the standard
   library imports.
+- Without `DEBUG`, the template engine now reads each template file once and
+  keeps its source, as Django's cached loader does. Restart the server to see
+  edited templates, or run with `DEBUG`.
+- The `truncatechars`, `truncatewords`, `truncatechars_html` and
+  `truncatewords_html` filters follow Django's `Truncator`: combining
+  characters do not count, a text that fits exactly stays whole, and the
+  HTML filters read markup like Python's `HTMLParser`.
+- The `date` and `naturalday` filters return an error for a time specifier
+  such as `H` on a date, where they printed the time of midnight.
 
 ### Fixed
 
+- A handler of `orm.OnM2MChanged` on a many-to-many field of a parent model
+  did not hear the children that inherit the field by multi-table
+  inheritance. It hears them now, as Django's receivers of the shared
+  through model do.
 - With database routers, the admin add, change, delete and list-editable
   views saved a model that the routers write to another database outside
   the view's transaction, so a failed save left partial changes. The views

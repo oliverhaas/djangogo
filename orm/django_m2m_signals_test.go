@@ -353,10 +353,11 @@ func TestM2MSignalsWhenInheritance(t *testing.T) {
 		if err := orm.Many[m2msPart](db, c4, "default_parts").Set(ctx, []*m2msPart{doors}); err != nil {
 			t.Fatalf("c4.default_parts.Set: %v", err)
 		}
-		expected := []m2msRecord{
-			{instanceName: "Bugatti", action: orm.M2MPreAdd, reverse: false, modelName: "m2msPart", pks: []int64{doors.ID}},
-			{instanceName: "Bugatti", action: orm.M2MPostAdd, reverse: false, modelName: "m2msPart", pks: []int64{doors.ID}},
-		}
+		expected := make([]m2msRecord, 0, 4)
+		expected = append(expected,
+			m2msRecord{instanceName: "Bugatti", action: orm.M2MPreAdd, reverse: false, modelName: "m2msPart", pks: []int64{doors.ID}},
+			m2msRecord{instanceName: "Bugatti", action: orm.M2MPostAdd, reverse: false, modelName: "m2msPart", pks: []int64{doors.ID}},
+		)
 		djangotest.AssertEqual(t, records, expected)
 
 		if err := orm.Many[m2msCar](db, engine, "m2mscar_set").Add(ctx, &c4.m2msCar); err != nil {
