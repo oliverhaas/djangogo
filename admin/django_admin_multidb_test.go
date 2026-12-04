@@ -323,6 +323,7 @@ func (r viewOnSiteRouter) DBForWrite(m *orm.Model, _ orm.Hints) string { return 
 func (viewOnSiteRouter) AllowRelation(any, any, orm.Hints) (allow, ok bool) {
 	return true, true
 }
+
 func (viewOnSiteRouter) AllowMigrate(string, string, orm.Hints) (allow, ok bool) {
 	return true, true
 }

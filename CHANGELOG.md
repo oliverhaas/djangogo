@@ -2488,6 +2488,30 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - `check` runs Django's URL checks `urls.W001`, `W002`, `W003`, `W005`,
   `W010` and `2_0.W001` on the routes of the application
   (`checks.Context.URLs`, `urls.Router.Check` and `CheckNamespaces`).
+- Forms render their error lists with your own markup:
+  `Form.ErrorRenderer` and `FormSet.ErrorRenderer` replace the default
+  `<ul>`, as Django's `error_class` does (`forms.ErrorRenderer`,
+  `ErrorRendererFunc`, `ErrorList.CSSClass` and `FieldID`).
+- A formset renders through a template: `FormSet.TemplateName` and
+  `TemplateNameDiv`, `TemplateNameP`, `TemplateNameTable` and
+  `TemplateNameUL` name the templates, and `FormSet.Renderer` (a
+  `templates.Engine`, for example) renders them, as Django's formset
+  `template_name` options do.
+- `Meta.DefaultFunc` accepts a many-to-many field. Its form field shows the
+  default as the initial selection.
+- `templates.Engine.SetAutoescape(false)` turns autoescaping off for every
+  template of the engine, Django's `autoescape` engine option.
+- Templates accept the number literals `5.2e3`, `.4` and `+3`, and negative
+  numbers as filter arguments, as Django's template parser does.
+- `contenttypes.GetObjectForThisType` and `GetAllObjectsForThisType` read
+  the objects of a content type's model, Django's
+  `get_object_for_this_type` and `get_all_objects_for_this_type`.
+- An admin list filter renders with your own template: set `Template` on a
+  `FieldFilter` or `SimpleListFilter`, Django's `ListFilter.template`.
+- Database sessions can live in your own model with extra columns: embed
+  `sessions.BaseRecord` in a model and pass it to `sessions.NewModelDBStore`
+  with a function that fills the extra columns, Django's
+  `AbstractBaseSession`, `get_model_class` and `create_model_instance`.
 
 ### Changed
 
@@ -3001,9 +3025,31 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - The help and usage of every command list `--no-color` and
   `--force-color`. A command leaves them out of its help with
   `SuppressedBaseArguments`.
+- `forms.InitialFromStruct` leaves out the fields that are not editable, as
+  Django's `model_to_dict` does. A parent link stays in.
+- The form of a new model instance shows the default of a file field.
+- `GetDisplay` of a null value returns the label of a `ChoiceOf(nil, label)`
+  choice, as Django's `get_FOO_display` does.
+- A `unique_for_date` check of a field that a multi-table child inherits
+  queries the parent table.
+- `{{ }}` rejects a variable name that starts with an underscore or that
+  holds `+` or `-`, with Django's error messages. Templates that used such
+  names fail to compile and need the name changed.
+- The error for an unknown tag inside a block tag names the end tags that
+  the parser expects, as Django's does.
+- `admin.Register` panics for a `DisplayColumn` with both `Boolean` and
+  `EmptyValue`, as Django's `@admin.display` raises a `ValueError`.
+- **BREAKING**: `sessions.Record` embeds `sessions.BaseRecord`. Field access
+  is unchanged, but a composite literal that names the fields must be
+  written as `sessions.Record{BaseRecord: sessions.BaseRecord{...}}`.
 
 ### Fixed
 
+- With database routers, the admin add, change, delete and list-editable
+  views saved a model that the routers write to another database outside
+  the view's transaction, so a failed save left partial changes. The views
+  now run their transaction on the database the routers choose for writes
+  of the model, as Django's `router.db_for_write` does.
 - A template string literal with `\'` failed to parse. It now works as in
   Django.
 - Saving an admin change page failed with "This field is required." on the
