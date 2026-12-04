@@ -53,6 +53,8 @@ type debugReport struct {
 	// isEmail leaves out the explanation of Debug, for the report that
 	// AdminEmailHandler mails (Django's is_email).
 	isEmail bool
+	// sensitivePost is the mark of SensitivePostParameters, nil with Debug.
+	sensitivePost *sensitivePost
 }
 
 // debugVar is one row of a table of the page: a name and the text shown as its
@@ -364,7 +366,7 @@ func renderDebugPage(rep *debugReport) string {
 	if r != nil {
 		writeVarsSection(&b, "get-info", "GET", "No GET data", formVars(query))
 		post, uploads := rep.formData()
-		writeVarsSection(&b, "post-info", "POST", "No POST data", formVars(post))
+		writeVarsSection(&b, "post-info", "POST", "No POST data", rep.postVars(post))
 		writeVarsSection(&b, "files-info", "FILES", "No FILES data", fileVars(uploads))
 		writeVarsSection(&b, "cookie-info", "COOKIES", "No cookie data", rep.cookieVars())
 		writeVarsSection(&b, "meta-info", "Request headers", "No request headers", rep.headerVars())

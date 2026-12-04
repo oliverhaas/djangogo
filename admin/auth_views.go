@@ -57,6 +57,7 @@ func confirmStaffLogin(f *auth.AuthenticationForm, u auth.BaseUser) error {
 // next target or the admin index. POST logs in the user of a valid form and
 // redirects; otherwise it renders the form with its errors.
 func (s *AdminSite) login(w http.ResponseWriter, r *http.Request) {
+	r = middleware.MarkSensitivePost(r)
 	httpcache.AddNeverCacheHeaders(w.Header())
 	if _, _, ok := postData(w, r); !ok {
 		return

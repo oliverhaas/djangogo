@@ -295,6 +295,7 @@ func (*LoginView) LoginRequired() bool { return false }
 
 // ServeHTTP implements http.Handler.
 func (v *LoginView) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	r = middleware.MarkSensitivePost(r)
 	httpcache.AddNeverCacheHeaders(w.Header())
 	if allowMethods(w, r, http.MethodGet, http.MethodPost, http.MethodPut, http.MethodHead) {
 		return
@@ -494,6 +495,7 @@ type PasswordChangeView struct {
 
 // ServeHTTP implements http.Handler.
 func (v *PasswordChangeView) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	r = middleware.MarkSensitivePost(r)
 	u, ok := requireLogin(w, r)
 	if !ok {
 		return

@@ -30,6 +30,12 @@ type technicalState struct {
 	useXForwardedHost bool
 	// isSecure is RecoverOptions.IsSecure, for the report of AdminEmailHandler.
 	isSecure func(*http.Request) bool
+	// debug is RecoverOptions.Debug, which shows the values that
+	// SensitivePostParameters marks.
+	debug bool
+	// sensitivePost is the mark of SensitivePostParameters of a view inside
+	// Recover.
+	sensitivePost *sensitivePost
 }
 
 // TechnicalError describes an error for TechnicalErrorPage.
@@ -58,7 +64,9 @@ type TechnicalError struct {
 // The traceback is the stack of the goroutine where the page is written. The
 // page shows the POST data the handler parsed, or else, inside Recover with
 // Debug, the form in the recorded body. Inside Recover the session cookie is
-// the one of RecoverOptions.SessionCookieName, else "sessionid".
+// the one of RecoverOptions.SessionCookieName, else "sessionid". The page
+// hides the POST values that SensitivePostParameters marks, unless it is
+// written inside Recover with Debug.
 //
 // A client that prefers text/plain to text/html gets the plain text page, as
 // does one that accepts neither.
@@ -82,16 +90,29 @@ func TechnicalErrorPage(w http.ResponseWriter, r *http.Request, te TechnicalErro
 		now:               time.Now(),
 		secure:            te.Secure,
 	}
-	if state, ok := r.Context().Value(technicalKey{}).(*technicalState); ok {
-		rep.body, rep.sessionCookieName = state.body, state.sessionCookieName
-		rep.useXForwardedHost = state.useXForwardedHost
-	}
+	rep.useState(r)
 	status := te.Status
 	if status == 0 {
 		status = http.StatusInternalServerError
 	}
 	clearStaleHeaders(w.Header())
 	writeTechnical500(w, rep, status)
+}
+
+// useState fills in what Recover knows about the request r of rep: the
+// recorded body, the session cookie and the proxy settings. Without Debug, or
+// outside Recover, it also takes the mark of SensitivePostParameters. It
+// returns the state of Recover, or nil.
+func (rep *debugReport) useState(r *http.Request) *technicalState {
+	state, _ := r.Context().Value(technicalKey{}).(*technicalState)
+	if state == nil || !state.debug {
+		rep.sensitivePost = sensitivePostOf(r)
+	}
+	if state != nil {
+		rep.body, rep.sessionCookieName = state.body, state.sessionCookieName
+		rep.useXForwardedHost = state.useXForwardedHost
+	}
+	return state
 }
 
 // writeTechnical500 writes the technical 500 page with status: the HTML page,
@@ -179,7 +200,7 @@ func renderDebugText(rep *debugReport) string {
 		b.WriteString("\nRequest information:\n")
 		writeVarsText(&b, "GET", "No GET data", formVars(query))
 		post, uploads := rep.formData()
-		writeVarsText(&b, "POST", "No POST data", formVars(post))
+		writeVarsText(&b, "POST", "No POST data", rep.postVars(post))
 		writeVarsText(&b, "FILES", "No FILES data", fileVars(uploads))
 		writeVarsText(&b, "COOKIES", "No cookie data", rep.cookieVars())
 		writeVarsText(&b, "Request headers", "No request headers", rep.headerVars())

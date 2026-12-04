@@ -35,6 +35,9 @@ type adminHooks struct {
 	// lookupAllowed rejects lookups of the changelist that the admin of the
 	// model does not allow (lookup_allowed).
 	lookupAllowed func(lookup string) bool
+	// sensitiveAdd hides the POST values of the add page in error reports
+	// (sensitive_post_parameters on UserAdmin.add_view).
+	sensitiveAdd bool
 }
 
 // userFieldsets are the fieldsets of the change page of a user, Django's
@@ -90,6 +93,7 @@ func UserAdmin(db *orm.DB) ModelAdmin {
 			allowAdd:         allowUserAdd,
 			beforeCreate:     prepareNewUser,
 			continueAfterAdd: true,
+			sensitiveAdd:     true,
 			lookupAllowed: func(lookup string) bool {
 				return !strings.HasPrefix(lookup, "password")
 			},
@@ -153,6 +157,7 @@ func prepareNewUser(form *forms.Form, obj any) error {
 // button is rejected with a message, as the two can be submitted together
 // without JavaScript.
 func (s *AdminSite) userChangePassword(w http.ResponseWriter, r *http.Request, e *entry) {
+	r = middleware.MarkSensitivePost(r)
 	id := r.PathValue("id")
 	obj, _, err := s.loadObject(r, e, id, "")
 	if err != nil {

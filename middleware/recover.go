@@ -166,6 +166,7 @@ func (rc *recoverer) wrap(next http.Handler) http.Handler {
 					sessionCookieName: rc.opts.SessionCookieName,
 					useXForwardedHost: rc.opts.UseXForwardedHost,
 					isSecure:          rc.isSecure,
+					debug:             rc.opts.Debug,
 				}))
 		}
 
@@ -188,6 +189,9 @@ func (rc *recoverer) wrap(next http.Handler) http.Handler {
 				secure:            rc.isSecure(inner),
 				useXForwardedHost: rc.opts.UseXForwardedHost,
 				now:               time.Now(),
+			}
+			if !rc.opts.Debug {
+				rep.sensitivePost = sensitivePostOf(inner)
 			}
 			reqlog.Notify(context.WithValue(inner.Context(), reportKey{}, rep), inner, slog.LevelError,
 				"Internal Server Error: "+reqlog.Escape(requestPath(r)),

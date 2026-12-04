@@ -1,0 +1,165 @@
+package middleware_test
+
+import (
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/oliverhaas/djangogo/middleware"
+)
+
+// The tests in this file are ports from Django's
+// tests/view_tests/tests/test_debug.py::ExceptionReporterFilterTests and
+// NonHTMLResponseExceptionReporterFilter. Django's views call
+// technical_500_response and log the error to the django logger, whose
+// AdminEmailHandler includes HTML. Here the views run inside Recover, whose
+// Debug is the DEBUG setting, and LogHandler with an AdminEmailHandler. Go
+// has no frame variables, so the checks of sensitive_variables have no
+// counterpart. They use the global mail settings and outbox and must not run
+// in parallel.
+
+// breakfastData is ExceptionReportTestMixin.breakfast_data. Go: the names end
+// in "-field" instead of "-key": djangogo hides the values of names with
+// "key" in any case, as Django hides settings.
+var breakfastData = url.Values{
+	"sausage-field":     {"sausage-value"},
+	"baked-beans-field": {"baked-beans-value"},
+	"hash-brown-field":  {"hash-brown-value"},
+	"bacon-field":       {"bacon-value"},
+}
+
+// nonSensitiveView is the port of non_sensitive_view: it logs an error of
+// the request (send_log) and writes the technical 500 page.
+var nonSensitiveView = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	err := errors.New("breakfast")
+	middleware.LogRequestError(r, "Internal Server Error: "+r.URL.Path, "status", 500, "error", err)
+	middleware.TechnicalErrorPage(w, r, middleware.TechnicalError{Err: err})
+})
+
+// sensitiveView is the port of sensitive_view.
+var sensitiveView = middleware.SensitivePostParameters("bacon-field", "sausage-field")(nonSensitiveView)
+
+// paranoidView is the port of paranoid_view.
+var paranoidView = middleware.SensitivePostParameters()(nonSensitiveView)
+
+// breakfastReport posts breakfastData to view with the Debug setting debug
+// and returns the response and the plain text and HTML bodies of the mail to
+// the admins. accept is the Accept header of the request.
+func breakfastReport(t *testing.T, view http.Handler, debug bool, accept string) (page, text, html string) {
+	t.Helper()
+	mailTo(t, []string{"admin@example.com"}, nil, "")
+	h := middleware.LogHandler(&middleware.AdminEmailHandler{IncludeHTML: true})(
+		middleware.Recover(middleware.RecoverOptions{Debug: debug})(view))
+	r := httptest.NewRequest(http.MethodPost, "/some_url/", strings.NewReader(breakfastData.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if accept != "" {
+		r.Header.Set("Accept", accept)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("status %d, want 500", w.Code)
+	}
+	m := outbox(t)
+	if len(m.Alternatives) != 1 {
+		t.Fatalf("got %d alternatives, want 1", len(m.Alternatives))
+	}
+	return w.Body.String(), m.Body, m.Alternatives[0].Content
+}
+
+// checkBreakfast checks that each report shows every name of breakfastData
+// and the value of each name unless hidden names it.
+func checkBreakfast(t *testing.T, reports map[string]string, hidden ...string) {
+	t.Helper()
+	for what, report := range reports {
+		for name, values := range breakfastData {
+			if !strings.Contains(report, name) {
+				t.Errorf("%s: the name %q is missing:\n%s", what, name, report)
+			}
+			shown := strings.Contains(report, values[0])
+			if want := !slices.Contains(hidden, name); shown != want {
+				t.Errorf("%s: the value of %q shown %v, want %v:\n%s", what, name, shown, want, report)
+			}
+		}
+	}
+}
+
+// verifyBreakfast posts breakfastData to view with Debug on and off and
+// checks the page and the mail: with Debug every value is shown, without it
+// the values of hidden are not.
+func verifyBreakfast(t *testing.T, view http.Handler, accept string, hidden ...string) {
+	t.Helper()
+	page, text, html := breakfastReport(t, view, true, accept)
+	checkBreakfast(t, map[string]string{"debug page": page, "debug mail": text, "debug HTML mail": html})
+	page, text, html = breakfastReport(t, view, false, accept)
+	checkBreakfast(t, map[string]string{"page": page, "mail": text, "HTML mail": html}, hidden...)
+}
+
+// Ported from Django: tests/view_tests/tests/test_debug.py::ExceptionReporterFilterTests.test_non_sensitive_request
+func TestNonSensitiveRequest(t *testing.T) {
+	verifyBreakfast(t, nonSensitiveView, "")
+}
+
+// Ported from Django: tests/view_tests/tests/test_debug.py::ExceptionReporterFilterTests.test_sensitive_request
+func TestSensitiveRequest(t *testing.T) {
+	verifyBreakfast(t, sensitiveView, "", "sausage-field", "bacon-field")
+}
+
+// Ported from Django: tests/view_tests/tests/test_debug.py::ExceptionReporterFilterTests.test_paranoid_request
+func TestParanoidRequest(t *testing.T) {
+	verifyBreakfast(t, paranoidView, "", "sausage-field", "baked-beans-field", "hash-brown-field", "bacon-field")
+}
+
+// Ported from Django: tests/view_tests/tests/test_debug.py::NonHTMLResponseExceptionReporterFilter.test_non_sensitive_request
+func TestNonHTMLNonSensitiveRequest(t *testing.T) {
+	verifyBreakfast(t, nonSensitiveView, "application/json")
+}
+
+// Ported from Django: tests/view_tests/tests/test_debug.py::NonHTMLResponseExceptionReporterFilter.test_sensitive_request
+func TestNonHTMLSensitiveRequest(t *testing.T) {
+	verifyBreakfast(t, sensitiveView, "application/json", "sausage-field", "bacon-field")
+}
+
+// Ported from Django: tests/view_tests/tests/test_debug.py::NonHTMLResponseExceptionReporterFilter.test_paranoid_request
+func TestNonHTMLParanoidRequest(t *testing.T) {
+	verifyBreakfast(t, paranoidView, "application/json", "sausage-field", "baked-beans-field", "hash-brown-field", "bacon-field")
+}
+
+// No Django test exists: a panic inside Recover without Debug hides the
+// marked values in the mail, and the mark of a view inside reaches the
+// report of Recover.
+func TestSensitivePostParametersPanic(t *testing.T) {
+	view := middleware.SensitivePostParameters("bacon-field", "sausage-field")(
+		http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("breakfast") }))
+	mailTo(t, []string{"admin@example.com"}, nil, "")
+	h := middleware.LogHandler(&middleware.AdminEmailHandler{IncludeHTML: true})(
+		middleware.Recover(middleware.RecoverOptions{Log: io.Discard})(view))
+	r := httptest.NewRequest(http.MethodPost, "/some_url/", strings.NewReader(breakfastData.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	h.ServeHTTP(httptest.NewRecorder(), r)
+	m := outbox(t)
+	checkBreakfast(t, map[string]string{"mail": m.Body, "HTML mail": m.Alternatives[0].Content},
+		"sausage-field", "bacon-field")
+}
+
+// No Go counterpart: tests/view_tests/tests/test_debug.py::ExceptionReporterFilterTests.test_multivalue_dict_key_error,
+// test_sensitive_method, test_sensitive_function_arguments and
+// test_sensitive_function_keyword_arguments: the reports show no frame
+// variables, so sensitive_variables has no counterpart.
+// No Go counterpart: tests/view_tests/tests/test_debug.py::ExceptionReporterFilterTests.test_async_sensitive_request,
+// test_async_sensitive_nested_request, test_async_sensitive_method,
+// test_async_sensitive_method_nested and the async tests of
+// NonHTMLResponseExceptionReporterFilter: there are no async views.
+// No Go counterpart: tests/view_tests/tests/test_debug.py::ExceptionReporterFilterTests.test_custom_exception_reporter_filter
+// and NonHTMLResponseExceptionReporterFilter.test_custom_exception_reporter_filter:
+// there is no exception reporter filter class; AdminEmailHandler.Report
+// replaces the report.
+// No Go counterpart: tests/view_tests/tests/test_debug.py::DecoratorsTests.test_sensitive_variables_not_called,
+// test_sensitive_post_parameters_not_called and
+// test_sensitive_post_parameters_http_request: the Go types reject these
+// uses at compile time.

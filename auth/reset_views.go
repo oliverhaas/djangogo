@@ -8,6 +8,7 @@ import (
 	"github.com/oliverhaas/djangogo/files"
 	"github.com/oliverhaas/djangogo/httpcache"
 	"github.com/oliverhaas/djangogo/internal/reqlog"
+	"github.com/oliverhaas/djangogo/middleware"
 	"github.com/oliverhaas/djangogo/orm"
 	"github.com/oliverhaas/djangogo/sessions"
 	"github.com/oliverhaas/djangogo/urls"
@@ -204,6 +205,7 @@ func (*PasswordResetConfirmView) LoginRequired() bool { return false }
 
 // ServeHTTP implements http.Handler.
 func (v *PasswordResetConfirmView) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	r = middleware.MarkSensitivePost(r)
 	httpcache.AddNeverCacheHeaders(w.Header())
 	uidb64, token := r.PathValue("uidb64"), r.PathValue("token")
 	if uidb64 == "" || token == "" {

@@ -194,12 +194,8 @@ func (h *AdminEmailHandler) recordReport(r *http.Request, rec slog.Record) *debu
 		return rep
 	}
 	rep.secure = r.TLS != nil
-	if state, ok := r.Context().Value(technicalKey{}).(*technicalState); ok {
-		rep.body, rep.sessionCookieName = state.body, state.sessionCookieName
-		rep.useXForwardedHost = state.useXForwardedHost
-		if state.isSecure != nil {
-			rep.secure = state.isSecure(r)
-		}
+	if state := rep.useState(r); state != nil && state.isSecure != nil {
+		rep.secure = state.isSecure(r)
 	}
 	if m := urls.Match(r); m != nil {
 		rep.viewName = m.FuncPath()

@@ -334,6 +334,10 @@ func (s *AdminSite) saveObject(r *http.Request, e *entry, obj any, form *forms.F
 // creates a row, sets a success message, and redirects per Django's
 // response_add rules.
 func (s *AdminSite) add(w http.ResponseWriter, r *http.Request, e *entry) {
+	hooks := e.admin.hooks
+	if hooks != nil && hooks.sensitiveAdd {
+		r = middleware.MarkSensitivePost(r)
+	}
 	if _, _, ok := postData(w, r); !ok {
 		return
 	}
@@ -344,7 +348,6 @@ func (s *AdminSite) add(w http.ResponseWriter, r *http.Request, e *entry) {
 		forbidden(w)
 		return
 	}
-	hooks := e.admin.hooks
 	if hooks != nil && hooks.allowAdd != nil && !hooks.allowAdd(s, w, r, e) {
 		return
 	}

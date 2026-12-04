@@ -2300,6 +2300,12 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - INTERNAL_IPS (`conf.Settings.InternalIPs`): the mail subject says
   "internal IP" for these peers, and the debug context processor sets
   `debug` for them.
+- `middleware.SensitivePostParameters` and `middleware.MarkSensitivePost`
+  (Django's sensitive_post_parameters): without `Debug`, the mailed error
+  report and the technical 500 page hide the marked POST values, or all of
+  them. The auth login, password change and password reset confirm views
+  and the admin's login, add user and change password pages hide all POST
+  values.
 
 ### Changed
 
