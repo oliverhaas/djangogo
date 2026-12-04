@@ -234,6 +234,38 @@ func isDateOnlySpecifier(ch rune) bool {
 	}
 }
 
+// isTimeSpecifier reports whether ch is a format character of Django's
+// TimeFormat, which needs a time of day or a zone.
+func isTimeSpecifier(ch rune) bool {
+	switch ch {
+	case 'a', 'A', 'e', 'f', 'g', 'G', 'h', 'H', 'i', 'O', 'P', 's', 'T', 'u', 'Z':
+		return true
+	default:
+		return false
+	}
+}
+
+// checkDateFormat returns Django's error for the format of a date without a
+// time when the format holds a time specifier. Django raises it rather than
+// print the time of midnight.
+func checkDateFormat(format string) error {
+	if named, ok := namedDateFormats[format]; ok {
+		format = named
+	}
+	escaped := false
+	for _, ch := range format {
+		switch {
+		case escaped:
+			escaped = false
+		case ch == '\\':
+			escaped = true
+		case isTimeSpecifier(ch):
+			return fmt.Errorf("The format for date objects may not contain time-related format specifiers (found '%c').", ch) //nolint:revive,staticcheck // The texts are Django's messages.
+		}
+	}
+	return nil
+}
+
 // isZoneSpecifier reports whether ch formats timezone information.
 func isZoneSpecifier(ch rune) bool {
 	switch ch {
@@ -450,7 +482,8 @@ func writeDateChar(b *strings.Builder, t time.Time, ch rune) {
 }
 
 // filterDate implements Django's date filter for time.Time, orm.Date, and
-// orm.Time values. Non-temporal values return an empty string.
+// orm.Time values. Non-temporal values return an empty string. A time
+// specifier in the format of an orm.Date is an error, as in Django.
 func filterDate(in, param *pongo2.Value) (*pongo2.Value, *pongo2.Error) {
 	t, hasDate, hasTime, hasZone, ok := asDateOrTime(in)
 	if !ok {
@@ -459,6 +492,11 @@ func filterDate(in, param *pongo2.Value) (*pongo2.Value, *pongo2.Error) {
 	format := "DATE_FORMAT"
 	if !param.IsNil() && param.String() != "" {
 		format = param.String()
+	}
+	if hasDate && !hasTime {
+		if err := checkDateFormat(format); err != nil {
+			return nil, filterError("date", err)
+		}
 	}
 	return pongo2.AsValue(formatDateOpts(t, format, hasDate, hasTime, hasZone)), nil
 }

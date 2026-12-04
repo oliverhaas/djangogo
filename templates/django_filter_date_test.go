@@ -31,7 +31,9 @@ func TestDate(t *testing.T) {
 		{name: "test_date05", src: `{{ d|date:"o" }}`, ctx: map[string]any{"d": time.Date(2010, 1, 3, 0, 0, 0, 0, time.UTC)}, want: "2009"},
 		{name: "test_date06", src: `{{ d|date:"e" }}`, ctx: map[string]any{"d": time.Date(2009, 3, 12, 0, 0, 0, 0, time.FixedZone("+0030", 30*60))}, want: "+0030"},
 		{name: "test_date07", src: `{{ d|date:"e" }}`, ctx: map[string]any{"d": time.Date(2009, 3, 12, 0, 0, 0, 0, time.UTC)}, want: "", skip: "a time.Time always has a zone; Django's naive datetime has none, see fidelity/divergences.md"},
-		{name: "test_date07_orm_date", src: `{{ d|date:"e" }}`, ctx: map[string]any{"d": orm.NewDate(2009, 3, 12)}, want: ""},
+		// A date has no zone, and "e" is a time specifier, which Django's
+		// dateformat refuses for a date.
+		{name: "test_date07_orm_date", src: `{{ d|date:"e" }}`, ctx: map[string]any{"d": orm.NewDate(2009, 3, 12)}, wantErr: true},
 		{name: "test_date08", src: `{{ t|date:"H:i" }}`, ctx: map[string]any{"t": orm.NewTime(0, 1, 0, 0)}, want: "00:01"},
 		{name: "test_date09", src: `{{ t|date:"H:i" }}`, ctx: map[string]any{"t": orm.NewTime(0, 0, 0, 0)}, want: "00:00"},
 	})

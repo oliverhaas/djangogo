@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/flosch/pongo2/v6"
+
 	"github.com/oliverhaas/djangogo/orm"
 	"github.com/oliverhaas/djangogo/timezone"
 )
@@ -337,4 +339,16 @@ func TestDateFormatTwelveHourFormat(t *testing.T) {
 // No Go counterpart: tests/utils_tests/test_dateformat.py::DateFormatTests.test_naive_ambiguous_datetime: a Go time always has an offset; there is no ambiguous naive datetime
 // No Go counterpart: tests/utils_tests/test_dateformat.py::DateFormatTests.test_e_format_with_time_zone_with_unimplemented_tzname: a Python tzinfo without tzname; a Go location always has a zone name
 // No Go counterpart: tests/utils_tests/test_dateformat.py::DateFormatTests.test_r_format_with_non_en_locale: translations are out of scope; "r" is always English
-// TODO-PORT: tests/utils_tests/test_dateformat.py::DateFormatTests.test_invalid_time_format_specifiers: the date filter formats the time specifiers of a date at midnight; Django raises TypeError
+// Ported from Django: tests/utils_tests/test_dateformat.py::DateFormatTests.test_invalid_time_format_specifiers
+//
+// Go: the error comes from the date filter, where a date is formatted.
+func TestDateFormatInvalidTimeFormatSpecifiers(t *testing.T) {
+	myBirthday := pongo2.AsValue(orm.NewDate(1984, 8, 7))
+	for _, specifier := range []string{"a", "A", "f", "g", "G", "h", "H", "i", "P", "s", "u"} {
+		want := "The format for date objects may not contain time-related format specifiers (found '" + specifier + "')."
+		_, err := filterDate(myBirthday, pongo2.AsValue(specifier))
+		if err == nil || err.OrigError == nil || err.OrigError.Error() != want {
+			t.Errorf("%s: error = %v, want %q", specifier, err, want)
+		}
+	}
+}

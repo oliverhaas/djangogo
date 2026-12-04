@@ -368,6 +368,10 @@ func filterNaturalday(in, param *pongo2.Value) (*pongo2.Value, *pongo2.Error) {
 	if !param.IsNil() && param.String() != "" {
 		format = param.String()
 	}
+	// Django formats the day as a date, so a time specifier is an error.
+	if err := checkDateFormat(format); err != nil {
+		return nil, filterError("naturalday", err)
+	}
 	return pongo2.AsValue(formatDateOpts(day, format, true, false, false)), nil
 }
 
