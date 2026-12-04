@@ -2408,6 +2408,18 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - `djangotest.CaptureOnCommitCallbacks` with the `Execute` option, Django's
   `captureOnCommitCallbacks`, and `orm.(*DB).PendingOnCommit`, the callbacks
   that wait for the transaction of a context.
+- Hashed static files with a manifest, Django's `ManifestStaticFilesStorage`.
+  Set `STATICFILES_STORAGE=manifest` (`conf.Settings.StaticFilesStorage`):
+  `collectstatic` then writes hashed copies and `staticfiles.json` unless
+  `--no-post-process` is given, and `{% static %}` writes the hashed names
+  when DEBUG is off. CSS `url()` and `@import`, source map comments and,
+  with `staticfiles.JSModulePatterns`, JavaScript module imports point to the
+  hashed names. `staticfiles.Manifest` and `NewManifest` do the same outside
+  the command, and `Application.StaticManifest` holds the loaded manifest.
+- `staticfiles.CollectOptions.FileMode`, `DirMode` and `ErrOut`, and
+  `CollectResult.PostProcessed` with ", N post-processed" in the summary.
+- `templates.SetStaticURLFunc`, `StaticURL` and `StaticURLFunc` let
+  `{% static %}` resolve names through a storage.
 
 ### Changed
 
@@ -2880,6 +2892,13 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - `djangotest.AssertTemplateUsed` and `AssertTemplateNotUsed` stop the test
   on a response that no `Client` fetched, as Django raises. Before, they
   checked an empty list of templates, so `AssertTemplateNotUsed` passed.
+- `collectstatic` gives the copies the mode of `FILE_UPLOAD_PERMISSIONS`
+  (default 0o644) and new directories that of
+  `FILE_UPLOAD_DIRECTORY_PERMISSIONS`, as Django's `FileSystemStorage` does.
+  Post-processing failures go to stderr.
+- `{% static %}` fails the render when the storage cannot resolve the name,
+  for example a name that a strict manifest lacks, as Django raises
+  `ValueError`.
 
 ### Fixed
 
