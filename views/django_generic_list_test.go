@@ -374,7 +374,7 @@ func TestListViewExplicitlyOrdered(t *testing.T) {
 	eachGenericDB(t, func(t *testing.T, db *orm.DB, _ genericData) {
 		create(t, db, &Book{
 			Name: "Zebras for Dummies", Pages: 800,
-			Pubdate: time.Date(2006, 9, 1, 0, 0, 0, 0, time.UTC),
+			Pubdate: orm.NewDate(2006, time.September, 1),
 		})
 		sorted := views.ListView[Book]{DB: db, Engine: genericEngine(t), Ordering: []string{"name"}}
 		byPages := sorted

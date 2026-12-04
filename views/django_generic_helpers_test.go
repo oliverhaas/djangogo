@@ -35,13 +35,14 @@ type Author struct {
 }
 
 // Book is the Book model of Django's tests/generic_views/models.py, without
-// its many-to-many relation to Author, which no ported test reads.
+// its many-to-many relation to Author, which no ported test reads. Pubdate is
+// a date field, as in Django.
 type Book struct {
 	ID      int64
 	Name    string `orm:"max_length=255"`
 	Slug    string `orm:"max_length=50"`
 	Pages   int
-	Pubdate time.Time
+	Pubdate orm.Date
 }
 
 // Page is the Page model of Django's tests/generic_views/models.py.
@@ -51,10 +52,18 @@ type Page struct {
 	Template string `orm:"max_length=255"`
 }
 
+// BookSigning is the BookSigning model of Django's
+// tests/generic_views/models.py, the model of the date view tests with a
+// datetime field.
+type BookSigning struct {
+	ID        int64
+	EventDate time.Time
+}
+
 // genericModels returns the models under Django's app label, which makes the
 // default template names "generic_views/<model>_<suffix>.html".
 func genericModels() []any {
-	return []any{djangotest.App("generic_views", &Artist{}, &Author{}, &Book{}, &Page{})}
+	return []any{djangotest.App("generic_views", &Artist{}, &Author{}, &Book{}, &Page{}, &BookSigning{})}
 }
 
 // genericEngine returns an engine with the templates of Django's
@@ -82,6 +91,12 @@ func genericEngine(t *testing.T) *templates.Engine {
 		"generic_views/author_form.html":           "A form: {{ form }}",
 		"generic_views/artist_form.html":           "A form: {{ form }}",
 		"generic_views/form.html":                  "A generic form: {{ form }}",
+		"generic_views/book_archive.html":          "Archive of books from {{ date_list }}. {{ object_list|length }} books found.\n",
+		"generic_views/book_archive_year.html":     "Archive of books from {{ year }}. {{ object_list|length }} books found.\n",
+		"generic_views/book_archive_month.html":    "Books in {{ month }}.\n",
+		"generic_views/book_archive_week.html":     "Archive for {{ week }}.\n",
+		"generic_views/book_archive_day.html":      "Archive for {{ day }}. Previous day is {{ previous_day }}\n",
+		"generic_views/book_detail.html":           "This is {{ book }}.\n",
 	})
 }
 
@@ -111,11 +126,11 @@ func genericFixture(t *testing.T, db *orm.DB) genericData {
 		author2: Author{Name: "Scott Rosenberg", Slug: "scott-rosenberg"},
 		book1: Book{
 			Name: "2066", Slug: "2066", Pages: 800,
-			Pubdate: time.Date(2008, 10, 1, 0, 0, 0, 0, time.UTC),
+			Pubdate: orm.NewDate(2008, time.October, 1),
 		},
 		book2: Book{
 			Name: "Dreaming in Code", Slug: "dreaming-in-code", Pages: 300,
-			Pubdate: time.Date(2006, 5, 1, 0, 0, 0, 0, time.UTC),
+			Pubdate: orm.NewDate(2006, time.May, 1),
 		},
 		page1: Page{Content: "I was once bitten by a moose.", Template: "generic_views/page_template.html"},
 	}

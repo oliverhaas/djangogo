@@ -100,6 +100,22 @@
 //	DeleteView[T] confirmation page on GET, delete and redirect on POST and
 //	              DELETE, default template <app>/<model>_confirm_delete.html
 //
+// The date views list the objects of T by a date or datetime field
+// (DateField). Their default templates are <app>/<model> with the suffix in
+// brackets:
+//
+//	ArchiveIndexView[T] the latest objects and the years with objects
+//	                    (_archive)
+//	YearArchiveView[T]  the months of a year with objects, the objects with
+//	                    MakeObjectList (_archive_year)
+//	MonthArchiveView[T] the objects of a month and its days with objects
+//	                    (_archive_month)
+//	WeekArchiveView[T]  the objects of a week (_archive_week)
+//	DayArchiveView[T]   the objects of a day (_archive_day)
+//	TodayArchiveView[T] the objects of today (_archive_day)
+//	DateDetailView[T]   one object, looked up as by DetailView among the
+//	                    objects of a day (_detail)
+//
 // The fields, by Django attribute or method:
 //
 //	template_name, template_name_suffix   TemplateName, TemplateNameSuffix
@@ -108,7 +124,14 @@
 //	context_object_name                   ContextObjectName
 //	model                                 the type parameter T and DB
 //	queryset, ordering                    Queryset, Ordering
-//	allow_empty                           AllowEmpty (a *bool, nil means true)
+//	allow_empty                           AllowEmpty (a *bool, nil means true;
+//	                                      a bool, false by default, in the
+//	                                      date views)
+//	date_field, allow_future              DateField, AllowFuture
+//	year, month, week, day                Year, Month, Week, Day
+//	year_format, month_format             YearFormat, MonthFormat
+//	week_format, day_format               WeekFormat, DayFormat
+//	date_list_period, make_object_list    DateListPeriod, MakeObjectList
 //	paginate_by, paginate_orphans         PaginateBy, PaginateOrphans
 //	page_kwarg                            PageKwarg
 //	pk_url_kwarg, slug_url_kwarg          PKURLKwarg, SlugURLKwarg
@@ -153,7 +176,7 @@
 // so the view needs messages.Middleware.
 //
 // The keyword arguments of a Django URL are the path values of the route
-// pattern ({pk}, {slug}, {page}), and they are strings. Mount a generic view
+// pattern ({pk}, {slug}, {page}, {year}), and they are strings. Mount a generic view
 // on a pattern without a method ("/posts/{pk}/", not "GET /posts/{pk}/"),
 // because the view answers the other methods itself. Lookups and placeholders
 // use the column names of the model. A {name} placeholder in RedirectView.URL
