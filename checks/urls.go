@@ -17,7 +17,7 @@ func checkURLNamespacesUnique(ctx *Context) []Message {
 
 // urlWarnings turns the warnings of a router into messages.
 func urlWarnings(warnings []urls.CheckWarning) []Message {
-	var messages []Message
+	messages := make([]Message, 0, len(warnings))
 	for _, w := range warnings {
 		messages = append(messages, Warning(w.Msg, ID(w.ID)))
 	}

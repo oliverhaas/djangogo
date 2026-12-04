@@ -310,8 +310,9 @@ func TestURLConfigNonUniqueNamespaces(t *testing.T) {
 		urls.IncludeApp("app-some-url-2/", "app", "app-1", urls.Path("x/", lambdaView, "")),
 	)...)
 
-	var want []checks.Message
-	for _, namespace := range []string{"app-ns1", "app-1"} {
+	namespaces := []string{"app-ns1", "app-1"}
+	want := make([]checks.Message, 0, len(namespaces))
+	for _, namespace := range namespaces {
 		want = append(want, checks.Warning(fmt.Sprintf(
 			"URL namespace '%s' isn't unique. You may not be able to reverse "+
 				"all URLs in this namespace", namespace), checks.ID("urls.W005")))

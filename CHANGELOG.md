@@ -2476,6 +2476,18 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   a site does.
 - The admin checks `admin.E114`, a `FieldFilter` in `ListFilter` without a
   field, and `admin.E115`, a `FieldFilter` with an unknown kind.
+- Color styles for the management commands: every command takes
+  `--no-color` and `--force-color`, and `manage.Base.Style`,
+  `Base.WriteOut` and `Base.WriteErr` style the output with the palette of
+  `DJANGO_COLORS` when it goes to a terminal. `manage.ColorStyle`,
+  `MakeStyle`, `NoStyle`, `Colorize` and `ParseColorSetting` are Django's
+  `color_style`, `make_style`, `no_style`, `colorize` and
+  `parse_color_setting`.
+- `runserver` colors the request log by status, as Django's
+  `ServerFormatter` does (`middleware.RequestLogOptions.Style`).
+- `check` runs Django's URL checks `urls.W001`, `W002`, `W003`, `W005`,
+  `W010` and `2_0.W001` on the routes of the application
+  (`checks.Context.URLs`, `urls.Router.Check` and `CheckNamespaces`).
 
 ### Changed
 
@@ -2986,6 +2998,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   time.
 - `sqlsequencereset` for an app without models prints "No sequences
   found." to stderr, as Django does for an app with an empty models module.
+- The help and usage of every command list `--no-color` and
+  `--force-color`. A command leaves them out of its help with
+  `SuppressedBaseArguments`.
 
 ### Fixed
 
