@@ -14,21 +14,29 @@ import (
 // returns a *Page; a caller that needs another page type wraps it.
 
 // No Go counterpart: tests/pagination/tests.py::PaginationTests.test_paginator_async,
-// test_invalid_apage_number_async, test_paginate_misc_classes_async,
-// test_acount_does_not_silence_attribute_error_async,
-// test_acount_does_not_silence_type_error_async, test_page_indexes_async,
-// test_page_sequence_async, test_get_page_hook_async, test_aget_page_async,
-// test_aget_page_empty_object_list_async,
-// test_aget_page_empty_obj_list_and_allow_empty_first_page_false_async,
-// test_paginator_iteration_async, test_aget_elided_page_range_async,
-// ModelPaginationTests.test_first_page_async, test_last_page_async,
-// test_page_getitem_async,
-// test_paginating_unordered_queryset_raises_warning_async,
-// test_paginating_empty_queryset_does_not_warn_async,
-// test_paginating_unordered_object_list_raises_warning_async,
-// test_async_page_object_list_raises_type_error_before_await,
-// test_async_page_aiteration and test_aget_object_list test AsyncPaginator.
-// The async ORM is out of scope; the methods of a Paginator take a context.
+// tests/pagination/tests.py::PaginationTests.test_invalid_apage_number_async,
+// tests/pagination/tests.py::PaginationTests.test_paginate_misc_classes_async,
+// tests/pagination/tests.py::PaginationTests.test_acount_does_not_silence_attribute_error_async,
+// tests/pagination/tests.py::PaginationTests.test_acount_does_not_silence_type_error_async,
+// tests/pagination/tests.py::PaginationTests.test_page_indexes_async,
+// tests/pagination/tests.py::PaginationTests.test_page_sequence_async,
+// tests/pagination/tests.py::PaginationTests.test_get_page_hook_async,
+// tests/pagination/tests.py::PaginationTests.test_aget_page_async,
+// tests/pagination/tests.py::PaginationTests.test_aget_page_empty_object_list_async,
+// tests/pagination/tests.py::PaginationTests.test_aget_page_empty_obj_list_and_allow_empty_first_page_false_async,
+// tests/pagination/tests.py::PaginationTests.test_paginator_iteration_async,
+// tests/pagination/tests.py::PaginationTests.test_aget_elided_page_range_async,
+// tests/pagination/tests.py::ModelPaginationTests.test_first_page_async,
+// tests/pagination/tests.py::ModelPaginationTests.test_last_page_async,
+// tests/pagination/tests.py::ModelPaginationTests.test_page_getitem_async,
+// tests/pagination/tests.py::ModelPaginationTests.test_paginating_unordered_queryset_raises_warning_async,
+// tests/pagination/tests.py::ModelPaginationTests.test_paginating_empty_queryset_does_not_warn_async,
+// tests/pagination/tests.py::ModelPaginationTests.test_paginating_unordered_object_list_raises_warning_async,
+// tests/pagination/tests.py::ModelPaginationTests.test_async_page_object_list_raises_type_error_before_await,
+// tests/pagination/tests.py::ModelPaginationTests.test_async_page_aiteration,
+// tests/pagination/tests.py::ModelPaginationTests.test_aget_object_list:
+// these test AsyncPaginator. The async ORM is out of scope; the methods of a
+// Paginator take a context.
 
 // unorderedWarning is the message of Django's UnorderedObjectListWarning for
 // the object list named name.

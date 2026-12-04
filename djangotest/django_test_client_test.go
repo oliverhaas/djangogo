@@ -1330,9 +1330,8 @@ func TestRequestFactoryQueryParams(t *testing.T) {
 	}
 }
 
-// No Go counterpart: tests/test_client/tests.py::ClientTest.test_get_data_none,
-// ClientTest.test_post_data_none: url.Values holds strings, so there is no None
-// value to refuse.
+// No Go counterpart: tests/test_client/tests.py::ClientTest.test_get_data_none:
+// url.Values holds strings, so there is no None value to refuse.
 //
 // No Go counterpart: tests/test_client/tests.py::ClientTest.test_force_login_with_backend_missing_get_user:
 // GetUser is a method of the auth.Backend interface, so every backend has one.
@@ -1346,20 +1345,6 @@ func TestRequestFactoryQueryParams(t *testing.T) {
 // No Go counterpart: tests/test_client/tests.py::CustomTestClientTest.test_custom_test_client:
 // a Go test builds its own client; there is no client_class attribute.
 //
-// No Go counterpart: tests/test_client/tests.py::ClientTest.test_copy_response_async,
-// AsyncClientTest.test_response_resolver_match,
-// AsyncClientTest.test_response_resolver_match_middleware_urlconf,
-// AsyncClientTest.test_follow_double_redirect, AsyncClientTest.test_get_data,
-// AsyncClientTest.test_body_read_on_get_data, AsyncClientTest.test_redirect,
-// AsyncClientTest.test_follow_redirect, AsyncClientTest.test_post_data,
-// AsyncClientTest.test_query_params,
-// AsyncRequestFactoryTest.test_request_factory,
-// AsyncRequestFactoryTest.test_request_factory_data,
-// AsyncRequestFactoryTest.test_request_limited_read,
-// AsyncRequestFactoryTest.test_request_factory_sets_headers,
-// AsyncRequestFactoryTest.test_async_request_factory_default_headers,
-// AsyncRequestFactoryTest.test_request_factory_query_string,
-// AsyncRequestFactoryTest.test_request_factory_query_params,
-// AsyncRequestFactoryTest.test_cannot_use_data_and_query_params_together: async
-// views and clients are out of scope; a Go handler serves every request the same
-// way.
+// No Go counterpart: tests/test_client/tests.py::ClientTest.test_copy_response_async:
+// async clients are out of scope; the async client tests are listed in
+// django_test_client_rest_test.go.

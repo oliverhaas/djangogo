@@ -358,10 +358,12 @@ func (c *Client) send(method, path string, body []byte, contentType string, rc *
 	defer func() { _ = result.Body.Close() }()
 	c.storeCookies(result.Cookies())
 
-	// The response to a HEAD request has no body: net/http discards what the
-	// handler writes, and Django's test client does the same.
+	// The response to a HEAD request, and a response with a status of 1xx,
+	// 204 or 304, has no body: net/http discards what the handler writes, and
+	// Django's test client does the same (conditional_content_removal). The
+	// recorder keeps the bytes, so drop them here.
 	content := rec.Body.Bytes()
-	if method == http.MethodHead {
+	if method == http.MethodHead || !bodyAllowedForStatus(rec.Code) {
 		content = nil
 	}
 
@@ -530,6 +532,12 @@ func isRedirect(status int) bool {
 		return true
 	}
 	return false
+}
+
+// bodyAllowedForStatus reports whether a response with status carries a body
+// (RFC 9110, section 6.4.1).
+func bodyAllowedForStatus(status int) bool {
+	return status >= 200 && status != http.StatusNoContent && status != http.StatusNotModified
 }
 
 // resolveLocation resolves a Location header against the URL of the request
