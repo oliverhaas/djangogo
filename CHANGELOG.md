@@ -2472,6 +2472,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   with `CookieDomain` reads the port from the X-Forwarded-Port header. The
   application sets it from `Settings.UseXForwardedPort`, as Django does
   under `USE_X_FORWARDED_PORT`.
+- `AdminSite.String` returns `AdminSite(name='admin')`, as Django's repr of
+  a site does.
+- The admin checks `admin.E114`, a `FieldFilter` in `ListFilter` without a
+  field, and `admin.E115`, a `FieldFilter` with an unknown kind.
 
 ### Changed
 
@@ -2980,6 +2984,8 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - `pluralize` treats an `orm.Decimal` as a number, `floatformat` returns a
   value with more than 200 digits unchanged, and `wordwrap` runs in linear
   time.
+- `sqlsequencereset` for an app without models prints "No sequences
+  found." to stderr, as Django does for an app with an empty models module.
 
 ### Fixed
 
