@@ -748,7 +748,7 @@ func TestMultipleDatabaseRouterUnknownDatabase(t *testing.T) {
 // error, as it most likely has a method with a wrong signature.
 func TestMultipleDatabaseRouterWithoutMethods(t *testing.T) {
 	_, err := orm.NewConnectionRouter(mdbTestRouter{}, struct{}{})
-	const msg = "orm: router 1 (struct {}) has none of the methods DBForRead, DBForWrite and AllowMigrate"
+	const msg = "orm: router 1 (struct {}) has none of the methods DBForRead, DBForWrite, AllowRelation and AllowMigrate"
 	if err == nil || err.Error() != msg {
 		t.Errorf("NewConnectionRouter error = %v, want %q", err, msg)
 	}

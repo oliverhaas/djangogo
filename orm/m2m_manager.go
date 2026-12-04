@@ -435,11 +435,32 @@ func (m *ManyManager[T]) Add(ctx context.Context, objs ...*T) error {
 	return m.AddWith(ctx, objs)
 }
 
+// allowRelation asks the routers of the database whether each of objs can
+// be related to the owner, as Django's ManyRelatedManager asks
+// router.allow_relation with the object first.
+func (m *ManyManager[T]) allowRelation(objs []*T) error {
+	router := m.core.db.Router()
+	if len(router.Routers()) == 0 {
+		return nil
+	}
+	for _, obj := range objs {
+		if obj != nil && !router.AllowRelation(obj, m.core.ownerInstance, nil) {
+			return fmt.Errorf("orm: Cannot add \"<%s: %s>\": the current database router prevents this relation.", m.core.targetModel.Name(), Label(m.core.targetModel, obj)) //nolint:revive,staticcheck // Django's message names the databases, which a Go instance does not record.
+		}
+	}
+	return nil
+}
+
 // AddWith associates saved T instances with the owner, applying opts such as
-// ThroughDefaults for explicit through models.
+// ThroughDefaults for explicit through models. It returns an error when the
+// routers do not allow one of the relations; see
+// ConnectionRouter.AllowRelation.
 func (m *ManyManager[T]) AddWith(ctx context.Context, objs []*T, opts ...ManyOption) error {
 	if m.core.err != nil {
 		return m.core.err
+	}
+	if err := m.allowRelation(objs); err != nil {
+		return err
 	}
 	pks, err := extractObjKeys(m.core.targetModel, m.core.targetKey, m.core.targetFK, objs)
 	if err != nil {
@@ -487,6 +508,9 @@ func (m *ManyManager[T]) Clear(ctx context.Context) error {
 func (m *ManyManager[T]) Set(ctx context.Context, objs []*T, opts ...ManyOption) error {
 	if m.core.err != nil {
 		return m.core.err
+	}
+	if err := m.allowRelation(objs); err != nil {
+		return err
 	}
 	pks, err := extractObjKeys(m.core.targetModel, m.core.targetKey, m.core.targetFK, objs)
 	if err != nil {

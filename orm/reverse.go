@@ -568,13 +568,44 @@ func (m *RelatedManager[Child]) writeErr() error {
 	return m.keyErr
 }
 
-// Create sets obj's foreign key to the owner and inserts obj.
+// owner returns the owner of m, a pointer to it when the related manager
+// got one.
+func (m *RelatedManager[Child]) owner() any {
+	if m.ownerVal.CanAddr() {
+		return m.ownerVal.Addr().Interface()
+	}
+	return m.ownerVal.Interface()
+}
+
+// allowRelation asks the routers of the database whether each of objs can
+// hold the owner, as Django's assignment of the foreign key of an object
+// asks router.allow_relation with the owner first.
+func (m *RelatedManager[Child]) allowRelation(objs []*Child) error {
+	router := m.db.Router()
+	if len(router.Routers()) == 0 {
+		return nil
+	}
+	owner := m.owner()
+	for _, obj := range objs {
+		if obj != nil && !router.AllowRelation(owner, obj, nil) {
+			return fmt.Errorf("orm: Cannot assign \"<%s: %s>\": the current database router prevents this relation.", m.ownerModel.Name(), Label(m.ownerModel, owner)) //nolint:revive,staticcheck // The texts are Django's messages.
+		}
+	}
+	return nil
+}
+
+// Create sets obj's foreign key to the owner and inserts obj. It returns an
+// error when the routers do not allow the relation; see
+// ConnectionRouter.AllowRelation.
 func (m *RelatedManager[Child]) Create(ctx context.Context, obj *Child) error {
 	if err := m.writeErr(); err != nil {
 		return err
 	}
 	if obj == nil {
 		return fmt.Errorf("orm: related Create requires a non-nil object")
+	}
+	if err := m.allowRelation([]*Child{obj}); err != nil {
+		return err
 	}
 	elem := reflect.ValueOf(obj).Elem()
 	if m.ownerPtr.IsValid() {
@@ -623,13 +654,17 @@ func (m *RelatedManager[Child]) ownerArgs(args []any) []any {
 
 // Add associates saved Child objects with the owner in a single UPDATE, like
 // Django's RelatedManager.add(bulk=True). Passing an unsaved object (zero
-// primary key) returns an error; use AddSave or save the object first.
+// primary key) returns an error; use AddSave or save the object first. So
+// does an object that the routers do not allow to hold the owner.
 func (m *RelatedManager[Child]) Add(ctx context.Context, objs ...*Child) error {
 	if err := m.writeErr(); err != nil {
 		return err
 	}
 	if len(objs) == 0 {
 		return nil
+	}
+	if err := m.allowRelation(objs); err != nil {
+		return err
 	}
 	pks, err := collectSavedPKs(m.rev.Source, objs)
 	if err != nil {
@@ -653,8 +688,12 @@ func (m *RelatedManager[Child]) Add(ctx context.Context, objs ...*Child) error {
 
 // AddSave associates each Child object with the owner and saves it
 // individually, allowing unsaved objects (Django's add(..., bulk=False)).
+// It saves none when the routers do not allow one of the relations.
 func (m *RelatedManager[Child]) AddSave(ctx context.Context, objs ...*Child) error {
 	if err := m.writeErr(); err != nil {
+		return err
+	}
+	if err := m.allowRelation(objs); err != nil {
 		return err
 	}
 	for _, obj := range objs {
@@ -821,6 +860,9 @@ func (m *RelatedManager[Child]) detach(ctx context.Context, qs *QuerySet[Child],
 // key set to NULL, and an added object goes through AddSave.
 func (m *RelatedManager[Child]) Set(ctx context.Context, objs []*Child, opts ...ManyOption) error {
 	if err := m.writeErr(); err != nil {
+		return err
+	}
+	if err := m.allowRelation(objs); err != nil {
 		return err
 	}
 	cfg := parseManyConfig(opts)

@@ -32,6 +32,15 @@ type MigrateRouter interface {
 	AllowMigrate(db, app string, hints Hints) (allow, ok bool)
 }
 
+// RelationRouter decides whether obj1 and obj2 can be related, Django's
+// allow_relation. The related managers ask it before they link two objects:
+// RelatedSet with the owner as obj1, as Django's foreign key assignment
+// does, and Many with the added object as obj1. ok false leaves the choice
+// to the next router, as Django's None does.
+type RelationRouter interface {
+	AllowRelation(obj1, obj2 any, hints Hints) (allow, ok bool)
+}
+
 // ConnectionRouter asks the routers of a project in order, Django's
 // ConnectionRouter. A nil *ConnectionRouter has no routers.
 type ConnectionRouter struct {
@@ -39,17 +48,18 @@ type ConnectionRouter struct {
 }
 
 // NewConnectionRouter returns a ConnectionRouter that asks routers in
-// order. Each router implements one or more of ReadRouter, WriteRouter and
-// MigrateRouter. Django skips a router without the method it asks for; a
-// router with none of the methods is an error here, as it most likely has a
-// method with a wrong name or signature.
+// order. Each router implements one or more of ReadRouter, WriteRouter,
+// RelationRouter and MigrateRouter. Django skips a router without the
+// method it asks for; a router with none of the methods is an error here,
+// as it most likely has a method with a wrong name or signature.
 func NewConnectionRouter(routers ...any) (*ConnectionRouter, error) {
 	for i, r := range routers {
 		_, read := r.(ReadRouter)
 		_, write := r.(WriteRouter)
+		_, relation := r.(RelationRouter)
 		_, migrate := r.(MigrateRouter)
-		if !read && !write && !migrate {
-			return nil, fmt.Errorf("orm: router %d (%T) has none of the methods DBForRead, DBForWrite and AllowMigrate", i, r)
+		if !read && !write && !relation && !migrate {
+			return nil, fmt.Errorf("orm: router %d (%T) has none of the methods DBForRead, DBForWrite, AllowRelation and AllowMigrate", i, r)
 		}
 	}
 	return &ConnectionRouter{routers: routers}, nil
@@ -87,6 +97,21 @@ func (r *ConnectionRouter) DBForWrite(m *Model, hints Hints) string {
 		}
 	}
 	return DefaultAlias
+}
+
+// AllowRelation reports whether obj1 and obj2 can be related: the answer of
+// the first RelationRouter with an opinion, or true. Django falls back to
+// whether both objects came from the same database. A Go instance does not
+// record the database it came from, so the fallback allows the relation.
+func (r *ConnectionRouter) AllowRelation(obj1, obj2 any, hints Hints) bool {
+	for _, router := range r.Routers() {
+		if rr, ok := router.(RelationRouter); ok {
+			if allow, ok := rr.AllowRelation(obj1, obj2, hints); ok {
+				return allow
+			}
+		}
+	}
+	return true
 }
 
 // AllowMigrate reports whether a migration operation of app runs on the

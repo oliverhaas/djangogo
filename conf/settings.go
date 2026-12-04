@@ -80,7 +80,8 @@ type Settings struct {
 	Databases map[string]Database
 	// DatabaseRouters lists the database routers in the order they are asked
 	// (DATABASE_ROUTERS). Each value implements one or more of
-	// orm.ReadRouter, orm.WriteRouter and orm.MigrateRouter.
+	// orm.ReadRouter, orm.WriteRouter, orm.RelationRouter and
+	// orm.MigrateRouter.
 	DatabaseRouters []any
 	// AbsoluteURLOverrides maps the lowercase label of a model, such as
 	// "auth.user", to the function that returns the URL of an instance
