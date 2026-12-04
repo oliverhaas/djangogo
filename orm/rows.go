@@ -18,6 +18,17 @@ func LabeledRows(ctx context.Context, db *DB, m *Model) ([][2]string, error) {
 // m, with the value of the field key. Call it after the rows are closed: a
 // ContextLabeler may query the database on the same connection.
 func labelRows(ctx context.Context, db *DB, m *Model, key *Field, objs []reflect.Value) ([][2]string, error) {
+	if len(objs) > 1 && m.goType != nil {
+		if p, ok := reflect.New(m.goType).Interface().(LabelPreparer); ok {
+			rows := make([]any, len(objs))
+			for i, obj := range objs {
+				rows[i] = obj.Interface()
+			}
+			if err := p.PrepareLabels(ctx, db, rows); err != nil {
+				return nil, fmt.Errorf("orm: labeled rows %s: %w", m.Name(), err)
+			}
+		}
+	}
 	out := make([][2]string, 0, len(objs))
 	for _, obj := range objs {
 		label, err := LabelContext(ctx, db, m, obj.Interface())

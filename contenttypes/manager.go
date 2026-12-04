@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"weak"
@@ -249,6 +250,39 @@ func GetForID(ctx context.Context, db *orm.DB, id int64) (ContentType, error) {
 	}
 	c.addID(ct)
 	return ct, nil
+}
+
+// GetForIDs returns the content types with the given primary keys, keyed by
+// id. The ids missing from the cache are read with one query, and the rows
+// go to the cache of GetForID, so that a loop of GetForID calls that follows
+// runs no query. Like GetForID it never creates a row: an unknown id is left
+// out of the result.
+func GetForIDs(ctx context.Context, db *orm.DB, ids []int64) (map[int64]ContentType, error) {
+	c := cacheFor(db)
+	out := make(map[int64]ContentType, len(ids))
+	var missing []int64
+	for _, id := range ids {
+		if _, done := out[id]; done || slices.Contains(missing, id) {
+			continue
+		}
+		if ct, ok := c.getID(id); ok {
+			out[id] = ct
+			continue
+		}
+		missing = append(missing, id)
+	}
+	if len(missing) == 0 {
+		return out, nil
+	}
+	cts, err := orm.Query[ContentType](db).Filter("id__in", missing).All(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("contenttypes: content types %v: %w", missing, err)
+	}
+	for _, ct := range cts {
+		c.addID(ct)
+		out[ct.ID] = ct
+	}
+	return out, nil
 }
 
 // GetByNaturalKey returns the content type with the given app label and model

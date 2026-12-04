@@ -167,6 +167,22 @@ func (p Permission) Label(ctx context.Context, db *orm.DB) (string, error) {
 	return ct.String() + " | " + p.Name, nil
 }
 
+// PrepareLabels reads the content types of perms, pointers to Permission, in
+// one query, so that Label finds them in the cache: the options of the
+// permission fields of the forms and the admin cost one query for all
+// content types, as Django's UserAdmin and GroupAdmin read them with
+// select_related("content_type"). See orm.LabelPreparer.
+func (Permission) PrepareLabels(ctx context.Context, db *orm.DB, perms []any) error {
+	ids := make([]int64, 0, len(perms))
+	for _, row := range perms {
+		if p, ok := row.(*Permission); ok {
+			ids = append(ids, p.ContentTypeID)
+		}
+	}
+	_, err := contenttypes.GetForIDs(ctx, db, ids)
+	return err
+}
+
 // UserPermStr returns the permission in the form HasPerm takes,
 // "<app_label>.<codename>" (Django's user_perm_str).
 func (p Permission) UserPermStr(ctx context.Context, db *orm.DB) (string, error) {

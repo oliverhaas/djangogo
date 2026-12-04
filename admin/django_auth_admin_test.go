@@ -600,9 +600,65 @@ func TestGroupAdminPermissionLabels(t *testing.T) {
 	})
 }
 
-// FIXME-PORT: test_group_permission_performance counts the queries of the
-// change page, which differ in the Go admin.
-//
+// contentTypeReads returns the number of queries that read the content type
+// table.
+func contentTypeReads(queries []djangotest.CapturedQuery) int {
+	n := 0
+	for _, q := range queries {
+		if strings.Contains(q.SQL, `FROM "django_content_type"`) {
+			n++
+		}
+	}
+	return n
+}
+
+// Ported from Django: tests/admin_views/tests.py::UserAdminTest.test_user_permission_performance
+// Go: Django counts all 8 queries of the request. The Go request runs other
+// ones (the session is a signed cookie, and the change form reads its
+// options in its own way), so the test counts the queries that read content
+// types: one for the labels of all permission options, where Django joins
+// the content types with select_related("content_type").
+func TestUserAdminUserPermissionPerformance(t *testing.T) {
+	djangotest.EachDB(t, adminViewsModels(), func(t *testing.T, db *orm.DB) {
+		env := userAdminTestEnv(t, db)
+		users, err := orm.Query[auth.User](db).All(context.Background())
+		if err != nil {
+			t.Fatalf("All users: %v", err)
+		}
+		u := users[0]
+
+		// Don't depend on a warm cache, see #17377.
+		contenttypes.ClearCache(db)
+
+		qc := djangotest.CaptureQueries(db)
+		resp := env.client.Get(mustReverse(t, env.router, "admin:auth_user_change", u.ID))
+		qc.Stop()
+		djangotest.AssertStatus(t, resp, http.StatusOK)
+		djangotest.AssertEqual(t, contentTypeReads(qc.Queries()), 1)
+	})
+}
+
+// Ported from Django: tests/admin_views/tests.py::GroupAdminTest.test_group_permission_performance
+// Go: Django counts all 6 queries of the request; the test counts the ones
+// that read content types, as test_user_permission_performance does.
+func TestGroupAdminGroupPermissionPerformance(t *testing.T) {
+	djangotest.EachDB(t, adminViewsModels(), func(t *testing.T, db *orm.DB) {
+		super := createTestUser(t, db, "super", "secret", true, true)
+		env := newAdminTestEnv(t, db, registerBasicAdminModels(db))
+		env.client.ForceLogin(super)
+		g := mustCreate(t, db, &auth.Group{Name: "test_group"})
+
+		// Ensure no queries are skipped due to cached content type for Group.
+		contenttypes.ClearCache(db)
+
+		qc := djangotest.CaptureQueries(db)
+		resp := env.client.Get(mustReverse(t, env.router, "admin:auth_group_change", g.ID))
+		qc.Stop()
+		djangotest.AssertStatus(t, resp, http.StatusOK)
+		djangotest.AssertEqual(t, contentTypeReads(qc.Queries()), 1)
+	})
+}
+
 // Ported from Django: tests/admin_views/tests.py::GroupAdminTest.test_save_button
 func TestGroupAdminSaveButton(t *testing.T) {
 	djangotest.EachDB(t, adminViewsModels(), func(t *testing.T, db *orm.DB) {

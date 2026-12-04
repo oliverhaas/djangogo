@@ -492,8 +492,6 @@ func TestPwdChangeCustomTemplate(t *testing.T) {
 // No Go counterpart: tests/admin_views/test_nav_sidebar.py::AdminSidebarTests.test_sidebar_aria_current_page_missing_without_request_context_processor: the Go template engine always adds the request processor
 // No Go counterpart: tests/admin_views/test_nav_sidebar.py::AdminSidebarTests.test_included_app_list_template_context_fully_set: assertNoLogs on the template variable resolution of DTL
 // No Go counterpart: tests/admin_views/tests.py::TestCustomChangeList.test_custom_changelist: get_changelist returns a ChangeList subclass, and the Go changelist is an unexported type with no methods to override; ModelAdmin.GetQueryset and GetQuerysetFilter restrict its rows
-// TODO-PORT: tests/admin_views/tests.py::UserAdminTest.test_user_permission_performance: with a cold content type cache, the options of the permission fields run one contenttypes.GetForID query per content type (Permission.Label through orm's labelRows); Django reads them with select_related("content_type"). The fix needs a batch hook in orm's labelRows that loads the content types of all rows in one query
-// TODO-PORT: tests/admin_views/tests.py::GroupAdminTest.test_group_permission_performance: the same one query per content type as test_user_permission_performance
 // No Go counterpart: tests/admin_views/tests.py::AdminViewBasicTest.test_render_views_no_subtitle: assertNoLogs on DTL variable resolution; the Go engine logs no missing variables
 // No Go counterpart: tests/admin_views/tests.py::AdminViewBasicTest.test_render_delete_selected_confirmation_no_subtitle: assertNoLogs on DTL variable resolution; the Go engine logs no missing variables
 

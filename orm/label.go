@@ -34,6 +34,17 @@ type ContextLabeler interface {
 	Label(ctx context.Context, db *DB) (string, error)
 }
 
+// LabelPreparer is the interface a ContextLabeler model implements when the
+// labels of many of its rows can share their queries. Before the (key, label)
+// rows of LabeledRows and its relatives label the rows one at a time, they
+// pass all of them to PrepareLabels, which reads what the labels need with
+// one query and caches it: the options of a relation field then cost one
+// query per related table, as Django's select_related gives them, and not
+// one per row. rows holds a pointer to each instance.
+type LabelPreparer interface {
+	PrepareLabels(ctx context.Context, db *DB, rows []any) error
+}
+
 // LabelContext returns the label of a model instance as Label does, from its
 // ContextLabeler when it has one.
 func LabelContext(ctx context.Context, db *DB, m *Model, instance any) (string, error) {
