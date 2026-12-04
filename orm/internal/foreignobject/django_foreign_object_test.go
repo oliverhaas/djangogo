@@ -56,7 +56,7 @@ func assertFieldError(t *testing.T, err error, want string) {
 	}
 }
 
-// TODO-PORT: tests/foreign_object/tests.py::MultiColumnFKTests.test_foreign_key_raises_informative_does_not_exist: FK.Fetch of an unset key reports "Article matching query does not exist."; Django's "ArticleTranslation has no article" needs the owner model and the field name, which orm.FK does not keep.
+// TODO-PORT: tests/foreign_object/tests.py::MultiColumnFKTests.test_foreign_key_raises_informative_does_not_exist: FK.Fetch of an unset key reports "Article matching query does not exist."; Django's "ArticleTranslation has no article" comes from the descriptor of the field, which knows its owner model and name. FK.Fetch is a method of the FK value alone, and on ArticleTranslation{}, which the code built and never saved, nothing links the FK to its owner: the ORM records such data on an FK only when it loads or saves the row, as with the key field of to_field. The message needs an owner-aware forward accessor (owner, field name), which Go does not have.
 
 // Ported from Django: tests/foreign_object/tests.py::MultiColumnFKTests.test_foreign_key_related_query_name
 func TestForeignKeyRelatedQueryName(t *testing.T) {

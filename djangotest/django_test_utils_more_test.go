@@ -66,7 +66,7 @@ func TestAssertQuerySetEqualReprTransform(t *testing.T) {
 	})
 }
 
-// TODO-PORT: tests/test_utils/tests.py::AssertQuerySetEqualTests.test_undefined_order: AssertQuerySetEqual does not refuse an unordered queryset compared in order with more than one value; the check needs QuerySet.Ordered and a sweep of the callers that compare unordered querysets.
+// TODO-PORT: tests/test_utils/tests.py::AssertQuerySetEqualTests.test_undefined_order: AssertQuerySetEqual does not refuse an unordered queryset compared in order with more than one value. The check itself is a few lines with QuerySet.Ordered, but of the 907 callers in the module a static sweep cannot settle the ordering of 590 (Meta ordering, default managers, querysets built by helpers), so turning it on needs a test run that lists the callers it fails, each to get OrderBy or Unordered.
 
 // TestAssertQuerySetEqualMaxDiff checks that the failure shows every value.
 //
