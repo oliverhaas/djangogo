@@ -92,20 +92,22 @@ func TestBaseBackendGetAllPermissions(t *testing.T) {
 
 // Ported from Django: tests/auth_tests/test_auth_backends.py::BaseBackendTest.test_has_perm
 //
-// Django also passes an object to has_perm; object permissions are not
-// supported, so that line is left out.
+// Go: the check on an object goes through HasObjectPerm.
 func TestBaseBackendHasPerm(t *testing.T) {
 	useBackends(t, simpleBackend{})
 	db := newTestDB(t)
 	ctx := context.Background()
 	user := createUser(t, db, "test", "test")
-	for perm, want := range map[string]bool{"user_perm": true, "group_perm": true, "other_perm": false} {
+	for perm, want := range map[string]bool{"user_perm": true, "group_perm": true} {
 		got, err := auth.HasPerm(ctx, db, user, perm)
 		must(t, err)
 		if got != want {
 			t.Errorf("HasPerm(%q) = %v, want %v", perm, got, want)
 		}
 	}
+	got, err := auth.HasObjectPerm(ctx, db, user, "other_perm", testObj{})
+	must(t, err)
+	djangotest.AssertEqual(t, got, false)
 }
 
 // backendCase is the user model of a subclass of Django's
@@ -985,3 +987,193 @@ func TestImportedBackendPath(t *testing.T) {
 // No Go counterpart: tests/auth_tests/test_handlers.py::ModWsgiHandlerTestCase.test_check_password_custom_user: it tests the Apache mod_wsgi authentication provider, which a Go server has no use for
 // No Go counterpart: tests/auth_tests/test_handlers.py::ModWsgiHandlerTestCase.test_groups_for_user: it tests the Apache mod_wsgi group provider, which a Go server has no use for
 // No Go counterpart: tests/auth_tests/test_handlers.py::ModWsgiHandlerTestCase.test_check_password_fake_runtime: it tests the Apache mod_wsgi authentication provider, which a Go server has no use for
+
+// Ported from Django: tests/auth_tests/test_auth_backends.py::BaseModelBackendTest.test_has_no_object_perm
+//
+// The model backend grants no permission on a single object (#12462).
+// Go: the checks on an object go through HasObjectPerm and
+// GetAllObjectPermissions.
+//
+// runHasNoObjectPerm runs the test for one subclass of the mixin.
+func runHasNoObjectPerm(t *testing.T, c backendCase) {
+	t.Helper()
+	c.eachDB(t, func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		user, _ := c.createUsers(t, db)
+		user = reloadUser(t, db, user)
+		addUserPermissions(t, db, user, groupPerm(t, db, "test", "test"))
+
+		ok, err := auth.HasObjectPerm(ctx, db, user, "auth.test", "object")
+		must(t, err)
+		djangotest.AssertEqual(t, ok, false)
+		perms, err := auth.GetAllObjectPermissions(ctx, db, user, "object")
+		must(t, err)
+		djangotest.AssertSequenceEqual(t, perms, []string{})
+		ok, err = auth.HasPerm(ctx, db, user, "auth.test")
+		must(t, err)
+		djangotest.AssertEqual(t, ok, true)
+		perms, err = auth.GetAllPermissions(ctx, db, user)
+		must(t, err)
+		djangotest.AssertSequenceEqual(t, perms, []string{"auth.test"})
+	})
+}
+
+// Ported from Django: tests/auth_tests/test_auth_backends.py::ModelBackendTest.test_has_no_object_perm
+func TestModelBackendHasNoObjectPerm(t *testing.T) { runHasNoObjectPerm(t, modelBackendCase) }
+
+// Ported from Django: tests/auth_tests/test_auth_backends.py::ExtensionUserModelBackendTest.test_has_no_object_perm
+func TestExtensionUserModelBackendHasNoObjectPerm(t *testing.T) {
+	runHasNoObjectPerm(t, extensionUserCase)
+}
+
+// Ported from Django: tests/auth_tests/test_auth_backends.py::CustomPermissionsUserModelBackendTest.test_has_no_object_perm
+func TestCustomPermissionsUserModelBackendHasNoObjectPerm(t *testing.T) {
+	runHasNoObjectPerm(t, customPermissionsUserCase)
+}
+
+// testObj is tests/auth_tests/test_auth_backends.py::TestObj, the object of
+// the object permission tests.
+type testObj struct{}
+
+// HasObjectPerm grants every permission on a testObj to the user test2, the
+// permission "anon" to the anonymous user and "inactive" to an inactive user.
+func (simpleRowlevelBackend) HasObjectPerm(_ context.Context, _ *orm.DB, u auth.BaseUser, perm string, obj any) (bool, error) {
+	if _, ok := obj.(testObj); !ok {
+		return false, nil
+	}
+	switch {
+	case auth.GetUsername(u) == "test2":
+		return true, nil
+	case u.IsAnonymous() && perm == "anon":
+		return true, nil
+	case !auth.IsActive(u) && perm == "inactive":
+		return true, nil
+	}
+	return false, nil
+}
+
+// GetAllObjectPermissions lists the permissions on a testObj, and "none" for
+// another object.
+func (simpleRowlevelBackend) GetAllObjectPermissions(_ context.Context, _ *orm.DB, u auth.BaseUser, obj any) ([]string, error) {
+	if _, ok := obj.(testObj); !ok {
+		return []string{"none"}, nil
+	}
+	switch {
+	case u.IsAnonymous():
+		return []string{"anon"}, nil
+	case auth.GetUsername(u) == "test2":
+		return []string{"simple", "advanced"}, nil
+	}
+	return []string{"simple"}, nil
+}
+
+// GetGroupObjectPermissions grants "group_perm" on a testObj to the members
+// of the group test_group.
+func (simpleRowlevelBackend) GetGroupObjectPermissions(ctx context.Context, db *orm.DB, u auth.BaseUser, obj any) ([]string, error) {
+	if _, ok := obj.(testObj); !ok {
+		return []string{"none"}, nil
+	}
+	groups, err := orm.Many[auth.Group](db, u, "groups").All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, g := range groups {
+		if g.Name == "test_group" {
+			return []string{"group_perm"}, nil
+		}
+	}
+	return []string{"none"}, nil
+}
+
+// rowlevelUsers creates the users of Django's RowlevelBackendTest with
+// ModelBackend and simpleRowlevelBackend configured.
+func rowlevelUsers(t *testing.T) (db *orm.DB, user1, user2, user3 *auth.User) {
+	t.Helper()
+	useBackends(t, auth.ModelBackend{}, simpleRowlevelBackend{})
+	db = newTestDB(t)
+	return db, createUser(t, db, "test", "test"), createUser(t, db, "test2", "test"), createUser(t, db, "test3", "test")
+}
+
+// hasObjectPerm is auth.HasObjectPerms that fails the test on an error.
+func hasObjectPerm(t *testing.T, db *orm.DB, u auth.BaseUser, obj any, perms ...string) bool {
+	t.Helper()
+	ok, err := auth.HasObjectPerms(context.Background(), db, u, obj, perms...)
+	must(t, err)
+	return ok
+}
+
+// Ported from Django: tests/auth_tests/test_auth_backends.py::RowlevelBackendTest.test_has_perm
+func TestRowlevelBackendHasPerm(t *testing.T) {
+	db, user1, user2, user3 := rowlevelUsers(t)
+	djangotest.AssertEqual(t, hasObjectPerm(t, db, user1, testObj{}, "perm"), false)
+	djangotest.AssertEqual(t, hasObjectPerm(t, db, user2, testObj{}, "perm"), true)
+	ok, err := auth.HasPerm(context.Background(), db, user2, "perm")
+	must(t, err)
+	djangotest.AssertEqual(t, ok, false)
+	djangotest.AssertEqual(t, hasObjectPerm(t, db, user2, testObj{}, "simple", "advanced"), true)
+	djangotest.AssertEqual(t, hasObjectPerm(t, db, user3, testObj{}, "perm"), false)
+	djangotest.AssertEqual(t, hasObjectPerm(t, db, user3, testObj{}, "anon"), false)
+	djangotest.AssertEqual(t, hasObjectPerm(t, db, user3, testObj{}, "simple", "advanced"), false)
+}
+
+// Ported from Django: tests/auth_tests/test_auth_backends.py::RowlevelBackendTest.test_get_all_permissions
+func TestRowlevelBackendGetAllPermissions(t *testing.T) {
+	db, user1, user2, _ := rowlevelUsers(t)
+	ctx := context.Background()
+	perms, err := auth.GetAllObjectPermissions(ctx, db, user1, testObj{})
+	must(t, err)
+	djangotest.AssertSequenceEqual(t, perms, []string{"simple"})
+	perms, err = auth.GetAllObjectPermissions(ctx, db, user2, testObj{})
+	must(t, err)
+	djangotest.AssertSequenceEqual(t, perms, []string{"advanced", "simple"})
+	perms, err = auth.GetAllPermissions(ctx, db, user2)
+	must(t, err)
+	djangotest.AssertSequenceEqual(t, perms, []string{})
+}
+
+// Ported from Django: tests/auth_tests/test_auth_backends.py::RowlevelBackendTest.test_get_group_permissions
+func TestRowlevelBackendGetGroupPermissions(t *testing.T) {
+	db, _, _, user3 := rowlevelUsers(t)
+	addUserGroups(t, db, user3, createGroup(t, db, "test_group"))
+	perms, err := auth.GetGroupObjectPermissions(context.Background(), db, user3, testObj{})
+	must(t, err)
+	djangotest.AssertSequenceEqual(t, perms, []string{"group_perm"})
+}
+
+// Ported from Django: tests/auth_tests/test_auth_backends.py::AnonymousUserBackendTest.test_has_perm
+//
+// Go: the test needs no database, as Django's SimpleTestCase, so db is nil.
+func TestAnonymousUserBackendHasPerm(t *testing.T) {
+	useBackends(t, simpleRowlevelBackend{})
+	user := auth.AnonymousUser{}
+	djangotest.AssertEqual(t, hasObjectPerm(t, nil, user, testObj{}, "perm"), false)
+	djangotest.AssertEqual(t, hasObjectPerm(t, nil, user, testObj{}, "anon"), true)
+}
+
+// Ported from Django: tests/auth_tests/test_auth_backends.py::AnonymousUserBackendTest.test_has_perms
+func TestAnonymousUserBackendHasPerms(t *testing.T) {
+	useBackends(t, simpleRowlevelBackend{})
+	user := auth.AnonymousUser{}
+	djangotest.AssertEqual(t, hasObjectPerm(t, nil, user, testObj{}, "anon"), true)
+	djangotest.AssertEqual(t, hasObjectPerm(t, nil, user, testObj{}, "anon", "perm"), false)
+}
+
+// Ported from Django: tests/auth_tests/test_auth_backends.py::AnonymousUserBackendTest.test_get_all_permissions
+func TestAnonymousUserBackendGetAllPermissions(t *testing.T) {
+	useBackends(t, simpleRowlevelBackend{})
+	perms, err := auth.GetAllObjectPermissions(context.Background(), nil, auth.AnonymousUser{}, testObj{})
+	must(t, err)
+	djangotest.AssertSequenceEqual(t, perms, []string{"anon"})
+}
+
+// Ported from Django: tests/auth_tests/test_auth_backends.py::InActiveUserBackendTest.test_has_perm
+func TestInactiveUserBackendHasPerm(t *testing.T) {
+	useBackends(t, simpleRowlevelBackend{})
+	db := newTestDB(t)
+	user := createUser(t, db, "test", "test")
+	user.IsActive = false
+	saveFlags(t, db, user)
+
+	djangotest.AssertEqual(t, hasObjectPerm(t, db, user, testObj{}, "perm"), false)
+	djangotest.AssertEqual(t, hasObjectPerm(t, db, user, testObj{}, "inactive"), true)
+}
