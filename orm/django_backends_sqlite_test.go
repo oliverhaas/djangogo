@@ -185,7 +185,7 @@ func TestBackendsSQLiteParameterEscaping(t *testing.T) {
 	var seconds int64
 	bkQueryRow(t, db, "select strftime('%s', date('now'))", nil, &seconds)
 	if seconds == 0 {
-		t.Error("strftime('%s', date('now')) = 0, want a non-zero integer")
+		t.Errorf("strftime('%%s', date('now')) = 0, want a non-zero integer")
 	}
 }
 

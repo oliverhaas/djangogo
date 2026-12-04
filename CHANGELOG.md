@@ -2910,6 +2910,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `Textarea` value a second time.
 - The "invalid" message of `forms.DecimalField` for NaN and infinity gets the
   value as its `value` parameter.
+- On SQLite, `Sum`, `Avg`, `StdDev` and `Variance` of a date, time or
+  datetime fail with Django's error instead of returning a meaningless
+  number: SQLite stores these values as text.
+- The SQLite trunc functions report an unknown kind with Django's text,
+  "Unsupported lookup type: '<kind>'".
 
 ### Fixed
 

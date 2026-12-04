@@ -583,7 +583,8 @@ func TestBackendsSequenceNameLengthLimitsFlush(t *testing.T) {
 		if !ok {
 			t.Fatal("VeryLongModelNameZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ not registered")
 		}
-		tables := []string{m.Table()}
+		tables := make([]string, 0, 1+len(m.ManyToMany()))
+		tables = append(tables, m.Table())
 		for _, f := range m.ManyToMany() {
 			tables = append(tables, f.Rel.Through.Table())
 		}
