@@ -9,6 +9,7 @@ import (
 	"github.com/flosch/pongo2/v6"
 
 	"github.com/oliverhaas/djangogo/orm"
+	"github.com/oliverhaas/djangogo/timezone"
 )
 
 // The formats Django uses for the English locale, by setting name.
@@ -271,6 +272,12 @@ func formatDateOpts(t time.Time, format string, hasDate, hasTime, hasZone bool) 
 			b.WriteString(t.Format("2006-01-02"))
 			continue
 		}
+		if !hasTime && ch == 'r' {
+			// Django takes a date as midnight in the default time zone.
+			midnight := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, timezone.Default())
+			b.WriteString(midnight.Format(time.RFC1123Z))
+			continue
+		}
 		writeDateChar(&b, t, ch)
 	}
 	return b.String()
@@ -483,11 +490,12 @@ var sinceUnits = [...]struct {
 	{"year", 0}, {"month", 0}, {"week", 7 * 24 * 3600}, {"day", 24 * 3600}, {"hour", 3600}, {"minute", 60},
 }
 
-// timeSince describes the time from d until now in at most two adjacent
-// units ("2 weeks, 3 days"), Django's timesince. Years and months are counted
-// on the calendar, the rest in fixed lengths. A time that is not in the past
-// gives "0 minutes".
-func timeSince(d, now time.Time) string {
+// timeSince describes the time from d until now in at most depth adjacent
+// units ("2 weeks, 3 days" with depth 2), Django's timesince. The filters pass
+// Django's default depth of 2. Years and months are counted on the calendar,
+// the rest in fixed lengths. A time that is not in the past gives
+// "0 minutes".
+func timeSince(d, now time.Time, depth int) string {
 	now = now.In(d.Location())
 	if now.Unix()-d.Unix() <= 0 {
 		return "0" + nbsp + "minutes"
@@ -527,7 +535,7 @@ func timeSince(d, now time.Time) string {
 		return "0" + nbsp + "minutes"
 	}
 	var parts []string
-	for i := first; i < len(counts) && len(parts) < 2 && counts[i] != 0; i++ {
+	for i := first; i < len(counts) && len(parts) < depth && counts[i] != 0; i++ {
 		unit := sinceUnits[i].name
 		if counts[i] != 1 {
 			unit += "s"
@@ -548,7 +556,7 @@ func filterTimesince(in, param *pongo2.Value) (*pongo2.Value, *pongo2.Error) {
 	if !ok {
 		now = timeNow()
 	}
-	return pongo2.AsValue(timeSince(d, now)), nil
+	return pongo2.AsValue(timeSince(d, now, 2)), nil
 }
 
 // filterTimeuntil implements {{ date|timeuntil }} and
@@ -562,5 +570,5 @@ func filterTimeuntil(in, param *pongo2.Value) (*pongo2.Value, *pongo2.Error) {
 	if !ok {
 		from = timeNow()
 	}
-	return pongo2.AsValue(timeSince(from, d)), nil
+	return pongo2.AsValue(timeSince(from, d, 2)), nil
 }

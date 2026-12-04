@@ -397,9 +397,9 @@ func naturalTime(t, now time.Time) string {
 	}
 	if seconds >= 24*3600 {
 		if past {
-			return timeSince(t, now) + " ago"
+			return timeSince(t, now, 2) + " ago"
 		}
-		return timeSince(now, t) + " from now"
+		return timeSince(now, t, 2) + " from now"
 	}
 	texts := naturalFuture
 	if past {
