@@ -295,11 +295,15 @@ func (s *AdminSite) buildChangeList(r *http.Request, e *entry, actions []Action)
 		}
 	}
 
+	sortableBy := e.admin.SortableBy
+	if e.admin.GetSortableBy != nil {
+		sortableBy = e.admin.GetSortableBy(r)
+	}
 	var sortableSet map[string]bool
-	sortableRestrict := e.admin.SortableBy != nil
+	sortableRestrict := sortableBy != nil
 	if sortableRestrict {
-		sortableSet = make(map[string]bool, len(e.admin.SortableBy))
-		for _, sb := range e.admin.SortableBy {
+		sortableSet = make(map[string]bool, len(sortableBy))
+		for _, sb := range sortableBy {
 			sortableSet[sb] = true
 			sortableSet[normalizeFieldPath(e.model, sb)] = true
 		}

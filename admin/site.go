@@ -181,9 +181,13 @@ type AdminSite struct {
 	// The pages send email with the mail package.
 	PasswordReset bool
 
-	actions   []Action
-	revMu     sync.RWMutex
-	revRouter *urls.Router
+	actions []Action
+	// globalActions keeps every action AddAction registered, disabled or
+	// not, so that GetAction finds the disabled ones as Django's
+	// _global_actions does.
+	globalActions []Action
+	revMu         sync.RWMutex
+	revRouter     *urls.Router
 }
 
 // NewAdminSite returns an admin site bound to db with Django's default titles,
@@ -203,6 +207,7 @@ func NewAdminSite(db *orm.DB) (*AdminSite, error) {
 		FinalCatchAllView: true,
 		EnableNavSidebar:  true,
 		actions:           []Action{defaultDeleteSelectedAction()},
+		globalActions:     []Action{defaultDeleteSelectedAction()},
 	}
 	site.SetTemplateSources(templates.FSSource("admin", Templates()))
 	return site, nil
@@ -244,13 +249,20 @@ func (s *AdminSite) SetTemplateSources(sources ...templates.Source) {
 // ModelAdmin unless disabled (Django's AdminSite.add_action). If an action
 // with the same Name is already registered, it is replaced in place.
 func (s *AdminSite) AddAction(a Action) {
-	for i, existing := range s.actions {
+	s.actions = putAction(s.actions, a)
+	s.globalActions = putAction(s.globalActions, a)
+}
+
+// putAction replaces the action of a's name in list, or appends a when list
+// has none of that name.
+func putAction(list []Action, a Action) []Action {
+	for i, existing := range list {
 		if existing.Name == a.Name {
-			s.actions[i] = a
-			return
+			list[i] = a
+			return list
 		}
 	}
-	s.actions = append(s.actions, a)
+	return append(list, a)
 }
 
 // DisableAction removes a site-wide bulk action by name (Django's
@@ -262,6 +274,24 @@ func (s *AdminSite) DisableAction(name string) {
 			return
 		}
 	}
+}
+
+// GetAction returns the site-wide action of a name, enabled or disabled
+// (Django's AdminSite.get_action). The bool is false when no action of that
+// name was ever registered.
+func (s *AdminSite) GetAction(name string) (Action, bool) {
+	for _, a := range s.globalActions {
+		if a.Name == name {
+			return a, true
+		}
+	}
+	return Action{}, false
+}
+
+// Actions returns the enabled site-wide actions in registration order
+// (Django's AdminSite.actions).
+func (s *AdminSite) Actions() []Action {
+	return append([]Action(nil), s.actions...)
 }
 
 // entryByModel returns the registered entry for ORM model m, or nil if m is

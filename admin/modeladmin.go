@@ -598,6 +598,10 @@ type ModelAdmin struct {
 	// with perPage rows a page, Django's get_paginator and its paginator
 	// option. Nil makes views.NewPaginator(list, perPage).
 	GetPaginator func(r *http.Request, list views.ObjectList[any], perPage int) *views.Paginator[any]
+	// GetSortableBy returns the sortable columns for r in place of
+	// SortableBy (Django's get_sortable_by). A nil result allows every
+	// sortable column, and a non-nil empty one disables sorting.
+	GetSortableBy func(r *http.Request) []string
 	// GetFields returns the layout of the form for r and obj, nil on the add
 	// page (Django's get_fields).
 	GetFields func(r *http.Request, obj any) []any
