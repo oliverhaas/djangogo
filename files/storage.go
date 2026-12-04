@@ -212,3 +212,29 @@ func NewContentFile(content []byte, name string) *ContentFile {
 
 // Name returns the name of the content.
 func (f *ContentFile) Name() string { return f.name }
+
+// ScanLines is a split function for a bufio.Scanner that splits content into
+// lines as iterating over a Django File does: a line ends with "\n", "\r\n" or
+// a lone "\r", and keeps its ending. The last line has no ending when the
+// content does not end with one. bufio.ScanLines, by contrast, drops the
+// endings and does not end a line at a lone "\r", the ending of old Mac
+// files.
+func ScanLines(data []byte, atEOF bool) (advance int, token []byte, err error) {
+	i := bytes.IndexAny(data, "\r\n")
+	switch {
+	case i < 0:
+		if atEOF && len(data) > 0 {
+			return len(data), data, nil
+		}
+		// The line goes on in the content still to come.
+		return 0, nil, nil
+	case data[i] == '\n':
+		return i + 1, data[:i+1], nil
+	case i+1 < len(data) && data[i+1] == '\n':
+		return i + 2, data[:i+2], nil
+	case i+1 < len(data) || atEOF:
+		return i + 1, data[:i+1], nil
+	}
+	// The "\n" of a "\r\n" ending can still come.
+	return 0, nil, nil
+}
