@@ -37,6 +37,7 @@ type testModelOptions struct {
 	secondModel    bool
 	thirdModel     bool
 	relatedModel   bool
+	mtiModel       bool
 	index          bool
 	multicolIndex  bool
 	uniqueTogether bool
@@ -138,8 +139,9 @@ func databaseBackwards(t *testing.T, db *orm.DB, app string, op migrations.Opera
 	}
 }
 
-// setUpTestModel creates the Pony model and, on request, the Stable, Van and
-// Rider models, and returns the state after it (Django's set_up_test_model).
+// setUpTestModel creates the Pony model and, on request, the Stable, Van,
+// Rider and ShetlandPony models, and returns the state after it (Django's
+// set_up_test_model).
 // Django's weight field is a FloatField; the ORM has no float kind, so it is an
 // integer here.
 func setUpTestModel(t *testing.T, db *orm.DB, app string, opts testModelOptions) *migrations.ProjectState {
@@ -180,6 +182,9 @@ func setUpTestModel(t *testing.T, db *orm.DB, app string, opts testModelOptions)
 			Name:   "Rider",
 			Fields: []migrations.FieldState{idField, fkField("Pony", "pony_id", app+".Pony"), friend},
 		})
+	}
+	if opts.mtiModel {
+		ops = append(ops, shetlandPonyOperation(app))
 	}
 	return applyOps(t, db, app, migrations.NewProjectState(), ops...)
 }

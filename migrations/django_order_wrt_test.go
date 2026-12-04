@@ -402,7 +402,7 @@ type privateFieldModel struct {
 // Meta orders the rows with respect to the generic foreign key.
 func (privateFieldModel) Meta() orm.Meta { return orm.Meta{OrderWithRespectTo: "private"} }
 
-// Ported from Django: tests/migrations/test_state.py::StateTests.test_order_with_respect_to_private_field
+// Ported from Django: tests/migrations/test_state.py::ModelStateTests.test_order_with_respect_to_private_field
 //
 // Go: the state keeps the option, under the name of the struct field of the
 // generic foreign key, and the field of type orm.OrderWrt. Django drops the
@@ -426,14 +426,14 @@ func TestOrderWithRespectToPrivateField(t *testing.T) {
 	djangotest.AssertEqual(t, create.Fields[len(create.Fields)-1], orderWrtField)
 }
 
-// No Go counterpart: ModelStateTests.test_modelstate_get_field_order_wrt,
-// test_modelstate_get_field_no_order_wrt_order_field and
-// test_get_order_field_after_removed_order_with_respect_to_field test that
 // Django's ModelState.get_field("_order") returns the field that
-// order_with_respect_to names.
+// order_with_respect_to names, or a field named _order when there is no such
+// option. The state keeps the field of type orm.OrderWrt, so FieldByName
+// returns that field under its own name, and no field has the name _order.
 //
-// Go: the state keeps the field of type orm.OrderWrt, so FieldByName returns
-// that field under its own name.
+// No Go counterpart: tests/migrations/test_state.py::StateTests.test_modelstate_get_field_order_wrt: FieldByName has no "_order" alias for the order_with_respect_to field.
+// No Go counterpart: tests/migrations/test_state.py::StateTests.test_modelstate_get_field_no_order_wrt_order_field: a struct field named _order is not exported, and the ORM maps only exported fields.
+// No Go counterpart: tests/migrations/test_state.py::StateTests.test_get_order_field_after_removed_order_with_respect_to_field: a struct field named _order is not exported, and the ORM maps only exported fields.
 
 // No Django test exists: the writer writes the option of CreateModel, the
 // flag of the field of type orm.OrderWrt and AlterOrderWithRespectTo.

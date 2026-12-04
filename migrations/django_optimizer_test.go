@@ -148,10 +148,6 @@ func TestOptimizerCreateModelRemoveIndex(t *testing.T) {
 	})
 }
 
-// No Go counterpart: OptimizerTests.test_rename_index, test_add_rename_index
-// and test_create_model_rename_index_no_old_fields test RenameIndex, which
-// the Go migrations do not have.
-
 // Ported from Django: tests/migrations/test_optimizer.py::OptimizerTests.test_create_model_add_constraint
 func TestOptimizerCreateModelAddConstraint(t *testing.T) {
 	gtConstraint := orm.CheckConstraint{Condition: orm.Q("weight__gt", 0), Name: "pony_weight_gt_0"}
@@ -227,8 +223,7 @@ func TestOptimizerElidableOperation(t *testing.T) {
 	)
 }
 
-// No Go counterpart: OptimizerTests.test_none_app_label passes None as the
-// app label. Optimize takes the app as a string.
+// No Go counterpart: tests/migrations/test_optimizer.py::OptimizerTests.test_none_app_label: it passes None as the app label. Optimize takes the app as a string, so None does not compile.
 
 // Ported from Django: tests/migrations/test_optimizer.py::OptimizerTests.test_single
 //
@@ -269,10 +264,9 @@ func TestOptimizerRenameModelSelf(t *testing.T) {
 	})
 }
 
-// No Go counterpart: OptimizerTests.test_create_alter_model_managers and
-// test_create_alter_model_table_comment test AlterModelManagers and
-// AlterModelTableComment. The Go migrations record no managers and no table
-// comments. The AlterModelOptions tests are in django_unmanaged_test.go.
+// No Go counterpart: tests/migrations/test_optimizer.py::OptimizerTests.test_create_alter_model_managers: the migration state records no managers, so there is no AlterModelManagers.
+//
+// The AlterModelOptions tests are in django_unmanaged_test.go.
 
 // Ported from Django: tests/migrations/test_optimizer.py::OptimizerTests.test_create_alter_model_table
 func TestOptimizerCreateAlterModelTable(t *testing.T) {
@@ -294,10 +288,11 @@ func TestOptimizerCreateAlterUniqueDeleteModel(t *testing.T) {
 	}, nil)
 }
 
-// No Go counterpart: OptimizerTests.test_create_alter_index_delete_model,
-// test_alter_alter_index_model and test_create_alter_index_field test
-// AlterIndexTogether, which the Go migrations do not have. The owrt tests
-// are in django_order_wrt_test.go.
+// No Go counterpart: tests/migrations/test_optimizer.py::OptimizerTests.test_create_alter_index_delete_model: Go models have no index_together, so there is no AlterIndexTogether.
+// No Go counterpart: tests/migrations/test_optimizer.py::OptimizerTests.test_alter_alter_index_model: Go models have no index_together, so there is no AlterIndexTogether.
+// No Go counterpart: tests/migrations/test_optimizer.py::OptimizerTests.test_create_alter_index_field: Go models have no index_together, so there is no AlterIndexTogether.
+//
+// The owrt tests are in django_order_wrt_test.go.
 
 // Ported from Django: tests/migrations/test_optimizer.py::OptimizerTests.test_alter_alter_table_model
 func TestOptimizerAlterAlterTableModel(t *testing.T) {
@@ -430,9 +425,6 @@ func TestOptimizerCreateModelNoReorderingForUnrelatedFK(t *testing.T) {
 		migrations.AddField{Model: "Other", Field: fkField("Link", "link_id", "migrations.Link")},
 	})
 }
-
-// No Go counterpart: OptimizerTests.test_create_model_no_reordering_of_inherited_model
-// tests a CreateModel with bases. Go models have no bases.
 
 // Ported from Django: tests/migrations/test_optimizer.py::OptimizerTests.test_create_model_add_field_not_through_m2m_through
 func TestOptimizerCreateModelAddFieldNotThroughM2MThrough(t *testing.T) {
