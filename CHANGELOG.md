@@ -2386,6 +2386,13 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   superuser holds every permission.
 - `auth.ErrNoBackends`, Django's `ImproperlyConfigured` for an empty
   `AUTHENTICATION_BACKENDS`.
+- `admin.ModelAdmin.GetPaginator`, Django's `paginator` option and
+  `get_paginator`: it builds the paginator of the changelist rows, for example
+  with `views.WithOrphans`.
+- `ModelAdmin.ListDisplay` accepts the name of a reverse one-to-one relation,
+  as Django's `list_display` does. The column shows the label of the related
+  object, or the empty value, sorts by the relation and loads it with
+  `select_related`. The model embeds `orm.RelCache`.
 
 ### Changed
 
@@ -2851,9 +2858,17 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `HasModulePerms`, the `Get*Permissions` functions, `LoginRequest` and
   `UsersWithPerm`) fail with `auth.ErrNoBackends`. Before, they found no user
   and no permission. A nil `Backends` still means `ModelBackend`.
+- `ModelAdmin.SearchFields` entries and `orm.ResolveLookupPath` accept a
+  lookup that `orm.RegisterLookup` registered, such as `"group__name__cc"`, as
+  Django's search fields do. Before, the admin searched with
+  `"group__name__cc__icontains"` and failed.
 
 ### Fixed
 
+- `orm.Many(...).Add`, `Set` and `Create` on an explicit through model fill a
+  non-null text field of the through model without a default with `""`, and a
+  binary one with empty bytes, as Django's `Field.get_default` does. Before,
+  the insert failed with a NOT NULL error.
 - The admin catch-all view redirected a path without its trailing slash
   even when the router had `AppendSlash` off. It now answers 404, as Django
   does with `APPEND_SLASH = False`.

@@ -597,7 +597,7 @@ func ResolveLookupPath(m *Model, lookupPath string) (LookupPathInfo, bool) {
 	switch len(p.rest) {
 	case 0:
 	case 1:
-		if !knownLookup(p.rest[0]) {
+		if !knownLookup(p.rest[0]) && !registeredLookup(p, p.rest[0]) {
 			return LookupPathInfo{}, false
 		}
 		lookup = p.rest[0]
@@ -660,6 +660,16 @@ func ResolveLookupPath(m *Model, lookupPath string) (LookupPathInfo, bool) {
 	}
 
 	return info, true
+}
+
+// registeredLookup reports whether RegisterLookup registered name for the
+// kind of the scalar field that p ends on.
+func registeredLookup(p fieldPath, name string) bool {
+	if p.relation || p.field == nil {
+		return false
+	}
+	_, ok := lookupRegistry.get(p.field.Kind, name)
+	return ok
 }
 
 // LookupSpawnsDuplicates reports whether filtering by lookupPath on model m

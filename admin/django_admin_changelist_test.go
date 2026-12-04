@@ -5,11 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/oliverhaas/djangogo/admin"
 	"github.com/oliverhaas/djangogo/auth"
@@ -17,6 +20,8 @@ import (
 	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/messages"
 	"github.com/oliverhaas/djangogo/orm"
+	"github.com/oliverhaas/djangogo/templates"
+	"github.com/oliverhaas/djangogo/views"
 )
 
 // Models ported from tests/admin_changelist/models.py.
@@ -53,6 +58,9 @@ type CLGrandChild struct {
 }
 
 func (g CLGrandChild) String() string { return g.Name }
+
+// HTML is the __html__ of Django's GrandChild.
+func (g CLGrandChild) HTML() string { return `<h2 class="main">` + g.Name + `</h2>` }
 
 func (CLGrandChild) Meta() orm.Meta {
 	return orm.Meta{VerboseName: "grand child", VerboseNamePlural: "grand children"}
@@ -94,7 +102,7 @@ func (m CLMusician) String() string { return m.Name }
 type CLGroup struct {
 	ID      int64
 	Name    string              `orm:"max_length=30"`
-	Members orm.M2M[CLMusician] `orm:"blank"`
+	Members orm.M2M[CLMusician] `orm:"through=CLMembership"`
 }
 
 func (g CLGroup) String() string { return g.Name }
@@ -115,7 +123,18 @@ func (CLConcert) Meta() orm.Meta {
 	return orm.Meta{VerboseName: "concert", VerboseNamePlural: "concerts"}
 }
 
+type CLMembership struct {
+	ID    int64
+	Music orm.FK[CLMusician] `orm:"on_delete=cascade"`
+	Group orm.FK[CLGroup]    `orm:"on_delete=cascade"`
+	Role  string             `orm:"max_length=15"`
+}
+
+// CLSwallow is tests/admin_changelist/models.py::Swallow. Go: the key is
+// an integer id in place of a uuid; the RelCache holds the reverse
+// one-to-one relation of CLSwallowOneToOne.
 type CLSwallow struct {
+	orm.RelCache
 	ID     int64
 	Origin string `orm:"max_length=255"`
 	Load   float64
@@ -130,6 +149,11 @@ func (CLSwallow) Meta() orm.Meta {
 		VerboseName:       "swallow",
 		VerboseNamePlural: "swallows",
 	}
+}
+
+type CLSwallowOneToOne struct {
+	ID      int64
+	Swallow orm.O2O[CLSwallow] `orm:"on_delete=cascade"`
 }
 
 type CLUnorderedObject struct {
@@ -153,12 +177,9 @@ func (CLOrderedObject) Meta() orm.Meta {
 }
 
 type CLQuartet struct {
-	ID            int64
-	Name          string `orm:"max_length=30;blank"`
-	PlaysWeddings *bool  `orm:"null;blank"`
+	CLGroup       `orm:"parent_link=clgroup_ptr"`
+	PlaysWeddings *bool `orm:"null"`
 }
-
-func (q CLQuartet) String() string { return q.Name }
 
 type CLMixedFields struct {
 	ID          int64
@@ -179,30 +200,34 @@ func (CLMixedFields) Meta() orm.Meta {
 	}
 }
 
-// CLChordsMusician stands in for tests/admin_changelist/models.py::ChordsMusician,
-// which inherits from Musician; the Go model copies the name.
 type CLChordsMusician struct {
-	ID   int64
-	Name string `orm:"max_length=30"`
+	CLMusician `orm:"parent_link=clmusician_ptr"`
 }
 
-func (m CLChordsMusician) String() string { return m.Name }
-
-// CLChordsBand stands in for tests/admin_changelist/models.py::ChordsBand.
-// Its label is the name, so that the page shows a text the tests can find.
+// CLChordsBand is tests/admin_changelist/models.py::ChordsBand. Go: its
+// label is the name, so that the page shows a text the tests can find.
 type CLChordsBand struct {
-	ID   int64
-	Name string `orm:"max_length=30"`
+	ID      int64
+	Name    string                    `orm:"max_length=30"`
+	Members orm.M2M[CLChordsMusician] `orm:"through=CLInvitation"`
 }
 
 func (b CLChordsBand) String() string { return b.Name }
 
-// CLInvitation stands in for tests/admin_changelist/models.py::Invitation.
 type CLInvitation struct {
 	ID         int64
 	Player     orm.FK[CLChordsMusician] `orm:"on_delete=cascade"`
 	Band       orm.FK[CLChordsBand]     `orm:"on_delete=cascade"`
 	Instrument string                   `orm:"max_length=15"`
+}
+
+type CLEvent struct {
+	ID   int64
+	Date orm.Date `orm:"column=event_date"`
+}
+
+type CLCharPK struct {
+	CharPK string `orm:"pk;max_length=100"`
 }
 
 func changelistModels() []any {
@@ -219,7 +244,9 @@ func changelistModels() []any {
 			&CLMusician{},
 			&CLGroup{},
 			&CLConcert{},
+			&CLMembership{},
 			&CLSwallow{},
+			&CLSwallowOneToOne{},
 			&CLUnorderedObject{},
 			&CLOrderedObject{},
 			&CLQuartet{},
@@ -227,6 +254,8 @@ func changelistModels() []any {
 			&CLChordsMusician{},
 			&CLChordsBand{},
 			&CLInvitation{},
+			&CLEvent{},
+			&CLCharPK{},
 		),
 	}
 }
@@ -592,7 +621,9 @@ func TestSearchFieldsAndPrefixes(t *testing.T) {
 		jonathan := &CLMusician{Name: "Jonathan Finlayson"}
 		_ = orm.Query[CLMusician](db).Create(ctx, mary)
 		_ = orm.Query[CLMusician](db).Create(ctx, jonathan)
-		_ = orm.Many[CLMusician](db, duo, "members").Add(ctx, mary, jonathan)
+		if err := orm.Many[CLMusician](db, duo, "members").Add(ctx, mary, jonathan); err != nil {
+			t.Fatal(err)
+		}
 
 		c1 := &CLConcert{Name: "Tiny desk concert"}
 		c1.Group.SetPK(duo.ID)
@@ -738,9 +769,9 @@ func TestSearchExactLookupValidation(t *testing.T) {
 		_ = orm.Query[CLOrderedObject](db).Create(ctx, &CLOrderedObject{Name: "mary", Bool: true, Number: 2})
 		_ = orm.Query[CLOrderedObject](db).Create(ctx, &CLOrderedObject{Name: "pete", Bool: false, Number: 3})
 
-		_ = orm.Query[CLQuartet](db).Create(ctx, &CLQuartet{Name: "qnull", PlaysWeddings: nil})
-		_ = orm.Query[CLQuartet](db).Create(ctx, &CLQuartet{Name: "qfalse", PlaysWeddings: boolPtr(false)})
-		_ = orm.Query[CLQuartet](db).Create(ctx, &CLQuartet{Name: "qtrue", PlaysWeddings: boolPtr(true)})
+		_ = orm.Query[CLQuartet](db).Create(ctx, &CLQuartet{CLGroup: CLGroup{Name: "qnull"}, PlaysWeddings: nil})
+		_ = orm.Query[CLQuartet](db).Create(ctx, &CLQuartet{CLGroup: CLGroup{Name: "qfalse"}, PlaysWeddings: boolPtr(false)})
+		_ = orm.Query[CLQuartet](db).Create(ctx, &CLQuartet{CLGroup: CLGroup{Name: "qtrue"}, PlaysWeddings: boolPtr(true)})
 
 		_ = orm.Query[CLMixedFields](db).Create(ctx, &CLMixedFields{Name: "john", ChoiceField: 1})
 		_ = orm.Query[CLMixedFields](db).Create(ctx, &CLMixedFields{Name: "mary", ChoiceField: 2})
@@ -1507,7 +1538,7 @@ func TestColumnSortingMultiToggleAndSortableBy(t *testing.T) {
 // rows, the counterpart of Django's cl.queryset.
 func invitationChangelist(t *testing.T, db *orm.DB, ma admin.ModelAdmin) (*djangotest.Response, string) {
 	t.Helper()
-	player := mustCreate(t, db, &CLChordsMusician{Name: "Django Reinhardt"})
+	player := mustCreate(t, db, &CLChordsMusician{CLMusician: CLMusician{Name: "Django Reinhardt"}})
 	band := mustCreate(t, db, &CLChordsBand{Name: "Quintette du Hot Club"})
 	inv := &CLInvitation{Instrument: "guitar"}
 	inv.Player.SetPK(player.ID)
@@ -1640,13 +1671,11 @@ func TestSelectRelatedDefault(t *testing.T) {
 	})
 }
 
-// swallowAdmin mirrors tests/admin_changelist/admin.py::SwallowAdmin without
-// the swallowonetoone column, a reverse one-to-one that list_display cannot
-// show in Go.
+// swallowAdmin is tests/admin_changelist/admin.py::SwallowAdmin.
 func swallowAdmin() admin.ModelAdmin {
 	return admin.ModelAdmin{
 		DisableActions: true,
-		ListDisplay:    []string{"origin", "load", "speed"},
+		ListDisplay:    []string{"origin", "load", "speed", "clswallowonetoone"},
 		ListEditable:   []string{"load", "speed"},
 		ListPerPage:    3,
 	}
@@ -1954,3 +1983,571 @@ func TestListEditableErrorTitle(t *testing.T) {
 		djangotest.AssertContains(t, resp, "Error: Select swallow to change")
 	})
 }
+
+// changelistOf builds the changelist of the admin_changelist model slug for
+// a GET of target by user and loads its results, Django's
+// get_changelist_instance on a RequestFactory request followed by
+// get_results.
+func changelistOf(t *testing.T, site *admin.AdminSite, slug, target string, user auth.BaseUser) *admin.TestChangeList {
+	t.Helper()
+	r := httptest.NewRequestWithContext(auth.WithUser(t.Context(), user), http.MethodGet, target, nil)
+	cl, err := admin.GetChangeList(site, "admin_changelist", slug, r)
+	if err != nil {
+		t.Fatalf("changelist of %s for %s: %v", slug, target, err)
+	}
+	return cl
+}
+
+// changelistIDs returns the IDs of every row of the query of cl, Django's
+// cl.queryset, sorted.
+func changelistIDs(t *testing.T, cl *admin.TestChangeList) []int64 {
+	t.Helper()
+	rows, err := cl.All(t.Context())
+	if err != nil {
+		t.Fatalf("changelist rows: %v", err)
+	}
+	ids := make([]int64, 0, len(rows))
+	for _, row := range rows {
+		ids = append(ids, reflect.ValueOf(row).Elem().FieldByName("ID").Int())
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+// assertChangelistDeletable deletes the rows of the query of cl and asserts
+// that none is left, Django's cl.queryset.delete() followed by
+// cl.queryset.count().
+func assertChangelistDeletable(t *testing.T, cl *admin.TestChangeList) {
+	t.Helper()
+	if _, err := cl.Delete(t.Context()); err != nil {
+		t.Fatalf("delete the changelist rows: %v", err)
+	}
+	n, err := cl.Count(t.Context())
+	if err != nil {
+		t.Fatalf("count the changelist rows: %v", err)
+	}
+	djangotest.AssertEqual(t, n, int64(0))
+}
+
+// createMembership saves a membership of music in group with role.
+func createMembership(t *testing.T, db *orm.DB, group *CLGroup, music *CLMusician, role string) {
+	t.Helper()
+	m := &CLMembership{Role: role}
+	m.Group.SetPK(group.ID)
+	m.Music.SetPK(music.ID)
+	mustCreate(t, db, m)
+}
+
+// Ported from Django: tests/admin_changelist/tests.py::ChangeListTests.test_distinct_for_through_m2m_in_list_filter
+func TestDistinctForThroughM2MInListFilter(t *testing.T) {
+	djangotest.EachDB(t, changelistModels(), func(t *testing.T, db *orm.DB) {
+		super := createTestUser(t, db, "super", "secret", true, true)
+		lead := mustCreate(t, db, &CLMusician{Name: "Vox"})
+		band := mustCreate(t, db, &CLGroup{Name: "The Hype"})
+		createMembership(t, db, band, lead, "lead voice")
+		createMembership(t, db, band, lead, "bass player")
+		env := newAdminTestEnv(t, db, func(site *admin.AdminSite) {
+			admin.Register[CLGroup](site, admin.ModelAdmin{ListFilter: []any{"members"}})
+		})
+
+		cl := changelistOf(t, env.site, "clgroup", "/group/?members="+pkString(lead.ID), super)
+		// There's only one Group instance.
+		djangotest.AssertEqual(t, cl.ResultCount, 1)
+		// The queryset must be deletable.
+		assertChangelistDeletable(t, cl)
+	})
+}
+
+// Ported from Django: tests/admin_changelist/tests.py::ChangeListTests.test_distinct_for_through_m2m_at_second_level_in_list_filter
+func TestDistinctForThroughM2MAtSecondLevelInListFilter(t *testing.T) {
+	djangotest.EachDB(t, changelistModels(), func(t *testing.T, db *orm.DB) {
+		super := createTestUser(t, db, "super", "secret", true, true)
+		lead := mustCreate(t, db, &CLMusician{Name: "Vox"})
+		band := mustCreate(t, db, &CLGroup{Name: "The Hype"})
+		concert := &CLConcert{Name: "Woodstock"}
+		concert.Group.SetPK(band.ID)
+		mustCreate(t, db, concert)
+		createMembership(t, db, band, lead, "lead voice")
+		createMembership(t, db, band, lead, "bass player")
+		env := newAdminTestEnv(t, db, func(site *admin.AdminSite) {
+			admin.Register[CLConcert](site, concertAdmin())
+		})
+
+		cl := changelistOf(t, env.site, "clconcert", "/concert/?group__members="+pkString(lead.ID), super)
+		// There's only one Concert instance.
+		djangotest.AssertEqual(t, cl.ResultCount, 1)
+		// The queryset must be deletable.
+		assertChangelistDeletable(t, cl)
+	})
+}
+
+// Ported from Django: tests/admin_changelist/tests.py::ChangeListTests.test_distinct_for_inherited_m2m_in_list_filter
+func TestDistinctForInheritedM2MInListFilter(t *testing.T) {
+	djangotest.EachDB(t, changelistModels(), func(t *testing.T, db *orm.DB) {
+		super := createTestUser(t, db, "super", "secret", true, true)
+		lead := mustCreate(t, db, &CLMusician{Name: "John"})
+		four := mustCreate(t, db, &CLQuartet{CLGroup: CLGroup{Name: "The Beatles"}})
+		createMembership(t, db, &four.CLGroup, lead, "lead voice")
+		createMembership(t, db, &four.CLGroup, lead, "guitar player")
+		env := newAdminTestEnv(t, db, func(site *admin.AdminSite) {
+			admin.Register[CLQuartet](site, admin.ModelAdmin{ListFilter: []any{"members"}})
+		})
+
+		cl := changelistOf(t, env.site, "clquartet", "/quartet/?members="+pkString(lead.ID), super)
+		// There's only one Quartet instance.
+		djangotest.AssertEqual(t, cl.ResultCount, 1)
+		// The queryset must be deletable.
+		assertChangelistDeletable(t, cl)
+	})
+}
+
+// Ported from Django: tests/admin_changelist/tests.py::ChangeListTests.test_distinct_for_m2m_to_inherited_in_list_filter
+func TestDistinctForM2MToInheritedInListFilter(t *testing.T) {
+	djangotest.EachDB(t, changelistModels(), func(t *testing.T, db *orm.DB) {
+		super := createTestUser(t, db, "super", "secret", true, true)
+		lead := mustCreate(t, db, &CLChordsMusician{CLMusician: CLMusician{Name: "Player A"}})
+		three := mustCreate(t, db, &CLChordsBand{Name: "The Chords Trio"})
+		for _, instrument := range []string{"guitar", "bass"} {
+			inv := &CLInvitation{Instrument: instrument}
+			inv.Band.SetPK(three.ID)
+			inv.Player.SetPK(lead.ID)
+			mustCreate(t, db, inv)
+		}
+		env := newAdminTestEnv(t, db, func(site *admin.AdminSite) {
+			admin.Register[CLChordsBand](site, admin.ModelAdmin{ListFilter: []any{"members"}})
+		})
+
+		cl := changelistOf(t, env.site, "clchordsband", "/chordsband/?members="+pkString(lead.ID), super)
+		// There's only one ChordsBand instance.
+		djangotest.AssertEqual(t, cl.ResultCount, 1)
+	})
+}
+
+// concertAdmin is tests/admin_changelist/admin.py::ConcertAdmin.
+func concertAdmin() admin.ModelAdmin {
+	return admin.ModelAdmin{
+		ListFilter:   []any{"group__members"},
+		SearchFields: []string{"group__members__name"},
+	}
+}
+
+// Ported from Django: tests/admin_changelist/tests.py::ChangeListTests.test_custom_lookup_in_search_fields
+func TestCustomLookupInSearchFields(t *testing.T) {
+	djangotest.EachDB(t, changelistModels(), func(t *testing.T, db *orm.DB) {
+		super := createTestUser(t, db, "super", "secret", true, true)
+		band := mustCreate(t, db, &CLGroup{Name: "The Hype"})
+		concert := &CLConcert{Name: "Woodstock"}
+		concert.Group.SetPK(band.ID)
+		mustCreate(t, db, concert)
+		ma := concertAdmin()
+		ma.SearchFields = []string{"group__name__cc"}
+		env := newAdminTestEnv(t, db, func(site *admin.AdminSite) {
+			admin.Register[CLConcert](site, ma)
+		})
+		// Go: Django registers the lookup on every Field; the name of a
+		// group is a char field.
+		t.Cleanup(orm.RegisterLookup(orm.KindChar, "cc", orm.Contains))
+
+		cl := changelistOf(t, env.site, "clconcert", "/?q=Hype", super)
+		djangotest.AssertEqual(t, changelistIDs(t, cl), []int64{concert.ID})
+		cl = changelistOf(t, env.site, "clconcert", "/?q=Woodstock", super)
+		djangotest.AssertEqual(t, changelistIDs(t, cl), []int64{})
+	})
+}
+
+// Ported from Django: tests/admin_changelist/tests.py::ChangeListTests.test_spanning_relations_with_custom_lookup_in_search_fields
+func TestSpanningRelationsWithCustomLookupInSearchFields(t *testing.T) {
+	djangotest.EachDB(t, changelistModels(), func(t *testing.T, db *orm.DB) {
+		super := createTestUser(t, db, "super", "secret", true, true)
+		hype := mustCreate(t, db, &CLGroup{Name: "The Hype"})
+		concert := &CLConcert{Name: "Woodstock"}
+		concert.Group.SetPK(hype.ID)
+		mustCreate(t, db, concert)
+		vox := mustCreate(t, db, &CLMusician{Name: "Vox", Age: int64Ptr(20)})
+		createMembership(t, db, hype, vox, "")
+		// Register a custom lookup on IntegerField to ensure that the field
+		// traversing logic of the search works.
+		t.Cleanup(orm.RegisterLookup(orm.KindInt, "exactly", orm.Exact))
+		ma := concertAdmin()
+		ma.SearchFields = []string{"group__members__age__exactly"}
+		env := newAdminTestEnv(t, db, func(site *admin.AdminSite) {
+			admin.Register[CLConcert](site, ma)
+		})
+
+		cl := changelistOf(t, env.site, "clconcert", "/?q=20", super)
+		djangotest.AssertEqual(t, changelistIDs(t, cl), []int64{concert.ID})
+		cl = changelistOf(t, env.site, "clconcert", "/?q=21", super)
+		djangotest.AssertEqual(t, changelistIDs(t, cl), []int64{})
+	})
+}
+
+// Ported from Django: tests/admin_changelist/tests.py::ChangeListTests.test_custom_lookup_with_pk_shortcut
+func TestCustomLookupWithPKShortcut(t *testing.T) {
+	djangotest.EachDB(t, changelistModels(), func(t *testing.T, db *orm.DB) {
+		super := createTestUser(t, db, "super", "secret", true, true)
+		m, ok := db.Registry().Get("admin_changelist.CLCharPK")
+		if !ok {
+			t.Fatal("CLCharPK is not registered")
+		}
+		// Not equal to "pk".
+		djangotest.AssertEqual(t, m.PrimaryKey().Attr, "char_pk")
+		abc := mustCreate(t, db, &CLCharPK{CharPK: "abc"})
+		abcd := mustCreate(t, db, &CLCharPK{CharPK: "abcd"})
+		env := newAdminTestEnv(t, db, func(site *admin.AdminSite) {
+			admin.Register[CLCharPK](site, admin.ModelAdmin{SearchFields: []string{"pk__exact"}})
+		})
+
+		for _, tc := range []struct {
+			q    string
+			want string
+		}{
+			{"abc", abc.CharPK},
+			{"abcd", abcd.CharPK},
+		} {
+			cl := changelistOf(t, env.site, "clcharpk", "/?q="+tc.q, super)
+			rows, err := cl.All(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := make([]string, 0, len(rows))
+			for _, row := range rows {
+				got = append(got, row.(*CLCharPK).CharPK)
+			}
+			djangotest.AssertEqual(t, got, []string{tc.want})
+		}
+	})
+}
+
+// Ported from Django: tests/admin_changelist/tests.py::ChangeListTests.test_search_with_exact_lookup_for_non_string_field
+func TestSearchWithExactLookupForNonStringField(t *testing.T) {
+	djangotest.EachDB(t, changelistModels(), func(t *testing.T, db *orm.DB) {
+		super := createTestUser(t, db, "super", "secret", true, true)
+		child := mustCreate(t, db, &CLChild{Name: "Asher", Age: int64Ptr(11)})
+		env := newAdminTestEnv(t, db, func(site *admin.AdminSite) {
+			admin.Register[CLChild](site, childAdmin())
+		})
+
+		for _, tc := range []struct {
+			q    string
+			want []int64
+		}{
+			{"11", []int64{child.ID}},
+			{"Asher", []int64{child.ID}},
+			{"1", []int64{}},
+			{"A", []int64{}},
+			{"random", []int64{}},
+		} {
+			t.Run(tc.q, func(t *testing.T) {
+				var cl *admin.TestChangeList
+				// 1 query for the choices of the parent filter, 1 for the
+				// filtered count, 1 for the total count. Go: the changelist
+				// also loads the values of the age filter and the rows of
+				// the page, which Django's lazy querysets load later.
+				djangotest.AssertNumQueries(t, db, 5, func() {
+					cl = changelistOf(t, env.site, "clchild", "/?q="+url.QueryEscape(tc.q), super)
+				})
+				djangotest.AssertEqual(t, changelistIDs(t, cl), tc.want)
+			})
+		}
+	})
+}
+
+// childAdmin is tests/admin_changelist/admin.py::ChildAdmin. Go: the parent
+// column selects the parent, the select_related of its get_queryset.
+func childAdmin() admin.ModelAdmin {
+	return admin.ModelAdmin{
+		ListDisplay:  []string{"name", "parent"},
+		ListPerPage:  10,
+		ListFilter:   []any{"parent", "age"},
+		SearchFields: []string{"age__exact", "name__exact"},
+	}
+}
+
+// Ported from Django: tests/admin_changelist/tests.py::ChangeListTests.test_no_distinct_for_m2m_in_list_filter_without_params
+func TestNoDistinctForM2MInListFilterWithoutParams(t *testing.T) {
+	djangotest.EachDB(t, changelistModels(), func(t *testing.T, db *orm.DB) {
+		super := createTestUser(t, db, "super", "secret", true, true)
+		env := newAdminTestEnv(t, db, func(site *admin.AdminSite) {
+			admin.Register[CLBand](site, admin.ModelAdmin{ListFilter: []any{"genres"}})
+		})
+		for _, target := range []string{"/band/", "/band/?name=test"} {
+			cl := changelistOf(t, env.site, "clband", target, super)
+			djangotest.AssertEqual(t, cl.Distinct, false)
+		}
+
+		// A ManyToManyField in params does have distinct applied.
+		cl := changelistOf(t, env.site, "clband", "/band/?genres=0", super)
+		djangotest.AssertEqual(t, cl.Distinct, true)
+	})
+}
+
+// Ported from Django: tests/admin_changelist/tests.py::ChangeListTests.test_custom_paginator
+func TestCustomPaginator(t *testing.T) {
+	djangotest.EachDB(t, changelistModels(), func(t *testing.T, db *orm.DB) {
+		super := createTestUser(t, db, "super", "secret", true, true)
+		parent := mustCreate(t, db, &CLParent{Name: "parent"})
+		for i := 1; i <= 200; i++ {
+			c := &CLChild{Name: fmt.Sprintf("name %d", i)}
+			c.Parent.SetPK(parent.ID)
+			mustCreate(t, db, c)
+		}
+		// CustomPaginationAdmin: a ChildAdmin whose paginator is
+		// CustomPaginator, which has 5 rows a page and 2 orphans.
+		ma := childAdmin()
+		ma.GetPaginator = func(_ *http.Request, list views.ObjectList[any], _ int) *views.Paginator[any] {
+			return views.NewPaginator(list, 5, views.WithOrphans(2))
+		}
+		env := newAdminTestEnv(t, db, func(site *admin.AdminSite) {
+			admin.Register[CLChild](site, ma)
+		})
+
+		cl := changelistOf(t, env.site, "clchild", "/child/", super)
+		// Go: Django asserts the class of the paginator; the Go paginator
+		// has the page size and the orphans of CustomPaginator.
+		djangotest.AssertEqual(t, cl.Paginator.PerPage, 5)
+		djangotest.AssertEqual(t, cl.Paginator.Orphans, 2)
+		djangotest.AssertEqual(t, len(cl.ResultList), 5)
+	})
+}
+
+// Ported from Django: tests/admin_changelist/tests.py::ChangeListTests.test_action_checkbox_for_model_with_dunder_html
+func TestActionCheckboxForModelWithDunderHTML(t *testing.T) {
+	djangotest.EachDB(t, changelistModels(), func(t *testing.T, db *orm.DB) {
+		super := createTestUser(t, db, "super", "secret", true, true)
+		grandchild := mustCreate(t, db, &CLGrandChild{Name: "name"})
+		env := newAdminTestEnv(t, db, func(site *admin.AdminSite) {
+			admin.Register[CLGrandChild](site, grandChildAdmin())
+		})
+		env.client.ForceLogin(super)
+
+		// Go: the changelist page in place of the result_list tag.
+		resp := env.client.Get(mustReverse(t, env.router, "admin:admin_changelist_clgrandchild_changelist"))
+		link := mustReverse(t, env.router, "admin:admin_changelist_clgrandchild_change", grandchild.ID)
+		djangotest.AssertContains(t, resp, buildTbodyHTML(grandchild.ID, grandchild.Name, link, "name",
+			`<td class="field-parent__name">-</td>`+
+				`<td class="field-parent__parent__name">-</td>`), djangotest.HTML())
+	})
+}
+
+// grandChildAdmin is tests/admin_changelist/admin.py::GrandChildAdmin.
+func grandChildAdmin() admin.ModelAdmin {
+	return admin.ModelAdmin{
+		ListDisplay:  []string{"name", "parent__name", "parent__parent__name"},
+		SearchFields: []string{"parent__name__exact", "parent__age__exact"},
+	}
+}
+
+// buildTbodyHTML is build_tbody_html of tests/admin_changelist/tests.py: the
+// body of a result list with the one row of the object with key pk and
+// label str.
+func buildTbodyHTML(pk int64, str, href, fieldName, extraFields string) string {
+	return "<tbody><tr>" +
+		`<td class="action-checkbox">` +
+		`<input type="checkbox" name="_selected_action" value="` + pkString(pk) + `" ` +
+		`class="action-select" aria-label="Select this object for an action - ` + str + `"></td>` +
+		`<th class="field-name"><a href="` + href + `">` + fieldName + `</a></th>` +
+		extraFields + "</tr></tbody>"
+}
+
+// Ported from Django: tests/admin_changelist/tests.py::ChangeListTests.test_computed_list_display_localization
+func TestComputedListDisplayLocalization(t *testing.T) {
+	djangotest.EachDB(t, changelistModels(), func(t *testing.T, db *orm.DB) {
+		super := createTestUser(t, db, "super", "secret", true, true)
+		now := time.Now()
+		event := mustCreate(t, db, &CLEvent{Date: orm.NewDate(now.Year(), now.Month(), now.Day())})
+		env := newAdminTestEnv(t, db, func(site *admin.AdminSite) {
+			// EventAdmin.
+			admin.Register[CLEvent](site, admin.ModelAdmin{
+				DateHierarchy: "date",
+				ListDisplay:   []string{"event_date_func"},
+				DisplayColumns: map[string]admin.DisplayColumn{
+					"event_date_func": {Value: func(obj any) any { return obj.(*CLEvent).Date }},
+				},
+				HasAddPermission: func(*http.Request) bool { return false },
+			})
+		})
+		env.client.ForceLogin(super)
+
+		resp := env.client.Get(mustReverse(t, env.router, "admin:admin_changelist_clevent_changelist"))
+		localized, _ := templates.Localize(event.Date)
+		djangotest.AssertContains(t, resp, localized)
+		djangotest.AssertNotContains(t, resp, event.Date.String())
+	})
+}
+
+// Ported from Django: tests/admin_changelist/tests.py::ChangeListTests.test_blank_str_display_links
+func TestBlankStrDisplayLinks(t *testing.T) {
+	djangotest.EachDB(t, changelistModels(), func(t *testing.T, db *orm.DB) {
+		super := createTestUser(t, db, "super", "secret", true, true)
+		gc := mustCreate(t, db, &CLGrandChild{Name: "          "})
+		env := newAdminTestEnv(t, db, func(site *admin.AdminSite) {
+			admin.Register[CLGrandChild](site, grandChildAdmin())
+		})
+		env.client.ForceLogin(super)
+
+		resp := env.client.Get(mustReverse(t, env.router, "admin:admin_changelist_clgrandchild_changelist"))
+		djangotest.AssertContains(t, resp,
+			`<a href="`+mustReverse(t, env.router, "admin:admin_changelist_clgrandchild_change", gc.ID)+`">-</a>`)
+	})
+}
+
+// Ported from Django: tests/admin_changelist/tests.py::ChangeListTests.test_tuple_list_display
+func TestTupleListDisplay(t *testing.T) {
+	djangotest.EachDB(t, changelistModels(), func(t *testing.T, db *orm.DB) {
+		swallow := createSwallow(t, db, "Africa", 12.34, 22.2)
+		swallow2 := createSwallow(t, db, "Africa", 12.34, 22.2)
+		swallowO2O := &CLSwallowOneToOne{}
+		swallowO2O.Swallow.SetPK(swallow2.ID)
+		mustCreate(t, db, swallowO2O)
+
+		env, changelistURL := swallowEnv(t, db)
+		resp := env.client.Get(changelistURL)
+		// just want to ensure it doesn't blow up during rendering
+		djangotest.AssertContains(t, resp, swallow.Origin)
+		djangotest.AssertContains(t, resp, "12.34")
+		djangotest.AssertContains(t, resp, "22.2")
+		// Reverse one-to-one relations should work.
+		djangotest.AssertContains(t, resp, `<td class="field-clswallowonetoone">-</td>`)
+		djangotest.AssertContains(t, resp,
+			fmt.Sprintf(`<td class="field-clswallowonetoone">CLSwallowOneToOne object (%d)</td>`, swallowO2O.ID))
+	})
+}
+
+// Ported from Django: tests/admin_changelist/tests.py::ChangeListTests.test_deterministic_order_for_model_ordered_by_its_manager
+func TestDeterministicOrderForModelOrderedByItsManager(t *testing.T) {
+	djangotest.EachDB(t, changelistModels(), func(t *testing.T, db *orm.DB) {
+		super := createTestUser(t, db, "superuser", "secret", true, true)
+		for counter := int64(1); counter <= 50; counter++ {
+			mustCreate(t, db, &CLOrderedObject{ID: counter, Bool: true, Number: counter})
+		}
+
+		checkResultsOrder := func(ordering []string, ascending bool) {
+			t.Helper()
+			env := newAdminTestEnv(t, db, func(site *admin.AdminSite) {
+				// OrderedObjectAdmin.
+				admin.Register[CLOrderedObject](site, admin.ModelAdmin{ListPerPage: 10, Ordering: ordering})
+			})
+			counter := int64(51)
+			if ascending {
+				counter = 0
+			}
+			for page := 1; page <= 5; page++ {
+				cl := changelistOf(t, env.site, "clorderedobject", fmt.Sprintf("/orderedobject/?p=%d", page), super)
+				for _, result := range cl.ResultList {
+					if ascending {
+						counter++
+					} else {
+						counter--
+					}
+					djangotest.AssertEqual(t, result.(*CLOrderedObject).ID, counter)
+				}
+			}
+		}
+
+		// When no order is defined at all, use the model's default ordering
+		// (i.e. 'number'). Go: CLOrderedObject orders by number in its Meta,
+		// the ordering of the manager of Django's OrderedObject.
+		checkResultsOrder(nil, true)
+
+		// When an order field is defined but multiple records have the same
+		// value for that field, make sure everything gets ordered by -pk as
+		// well.
+		checkResultsOrder([]string{"bool"}, false)
+
+		// When order fields are defined, including the pk itself, use them.
+		checkResultsOrder([]string{"bool", "-pk"}, false)
+		checkResultsOrder([]string{"bool", "pk"}, true)
+		checkResultsOrder([]string{"-id", "bool"}, false)
+		checkResultsOrder([]string{"id", "bool"}, true)
+	})
+}
+
+// Ported from Django: tests/admin_changelist/tests.py::ChangeListTests.test_dynamic_list_filter
+func TestDynamicListFilter(t *testing.T) {
+	djangotest.EachDB(t, changelistModels(), func(t *testing.T, db *orm.DB) {
+		parent := mustCreate(t, db, &CLParent{Name: "parent"})
+		for i := range 10 {
+			c := &CLChild{Name: fmt.Sprintf("child %d", i)}
+			c.Parent.SetPK(parent.ID)
+			mustCreate(t, db, c)
+		}
+		userNoParents := createTestUser(t, db, "noparents", "secret", true, true)
+		userParents := createTestUser(t, db, "parents", "secret", true, true)
+		// DynamicListFilterChildAdmin.
+		listFilter := []any{"parent", "name", "age"}
+		env := newAdminTestEnv(t, db, func(site *admin.AdminSite) {
+			admin.Register[CLChild](site, admin.ModelAdmin{
+				ListFilter: listFilter,
+				GetListFilter: func(r *http.Request) []any {
+					myListFilter := listFilter
+					if u, _ := auth.GetUser(r); u.Username == "noparents" {
+						myListFilter = slices.DeleteFunc(slices.Clone(myListFilter), func(v any) bool { return v == "parent" })
+					}
+					return myListFilter
+				},
+			})
+		})
+
+		// Test with user 'noparents'.
+		cl := changelistOf(t, env.site, "clchild", "/child/", userNoParents)
+		djangotest.AssertEqual(t, cl.ListFilter, []any{"name", "age"})
+
+		// Test with user 'parents'.
+		cl = changelistOf(t, env.site, "clchild", "/child/", userParents)
+		djangotest.AssertEqual(t, cl.ListFilter, []any{"parent", "name", "age"})
+	})
+}
+
+// Ported from Django: tests/admin_changelist/tests.py::ChangeListTests.test_dynamic_search_fields
+func TestDynamicSearchFields(t *testing.T) {
+	djangotest.EachDB(t, changelistModels(), func(t *testing.T, db *orm.DB) {
+		child := createTestUser(t, db, "child", "secret", true, true)
+		// DynamicSearchFieldsChildAdmin.
+		searchFields := []string{"name"}
+		env := newAdminTestEnv(t, db, func(site *admin.AdminSite) {
+			admin.Register[CLChild](site, admin.ModelAdmin{
+				SearchFields: searchFields,
+				GetSearchFields: func(*http.Request) []string {
+					return append(slices.Clone(searchFields), "age")
+				},
+			})
+		})
+
+		cl := changelistOf(t, env.site, "clchild", "/child/", child)
+		djangotest.AssertEqual(t, cl.SearchFields, []string{"name", "age"})
+	})
+}
+
+// Ported from Django: tests/admin_changelist/tests.py::ChangeListTests.test_list_display_related_field_ordering_fields
+func TestListDisplayRelatedFieldOrderingFields(t *testing.T) {
+	djangotest.EachDB(t, changelistModels(), func(t *testing.T, db *orm.DB) {
+		super := createTestUser(t, db, "super", "secret", true, true)
+		env := newAdminTestEnv(t, db, func(site *admin.AdminSite) {
+			admin.Register[CLChild](site, admin.ModelAdmin{
+				ListDisplay: []string{"name", "parent__name"},
+				Ordering:    []string{"parent__name"},
+			})
+		})
+
+		cl := changelistOf(t, env.site, "clchild", "/", super)
+		djangotest.AssertEqual(t, cl.OrderingFieldColumns(), map[int]string{2: "asc"})
+	})
+}
+
+// No Go counterpart: tests/admin_changelist/tests.py::ChangeListTests.test_repr: the changelist is no value of the API, so it has no repr.
+// No Go counterpart: tests/admin_changelist/tests.py::GetAdminLogTests.test_custom_user_pk_not_named_id: the get_admin_log template tag is not ported; the index view passes the log entries of the user to the template.
+// No Go counterpart: tests/admin_changelist/tests.py::GetAdminLogTests.test_no_user: the get_admin_log template tag is not ported.
+// No Go counterpart: tests/admin_changelist/tests.py::GetAdminLogTests.test_missing_args: the get_admin_log template tag is not ported.
+// No Go counterpart: tests/admin_changelist/tests.py::GetAdminLogTests.test_non_integer_limit: the get_admin_log template tag is not ported.
+// No Go counterpart: tests/admin_changelist/tests.py::GetAdminLogTests.test_without_as: the get_admin_log template tag is not ported.
+// No Go counterpart: tests/admin_changelist/tests.py::GetAdminLogTests.test_without_for_user: the get_admin_log template tag is not ported.
+// No Go counterpart: tests/admin_changelist/tests.py::SeleniumTests.test_add_row_selection: Selenium browser test of the admin JavaScript.
+// No Go counterpart: tests/admin_changelist/tests.py::SeleniumTests.test_modifier_allows_multiple_section: Selenium browser test of the admin JavaScript.
+// No Go counterpart: tests/admin_changelist/tests.py::SeleniumTests.test_selection_counter_is_synced_when_page_is_shown: Selenium browser test of the admin JavaScript.
+// No Go counterpart: tests/admin_changelist/tests.py::SeleniumTests.test_select_all_across_pages: Selenium browser test of the admin JavaScript.
+// No Go counterpart: tests/admin_changelist/tests.py::SeleniumTests.test_actions_warn_on_pending_edits: Selenium browser test of the admin JavaScript.
+// No Go counterpart: tests/admin_changelist/tests.py::SeleniumTests.test_save_with_changes_warns_on_pending_action: Selenium browser test of the admin JavaScript.
+// No Go counterpart: tests/admin_changelist/tests.py::SeleniumTests.test_save_without_changes_warns_on_pending_action: Selenium browser test of the admin JavaScript.
+// No Go counterpart: tests/admin_changelist/tests.py::SeleniumTests.test_collapse_filters: Selenium browser test of the admin JavaScript.
+// No Go counterpart: tests/admin_changelist/tests.py::SeleniumTests.test_collapse_filter_with_unescaped_title: Selenium browser test of the admin JavaScript.
+// No Go counterpart: tests/admin_changelist/tests.py::SeleniumTests.test_list_display_ordering: Selenium browser test of the admin JavaScript.

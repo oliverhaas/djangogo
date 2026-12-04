@@ -110,6 +110,9 @@ type changeList struct {
 	showAdminActions    bool
 	pageRange           []any
 	objects             []any
+	// paginator is the paginator of the rows, from ModelAdmin.GetPaginator
+	// or views.NewPaginator.
+	paginator *views.Paginator[any]
 }
 
 // orderedCol records an active sort column index and direction ("asc" or "desc").
@@ -402,13 +405,21 @@ func (s *AdminSite) buildChangeList(r *http.Request, e *entry, actions []Action)
 	return cl, nil
 }
 
-// loadResults executes pagination and loads the objects for the current page.
-func (cl *changeList) loadResults(ctx context.Context) error {
+// loadResults executes pagination and loads the objects for the current page
+// of the request r.
+func (cl *changeList) loadResults(r *http.Request) error {
+	ctx := r.Context()
 	objList := &changelistObjectList{
 		ops:  cl.entry.ops,
 		spec: cl.filteredSpec,
 	}
-	pag := views.NewPaginator[any](objList, cl.listPerPage)
+	var pag *views.Paginator[any]
+	if cl.entry.admin.GetPaginator != nil {
+		pag = cl.entry.admin.GetPaginator(r, objList, cl.listPerPage)
+	} else {
+		pag = views.NewPaginator[any](objList, cl.listPerPage)
+	}
+	cl.paginator = pag
 	resultCount, err := pag.Count(ctx)
 	if err != nil {
 		return err
@@ -1170,7 +1181,7 @@ func (s *AdminSite) changelist(w http.ResponseWriter, r *http.Request, e *entry)
 		}
 	}
 
-	if err := cl.loadResults(r.Context()); err != nil {
+	if err := cl.loadResults(r); err != nil {
 		s.handleChangeListError(w, r, err)
 		return
 	}

@@ -12,6 +12,7 @@ import (
 	"github.com/oliverhaas/djangogo/forms"
 	"github.com/oliverhaas/djangogo/orm"
 	"github.com/oliverhaas/djangogo/urls"
+	"github.com/oliverhaas/djangogo/views"
 )
 
 // ActionCheckboxName is the HTML input name of the per-row selection checkbox
@@ -593,6 +594,10 @@ type ModelAdmin struct {
 	GetSearchFields func(r *http.Request) []string
 	// GetOrdering dynamically returns the default ordering for r.
 	GetOrdering func(r *http.Request) []string
+	// GetPaginator returns the paginator of the changelist rows list for r
+	// with perPage rows a page, Django's get_paginator and its paginator
+	// option. Nil makes views.NewPaginator(list, perPage).
+	GetPaginator func(r *http.Request, list views.ObjectList[any], perPage int) *views.Paginator[any]
 	// GetFields returns the layout of the form for r and obj, nil on the add
 	// page (Django's get_fields).
 	GetFields func(r *http.Request, obj any) []any

@@ -50,6 +50,9 @@ type resolvedColumn struct {
 	// such as "site_id": it shows the raw key, as Django shows the attribute
 	// of a FieldIsAForeignKeyColumnName.
 	keyColumn bool
+	// reverse is the reverse one-to-one relation that the column shows, such
+	// as "restaurant" of a place: the related object or the empty value.
+	reverse *orm.ReverseRelation
 }
 
 // modelMethod is a method of a model that ListDisplay and ReadonlyFields can
@@ -272,6 +275,19 @@ func resolveDisplayColumn(e *entry, name string) (resolvedColumn, bool) {
 			field:      f,
 		}, true
 	}
+	// A reverse one-to-one relation shows the related object, as Django's
+	// list_display shows the accessor of a OneToOneRel. Its header is the
+	// verbose name of the related model, and it sorts by the relation.
+	if rev, ok := e.model.ReverseRelation(name); ok && rev.Kind == orm.RelO2O {
+		singular, _ := modelVerboseNames(rev.Source)
+		return resolvedColumn{
+			rawName:    name,
+			cssName:    name,
+			label:      capFirst(singular),
+			orderField: rev.QueryName,
+			reverse:    rev,
+		}, true
+	}
 	// A model method that no DisplayColumns entry describes has its pretty
 	// name and does not sort, as a method without @admin.display.
 	if mm, ok := findModelMethod(e.model, name); ok {
@@ -322,8 +338,8 @@ func resolveDisplayColumn(e *entry, name string) (resolvedColumn, bool) {
 	return resolvedColumn{}, false
 }
 
-// selectRelatedForColumns collects the forward FK/O2O select_related paths
-// needed to render cols without N+1 queries.
+// selectRelatedForColumns collects the forward FK/O2O and reverse O2O
+// select_related paths needed to render cols without N+1 queries.
 func selectRelatedForColumns(cols []resolvedColumn) []string {
 	seen := make(map[string]bool)
 	var out []string
@@ -334,6 +350,10 @@ func selectRelatedForColumns(cols []resolvedColumn) []string {
 		}
 	}
 	for _, col := range cols {
+		if col.reverse != nil {
+			add(col.reverse.QueryName)
+			continue
+		}
 		if col.field != nil && col.field.Rel != nil && (col.field.Rel.Kind == orm.RelFK || col.field.Rel.Kind == orm.RelO2O) {
 			add(col.field.Attr)
 			continue
@@ -393,6 +413,17 @@ func renderColumnCell(col resolvedColumn, obj any, m *orm.Model, emptyVal string
 			classes = []string{"nowrap"}
 		}
 		return formatDisplayValueHTML(inZone(val, loc), colEmpty, boolean), classes, nil
+	}
+	if col.reverse != nil {
+		related, loaded := orm.CachedOne(m, obj, col.reverse.Name)
+		if !loaded {
+			return "", nil, fmt.Errorf("admin: the column %q of %s shows a reverse one-to-one relation; embed orm.RelCache in the model to load it",
+				col.rawName, m.Label())
+		}
+		if related == nil {
+			return forms.Escape(emptyVal), nil, nil
+		}
+		return formatDisplayValueHTML(orm.Label(col.reverse.Source, related), emptyVal, false), nil, nil
 	}
 	if col.keyColumn {
 		pk, ok := fkKey(reflect.ValueOf(obj).Elem().FieldByIndex(col.field.Index))

@@ -196,8 +196,11 @@ func (c *manyCore) addDirection(
 }
 
 // insertPairs inserts through-table rows for pairs in dialect-sized batches.
-// Unset extra fields without defaults are omitted from the column list so the
-// database enforces NOT NULL constraints as Django expects.
+// An extra field without a value takes its default, as Field.get_default
+// gives it: the empty string for a non-null text field and empty bytes for
+// a non-null binary field. Other extra fields without a default are omitted
+// from the column list, so the database enforces NOT NULL constraints as
+// Django expects.
 func (c *manyCore) insertPairs(
 	ctx context.Context,
 	srcFK, dstFK *Field,
@@ -235,6 +238,13 @@ func (c *manyCore) insertPairs(
 			}
 			cols = append(cols, f)
 			vals[f] = def
+		case f.DBDefault != nil || f.IsGenerated() || f.Null:
+		case f.Kind == KindBinary:
+			cols = append(cols, f)
+			vals[f] = []byte{}
+		case emptyStringsAllowed(f.Kind):
+			cols = append(cols, f)
+			vals[f] = ""
 		}
 	}
 
@@ -287,6 +297,17 @@ func (c *manyCore) insertPairs(
 		}
 	}
 	return nil
+}
+
+// emptyStringsAllowed reports whether a field of kind k without a default
+// defaults to the empty string, Django's Field.empty_strings_allowed as
+// Field.get_default reads it for a non-null field.
+func emptyStringsAllowed(k Kind) bool {
+	switch k {
+	case KindChar, KindText, KindSlug, KindEmail, KindURL, KindFilePath, KindFile, KindImage:
+		return true
+	}
+	return false
 }
 
 // temporalAutoValue returns the stamped Go value for an auto_now or
