@@ -312,7 +312,56 @@ func TestUtilsHelpTextForField(t *testing.T) {
 	}
 }
 
-// TODO-PORT: tests/admin_utils/tests.py::UtilsTests.test_related_name: a changelist column or read-only field cannot name a reverse one-to-one relation ("location" on Event, "guest" on Event).
+// UtilsEvent stands in for tests/admin_utils/models.py::Event.
+type UtilsEvent struct {
+	ID   int64
+	Date time.Time `orm:"auto_now_add"`
+}
+
+// UtilsLocation stands in for tests/admin_utils/models.py::Location.
+type UtilsLocation struct {
+	ID    int64
+	Event orm.O2O[UtilsEvent] `orm:"on_delete=cascade;verbose_name=awesome event;related_name=location"`
+}
+
+// Meta gives UtilsLocation Django's verbose name.
+func (UtilsLocation) Meta() orm.Meta { return orm.Meta{VerboseName: "location"} }
+
+// UtilsGuest stands in for tests/admin_utils/models.py::Guest.
+type UtilsGuest struct {
+	ID    int64
+	Event orm.O2O[UtilsEvent] `orm:"on_delete=cascade;related_name=guest"`
+	Name  string              `orm:"max_length=255"`
+}
+
+// Meta gives UtilsGuest Django's verbose name.
+func (UtilsGuest) Meta() orm.Meta { return orm.Meta{VerboseName: "awesome guest"} }
+
+// Ported from Django: tests/admin_utils/tests.py::UtilsTests.test_related_name
+// Go: related_name gives the reverse relations Django's accessor names,
+// which the prefixed Go model names change. The label is the column header,
+// which Django capitalizes in the template; return_attr has no counterpart.
+func TestUtilsRelatedName(t *testing.T) {
+	db := djangotest.NewDB(t, append(logEntryModels(),
+		djangotest.App("admin_utils", &UtilsEvent{}, &UtilsLocation{}, &UtilsGuest{}))...)
+	site, err := admin.NewAdminSite(db)
+	if err != nil {
+		t.Fatalf("NewAdminSite: %v", err)
+	}
+	admin.Register[UtilsEvent](site, admin.ModelAdmin{})
+	admin.Register[UtilsLocation](site, admin.ModelAdmin{})
+	label := func(slug, name string) string {
+		t.Helper()
+		got, ok := admin.ColumnLabel(site, "admin_utils", slug, name)
+		if !ok {
+			t.Fatalf("ColumnLabel(%s, %q) found no column", slug, name)
+		}
+		return got
+	}
+	djangotest.AssertEqual(t, label("utilsevent", "location"), "Location")
+	djangotest.AssertEqual(t, label("utilslocation", "event"), "Awesome event")
+	djangotest.AssertEqual(t, label("utilsevent", "guest"), "Awesome guest")
+}
 
 // Ported from Django: tests/admin_utils/tests.py::UtilsTests.test_safestring_in_field_label
 // Go: a form label is text, which the label tag escapes; Django's labels
