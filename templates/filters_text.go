@@ -459,9 +459,7 @@ func stripTagsOnce(s string) string {
 				end = j + len("-->")
 			}
 		case c == '/' || c == '!' || c == '?' || (c|0x20 >= 'a' && c|0x20 <= 'z'):
-			if j := strings.IndexByte(rest, '>'); j >= 0 {
-				end = j + 1
-			}
+			end = tagEnd(rest)
 		}
 		if end < 0 {
 			b.WriteByte('<')
@@ -472,6 +470,41 @@ func stripTagsOnce(s string) string {
 	}
 	b.WriteString(s)
 	return b.String()
+}
+
+// tagEnd returns the length of the tag at the start of s, through its ">",
+// or -1 when nothing closes it. In a start tag a ">" inside a quoted
+// attribute value ("<p onclick=\"f('<b>')\">") does not end the tag, as in
+// Python's HTMLParser; with a quote that is never closed the first ">" ends
+// it.
+func tagEnd(s string) int {
+	first := strings.IndexByte(s, '>')
+	if first < 0 {
+		return -1
+	}
+	if c := s[1]; c|0x20 < 'a' || c|0x20 > 'z' {
+		return first + 1
+	}
+	var quote byte
+	for i := 2; i < len(s); i++ {
+		switch c := s[i]; {
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case (c == '"' || c == '\'') && afterEquals(s[:i]):
+			quote = c
+		case c == '>':
+			return i + 1
+		}
+	}
+	return first + 1
+}
+
+// afterEquals reports whether s ends in "=" and optional white space: a quote
+// that follows opens an attribute value.
+func afterEquals(s string) bool {
+	return strings.HasSuffix(strings.TrimRight(s, " \t\n\r\f"), "=")
 }
 
 // filterStriptags implements Django's striptags. The tags are removed again

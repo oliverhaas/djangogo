@@ -11,6 +11,7 @@ import (
 	"github.com/flosch/pongo2/v6"
 
 	"github.com/oliverhaas/djangogo/internal/iri"
+	"github.com/oliverhaas/djangogo/validators"
 )
 
 // The filters of this file build HTML. Under autoescape they escape their
@@ -61,12 +62,13 @@ func linebreaksbrFilter(autoescape bool) pongo2.FilterFunction {
 // urlWordSplit separates the words urlize looks at, as Django does.
 var urlWordSplit = regexp.MustCompile(`[\s<>"']+`)
 
-// Patterns of the words urlize turns into links. urlBareDomain is Django's
-// hostname and domain pattern without its look-arounds, which Go's regexp
-// lacks: each label has 1 to 63 characters and neither starts nor ends with
-// a hyphen.
+// Patterns of the words urlize turns into links. urlWithScheme spells out
+// Python's Unicode \w, which Go's \w, ASCII only, is not. urlBareDomain is
+// Django's hostname and domain pattern without its look-arounds, which Go's
+// regexp lacks: each label has 1 to 63 characters and neither starts nor
+// ends with a hyphen.
 var (
-	urlWithScheme = regexp.MustCompile(`(?i)^https?://\[?\w`)
+	urlWithScheme = regexp.MustCompile(`(?i)^https?://\[?[\p{L}\p{N}_]`)
 	urlBareDomain = regexp.MustCompile(`(?i)^` + urlLabel + `(?:\.` + urlLabel + `)*\.(com|edu|gov|int|mil|net|org)($|/.*)$`)
 )
 
@@ -135,22 +137,22 @@ func trimPunctuation(word string) (lead, middle, trail string) {
 var URLizeAssumeHTTPS bool
 
 // maxURLLength is Django's MAX_URL_LENGTH: urlize does not link a longer
-// URL.
+// word as a URL.
 const maxURLLength = 2048
 
-// isSimpleEmail reports whether s looks like an e-mail address.
-func isSimpleEmail(s string) bool {
-	local, domain, ok := strings.Cut(s, "@")
-	if !ok || local == "" || domain == "" || strings.Contains(domain, "@") {
-		return false
-	}
-	return strings.Contains(domain, ".") && !strings.HasPrefix(domain, ".")
+// isEmailSimple reports whether s is an email address, Django's
+// Urlizer.is_email_simple. Django checks with an EmailValidator without an
+// allowlist, so that "localhost" needs a top-level domain like any other
+// domain.
+func isEmailSimple(s string) bool {
+	return s[strings.LastIndex(s, "@")+1:] != "localhost" && validators.ValidateEmail(s) == nil
 }
 
 // urlize turns the URLs and e-mail addresses in the text of in into links,
 // escaping everything else under autoescape unless in is marked safe. limit,
-// unless negative, shortens the link text.
-func urlize(in *pongo2.Value, limit int, autoescape bool) string {
+// unless negative, shortens the link text. nofollow gives the links of URLs
+// a rel="nofollow" attribute, as the urlize filter does.
+func urlize(in *pongo2.Value, limit int, nofollow, autoescape bool) string {
 	s, esc := text(in), escaperFor(in, autoescape)
 	var b strings.Builder
 	last := 0
@@ -163,8 +165,13 @@ func urlize(in *pongo2.Value, limit int, autoescape bool) string {
 		// The address of a link is taken from the text the entities stand
 		// for.
 		addr := html.UnescapeString(middle)
+		href, attrs := "", ""
+		if nofollow {
+			attrs = ` rel="nofollow"`
+		}
+		// Django counts characters; the limit also keeps the patterns off
+		// huge words.
 		short := utf8.RuneCountInString(middle) <= maxURLLength
-		href, attrs := "", ` rel="nofollow"`
 		switch {
 		case short && urlWithScheme.MatchString(middle):
 			href = iri.SmartURLQuote(addr)
@@ -175,9 +182,9 @@ func urlize(in *pongo2.Value, limit int, autoescape bool) string {
 				scheme = "https://"
 			}
 			href = iri.SmartURLQuote(scheme + addr)
-		case !strings.Contains(middle, ":") && isSimpleEmail(middle):
-			local, domain, _ := strings.Cut(middle, "@")
-			href, attrs = "mailto:"+percentEncode(local, "")+"@"+percentEncode(domain, ""), ""
+		case !strings.Contains(middle, ":") && isEmailSimple(middle):
+			at := strings.LastIndex(middle, "@")
+			href, attrs = "mailto:"+percentEncode(middle[:at], "")+"@"+percentEncode(middle[at+1:], ""), ""
 		default:
 			b.WriteString(esc(w))
 			return
@@ -211,7 +218,7 @@ func urlizeFilter(trunc, autoescape bool) pongo2.FilterFunction {
 			}
 			limit = n
 		}
-		return safe(urlize(in, limit, autoescape))
+		return safe(urlize(in, limit, true, autoescape))
 	}
 }
 
