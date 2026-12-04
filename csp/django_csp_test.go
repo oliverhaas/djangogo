@@ -436,3 +436,12 @@ func TestDecoratorWithoutMiddleware(t *testing.T) {
 func TestDecoratorRequiresMapping(t *testing.T) {
 	t.Skip("the compiler checks the type of the policy")
 }
+
+// Async views are out of scope: a Go handler is never a coroutine function,
+// and a goroutine serves each request.
+//
+// No Go counterpart: tests/decorators/test_csp.py::CSPOverrideDecoratorTest.test_wrapped_sync_function_is_not_coroutine_function: async
+// No Go counterpart: tests/decorators/test_csp.py::CSPOverrideDecoratorTest.test_wrapped_async_function_is_coroutine_function: async
+// No Go counterpart: tests/decorators/test_csp.py::CSPOverrideDecoratorTest.test_csp_override_async_view: async
+// No Go counterpart: tests/decorators/test_csp.py::CSPOverrideDecoratorTest.test_csp_report_only_override_async_view: async
+// No Go counterpart: tests/decorators/test_csp.py::CSPOverrideDecoratorTest.test_csp_override_both_async_view: async

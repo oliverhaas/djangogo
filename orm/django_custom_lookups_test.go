@@ -179,7 +179,8 @@ func TestCustomLookupsDiv3Extract(t *testing.T) {
 }
 
 // No Go counterpart: tests/custom_lookups/tests.py::LookupTests.test_foreignobject_lookup_registration
-// and LookupTests.test_lookups_caching read the lookups that Django
+// and tests/custom_lookups/tests.py::LookupTests.test_lookups_caching read the
+// lookups that Django
 // registers on ForeignObject; a relation keeps its lookups in Go, and a
 // lookup of RegisterLookup applies to the values of a kind.
 
@@ -328,8 +329,9 @@ func TestCustomLookupsYearLteFExpr(t *testing.T) {
 }
 
 // No Go counterpart: tests/custom_lookups/tests.py::YearLteTests.test_year_lte_sql,
-// YearLteTests.test_postgres_year_exact and
-// YearLteTests.test_custom_implementation_year_exact check the SQL of YearLte
+// tests/custom_lookups/tests.py::YearLteTests.test_postgres_year_exact and
+// tests/custom_lookups/tests.py::YearLteTests.test_custom_implementation_year_exact
+// check the SQL of YearLte
 // and YearExact, which read the date before the transform; see
 // TestCustomLookupsYearLte.
 
@@ -359,9 +361,9 @@ func TestCustomLookupsCallOrder(t *testing.T) {
 }
 
 // No Go counterpart: tests/custom_lookups/tests.py::CustomizedMethodsTests.test_overridden_get_lookup,
-// CustomizedMethodsTests.test_overridden_get_transform,
-// CustomizedMethodsTests.test_overridden_get_lookup_chain and
-// CustomizedMethodsTests.test_overridden_get_transform_chain override
+// tests/custom_lookups/tests.py::CustomizedMethodsTests.test_overridden_get_transform,
+// tests/custom_lookups/tests.py::CustomizedMethodsTests.test_overridden_get_lookup_chain and
+// tests/custom_lookups/tests.py::CustomizedMethodsTests.test_overridden_get_transform_chain override
 // get_lookup and get_transform of a field subclass; Go has no field
 // subclasses.
 
@@ -396,11 +398,11 @@ func TestCustomLookupsClassLookup(t *testing.T) {
 }
 
 // No Go counterpart: tests/custom_lookups/tests.py::RegisterLookupTests.test_instance_lookup,
-// RegisterLookupTests.test_instance_lookup_override_class_lookups,
-// RegisterLookupTests.test_instance_lookup_override,
-// RegisterLookupTests.test_lookup_on_transform,
-// RegisterLookupTests.test_transform_on_field,
-// RegisterLookupTests.test_related_lookup and
-// RegisterLookupTests.test_instance_related_lookup register lookups on one
+// tests/custom_lookups/tests.py::RegisterLookupTests.test_instance_lookup_override_class_lookups,
+// tests/custom_lookups/tests.py::RegisterLookupTests.test_instance_lookup_override,
+// tests/custom_lookups/tests.py::RegisterLookupTests.test_lookup_on_transform,
+// tests/custom_lookups/tests.py::RegisterLookupTests.test_transform_on_field,
+// tests/custom_lookups/tests.py::RegisterLookupTests.test_related_lookup and
+// tests/custom_lookups/tests.py::RegisterLookupTests.test_instance_related_lookup register lookups on one
 // field, on a transform or on a relation; RegisterLookup and
 // RegisterTransform register for the values of a kind.

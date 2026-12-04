@@ -1437,10 +1437,10 @@ func TestCaseDocumentationFilterExample(t *testing.T) {
 // hashes Case expressions. An Expr is not hashable.
 
 // No Go counterpart: tests/expressions_case/tests.py::CaseWhenTests.test_only_when_arguments
-// and test_invalid_when_constructor_args pass Case a value that is not a
+// and tests/expressions_case/tests.py::CaseWhenTests.test_invalid_when_constructor_args pass Case a value that is not a
 // When, and When a condition that is not a Q object or lookups. Case takes
 // When values and When.Cond is a Cond, so neither compiles; a When without a
-// condition has the empty Cond of test_empty_q_object.
+// condition has the empty Cond of tests/expressions_case/tests.py::CaseWhenTests.test_empty_q_object.
 
 // Ported from Django: tests/expressions_case/tests.py::CaseWhenTests.test_empty_q_object
 //

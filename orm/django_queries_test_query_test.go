@@ -174,8 +174,8 @@ func TestQueryFilterNonConditional(t *testing.T) {
 }
 
 // No Go counterpart: tests/queries/test_query.py::TestQueryNoModel.test_rawsql_annotation,
-// test_subquery_annotation, test_q_annotation, test_names_to_path_field,
-// test_names_to_path_field_error and test_get_field_names_from_opts run a
+// tests/queries/test_query.py::TestQueryNoModel.test_subquery_annotation, tests/queries/test_query.py::TestQueryNoModel.test_q_annotation, tests/queries/test_query.py::TestQueryNoModel.test_names_to_path_field,
+// tests/queries/test_query.py::TestQueryNoModel.test_names_to_path_field_error and tests/queries/test_query.py::TestQueryNoModel.test_get_field_names_from_opts run a
 // Query without a model, or Query.names_to_path and get_field_names_from_opts
 // directly; a Go query always has a model.
 

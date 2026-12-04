@@ -317,5 +317,5 @@ func TestEnumLabelsValid(t *testing.T) {
 }
 
 // No Go counterpart: tests/model_enums/tests.py::CustomChoicesTests.test_bool_unsupported
-// and test_uuid_unsupported check that Python cannot subclass bool and UUID.
+// and tests/model_enums/tests.py::CustomChoicesTests.test_uuid_unsupported check that Python cannot subclass bool and UUID.
 // An Enum takes any comparable type.

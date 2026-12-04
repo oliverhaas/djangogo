@@ -61,7 +61,7 @@ func (c *config) checkReferer(r *http.Request) string {
 		good := r.Host
 		if c.CookieDomain != "" {
 			good = c.CookieDomain
-			if port := requestPort(r, true); port != "443" && port != "80" {
+			if port := c.requestPort(r); port != "443" && port != "80" {
 				good += ":" + port
 			}
 		}
@@ -72,14 +72,17 @@ func (c *config) checkReferer(r *http.Request) string {
 	return fmt.Sprintf(reasonBadReferer, referer.String())
 }
 
-// requestPort returns the port the request was sent to: the one in the Host
-// header, or the default of the scheme.
-func requestPort(r *http.Request, secure bool) string {
+// requestPort returns the port an HTTPS request was sent to, Django's
+// get_port: the X-Forwarded-Port header under UseXForwardedPort, else the port
+// in the Host header, else 443.
+func (c *config) requestPort(r *http.Request) string {
+	if c.UseXForwardedPort {
+		if forwarded := r.Header.Values("X-Forwarded-Port"); len(forwarded) > 0 {
+			return forwarded[0]
+		}
+	}
 	if _, port, err := net.SplitHostPort(r.Host); err == nil && port != "" {
 		return port
 	}
-	if secure {
-		return "443"
-	}
-	return "80"
+	return "443"
 }

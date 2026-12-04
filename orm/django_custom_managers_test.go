@@ -316,8 +316,11 @@ func TestCustomManagerBasic(t *testing.T) {
 }
 
 // No Go counterpart: tests/custom_managers/tests.py::CustomManagerTests.test_queryset_copied_to_default,
-// test_manager_honors_queryset_only, test_manager_use_queryset_methods,
-// test_init_args, test_manager_attributes and test_queryset_and_manager check
+// tests/custom_managers/tests.py::CustomManagerTests.test_manager_honors_queryset_only,
+// tests/custom_managers/tests.py::CustomManagerTests.test_manager_use_queryset_methods,
+// tests/custom_managers/tests.py::CustomManagerTests.test_init_args,
+// tests/custom_managers/tests.py::CustomManagerTests.test_manager_attributes and
+// tests/custom_managers/tests.py::CustomManagerTests.test_queryset_and_manager check
 // Python's QuerySet.as_manager and Manager.from_queryset, which copy the
 // methods of a QuerySet subclass onto a manager class. A Go queryset has no
 // subclasses; a manager method is a method of a type that embeds the
@@ -801,8 +804,10 @@ func TestCustomManagerRemovalThroughSpecifiedM2MRelatedManager(t *testing.T) {
 }
 
 // No Go counterpart: tests/custom_managers/tests.py::CustomManagerTests.test_deconstruct_default,
-// test_deconstruct_as_manager, test_deconstruct_from_queryset and
-// test_deconstruct_from_queryset_failing check Manager.deconstruct, which
+// tests/custom_managers/tests.py::CustomManagerTests.test_deconstruct_as_manager,
+// tests/custom_managers/tests.py::CustomManagerTests.test_deconstruct_from_queryset and
+// tests/custom_managers/tests.py::CustomManagerTests.test_deconstruct_from_queryset_failing
+// check Manager.deconstruct, which
 // Django's migrations use to serialize managers. djangogo migrations do not
 // record managers.
 

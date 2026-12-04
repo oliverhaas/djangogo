@@ -665,6 +665,6 @@ func TestCreateNewInstanceWithPKEqualsNone(t *testing.T) {
 }
 
 // No Go counterpart: tests/model_inheritance_regress/tests.py::ModelInheritanceTest.test_create_new_instance_with_pk_equals_none_multi_inheritance,
-// test_mti_update_parent_through_child and
-// test_mti_update_grand_parent_through_child use Congressman and Senator,
+// tests/model_inheritance_regress/tests.py::ModelInheritanceTest.test_mti_update_parent_through_child and
+// tests/model_inheritance_regress/tests.py::ModelInheritanceTest.test_mti_update_grand_parent_through_child use Congressman and Senator,
 // models with two concrete parents, which the ORM does not have.

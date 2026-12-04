@@ -200,7 +200,7 @@ func TestCreateCopyWithInheritedM2M(t *testing.T) {
 // values of two struct types.
 
 // No Go counterpart: tests/model_inheritance/tests.py::ModelInheritanceTests.test_mixin_init,
-// test_init_subclass, test_set_name, test_queryset_class_getitem and the
+// tests/model_inheritance/tests.py::ModelInheritanceTests.test_init_subclass, tests/model_inheritance/tests.py::ModelInheritanceTests.test_set_name, tests/model_inheritance/tests.py::ModelInheritanceTests.test_queryset_class_getitem and the
 // test_shadow_parent_* tests test Python class creation.
 
 // plA is the model A of test_abstract_parent_link.

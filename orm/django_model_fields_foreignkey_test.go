@@ -67,7 +67,7 @@ func TestForeignKeyCallableDefault(t *testing.T) {
 // is a string.
 
 // No Go counterpart: tests/model_fields/test_foreignkey.py::ForeignKeyTests.test_abstract_model_pending_operations
-// and test_abstract_model_app_relative_foreign_key resolve a relation named
+// and tests/model_fields/test_foreignkey.py::ForeignKeyTests.test_abstract_model_app_relative_foreign_key resolve a relation named
 // by a string on an abstract model. An orm.FK[T] names its target by its Go
 // type, and an abstract model is an embedded struct that registers nothing.
 

@@ -159,8 +159,8 @@ func TestQDeconstructBooleanExpression(t *testing.T) {
 }
 
 // No Go counterpart: tests/queries/test_q.py::QTests.test_reconstruct,
-// test_reconstruct_negated, test_reconstruct_or, test_reconstruct_xor and
-// test_reconstruct_and. They build a Q from its deconstructed arguments at
+// tests/queries/test_q.py::QTests.test_reconstruct_negated, tests/queries/test_q.py::QTests.test_reconstruct_or, tests/queries/test_q.py::QTests.test_reconstruct_xor and
+// tests/queries/test_q.py::QTests.test_reconstruct_and. They build a Q from its deconstructed arguments at
 // run time. Go source is compiled, not evaluated; the deconstruct ports above
 // check the source, and TestConstraintSourceRebuildsConditions checks that
 // it is the code that builds the same condition.

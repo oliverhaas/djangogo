@@ -58,8 +58,9 @@ func TestSqlflush(t *testing.T) {
 	})
 }
 
-// No Django test exists: sqlflush leaves out the tables that do not exist,
-// as Django's sql_flush lists the existing tables only.
+// Ported from Django: tests/empty_models/test_commands.py::CoreCommandsNoOutputTests.test_sqlflush_no_tables
+//
+// Go: the test also checks that -v 0 silences the message.
 func TestSqlflushNoTables(t *testing.T) {
 	c, errOut := newSQLCommand(t, djangotest.NewDB(t))
 	djangotest.AssertEqual(t, c.call("sqlflush"), "")
@@ -90,6 +91,17 @@ func TestSqlsequencereset(t *testing.T) {
 		want.WriteString("COMMIT;\n")
 		djangotest.AssertEqual(t, out, want.String())
 		djangotest.AssertEqual(t, errOut.String(), "")
+	})
+}
+
+// Ported from Django: tests/empty_models/test_commands.py::CoreCommandsNoOutputTests.test_sqlsequencereset_no_sequences
+func TestSqlsequenceresetNoSequences(t *testing.T) {
+	djangotest.EachDB(t, []any{djangotest.App("empty_models")}, func(t *testing.T, db *orm.DB) {
+		c := newCommand(t, db, nil, djangotest.App("empty_models"))
+		errOut := &bytes.Buffer{}
+		c.app.Err = errOut
+		djangotest.AssertEqual(t, c.call("sqlsequencereset", "empty_models"), "")
+		djangotest.AssertEqual(t, errOut.String(), "No sequences found.\n")
 	})
 }
 

@@ -264,7 +264,7 @@ func TestExplainInvalidOptionNames(t *testing.T) {
 }
 
 // No Go counterpart: tests/queries/test_explain.py::ExplainTests.test_mysql_text_to_traditional
-// and test_mysql_analyze (MySQL is not supported).
+// and tests/queries/test_explain.py::ExplainTests.test_mysql_analyze (MySQL is not supported).
 
 // No Go counterpart: tests/queries/test_explain.py::ExplainUnsupportedTests.test_message
 // (SQLite and PostgreSQL both explain a query).

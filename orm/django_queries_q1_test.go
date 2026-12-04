@@ -300,7 +300,7 @@ func TestQueriesReasonableNumberOfSubqAliases(t *testing.T) {
 }
 
 // No Go counterpart: tests/queries/tests.py::Queries1Tests.test_ticket3141,
-// Queries1Tests.test_ticket2496 and Queries1Tests.test_tickets_7087_12242
+// tests/queries/tests.py::Queries1Tests.test_ticket2496 and tests/queries/tests.py::Queries1Tests.test_tickets_7087_12242
 // call extra(), which the ORM does not have.
 
 // Ported from Django: tests/queries/tests.py::Queries1Tests.test_ticket2400
@@ -385,7 +385,7 @@ func TestQueriesTicket7155(t *testing.T) {
 }
 
 // No Go counterpart: tests/queries/tests.py::Queries1Tests.test_tickets_7204_7506,
-// Queries1Tests.test_ticket7813 and Queries1Tests.test_deferred_load_qs_pickling
+// tests/queries/tests.py::Queries1Tests.test_ticket7813 and tests/queries/tests.py::Queries1Tests.test_deferred_load_qs_pickling
 // pickle querysets, and a Go queryset is not serialized.
 
 // Ported from Django: tests/queries/tests.py::Queries1Tests.test_ticket7277

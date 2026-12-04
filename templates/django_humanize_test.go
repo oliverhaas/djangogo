@@ -147,7 +147,7 @@ func TestHumanizeIntword(t *testing.T) {
 }
 
 // No Go counterpart: tests/humanize_tests/tests.py::HumanizeTests.test_i18n_intcomma
-// and test_i18n_intword format numbers in German; i18n is out of scope.
+// and tests/humanize_tests/tests.py::HumanizeTests.test_i18n_intword format numbers in German; i18n is out of scope.
 
 // Ported from Django: tests/humanize_tests/tests.py::HumanizeTests.test_apnumber
 func TestHumanizeApnumber(t *testing.T) {

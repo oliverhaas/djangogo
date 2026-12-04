@@ -61,9 +61,9 @@ func TestTaskEnqueueTask(t *testing.T) {
 }
 
 // No Go counterpart: tests/tasks/test_tasks.py::TaskTestCase.test_enqueue_task_async,
-// test_aenqueue_with_invalid_argument, test_call_task_async,
-// test_call_async_task, test_call_async_task_sync, test_get_result_async and
-// test_get_incorrect_result_async: Go has no coroutines; a goroutine calls the
+// tests/tasks/test_tasks.py::TaskTestCase.test_aenqueue_with_invalid_argument, tests/tasks/test_tasks.py::TaskTestCase.test_call_task_async,
+// tests/tasks/test_tasks.py::TaskTestCase.test_call_async_task, tests/tasks/test_tasks.py::TaskTestCase.test_call_async_task_sync, tests/tasks/test_tasks.py::TaskTestCase.test_get_result_async and
+// tests/tasks/test_tasks.py::TaskTestCase.test_get_incorrect_result_async: Go has no coroutines; a goroutine calls the
 // synchronous methods.
 
 // Ported from Django: tests/tasks/test_tasks.py::TaskTestCase.test_enqueue_with_invalid_argument
@@ -301,7 +301,7 @@ func TestTaskNoBackends(t *testing.T) {
 }
 
 // No Go counterpart: tests/tasks/test_tasks.py::TaskTestCase.test_task_error_invalid_exception
-// and test_task_error_unknown_module: TaskError.exception_class imports the
+// and tests/tasks/test_tasks.py::TaskTestCase.test_task_error_unknown_module: TaskError.exception_class imports the
 // class of the exception by its path. Error.Type names the Go type, and Go
 // cannot find a type by its name.
 

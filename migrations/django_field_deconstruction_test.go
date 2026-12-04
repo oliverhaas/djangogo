@@ -137,7 +137,7 @@ func TestFieldDeconstructionCharFieldChoices(t *testing.T) {
 }
 
 // No Go counterpart: tests/field_deconstruction/tests.py::FieldDeconstructionTests.test_choices_iterator
-// and test_choices_iterable: Meta.Choices holds a slice, not a Python
+// and tests/field_deconstruction/tests.py::FieldDeconstructionTests.test_choices_iterable: Meta.Choices holds a slice, not a Python
 // iterator or string.
 
 // fdChoicesFunc has an integer field with choices from a function.
@@ -321,7 +321,7 @@ func TestFieldDeconstructionForeignKey(t *testing.T) {
 }
 
 // No Go counterpart: tests/field_deconstruction/tests.py::FieldDeconstructionTests.test_foreign_key_swapped,
-// test_many_to_many_field_swapped: a relation names the model that replaces
+// tests/field_deconstruction/tests.py::FieldDeconstructionTests.test_many_to_many_field_swapped: a relation names the model that replaces
 // a swapped model, and there is no setting_name.
 
 // fdO2O has one-to-one fields with the options of the Django test.

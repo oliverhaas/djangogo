@@ -338,7 +338,7 @@ func TestSiteNaturalKey(t *testing.T) {
 }
 
 // No Go counterpart: tests/sites_tests/tests.py::SitesFrameworkTests.test_check_site_id
-// and test_valid_site_id check that SITE_ID is an integer or None (sites.E101).
+// and tests/sites_tests/tests.py::SitesFrameworkTests.test_valid_site_id check that SITE_ID is an integer or None (sites.E101).
 // conf.Settings.SiteID is an int64, and zero is unset.
 
 // No Django test exists: without SiteID and a request, GetCurrent reports
@@ -377,7 +377,7 @@ func TestRequestSiteStr(t *testing.T) {
 }
 
 // No Go counterpart: tests/sites_tests/tests.py::RequestSiteTests.test_save
-// and test_delete check the NotImplementedError of RequestSite.save() and
+// and tests/sites_tests/tests.py::RequestSiteTests.test_delete check the NotImplementedError of RequestSite.save() and
 // delete(). sites.RequestSite has neither method.
 
 // createDefaultSite calls sites.CreateDefaultSite and fails the test on an

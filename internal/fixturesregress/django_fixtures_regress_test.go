@@ -549,7 +549,7 @@ func TestFixturesFixtureDirsWithDuplicates(t *testing.T) {
 }
 
 // No Go counterpart: tests/fixtures_regress/tests.py::TestFixtures.test_fixture_dirs_with_default_fixture_path
-// and test_fixture_dirs_with_default_fixture_path_as_pathlib list the
+// and tests/fixtures_regress/tests.py::TestFixtures.test_fixture_dirs_with_default_fixture_path_as_pathlib list the
 // fixtures directory of an app in FIXTURE_DIRS. An app gives its fixtures as
 // an fs.FS, which has no directory that FixtureDirs could repeat.
 

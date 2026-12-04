@@ -606,7 +606,7 @@ func TestFieldCallableFileStorageNoneUsesDefaultStorage(t *testing.T) {
 }
 
 // No Go counterpart: tests/file_storage/tests.py::FieldCallableFileStorageTests.test_callable_function_storage_file_field
-// and test_callable_class_storage_file_field pass a function or a class as
+// and tests/file_storage/tests.py::FieldCallableFileStorageTests.test_callable_class_storage_file_field pass a function or a class as
 // storage; Meta.Storage takes the storage that a function returns.
 
 // Ported from Django: tests/file_storage/tests.py::FieldCallableFileStorageTests.test_callable_storage_file_field_in_model
@@ -631,5 +631,5 @@ func TestFieldCallableFileStorageInModel(t *testing.T) {
 }
 
 // No Go counterpart: tests/file_storage/tests.py::FieldCallableFileStorageTests.test_deconstruction
-// and test_deconstruction_storage_callable_default; the migrations of a file
+// and tests/file_storage/tests.py::FieldCallableFileStorageTests.test_deconstruction_storage_callable_default; the migrations of a file
 // field carry no storage.

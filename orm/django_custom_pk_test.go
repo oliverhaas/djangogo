@@ -380,7 +380,10 @@ func TestCustomPKCustomFieldPk(t *testing.T) {
 	})
 }
 
-// No Go counterpart: CustomPKTests.test_required_pk tests creating an Employee without specifying employee_code, which leaves the Python attribute as None (SQL NULL); in Go a non-pointer int64 field has zero value 0, which is a valid non-auto primary key.
+// No Go counterpart: tests/custom_pk/tests.py::CustomPKTests.test_required_pk
+// creates an Employee without employee_code, which leaves the Python
+// attribute None (SQL NULL). A Go int64 field holds 0, which is a valid
+// primary key that is not generated.
 
 // Go: the field type makes the key a cpkMyAutoID; the test checks that the
 // generated key reaches it.

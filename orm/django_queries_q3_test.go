@@ -31,11 +31,11 @@ func TestQueriesDuplicateValuesList(t *testing.T) {
 }
 
 // No Go counterpart: tests/queries/tests.py::ValuesQuerysetTests.test_extra_values,
-// test_extra_values_order_twice, test_extra_values_order_multiple,
-// test_extra_values_order_in_extra,
-// test_extra_select_params_values_order_in_extra,
-// test_extra_multiple_select_params_values_order_by, test_extra_values_list
-// and test_flat_extra_values_list: Go has no extra(); Annotate with RawSQL
+// tests/queries/tests.py::ValuesQuerysetTests.test_extra_values_order_twice, tests/queries/tests.py::ValuesQuerysetTests.test_extra_values_order_multiple,
+// tests/queries/tests.py::ValuesQuerysetTests.test_extra_values_order_in_extra,
+// tests/queries/tests.py::ValuesQuerysetTests.test_extra_select_params_values_order_in_extra,
+// tests/queries/tests.py::ValuesQuerysetTests.test_extra_multiple_select_params_values_order_by, tests/queries/tests.py::ValuesQuerysetTests.test_extra_values_list
+// and tests/queries/tests.py::ValuesQuerysetTests.test_flat_extra_values_list: Go has no extra(); Annotate with RawSQL
 // adds a computed column.
 
 // Ported from Django: tests/queries/tests.py::ValuesQuerysetTests.test_field_error_values_list
@@ -49,10 +49,10 @@ func TestQueriesFieldErrorValuesList(t *testing.T) {
 }
 
 // No Go counterpart: tests/queries/tests.py::ValuesQuerysetTests.test_named_values_list_flat,
-// test_named_values_list_bad_field_name, test_named_values_list_with_fields,
-// test_named_values_list_without_fields,
-// test_named_values_list_expression_with_default_alias,
-// test_named_values_list_expression and test_named_values_pickle: a row of
+// tests/queries/tests.py::ValuesQuerysetTests.test_named_values_list_bad_field_name, tests/queries/tests.py::ValuesQuerysetTests.test_named_values_list_with_fields,
+// tests/queries/tests.py::ValuesQuerysetTests.test_named_values_list_without_fields,
+// tests/queries/tests.py::ValuesQuerysetTests.test_named_values_list_expression_with_default_alias,
+// tests/queries/tests.py::ValuesQuerysetTests.test_named_values_list_expression and tests/queries/tests.py::ValuesQuerysetTests.test_named_values_pickle: a row of
 // ValuesList is a []any, Go has no named tuples, and ValuesList takes keys,
 // so an expression is annotated under a name of its own first.
 
@@ -87,7 +87,7 @@ func TestQueriesCanGetItemsUsingIndexAndSliceNotation(t *testing.T) {
 }
 
 // No Go counterpart: tests/queries/tests.py::QuerySetSupportsPythonIdioms.test_slicing_with_steps_can_be_used
-// and test_slicing_with_tests_is_not_lazy: Limit and Offset take no step;
+// and tests/queries/tests.py::QuerySetSupportsPythonIdioms.test_slicing_with_tests_is_not_lazy: Limit and Offset take no step;
 // a loop over the rows picks every second one.
 
 // Ported from Django: tests/queries/tests.py::QuerySetSupportsPythonIdioms.test_slicing_without_step_is_lazy
@@ -119,7 +119,7 @@ func TestQueriesSlicingCanSliceAgainAfterSlicing(t *testing.T) {
 }
 
 // No Go counterpart: tests/queries/tests.py::QuerySetSupportsPythonIdioms.test_slicing_cannot_filter_queryset_once_sliced
-// and test_slicing_cannot_reorder_queryset_once_sliced: Limit and Offset
+// and tests/queries/tests.py::QuerySetSupportsPythonIdioms.test_slicing_cannot_reorder_queryset_once_sliced: Limit and Offset
 // set clauses of the one statement, not a slice of the rows, so a Filter or
 // OrderBy after them applies before the limit, whatever the order of the
 // calls.
@@ -444,8 +444,8 @@ func TestQueriesQueries5Ordering(t *testing.T) {
 }
 
 // No Go counterpart: tests/queries/tests.py::Queries5Tests.test_ticket7256,
-// test_ticket7045, test_extra_select_literal_percent_s and
-// test_extra_select_alias_sql_injection: Go has no extra().
+// tests/queries/tests.py::Queries5Tests.test_ticket7045, tests/queries/tests.py::Queries5Tests.test_extra_select_literal_percent_s and
+// tests/queries/tests.py::Queries5Tests.test_extra_select_alias_sql_injection: Go has no extra().
 
 // Ported from Django: tests/queries/tests.py::Queries5Tests.test_queryset_reuse
 func TestQueriesQuerySetReuse(t *testing.T) {

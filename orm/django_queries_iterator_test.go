@@ -62,7 +62,7 @@ func TestIteratorInvalidChunkSize(t *testing.T) {
 }
 
 // No Go counterpart: tests/queries/test_iterator.py::QuerySetIteratorTests.test_default_iterator_chunk_size,
-// test_iterator_chunk_size and test_no_chunked_reads (they mock Django's
+// tests/queries/test_iterator.py::QuerySetIteratorTests.test_iterator_chunk_size and tests/queries/test_iterator.py::QuerySetIteratorTests.test_no_chunked_reads (they mock Django's
 // cursor_iter and features; TestPrefetchRelatedM2MPrefetchingIteratorWithChunks
 // shows the chunks).
 

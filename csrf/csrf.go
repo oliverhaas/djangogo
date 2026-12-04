@@ -97,6 +97,11 @@ type Options struct {
 	// reads the header the proxy sets, or every request with an Origin header
 	// is rejected.
 	IsSecure func(r *http.Request) bool
+	// UseXForwardedPort makes the Referer check read the port of the request
+	// from the X-Forwarded-Port header when it is present
+	// (USE_X_FORWARDED_PORT). Switch it on only behind a proxy that sets the
+	// header.
+	UseXForwardedPort bool
 	// Resolve returns the handler that will serve r. The middleware asks it
 	// whether the handler was marked with Exempt. Without it Exempt has no
 	// effect and every unsafe request is checked.

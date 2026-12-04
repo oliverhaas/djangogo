@@ -643,7 +643,7 @@ func fkOf[T any](pk int64) orm.FK[T] {
 }
 
 // No Go counterpart: tests/generic_relations_regress/tests.py::GenericRelationTests.test_target_model_len_zero
-// and test_target_model_bool_false give a model __len__ and __bool__, which
+// and tests/generic_relations_regress/tests.py::GenericRelationTests.test_target_model_bool_false give a model __len__ and __bool__, which
 // Go structs do not have.
 //
 // No Go counterpart: tests/generic_relations_regress/tests.py::GenericRelationTests.test_editable_generic_rel

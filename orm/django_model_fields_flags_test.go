@@ -154,9 +154,9 @@ func ffReverse(t *testing.T, f *orm.Field) *orm.ReverseRelation {
 }
 
 // No Go counterpart: tests/model_fields/test_field_flags.py::FieldFlagsTests.test_each_field_should_have_a_concrete_attribute,
-// test_each_field_should_have_an_editable_attribute,
-// test_each_field_should_have_a_has_rel_attribute and
-// test_each_object_should_have_auto_created check the Python type of an
+// tests/model_fields/test_field_flags.py::FieldFlagsTests.test_each_field_should_have_an_editable_attribute,
+// tests/model_fields/test_field_flags.py::FieldFlagsTests.test_each_field_should_have_a_has_rel_attribute and
+// tests/model_fields/test_field_flags.py::FieldFlagsTests.test_each_object_should_have_auto_created check the Python type of an
 // attribute; the fields of orm.FieldFlags are bools.
 
 // Go: the ForeignObject field is left out (see ffAllFields).

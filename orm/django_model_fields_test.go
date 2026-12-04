@@ -12,7 +12,7 @@ import (
 )
 
 // No Go counterpart: tests/model_fields/tests.py::BasicFieldTests.test_field_repr
-// and test_field_repr_nested check the repr of a field class; Go prints an
+// and tests/model_fields/tests.py::BasicFieldTests.test_field_repr_nested check the repr of a field class; Go prints an
 // *orm.Field as a struct.
 
 // No Go counterpart: tests/model_fields/tests.py::BasicFieldTests.test_field_name
@@ -70,7 +70,7 @@ func TestFieldVerboseName(t *testing.T) {
 // order of its struct, and fields are not compared.
 
 // No Go counterpart: tests/model_fields/tests.py::BasicFieldTests.test_field_instance_is_picklable,
-// test_deconstruct_nested_field and test_hash_immutability check pickling,
+// tests/model_fields/tests.py::BasicFieldTests.test_deconstruct_nested_field and tests/model_fields/tests.py::BasicFieldTests.test_hash_immutability check pickling,
 // the import path of a nested field class and hashing.
 
 // afAbstract is the abstract AbstractModel of Django's
@@ -111,7 +111,7 @@ func TestAbstractInheritedFields(t *testing.T) {
 }
 
 // No Go counterpart: tests/model_fields/tests.py::ChoicesTests.test_choices_slice
-// and test_choices_negative_index slice the choices of a field, including a
+// and tests/model_fields/tests.py::ChoicesTests.test_choices_negative_index slice the choices of a field, including a
 // CallableChoiceIterator. Field.Choices is a Go slice.
 
 // meChoiceful has the field choices_from_enum of
@@ -185,7 +185,7 @@ func TestOverridingInheritedFieldDisplay(t *testing.T) {
 }
 
 // No Go counterpart: tests/model_fields/tests.py::GetFieldDisplayTests.test_iterator_choices
-// and test_empty_iterator_choices declare choices with a Python iterator.
+// and tests/model_fields/tests.py::GetFieldDisplayTests.test_empty_iterator_choices declare choices with a Python iterator.
 
 // No Go counterpart: tests/model_fields/tests.py::GetChoicesTests.test_lazy_strings_not_evaluated
 // checks that get_choices() does not evaluate a lazy group label.

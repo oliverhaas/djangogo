@@ -95,7 +95,7 @@ func TestGetFieldsIsImmutable(t *testing.T) {
 }
 
 // No Go counterpart: tests/model_meta/tests.py::LabelTests.test_label and
-// test_label_lower are ported in orm/django_model_meta_test.go.
+// tests/model_meta/tests.py::LabelTests.test_label_lower are ported in orm/django_model_meta_test.go.
 
 // Go: the abstract base AbstractPerson is no registered model, so it has no
 // metadata. The ForeignObject fields are left out (see the package doc).
@@ -496,7 +496,7 @@ func TestGetFieldDoesNotExist(t *testing.T) {
 // them.
 
 // No Go counterpart: tests/model_meta/tests.py::AllParentsTests.test_all_parents
-// and test_get_parent_list read Child, which has two concrete parents. The
+// and tests/model_meta/tests.py::AllParentsTests.test_get_parent_list read Child, which has two concrete parents. The
 // ORM supports one concrete parent per model; Model.Parents is Django's
 // all_parents and get_parent_list for that case.
 

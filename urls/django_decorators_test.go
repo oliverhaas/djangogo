@@ -27,3 +27,10 @@ func TestNoAppendSlashDecorator(t *testing.T) {
 		t.Errorf("status = %d, want 200", rec.Code)
 	}
 }
+
+// Async views are out of scope: a Go handler is never a coroutine function,
+// and a goroutine serves each request.
+//
+// No Go counterpart: tests/decorators/test_common.py::NoAppendSlashTests.test_wrapped_sync_function_is_not_coroutine_function: async
+// No Go counterpart: tests/decorators/test_common.py::NoAppendSlashTests.test_wrapped_async_function_is_coroutine_function: async
+// No Go counterpart: tests/decorators/test_common.py::NoAppendSlashTests.test_no_append_slash_decorator_async_view: async

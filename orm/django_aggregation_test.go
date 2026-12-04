@@ -1308,8 +1308,10 @@ func TestAggregationAnnotatedAggregateOverAnnotatedAggregate(t *testing.T) {
 }
 
 // No Go counterpart: tests/aggregation/tests.py::AggregateTestCase.test_multi_arg_aggregate
-// subclasses Max to take two arguments, and test_add_implementation replaces
-// the SQL of a Sum subclass. An aggregate is not a type that Go code extends.
+// subclasses Max to take two arguments, and
+// tests/aggregation/tests.py::AggregateTestCase.test_add_implementation
+// replaces the SQL of a Sum subclass. An aggregate is not a type that Go code
+// extends.
 
 // Ported from Django: tests/aggregation/tests.py::AggregateTestCase.test_complex_values_aggregation
 func TestAggregationComplexValuesAggregation(t *testing.T) {
@@ -2340,8 +2342,9 @@ func TestAggregationHavingWithNoGroupBy(t *testing.T) {
 }
 
 // No Go counterpart: tests/aggregation/tests.py::AggregateTestCase.test_aggregate_arity
-// and test_string_agg_requires_delimiter pass the wrong number of arguments
-// to an aggregate, which the Go compiler refuses.
+// and tests/aggregation/tests.py::AggregateTestCase.test_string_agg_requires_delimiter
+// pass the wrong number of arguments to an aggregate, which the Go compiler
+// refuses.
 
 // Ported from Django: tests/aggregation/tests.py::AggregateTestCase.test_string_agg_escapes_delimiter
 func TestAggregationStringAggEscapesDelimiter(t *testing.T) {

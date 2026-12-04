@@ -56,8 +56,8 @@ func TestDummyBackendEnqueueTask(t *testing.T) {
 }
 
 // No Go counterpart: tests/tasks/test_dummy_backend.py::DummyBackendTestCase.test_enqueue_task_async,
-// test_get_result_async, test_refresh_result_async, test_validate_on_aenqueue
-// and test_validate_disallowed_async_task: Go has no coroutines.
+// tests/tasks/test_dummy_backend.py::DummyBackendTestCase.test_get_result_async, tests/tasks/test_dummy_backend.py::DummyBackendTestCase.test_refresh_result_async, tests/tasks/test_dummy_backend.py::DummyBackendTestCase.test_validate_on_aenqueue
+// and tests/tasks/test_dummy_backend.py::DummyBackendTestCase.test_validate_disallowed_async_task: Go has no coroutines.
 
 // Ported from Django: tests/tasks/test_dummy_backend.py::DummyBackendTestCase.test_get_result
 func TestDummyBackendGetResult(t *testing.T) {

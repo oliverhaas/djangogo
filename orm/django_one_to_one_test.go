@@ -746,8 +746,8 @@ func TestOneToOneCreateModelsM2M(t *testing.T) {
 }
 
 // No Go counterpart: tests/one_to_one/tests.py::OneToOneTests.test_assign_none_reverse_relation,
-// test_assign_none_null_reverse_relation and
-// test_assign_none_to_null_cached_reverse_relation assign None to the
+// tests/one_to_one/tests.py::OneToOneTests.test_assign_none_null_reverse_relation and
+// tests/one_to_one/tests.py::OneToOneTests.test_assign_none_to_null_cached_reverse_relation assign None to the
 // reverse accessor (p.undergroundbar = None). Go has no assignment to a
 // reverse relation; code sets the O2O field of the related object instead,
 // which TestOneToOneSaveNullableO2OAfterParent covers.

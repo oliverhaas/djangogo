@@ -173,9 +173,13 @@ func TestRequestProcessorBehindProxy(t *testing.T) {
 	}
 }
 
+// No Go counterpart: tests/context_processors/tests.py::DebugContextProcessorTests.test_sql_queries
+// reads sql_queries, the query log of Django's connections. djangogo
+// connections keep no query log, so the debug processor provides no
+// sql_queries.
+
 // TestDebug checks the debug flag: set for an internal address while debug is
-// on, absent otherwise. Django's test_sql_queries is not ported: the engine
-// has no query log to show (sql_queries is not provided).
+// on, absent otherwise.
 //
 // Ported from Django: tests/context_processors/tests.py::DebugContextProcessorTests.test_debug
 func TestDebug(t *testing.T) {

@@ -91,7 +91,7 @@ func TestTextFieldToPython(t *testing.T) {
 }
 
 // No Go counterpart: tests/model_fields/test_autofield.py::AutoFieldInheritanceTests.test_isinstance_of_autofield
-// and test_issubclass_of_autofield check the Python class hierarchy of
+// and tests/model_fields/test_autofield.py::AutoFieldInheritanceTests.test_issubclass_of_autofield check the Python class hierarchy of
 // AutoField, BigAutoField and SmallAutoField; a Go field has a Kind.
 
 // No Go counterpart: tests/model_fields/test_autofield.py::AutoFieldTests and
@@ -137,7 +137,7 @@ func TestBinaryFieldMaxLength(t *testing.T) {
 }
 
 // No Go counterpart: tests/model_fields/test_binaryfield.py::BinaryFieldTests.test_filter_bytearray
-// and test_filter_memoryview filter with Python's bytearray and memoryview;
+// and tests/model_fields/test_binaryfield.py::BinaryFieldTests.test_filter_memoryview filter with Python's bytearray and memoryview;
 // Go has only []byte, which TestBinaryField filters with.
 
 // Ported from Django: tests/model_fields/test_durationfield.py::TestValidation.test_invalid_string
@@ -179,7 +179,7 @@ func TestDateFieldCleansDate(t *testing.T) {
 }
 
 // No Go counterpart: tests/model_fields/test_manytomanyfield.py::ManyToManyFieldTests.test_abstract_model_pending_operations
-// and test_abstract_model_app_relative_foreign_key check the lazy relations
+// and tests/model_fields/test_manytomanyfield.py::ManyToManyFieldTests.test_abstract_model_app_relative_foreign_key check the lazy relations
 // of Python's app registry for abstract models; a Go registry resolves the
 // relations of the registered models in Resolve, and an embedded struct is
 // not registered.

@@ -85,6 +85,8 @@ type request struct {
 	brokenBody bool
 	// form holds form fields sent besides postToken.
 	form url.Values
+	// headers holds more request headers.
+	headers map[string]string
 }
 
 // str returns a pointer to s, for the optional fields of request.
@@ -205,6 +207,9 @@ func (h *harness) do(q request, view http.Handler) *result {
 	}
 	if q.referer != nil {
 		req.Header.Set("Referer", *q.referer)
+	}
+	for name, value := range q.headers {
+		req.Header.Set(name, value)
 	}
 	if q.secret != nil {
 		res.secret = *q.secret

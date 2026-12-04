@@ -138,6 +138,17 @@ func TestEmptyFilteredAggregates(t *testing.T) {
 	})
 }
 
+// Ported from Django: tests/aggregation/test_filter_argument.py::FilteredAggregateTests.test_empty_filtered_aggregates_with_annotation
+func TestEmptyFilteredAggregatesWithAnnotation(t *testing.T) {
+	djangotest.EachDB(t, faModels(), func(t *testing.T, db *orm.DB) {
+		faSetUp(t, db)
+		agg := orm.Count("pk").Filter(orm.Q())
+		qs := orm.Query[faAuthor](db).Annotate("age_annotation", orm.F("age"))
+		res := faAggregate(t, qs, "count", agg)
+		djangotest.AssertEqual(t, res["count"], any(int64(3)))
+	})
+}
+
 // Ported from Django: tests/aggregation/test_filter_argument.py::FilteredAggregateTests.test_double_filtered_aggregates
 func TestDoubleFilteredAggregates(t *testing.T) {
 	djangotest.EachDB(t, faModels(), func(t *testing.T, db *orm.DB) {

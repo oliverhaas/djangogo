@@ -181,7 +181,8 @@ func TestExpressionsSlicingOfFExpressionsWithSliceStopLessThanSliceStart(t *test
 }
 
 // No Go counterpart: tests/expressions/tests.py::BasicExpressionsTests.test_slicing_of_f_expressions_with_invalid_type
-// and test_slicing_of_f_expressions_with_step: Slice, SliceFrom and Index
+// and tests/expressions/tests.py::BasicExpressionsTests.test_slicing_of_f_expressions_with_step:
+// Slice, SliceFrom and Index
 // take int indexes and no step.
 
 // Ported from Django: tests/expressions/tests.py::BasicExpressionsTests.test_slicing_of_f_unsupported_field

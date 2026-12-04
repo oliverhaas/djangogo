@@ -58,7 +58,7 @@ func TestImmediateBackendEnqueueTask(t *testing.T) {
 }
 
 // No Go counterpart: tests/tasks/test_immediate_backend.py::ImmediateBackendTestCase.test_enqueue_task_async,
-// test_result_async and test_validate_on_aenqueue: Go has no coroutines.
+// tests/tasks/test_immediate_backend.py::ImmediateBackendTestCase.test_result_async and tests/tasks/test_immediate_backend.py::ImmediateBackendTestCase.test_validate_on_aenqueue: Go has no coroutines.
 
 // Ported from Django: tests/tasks/test_immediate_backend.py::ImmediateBackendTestCase.test_catches_exception
 //
