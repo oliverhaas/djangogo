@@ -467,6 +467,20 @@ func genericQueryPath(gr *GenericRelation) *relationPath {
 // parent links: the joins of ancestorHops in the other direction.
 func descendantHops(m, anc *Model) []hop {
 	var hops []hop
+	if path := ancestorPath(m, anc); path != nil {
+		cur := m
+		for _, link := range path {
+			hops = append(hops, hop{
+				fromColumn: link.Rel.TargetKey().Column,
+				target:     cur,
+				toColumn:   link.Column,
+				nullable:   true,
+			})
+			cur = link.Rel.Target
+		}
+		slices.Reverse(hops)
+		return hops
+	}
 	for cur := m; cur.ConcreteModel() != anc && cur.parentLink != nil; cur = cur.parentLink.Rel.Target {
 		link := cur.parentLink
 		hops = append(hops, hop{

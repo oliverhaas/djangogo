@@ -65,6 +65,11 @@ type Model struct {
 	// struct.
 	embedded   *Model
 	embedIndex []int
+	// mtiParents are the parents of the model under multi-table
+	// inheritance in the order of the embedded structs, Django's
+	// Options.parents. The first one is the parent of parentLink, embedded
+	// and embedIndex.
+	mtiParents []mtiParent
 	// parts are the tables that hold the fields of a model with parents,
 	// the tables of the ancestors first; it is nil for a model of one table.
 	parts []tablePart
@@ -72,6 +77,20 @@ type Model struct {
 	// when it names another model (see Registry.Swap).
 	swappable string
 	swapped   string
+}
+
+// mtiParent is a parent of a model under multi-table inheritance.
+type mtiParent struct {
+	// link is the parent link to the parent, link.Rel.Target.
+	link *Field
+	// embedded is the model whose struct the struct of the child embeds at
+	// index: the parent or a proxy of it.
+	embedded *Model
+	index    []int
+	// unbound marks a link that the child does not get, because a field
+	// that the child inherits has its name already. Django adds no such
+	// automatic parent link and reports models.E006 for it.
+	unbound bool
 }
 
 // tablePart is the part of a model that one table holds: the table of the
@@ -85,6 +104,17 @@ type tablePart struct {
 	// fields are the fields of the model whose columns the table holds, pk
 	// included.
 	fields []*Field
+	// links are the parent links among fields whose struct field is not the
+	// one of the key of their parent, with that key. Under diamond
+	// inheritance the struct holds two copies of a common ancestor, and the
+	// key of the copy that the model reads and writes is copied into them.
+	links []keyLink
+}
+
+// keyLink is a parent link of a table part with the field that holds the
+// key of its parent.
+type keyLink struct {
+	link, key *Field
 }
 
 // tableParts returns the tables that hold the fields of m, the tables of
@@ -125,17 +155,22 @@ func (m *Model) ownPart() tablePart {
 	return parts[len(parts)-1]
 }
 
-// buildParts sets the table parts of m, a model with a parent link.
+// buildParts sets the table parts of m, a model with a parent link. The
+// parts are in the order in which Django's _save_parents saves the tables:
+// the ancestors of each parent before the parent, the parents in their order,
+// and a common ancestor once.
 func (m *Model) buildParts() {
 	var chain []*Model
-	for cur := m.ConcreteModel(); cur != nil; {
-		chain = append(chain, cur)
-		if cur.parentLink == nil {
-			break
+	var visit func(cur *Model)
+	visit = func(cur *Model) {
+		for _, p := range cur.mtiParents {
+			if parent := p.link.Rel.Target; !slices.Contains(chain, parent) {
+				visit(parent)
+			}
 		}
-		cur = cur.parentLink.Rel.Target
+		chain = append(chain, cur)
 	}
-	slices.Reverse(chain)
+	visit(m.ConcreteModel())
 	m.parts = make([]tablePart, len(chain))
 	for i, owner := range chain {
 		part := tablePart{model: owner}
@@ -152,7 +187,45 @@ func (m *Model) buildParts() {
 				part.pk = f
 			}
 		}
+		for _, f := range part.fields {
+			if f.Rel == nil || !f.Rel.ParentLink {
+				continue
+			}
+			if key := m.keyOf(f.Rel.Target); key != f && !slices.Equal(key.Index, f.Index) {
+				part.links = append(part.links, keyLink{link: f, key: key})
+			}
+		}
 		m.parts[i] = part
+	}
+}
+
+// syncParentKeys brings the parent links of the struct v, an instance of m,
+// in line with the keys of the parents, as Django's _save_parents does. Under
+// diamond inheritance the struct holds two copies of a common ancestor: a key
+// that is zero takes the value of a link that is set, and then each link
+// takes the value of its key.
+func (m *Model) syncParentKeys(v reflect.Value) {
+	for _, part := range m.tableParts() {
+		for _, kl := range part.links {
+			key, link := v.FieldByIndex(kl.key.Index), v.FieldByIndex(kl.link.Index)
+			if key.Type() == link.Type() && key.IsZero() && !link.IsZero() {
+				key.Set(link)
+			}
+		}
+	}
+	for _, part := range m.tableParts() {
+		part.syncLinks(v)
+	}
+}
+
+// syncLinks copies the key of each parent of the links of p into the link,
+// in v. The INSERT of the table of a parent sets the key.
+func (p tablePart) syncLinks(v reflect.Value) {
+	for _, kl := range p.links {
+		key, link := v.FieldByIndex(kl.key.Index), v.FieldByIndex(kl.link.Index)
+		if key.Type() == link.Type() {
+			link.Set(key)
+		}
 	}
 }
 
@@ -164,12 +237,41 @@ func (m *Model) buildParts() {
 // parent.
 func (m *Model) ParentLink() *Field { return m.parentLink }
 
-// Parents returns the ancestors of m under multi-table inheritance, the
-// parent first, Django's Options.get_parent_list.
+// ParentLinks returns the parent links of m under multi-table inheritance,
+// one for each parent in the order of the embedded structs, Django's
+// Options.parents. The first one is ParentLink. Under diamond inheritance a
+// later parent whose automatic link has the name of a field that m inherits
+// gets no field of m, as in Django, which reports models.E006 for it; its
+// link is still listed.
+func (m *Model) ParentLinks() []*Field {
+	links := make([]*Field, len(m.mtiParents))
+	for i, p := range m.mtiParents {
+		links[i] = p.link
+	}
+	return links
+}
+
+// hasParentLink reports whether f is one of the parent links of m.
+func (m *Model) hasParentLink(f *Field) bool {
+	return slices.ContainsFunc(m.mtiParents, func(p mtiParent) bool { return p.link == f })
+}
+
+// Parents returns the ancestors of m under multi-table inheritance, Django's
+// Options.get_parent_list and Options.all_parents: the parents in their
+// order, then the ancestors of each parent, each model once.
 func (m *Model) Parents() []*Model {
 	var out []*Model
-	for link := m.parentLink; link != nil; link = link.Rel.Target.parentLink {
-		out = append(out, link.Rel.Target)
+	for _, p := range m.mtiParents {
+		if parent := p.link.Rel.Target; !slices.Contains(out, parent) {
+			out = append(out, parent)
+		}
+	}
+	for _, p := range m.mtiParents {
+		for _, anc := range p.link.Rel.Target.Parents() {
+			if !slices.Contains(out, anc) {
+				out = append(out, anc)
+			}
+		}
 	}
 	return out
 }
@@ -186,34 +288,93 @@ func (m *Model) LocalFields() []*Field { return slices.Clone(m.ownPart().fields)
 // holds the primary key of anc, as every model on the way has its parent
 // link as its primary key.
 func ancestorHops(m, anc *Model) (hops []hop, keyed bool) {
-	keyed = true
-	for cur := m; cur.ConcreteModel() != anc; {
-		link := cur.parentLink
-		if link == nil {
-			return hops, false
+	if m.ConcreteModel() == anc {
+		return nil, true
+	}
+	path := ancestorPath(m, anc)
+	if path == nil {
+		for link := m.parentLink; link != nil; link = link.Rel.Target.parentLink {
+			parent := link.Rel.Target
+			hops = append(hops, hop{fromColumn: link.Column, target: parent, toColumn: parent.pk.Column})
 		}
-		if len(hops) > 0 && cur.pk != link {
+		return hops, false
+	}
+	keyed = true
+	for i, link := range path {
+		if i > 0 && path[i-1].Rel.Target.pk != link {
 			keyed = false
 		}
 		parent := link.Rel.Target
 		hops = append(hops, hop{fromColumn: link.Column, target: parent, toColumn: parent.pk.Column})
-		cur = parent
 	}
 	return hops, keyed
 }
 
+// ancestorPath returns the parent links from m to anc, a concrete ancestor of
+// m under multi-table inheritance, Django's Options.get_base_chain: the link
+// to a parent that is anc, else the path through the first parent that
+// leads to anc. It returns nil when anc is no ancestor of m.
+func ancestorPath(m, anc *Model) []*Field {
+	for _, p := range m.mtiParents {
+		if !p.unbound && p.link.Rel.Target == anc {
+			return []*Field{p.link}
+		}
+	}
+	for _, p := range m.mtiParents {
+		if p.unbound {
+			continue
+		}
+		if rest := ancestorPath(p.link.Rel.Target, anc); rest != nil {
+			return append([]*Field{p.link}, rest...)
+		}
+	}
+	return nil
+}
+
 // structIndex returns the index sequence of the struct of anc within the
 // struct of m, where anc is m, a model that m proxies or an ancestor of m,
-// and reports whether the struct of m embeds the one of anc.
+// and reports whether the struct of m embeds the one of anc. Of two copies
+// of the struct of a common ancestor, it returns the one that Go promotes:
+// the one nearer to the struct of m, and of two at the same depth the first.
 func (m *Model) structIndex(anc *Model) ([]int, bool) {
-	var idx []int
-	for cur := m; cur != anc; cur = cur.embedded {
-		if cur.embedded == nil {
-			return nil, false
-		}
-		idx = append(idx, cur.embedIndex...)
+	if m == anc {
+		return nil, true
 	}
-	return idx, true
+	var best []int
+	found := false
+	for _, e := range m.embeds() {
+		idx, ok := e.model.structIndex(anc)
+		if !ok {
+			continue
+		}
+		if idx = slices.Concat(e.index, idx); !found || len(idx) < len(best) {
+			best, found = idx, true
+		}
+	}
+	return best, found
+}
+
+// embed is a model whose struct the struct of another model embeds at
+// index.
+type embed struct {
+	model *Model
+	index []int
+}
+
+// embeds returns the models whose structs the struct of m embeds: the model
+// that a proxy proxies, or the parents under multi-table inheritance.
+func (m *Model) embeds() []embed {
+	if m.proxyFor != nil || len(m.mtiParents) == 0 {
+		if m.embedded == nil {
+			return nil
+		}
+		return []embed{{model: m.embedded, index: m.embedIndex}}
+	}
+	out := make([]embed, len(m.mtiParents))
+	for i, p := range m.mtiParents {
+		out[i] = embed{model: p.embedded, index: p.index}
+	}
+	return out
 }
 
 // keyOf returns the field of m that holds the primary key of anc: the

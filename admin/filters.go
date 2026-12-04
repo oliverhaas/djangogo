@@ -174,10 +174,9 @@ func lookupAllowed(e *entry, lookup, value string, listFilter []any) bool {
 			// when the related model has an auto field, as in Django.
 			toField := prevField != nil && prevField.Rel != nil && prevField.Rel.ToField != "" &&
 				prevField.Rel.TargetKey() == f && cur.PrimaryKey() != nil && cur.PrimaryKey().Kind == orm.KindAuto
-			// The parent link of a multi-table child is no further
-			// relation either, as Django skips the fields of
-			// Options.parents.
-			parentLink := cur.ParentLink() != nil && f.Attr == cur.ParentLink().Attr
+			// A parent link of a multi-table child is no further relation
+			// either, as Django skips the fields of Options.parents.
+			parentLink := slices.ContainsFunc(cur.ParentLinks(), func(l *orm.Field) bool { return l.Attr == f.Attr })
 			if !prevRel || (!toField && !parentLink && (isRel || !f.PrimaryKey)) {
 				relationParts = append(relationParts, f.Attr)
 			}

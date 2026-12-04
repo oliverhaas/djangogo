@@ -927,14 +927,18 @@ func checkIDField(m *orm.Model) []Message {
 	return nil
 }
 
-// checkFieldNameClashes reports a local field of m whose attribute name or
-// attname is the query name of a reverse relation of an ancestor of m, such
-// as the one that the parent link of m gives its parent (models.E006), as
-// Django's Model._check_field_name_clashes does. The registry refuses a
-// clash with a field of m or of its ancestors.
+// checkFieldNameClashes reports the clashes of Django's
+// Model._check_field_name_clashes: two fields of different parents of m with
+// the same name or attname (models.E005), a parent link of m whose name a
+// field of a parent has (models.E006), and a local field of m whose attribute
+// name or attname is the query name of a reverse relation of an ancestor of
+// m, such as the one that the parent link of m gives its parent
+// (models.E006). The registry refuses a local field that clashes with a
+// field of m or of its ancestors.
 //
 //nolint:revive,staticcheck // The texts are Django's messages.
 func checkFieldNameClashes(m *orm.Model) []Message {
+	messages := checkParentFieldClashes(m)
 	// used maps the query names to the ancestor that holds the reverse
 	// relation; a later ancestor wins, as in Django.
 	used := make(map[string]*orm.Model)
@@ -944,9 +948,8 @@ func checkFieldNameClashes(m *orm.Model) []Message {
 		}
 	}
 	if len(used) == 0 {
-		return nil
+		return messages
 	}
-	var messages []Message
 	for _, f := range m.LocalFields() {
 		name := f.Attr
 		p, ok := used[name]
@@ -958,6 +961,77 @@ func checkFieldNameClashes(m *orm.Model) []Message {
 			messages = append(messages, Error(
 				fmt.Sprintf("The field '%s' clashes with the field '%s' from model '%s'.", f.Attr, name, p.LabelLower()),
 				Obj(m.Label()+"."+f.Attr),
+				ID("models.E006"),
+			))
+		}
+	}
+	return messages
+}
+
+// checkParentFieldClashes reports two local fields of the ancestors of m
+// with the same name or attname (models.E005) and a parent link of m whose
+// name an entry of the fields of an ancestor has (models.E006), as the first
+// parts of Django's Model._check_field_name_clashes. Both need two parents.
+//
+//nolint:revive,staticcheck // The texts are Django's messages.
+func checkParentFieldClashes(m *orm.Model) []Message {
+	links := m.ParentLinks()
+	if len(links) < 2 {
+		return nil
+	}
+	type owned struct {
+		name  string
+		model *orm.Model
+	}
+	var messages []Message
+	used := make(map[string]owned)
+	for _, p := range m.Parents() {
+		for _, f := range p.LocalFields() {
+			attname := f.Attr
+			if f.Rel != nil {
+				attname += "_id"
+			}
+			clash, ok := used[f.Attr]
+			if !ok {
+				clash, ok = used[attname]
+			}
+			if ok {
+				messages = append(messages, Error(
+					fmt.Sprintf("The field '%s' from parent model '%s' clashes with the field '%s' from parent model '%s'.",
+						clash.name, clash.model.LabelLower(), f.Attr, p.LabelLower()),
+					Obj(m),
+					ID("models.E005"),
+				))
+			}
+			used[f.Attr], used[attname] = owned{f.Attr, p}, owned{f.Attr, p}
+		}
+	}
+	// Django's used_fields then takes every entry of get_fields() of each
+	// ancestor, a later one in place of an earlier one of the same name.
+	for _, p := range m.Parents() {
+		for _, e := range p.GetFields() {
+			switch e := e.(type) {
+			case *orm.Field:
+				model := e.InheritedFrom()
+				if model == nil {
+					model = p
+				}
+				used[e.Attr] = owned{e.Attr, model}
+			case *orm.ReverseRelation:
+				used[e.QueryName] = owned{e.QueryName, e.Field.Rel.Target.ConcreteModel()}
+			case *orm.PrivateField:
+				used[e.Attr] = owned{e.Attr, p}
+			case *orm.GenericRelation:
+				used[e.Name] = owned{e.Name, p}
+			}
+		}
+	}
+	for _, link := range links {
+		if clash, ok := used[link.Attr]; ok {
+			messages = append(messages, Error(
+				fmt.Sprintf("The field '%s' clashes with the field '%s' from model '%s'.",
+					link.Attr, clash.name, clash.model.LabelLower()),
+				Obj(m),
 				ID("models.E006"),
 			))
 		}

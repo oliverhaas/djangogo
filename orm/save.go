@@ -137,6 +137,7 @@ func insertNew(ctx context.Context, db *DB, m *Model, v reflect.Value, x saveExt
 // from the one at index from of Model.tableParts on, with insertParts, and
 // runs PostSave and AfterSave with Created set.
 func insertFrom(ctx context.Context, db *DB, m *Model, v reflect.Value, from int, update bool, x saveExtras) error {
+	m.syncParentKeys(v)
 	if err := syncLoadedRelations(db.Registry(), m, v, "save"); err != nil {
 		return err
 	}
@@ -385,6 +386,7 @@ func saveObject(ctx context.Context, db *DB, m *Model, v reflect.Value, opts []S
 	if cfg.updateFieldsSet && len(cfg.updateFields) == 0 {
 		return runAfterSaver(context.WithValue(ctx, createdKey{}, false), v)
 	}
+	m.syncParentKeys(v)
 	if pk == nil || pkUnset(pk, v.FieldByIndex(pk.Index)) {
 		if len(cfg.updateFields) > 0 || cfg.forceUpdate {
 			return fmt.Errorf("orm: save %s: cannot force an update in save() with no primary key", m.Name())
@@ -442,6 +444,7 @@ func saveObject(ctx context.Context, db *DB, m *Model, v reflect.Value, opts []S
 	// applies to the table of m alone.
 	parts := m.tableParts()
 	for i, part := range parts {
+		part.syncLinks(v)
 		own := part.only(fields)
 		var updated bool
 		if len(own) > 0 || !forced {
@@ -533,13 +536,17 @@ func (db *DB) updatePart(ctx context.Context, m *Model, part tablePart, v reflec
 // sets is updated instead when it has a row of that key, as Django's
 // _save_parents does for an object created with its key, unless ForceInsert
 // names the ancestor or its key has a default: Django skips the UPDATE of a
-// new object whose key has a default. The tables after an INSERT get an
-// INSERT as well.
+// new object whose key has a default. The table of a model with a parent
+// whose table got an INSERT gets an INSERT as well.
 func (db *DB) insertParts(ctx context.Context, m *Model, v reflect.Value, from int, update bool, x saveExtras) error {
 	parts := m.tableParts()
+	inserted := make(map[*Model]bool, len(parts))
+	parentInserted := func(p mtiParent) bool { return inserted[p.link.Rel.Target] }
 	for i := from; i < len(parts); i++ {
 		part := parts[i]
+		part.syncLinks(v)
 		if update && i < len(parts)-1 && !x.insertInto[part.model] && !part.pk.HasDefault && part.pk.DBDefault == nil &&
+			!slices.ContainsFunc(part.model.mtiParents, parentInserted) &&
 			!pkUnset(part.pk, v.FieldByIndex(part.pk.Index)) {
 			updated, err := db.updatePart(ctx, m, part, v, part.nonKey(), false, x.exprs)
 			if err != nil {
@@ -549,7 +556,7 @@ func (db *DB) insertParts(ctx context.Context, m *Model, v reflect.Value, from i
 				continue
 			}
 		}
-		update = false
+		inserted[part.model] = true
 		if err := db.setNextOrder(ctx, m, part, v); err != nil {
 			return err
 		}

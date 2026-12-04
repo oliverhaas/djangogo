@@ -631,16 +631,20 @@ func (m *Model) uniqueChecks(exclude map[string]bool, withConstraints bool) [][]
 // uniqueChecksByModel collects unique_together checks, the total unique
 // constraints when withConstraints is set, and the single-field primary-key
 // and unique checks, matching Django's _get_unique_checks order: those of m
-// first, then those of each of its parent models.
+// first, then those of each of its parent models in the order of
+// Model.Parents, Django's Options.all_parents.
 func (m *Model) uniqueChecksByModel(exclude map[string]bool, withConstraints bool) []uniqueCheck {
 	parts := m.tableParts()
-	models := make([]*Model, len(parts))
-	for i := range parts {
-		// The own table is last; it is read through m itself, which can be
-		// a proxy model.
-		models[i] = parts[len(parts)-1-i].model
+	// The own table is read through m itself, which can be a proxy model.
+	models := append([]*Model{m}, m.Parents()...)
+	partOf := func(mc *Model) tablePart {
+		for _, p := range parts {
+			if p.model == mc.ConcreteModel() {
+				return p
+			}
+		}
+		return tablePart{}
 	}
-	models[0] = m
 	var sets []uniqueCheck
 	for _, mc := range models {
 		for _, set := range mc.uniqueTogether {
@@ -676,8 +680,8 @@ func (m *Model) uniqueChecksByModel(exclude map[string]bool, withConstraints boo
 			checks = append(checks, uniqueCheck{model: set.model, attrs: attrs})
 		}
 	}
-	for i, mc := range models {
-		for _, f := range parts[len(parts)-1-i].fields {
+	for _, mc := range models {
+		for _, f := range partOf(mc).fields {
 			if exclude[f.Attr] {
 				continue
 			}

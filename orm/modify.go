@@ -238,7 +238,11 @@ func (p *updatePlan) execRelated(ctx context.Context, q *query) (int64, error) {
 	for i, ru := range p.related {
 		// The primary key of the model is the one of the ancestor when
 		// every parent link on the way is a primary key.
-		if _, keyed := ancestorHops(cm, ru.model); keyed && cm.pk == cm.parentLink {
+		link := cm.parentLink
+		if path := ancestorPath(cm, ru.model); len(path) > 0 {
+			link = path[0]
+		}
+		if _, keyed := ancestorHops(cm, ru.model); keyed && cm.pk == link {
 			continue
 		}
 		index[i] = len(items)

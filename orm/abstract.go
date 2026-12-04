@@ -92,7 +92,8 @@ func metaProvider(st reflect.Type) reflect.Type {
 // the embedded abstract bases included, the options of fields of the bases,
 // inner bases first, the index sequence of its orm.RelCache, and the parent
 // model it embeds for multi-table inheritance with the index and the orm tag
-// of the embedded struct.
+// of the embedded struct. more are the further parent models, in the order
+// of the embedded structs.
 type structLayout struct {
 	fields      []structField
 	bases       []fieldOptions
@@ -100,6 +101,15 @@ type structLayout struct {
 	parent      *Model
 	parentIndex []int
 	parentTag   string
+	more        []embeddedParent
+}
+
+// embeddedParent is a registered model that the struct of a model embeds,
+// with the index and the orm tag of the embedded struct.
+type embeddedParent struct {
+	model *Model
+	index []int
+	tag   string
 }
 
 // structFields returns the layout of the model struct st named name. It
@@ -124,10 +134,14 @@ func (r *Registry) structFields(name string, st reflect.Type) (structLayout, err
 			}
 			if sf.Anonymous {
 				if bm, ok := r.byType[sf.Type]; ok {
-					if err := checkParent(name, bm, lay.parent); err != nil {
+					if err := checkParent(name, bm, lay); err != nil {
 						return err
 					}
-					lay.parent, lay.parentIndex, lay.parentTag = bm, index, sf.Tag.Get("orm")
+					if lay.parent == nil {
+						lay.parent, lay.parentIndex, lay.parentTag = bm, index, sf.Tag.Get("orm")
+					} else {
+						lay.more = append(lay.more, embeddedParent{model: bm, index: index, tag: sf.Tag.Get("orm")})
+					}
 					continue
 				}
 				if meta, ok := abstractMeta(sf.Type); ok {
@@ -152,9 +166,19 @@ func (r *Registry) structFields(name string, st reflect.Type) (structLayout, err
 		return structLayout{}, err
 	}
 	// A child without a RelCache of its own uses the one of its parent,
-	// whose methods Go promotes to the child.
-	if lay.cacheIndex == nil && lay.parent != nil && lay.parent.cacheIndex != nil {
-		lay.cacheIndex = slices.Concat(lay.parentIndex, lay.parent.cacheIndex)
+	// whose methods Go promotes to the child. Of two parents, Go promotes
+	// the RelCache nearer to the child, and the ORM uses the first one when
+	// both are at the same depth.
+	if lay.cacheIndex == nil && lay.parent != nil {
+		parents := append([]embeddedParent{{model: lay.parent, index: lay.parentIndex}}, lay.more...)
+		for _, p := range parents {
+			if p.model.cacheIndex == nil {
+				continue
+			}
+			if idx := slices.Concat(p.index, p.model.cacheIndex); lay.cacheIndex == nil || len(idx) < len(lay.cacheIndex) {
+				lay.cacheIndex = idx
+			}
+		}
 	}
 	winner := make(map[string]int, len(all))
 	for i, f := range all {
@@ -173,11 +197,21 @@ func (r *Registry) structFields(name string, st reflect.Type) (structLayout, err
 
 // checkParent returns the error for parent, a registered model that the
 // struct of the model named name embeds, itself or through an abstract base,
-// when the model has a parent already.
-func checkParent(name string, parent, earlier *Model) error {
-	if earlier != nil {
-		return fmt.Errorf("orm: model %s embeds the models %s and %s: multi-table inheritance from more than one parent is not supported",
-			name, earlier.Label(), parent.Label())
+// when lay has the same concrete model as a parent already. Django refuses a
+// class that lists one base twice.
+func checkParent(name string, parent *Model, lay structLayout) error {
+	if lay.parent == nil {
+		return nil
+	}
+	earlier := []*Model{lay.parent}
+	for _, p := range lay.more {
+		earlier = append(earlier, p.model)
+	}
+	for _, e := range earlier {
+		if e.ConcreteModel() == parent.ConcreteModel() {
+			return fmt.Errorf("orm: model %s embeds the models %s and %s of one table: a model cannot be a parent twice",
+				name, e.Label(), parent.Label())
+		}
 	}
 	return nil
 }
@@ -311,6 +345,56 @@ func inheritPrivateFields(name string, parent *Model, index []int, local []*Fiel
 		rels = append(rels, &cp)
 	}
 	return private, rels, nil
+}
+
+// mergeInherited adds to inherited, the fields that a model inherits from
+// its earlier parents, the fields more that it inherits from a further
+// parent. A field of a common ancestor that inherited holds already, with
+// the same key, comes once, as Django's Options._get_fields lists it once
+// under diamond inheritance. It keeps its place and takes the struct field
+// that Go promotes: the one nearer to the struct of the model, and of two at
+// the same depth the first one.
+func mergeInherited(inherited, more []*Field, key func(*Field) string) []*Field {
+	for _, f := range more {
+		i := slices.IndexFunc(inherited, func(g *Field) bool {
+			return g.inheritedFrom == f.inheritedFrom && key(g) == key(f)
+		})
+		if i < 0 {
+			inherited = append(inherited, f)
+			continue
+		}
+		if len(f.Index) < len(inherited[i].Index) {
+			inherited[i].Index = f.Index
+		}
+	}
+	return inherited
+}
+
+// mergePrivateFields adds to inherited the private fields more of a further
+// parent, a private field of a common ancestor once, as mergeInherited does.
+func mergePrivateFields(inherited, more []*PrivateField) []*PrivateField {
+	for _, pf := range more {
+		i := slices.IndexFunc(inherited, func(g *PrivateField) bool { return g.Attr == pf.Attr })
+		if i < 0 {
+			inherited = append(inherited, pf)
+			continue
+		}
+		if len(pf.Index) < len(inherited[i].Index) {
+			inherited[i].Index = pf.Index
+		}
+	}
+	return inherited
+}
+
+// mergeGenericRelations adds to inherited the generic relations more of a
+// further parent, a generic relation of a common ancestor once.
+func mergeGenericRelations(inherited, more []*GenericRelation) []*GenericRelation {
+	for _, gr := range more {
+		if !slices.ContainsFunc(inherited, func(g *GenericRelation) bool { return g.Model == gr.Model && g.Name == gr.Name }) {
+			inherited = append(inherited, gr)
+		}
+	}
+	return inherited
 }
 
 // clashesWithParent checks the fields local of the model named name against

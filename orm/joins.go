@@ -186,8 +186,8 @@ func (js *joinSet) resolveFiltered(j *join, many bool, canReuse map[*join]bool) 
 // joins it reads. A field that the model of j inherits through multi-table
 // inheritance is read from the table of the ancestor that holds it, joined
 // through the parent links. The primary key of an ancestor is read from the
-// parent link of j instead when each parent link on the way is the primary
-// key of its model, as Django trims that join.
+// first parent link on the way instead when each parent link after it is the
+// primary key of its model, as Django trims that join.
 func (js *joinSet) fieldColumn(j *join, f *Field, canReuse map[*join]bool) (colNode, []*join) {
 	anc := f.inheritedFrom
 	if anc == nil || j.model.ConcreteModel() == anc {
@@ -198,7 +198,7 @@ func (js *joinSet) fieldColumn(j *join, f *Field, canReuse map[*join]bool) (colN
 		return colNode{join: j, field: f}, nil
 	}
 	if keyed && f.Column == anc.pk.Column {
-		return colNode{join: j, field: j.model.parentLink}, nil
+		return colNode{join: j, field: ancestorPath(j.model, anc)[0]}, nil
 	}
 	joins := js.follow(j, hops, true, canReuse)
 	return colNode{join: joins[len(joins)-1], field: f}, joins

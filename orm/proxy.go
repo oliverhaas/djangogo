@@ -54,6 +54,8 @@ func (r *Registry) registerProxy(app, label string, st reflect.Type, meta Meta) 
 		byM2MName:  make(map[string]*Field, len(base.m2mFields)),
 		byM2MAttr:  make(map[string]*Field, len(base.m2mFields)),
 	}
+	// copies are the copies of the parent links of base.
+	copies := make(map[*Field]*Field, len(base.mtiParents))
 	for _, f := range base.fields {
 		cp := *f
 		cp.Index = prefix(f.Index)
@@ -67,6 +69,17 @@ func (r *Registry) registerProxy(app, label string, st reflect.Type, meta Meta) 
 		if f == base.parentLink {
 			m.parentLink = &cp
 		}
+		for _, p := range base.mtiParents {
+			if p.link == f {
+				copies[f] = &cp
+			}
+		}
+	}
+	for _, p := range base.mtiParents {
+		if cp, ok := copies[p.link]; ok {
+			p.link = cp
+		}
+		m.mtiParents = append(m.mtiParents, p)
 	}
 	for _, f := range base.m2mFields {
 		cp := *f

@@ -61,16 +61,15 @@ func (m *Model) lookupReverseAccessor(name string) (rev *ReverseRelation, found,
 
 // lookupInheritedReverseAccessor looks up the reverse relation name of m as
 // lookupReverseAccessor does, then the ones of the ancestors of m under
-// multi-table inheritance, the parent first, as a Python subclass inherits
-// the descriptors of its parents.
+// multi-table inheritance in the order of Model.Parents, as a Python
+// subclass inherits the descriptors of its parents.
 func (m *Model) lookupInheritedReverseAccessor(name string) (rev *ReverseRelation, found, ambiguous bool) {
-	for cur := m; ; {
-		rev, found, ambiguous = cur.lookupReverseAccessor(name)
-		if found || ambiguous || cur.parentLink == nil {
+	for _, cur := range append([]*Model{m}, m.Parents()...) {
+		if rev, found, ambiguous = cur.lookupReverseAccessor(name); found || ambiguous {
 			return rev, found, ambiguous
 		}
-		cur = cur.parentLink.Rel.Target
 	}
+	return nil, false, false
 }
 
 // reverseOwnerKey reads the key of owner sv, a value of m, that the rows of

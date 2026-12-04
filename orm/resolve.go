@@ -111,12 +111,13 @@ func throughHops(through *Model, fk *Field, nullable bool) []hop {
 	if anc == nil || through.ConcreteModel() == anc {
 		return []hop{h}
 	}
-	var down []hop
-	for cur := through; cur.ConcreteModel() != anc; {
-		link := cur.parentLink
-		if link == nil {
-			return []hop{h}
-		}
+	path := ancestorPath(through, anc)
+	if path == nil {
+		return []hop{h}
+	}
+	down := make([]hop, 0, len(path))
+	cur := through
+	for _, link := range path {
 		parent := link.Rel.Target
 		down = append(down, hop{fromColumn: parent.pk.Column, target: cur, toColumn: link.Column, nullable: nullable})
 		cur = parent
@@ -223,17 +224,26 @@ func lookupName(m *Model, name string) (*Field, *relationPath, bool) {
 	return lookupParent(m, name)
 }
 
-// lookupParent resolves name against the parent of m under multi-table
-// inheritance, for the relations of the parent that m holds no field of:
-// the reverse and generic relations and the many-to-many fields of the
-// parent. The relation then starts with the join to the parent. The reverse
-// relation of a parent link of the parent is no relation of m, as in
+// lookupParent resolves name against the parents of m under multi-table
+// inheritance, in their order, for the relations of a parent that m holds no
+// field of: the reverse and generic relations and the many-to-many fields of
+// the parent. The relation then starts with the join to the parent. The
+// reverse relation of a parent link of the parent is no relation of m, as in
 // Django's Options._get_fields.
 func lookupParent(m *Model, name string) (*Field, *relationPath, bool) {
-	link := m.parentLink
-	if link == nil {
-		return nil, nil, false
+	for _, p := range m.mtiParents {
+		if p.unbound {
+			continue
+		}
+		if f, rel, ok := lookupParentVia(p.link, name); ok {
+			return f, rel, true
+		}
 	}
+	return nil, nil, false
+}
+
+// lookupParentVia is lookupParent for the parent that link leads to.
+func lookupParentVia(link *Field, name string) (*Field, *relationPath, bool) {
 	parent := link.Rel.Target
 	f, rel, ok := lookupName(parent, name)
 	if !ok || rel == nil || rel.local != nil {
@@ -325,8 +335,7 @@ func fieldChoices(m *Model, extra []string) string {
 	for name := range m.byGenericQuery {
 		seen[name] = true
 	}
-	for link := m.parentLink; link != nil; link = link.Rel.Target.parentLink {
-		parent := link.Rel.Target
+	for _, parent := range m.Parents() {
 		for _, rev := range parent.reverseRels {
 			if !rev.Hidden && (rev.Field.Rel == nil || !rev.Field.Rel.ParentLink) {
 				seen[rev.QueryName] = true

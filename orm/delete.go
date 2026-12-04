@@ -118,8 +118,10 @@ func canFastDelete(r *Registry, m *Model, from *Field) bool {
 	if hasModelDeleteHandlers(m) || len(m.genericRels) > 0 {
 		return false
 	}
-	if link := m.ConcreteModel().parentLink; link != nil && link != from {
-		return false
+	for _, p := range m.ConcreteModel().mtiParents {
+		if p.link != from {
+			return false
+		}
 	}
 	for _, inc := range incomingFKs(r, m) {
 		if inc.field.Rel.OnDelete != OnDeleteDoNothing {
@@ -417,12 +419,11 @@ type relTarget struct {
 }
 
 // parentRows returns the rows of the parent model of t.model under
-// multi-table inheritance that the rows of t extend: the values of the
-// parent link of t.model, read from its table unless the link is its
-// primary key.
-func (c *deleteCollector) parentRows(ctx context.Context, t relTarget) (relTarget, error) {
+// multi-table inheritance that link leads to, the rows that the rows of t
+// extend: the values of link, a parent link of t.model, read from its table
+// unless the link is its primary key.
+func (c *deleteCollector) parentRows(ctx context.Context, t relTarget, link *Field) (relTarget, error) {
 	m := t.model.ConcreteModel()
-	link := m.parentLink
 	out := relTarget{model: link.Rel.Target, pks: make([]any, 0, len(t.pks))}
 	if link == m.pk {
 		for _, pk := range t.pks {
@@ -444,25 +445,40 @@ func (c *deleteCollector) parentRows(ctx context.Context, t relTarget) (relTarge
 // rows pks of model follows: model itself and, under multi-table
 // inheritance, its ancestors with the primary keys of the rows that the rows
 // extend, as Django's Collector.collect follows the relations of
-// get_fields() with those of the parents. With parentOnly it returns model
-// and its parent only, with keepParents model only.
+// get_fields() with those of the parents. The parents of model come first,
+// in their order, and a common ancestor of two parents once. With
+// parentOnly it returns model and its parents only, with keepParents model
+// only.
 func (c *deleteCollector) relTargets(ctx context.Context, model *Model, pks []any, mode collectMode) ([]relTarget, error) {
 	targets := []relTarget{{model: model, pks: pks}}
 	if mode.keepParents {
 		return targets, nil
 	}
-	for cur := targets[0]; cur.model.ConcreteModel().parentLink != nil; {
-		parent, err := c.parentRows(ctx, cur)
-		if err != nil {
-			return nil, err
+	for i := 0; i < len(targets); i++ {
+		for _, p := range targets[i].model.ConcreteModel().mtiParents {
+			parentModel := p.link.Rel.Target
+			if p.unbound || slices.ContainsFunc(targets, func(t relTarget) bool { return t.model == parentModel }) {
+				continue
+			}
+			parent, err := c.parentRows(ctx, targets[i], p.link)
+			if err != nil {
+				return nil, err
+			}
+			targets = append(targets, parent)
 		}
-		targets = append(targets, parent)
 		if mode.parentOnly {
 			break
 		}
-		cur = parent
 	}
 	return targets, nil
+}
+
+// isParentOf reports whether parent is a parent of model under multi-table
+// inheritance, one that model has a parent link to.
+func isParentOf(parent, model *Model) bool {
+	return slices.ContainsFunc(model.ConcreteModel().mtiParents, func(p mtiParent) bool {
+		return !p.unbound && p.link.Rel.Target == parent
+	})
 }
 
 // collect adds pks of model to the deletion set and recursively inspects
@@ -492,11 +508,14 @@ func (c *deleteCollector) collect(ctx context.Context, model *Model, pks []any, 
 	if err != nil {
 		return err
 	}
-	if len(targets) > 1 {
+	for _, parent := range targets[1:] {
+		if !isParentOf(parent.model, model) {
+			continue
+		}
 		// The rows of model are deleted before the rows of the parent,
 		// Django's reverse_dependency.
-		c.addDep(targets[1].model, model)
-		if err := c.collect(ctx, targets[1].model, targets[1].pks, collectMode{parentOnly: true}); err != nil {
+		c.addDep(parent.model, model)
+		if err := c.collect(ctx, parent.model, parent.pks, collectMode{parentOnly: true}); err != nil {
 			return err
 		}
 	}
@@ -1415,8 +1434,10 @@ func CollectDelete(ctx context.Context, db *DB, m *Model, pks []any) (*DeletePla
 		if err != nil {
 			return err
 		}
-		if len(targets) > 1 {
-			parent := targets[1]
+		for _, parent := range targets[1:] {
+			if !isParentOf(parent.model, model) {
+				continue
+			}
 			for _, pk := range parent.pks {
 				roots = append(roots, deleteKey{parent.model, treeKey(parent.model.pk, pk)})
 			}

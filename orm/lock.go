@@ -75,9 +75,11 @@ type lockNode struct {
 	// child is the node whose parent model the node is, nil for the others.
 	child *lockNode
 	// related are the nodes of the relations that SelectRelated follows
-	// from the node, and up the node of the parent model once it is built.
+	// from the node, and up the nodes of the parent models once they are
+	// built.
 	related []*lockNode
-	up      *lockNode
+	up      []*lockNode
+	built   bool
 }
 
 // sub returns the path of the node that name names below n.
@@ -88,34 +90,39 @@ func (n *lockNode) sub(name string) string {
 	return n.path + lookupSep + name
 }
 
-// parent returns the node of the parent model of n under multi-table
-// inheritance, named after the parent link, or nil.
-func (n *lockNode) parent() *lockNode {
-	if n.up == nil {
-		if link := n.model.parentLink; link != nil {
-			n.up = &lockNode{path: n.sub(link.Attr), model: link.Rel.Target, child: n}
+// parents returns the nodes of the parent models of n under multi-table
+// inheritance, named after the parent links, in the order of the parents.
+func (n *lockNode) parents() []*lockNode {
+	if !n.built {
+		n.built = true
+		for _, p := range n.model.mtiParents {
+			if !p.unbound {
+				n.up = append(n.up, &lockNode{path: n.sub(p.link.Attr), model: p.link.Rel.Target, child: n})
+			}
 		}
 	}
 	return n.up
 }
 
 // next returns the node that name names below n: a relation of
-// SelectRelated, or else the parent link, as Django looks them up. It
-// returns nil for any other name.
+// SelectRelated, or else a parent link, as Django looks them up. It returns
+// nil for any other name.
 func (n *lockNode) next(name string) *lockNode {
 	for _, r := range n.related {
 		if r.path == n.sub(name) {
 			return r
 		}
 	}
-	if p := n.parent(); p != nil && p.path == n.sub(name) {
-		return p
+	for _, p := range n.parents() {
+		if p.path == n.sub(name) {
+			return p
+		}
 	}
 	return nil
 }
 
 // choices returns the paths LockOf accepts in breadth-first order, the
-// parent of each node before its relations, as Django lists them.
+// parents of each node before its relations, as Django lists them.
 func (n *lockNode) choices() []string {
 	var out []string
 	queue := []*lockNode{n}
@@ -127,9 +134,7 @@ func (n *lockNode) choices() []string {
 		} else {
 			out = append(out, cur.path)
 		}
-		if p := cur.parent(); p != nil {
-			queue = append(queue, p)
-		}
+		queue = append(queue, cur.parents()...)
 		queue = append(queue, cur.related...)
 	}
 	return out

@@ -126,36 +126,69 @@ func (r *Registry) RegisterApp(app string, model any) (*Model, error) {
 	expandRelatedNames(app, name, slices.Concat(fields, m2mFields), genericRels)
 	declared := fields
 
-	// Under multi-table inheritance the model gets the fields of its parent
-	// first, then the parent link, as Django's Options.fields lists them.
+	// Under multi-table inheritance the model gets the fields of its parents
+	// first, then the parent links, as Django's Options.fields lists them.
+	// Under diamond inheritance the fields of a common ancestor come once.
 	var parentLink *Field
+	var mtiParents []mtiParent
 	if lay.parent != nil {
-		opts, err := parseParentLinkTag(name, lay.parent, lay.parentTag)
-		if err != nil {
-			return nil, err
+		parents := append([]embeddedParent{{model: lay.parent, index: lay.parentIndex, tag: lay.parentTag}}, lay.more...)
+		var inherited, inheritedM2M, links []*Field
+		var inheritedPrivate []*PrivateField
+		var inheritedRels []*GenericRelation
+		for i, ep := range parents {
+			opts, err := parseParentLinkTag(name, ep.model, ep.tag)
+			if err != nil {
+				return nil, err
+			}
+			parentFields, parentM2M, link := inheritParent(ep.model, ep.index, opts)
+			defaultRelatedNames(meta.DefaultRelatedName, []*Field{link})
+			expandRelatedNames(app, name, []*Field{link}, nil)
+			lost, err := clashesWithParent(name, ep.model, ep.index,
+				slices.Concat(fields, m2mFields), slices.Concat(parentFields, parentM2M), link)
+			if err != nil {
+				return nil, err
+			}
+			hidden := func(f *Field) bool { return lost[f] }
+			declared = slices.DeleteFunc(declared, hidden)
+			fields = declared
+			m2mFields = slices.DeleteFunc(m2mFields, hidden)
+			private, rels, err := inheritPrivateFields(name, ep.model, ep.index,
+				slices.Concat(fields, m2mFields), privateFields)
+			if err != nil {
+				return nil, err
+			}
+			p := mtiParent{link: link, embedded: ep.model, index: ep.index}
+			if i == 0 {
+				parentLink = link
+				inherited, inheritedM2M, links = parentFields, parentM2M, []*Field{link}
+				inheritedPrivate, inheritedRels = private, rels
+			} else {
+				inherited = mergeInherited(inherited, parentFields, func(f *Field) string { return f.Column })
+				inheritedM2M = mergeInherited(inheritedM2M, parentM2M, func(f *Field) string { return f.Attr })
+				// Django adds no automatic parent link whose name the class
+				// has already, and models.E006 reports it.
+				if opts.name == "" && slices.ContainsFunc(slices.Concat(inherited, inheritedM2M),
+					func(f *Field) bool { return f.Attr == link.Attr }) {
+					p.unbound = true
+				} else {
+					links = append(links, link)
+				}
+				inheritedPrivate = mergePrivateFields(inheritedPrivate, private)
+				inheritedRels = mergeGenericRelations(inheritedRels, rels)
+			}
+			mtiParents = append(mtiParents, p)
 		}
-		parentFields, parentM2M, link := inheritParent(lay.parent, lay.parentIndex, opts)
-		defaultRelatedNames(meta.DefaultRelatedName, []*Field{link})
-		expandRelatedNames(app, name, []*Field{link}, nil)
-		lost, err := clashesWithParent(name, lay.parent, lay.parentIndex,
-			slices.Concat(fields, m2mFields), slices.Concat(parentFields, parentM2M), link)
-		if err != nil {
-			return nil, err
-		}
-		hidden := func(f *Field) bool { return lost[f] }
-		declared = slices.DeleteFunc(declared, hidden)
-		fields = declared
-		m2mFields = slices.DeleteFunc(m2mFields, hidden)
-		parentLink = link
-		private, rels, err := inheritPrivateFields(name, lay.parent, lay.parentIndex,
-			slices.Concat(fields, m2mFields), privateFields)
-		if err != nil {
-			return nil, err
-		}
-		fields = slices.Concat(parentFields, []*Field{link}, fields)
-		m2mFields = slices.Concat(parentM2M, m2mFields)
-		privateFields = slices.Concat(private, privateFields)
-		genericRels = slices.Concat(rels, genericRels)
+		fields = slices.Concat(inherited, links, fields)
+		m2mFields = slices.Concat(inheritedM2M, m2mFields)
+		privateFields = slices.Concat(inheritedPrivate, privateFields)
+		genericRels = slices.Concat(inheritedRels, genericRels)
+	}
+	// Of two parents, the fields of different ancestors can share a name, a
+	// Go name or a column: the first one wins and models.E005 reports the
+	// clash.
+	shared := func(f, other *Field) bool {
+		return len(mtiParents) > 1 && f.inheritedFrom != nil && other.inheritedFrom != nil
 	}
 
 	// Step 5: resolve table name. The default is Django's "<app>_<model>" for a
@@ -240,7 +273,7 @@ func (r *Registry) RegisterApp(app string, model any) (*Model, error) {
 		if clash == nil {
 			clash = used[attname(f)]
 		}
-		if clash != nil && clash.Attr != f.Attr {
+		if clash != nil && clash.Attr != f.Attr && !shared(f, clash) {
 			from := strings.ToLower(label)
 			if clash.inheritedFrom != nil {
 				from = clash.inheritedFrom.LabelLower()
@@ -248,25 +281,45 @@ func (r *Registry) RegisterApp(app string, model any) (*Model, error) {
 			return nil, fmt.Errorf("orm: model %s: the field '%s' clashes with the field '%s' from model '%s'", //nolint:revive,staticcheck // Django's message
 				name, f.Attr, clash.Attr, from)
 		}
-		used[f.Attr], used[attname(f)] = f, f
-		byName[f.Name] = f
+		if clash != nil && shared(f, clash) {
+			if used[f.Attr] == nil {
+				used[f.Attr] = f
+			}
+			if used[attname(f)] == nil {
+				used[attname(f)] = f
+			}
+		} else {
+			used[f.Attr], used[attname(f)] = f, f
+		}
+		if other, dup := byName[f.Name]; !dup || !shared(f, other) {
+			byName[f.Name] = f
+		}
 		if other, dup := byAttr[f.Attr]; dup {
-			return nil, fmt.Errorf("orm: model %s: fields %s and %s share the attribute name %s", name, other.Name, f.Name, f.Attr)
+			if !shared(f, other) {
+				return nil, fmt.Errorf("orm: model %s: fields %s and %s share the attribute name %s", name, other.Name, f.Name, f.Attr)
+			}
+		} else {
+			byAttr[f.Attr] = f
 		}
-		byAttr[f.Attr] = f
-		if _, dup := byColumn[f.Column]; dup {
-			return nil, fmt.Errorf("orm: model %s has duplicate column %s", name, f.Column)
+		if other, dup := byColumn[f.Column]; dup {
+			if !shared(f, other) {
+				return nil, fmt.Errorf("orm: model %s has duplicate column %s", name, f.Column)
+			}
+		} else {
+			byColumn[f.Column] = f
 		}
-		byColumn[f.Column] = f
 	}
 	byM2MName := make(map[string]*Field, len(m2mFields))
 	byM2MAttr := make(map[string]*Field, len(m2mFields))
 	for _, f := range m2mFields {
-		if other, dup := byAttr[f.Attr]; dup {
+		if other, dup := byAttr[f.Attr]; dup && !shared(f, other) {
 			return nil, fmt.Errorf("orm: model %s: fields %s and %s share the attribute name %s", name, other.Name, f.Name, f.Attr)
 		}
 		if other, dup := byM2MAttr[f.Attr]; dup {
-			return nil, fmt.Errorf("orm: model %s: fields %s and %s share the attribute name %s", name, other.Name, f.Name, f.Attr)
+			if !shared(f, other) {
+				return nil, fmt.Errorf("orm: model %s: fields %s and %s share the attribute name %s", name, other.Name, f.Name, f.Attr)
+			}
+			continue
 		}
 		byM2MName[f.Name] = f
 		byM2MAttr[f.Attr] = f
@@ -303,6 +356,7 @@ func (r *Registry) RegisterApp(app string, model any) (*Model, error) {
 		parentLink: parentLink,
 		embedded:   lay.parent,
 		embedIndex: lay.parentIndex,
+		mtiParents: mtiParents,
 
 		privateFields: privateFields,
 		genericRels:   genericRels,
@@ -310,6 +364,11 @@ func (r *Registry) RegisterApp(app string, model any) (*Model, error) {
 	for _, f := range slices.Concat(fields, m2mFields) {
 		if f.inheritedFrom == nil {
 			f.owner = m
+		}
+	}
+	for _, p := range mtiParents {
+		if p.unbound {
+			p.link.owner = m
 		}
 	}
 	options := lay.bases

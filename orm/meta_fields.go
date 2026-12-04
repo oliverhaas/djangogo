@@ -172,9 +172,12 @@ func (m *Model) GetFields(opts ...FieldsOption) []MetaField {
 	var out []MetaField
 	c := m.ConcreteModel()
 	if o.parents {
-		ancestors := c.Parents()
-		for i := len(ancestors) - 1; i >= 0; i-- {
-			for _, rev := range ancestors[i].reverseEntries(o.hidden) {
+		// The ancestors come in the order of their tables, a common
+		// ancestor of two parents once, as Django's Options._get_fields
+		// lists them.
+		parts := c.tableParts()
+		for _, part := range parts[:len(parts)-1] {
+			for _, rev := range part.model.reverseEntries(o.hidden) {
 				if !rev.Field.Rel.ParentLink {
 					out = append(out, rev)
 				}
