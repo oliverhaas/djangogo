@@ -96,32 +96,18 @@ func filterTruncatechars(in, param *pongo2.Value) (*pongo2.Value, *pongo2.Error)
 	if !ok {
 		return in, nil
 	}
-	runes := []rune(text(in))
-	switch {
-	case n <= 0:
-		return keep(in, "")
-	case len(runes) <= n:
-		return keep(in, string(runes))
-	}
-	return keep(in, string(runes[:n-1])+ellipsis)
+	return keep(in, Truncator(text(in)).Chars(n, DefaultTruncation))
 }
 
 // filterTruncatewords implements Django's truncatewords: at most n words,
-// followed by an ellipsis when words were cut. An argument that is not a
-// number gives the value back.
+// followed by " …" when words were cut. An argument that is not a number
+// gives the value back.
 func filterTruncatewords(in, param *pongo2.Value) (*pongo2.Value, *pongo2.Error) {
 	n, ok := asInt(param)
 	if !ok {
 		return in, nil
 	}
-	words := strings.Fields(text(in))
-	switch {
-	case n <= 0:
-		return keep(in, "")
-	case len(words) > n:
-		return keep(in, strings.Join(words[:n], " ")+" "+ellipsis)
-	}
-	return keep(in, strings.Join(words, " "))
+	return keep(in, Truncator(text(in)).Words(n, " …"))
 }
 
 // pyLineBreak reports whether r ends a line for Python's str.splitlines.

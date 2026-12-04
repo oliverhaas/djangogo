@@ -5,7 +5,6 @@ import (
 	"reflect"
 	"regexp"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/flosch/pongo2/v6"
@@ -355,114 +354,6 @@ func unorderedListFilter(autoescape bool) pongo2.FilterFunction {
 	}
 }
 
-// htmlTokenRe finds the tags and comments of an HTML fragment.
-var htmlTokenRe = regexp.MustCompile(`(?s)<!--.*?-->|</?[a-zA-Z][^>]*>`)
-
-// voidElements are the HTML elements without an end tag.
-var voidElements = map[string]bool{
-	"area": true, "base": true, "br": true, "col": true, "embed": true, "hr": true,
-	"img": true, "input": true, "link": true, "meta": true, "param": true,
-	"source": true, "track": true, "wbr": true,
-}
-
-// htmlWords splits text at the white space between words. White space at the
-// start or the end stays with the first or the last word, as in Django.
-func htmlWords(data string) []string {
-	fields := strings.Fields(data)
-	if len(fields) == 0 {
-		return []string{data}
-	}
-	rest := strings.TrimLeftFunc(data, unicode.IsSpace)
-	fields[0] = data[:len(data)-len(rest)] + fields[0]
-	fields[len(fields)-1] += rest[len(strings.TrimRightFunc(rest, unicode.IsSpace)):]
-	return fields
-}
-
-// truncateHTML shortens the text of an HTML fragment to limit characters or
-// words. Tags do not count and stay; the elements still open at the cut are
-// closed. Text is written escaped, so the result holds no markup that the
-// input did not hold as markup. Comments are dropped.
-func truncateHTML(s string, limit int, words bool) string {
-	if limit <= 0 {
-		return ""
-	}
-	remaining, mark := limit-1, ellipsis
-	if words {
-		remaining, mark = limit, " "+ellipsis
-	}
-	var (
-		out  strings.Builder
-		open []string
-		seen int
-	)
-	// data handles the text between two tags and reports whether the limit
-	// is reached.
-	data := func(chunk string, atEnd bool) bool {
-		chunk = html.UnescapeString(chunk)
-		var units []string
-		if words {
-			units = htmlWords(chunk)
-		} else {
-			units = strings.Split(chunk, "")
-			seen += len(units)
-			if seen == limit && atEnd {
-				out.WriteString(escapeHTML(chunk))
-				return true
-			}
-		}
-		sep := ""
-		if words {
-			sep = " "
-		}
-		if remaining < len(units) {
-			out.WriteString(escapeHTML(strings.Join(units[:remaining], sep)) + mark)
-			return true
-		}
-		remaining -= len(units)
-		out.WriteString(escapeHTML(strings.Join(units, sep)))
-		return false
-	}
-	finish := func() string {
-		for i := len(open) - 1; i >= 0; i-- {
-			out.WriteString("</" + open[i] + ">")
-		}
-		return out.String()
-	}
-	last := 0
-	for _, loc := range htmlTokenRe.FindAllStringIndex(s, -1) {
-		if loc[0] > last && data(s[last:loc[0]], false) {
-			return finish()
-		}
-		last = loc[1]
-		tag := s[loc[0]:loc[1]]
-		if strings.HasPrefix(tag, "<!--") {
-			continue
-		}
-		closing := strings.HasPrefix(tag, "</")
-		name := strings.TrimLeft(tag, "</")
-		if end := strings.IndexAny(name, " \t\r\n/>"); end >= 0 {
-			name = name[:end]
-		}
-		name = strings.ToLower(name)
-		if !closing {
-			out.WriteString(tag)
-			if !voidElements[name] {
-				open = append(open, name)
-			}
-		}
-		if (closing || strings.HasSuffix(tag, "/>")) && !voidElements[name] {
-			out.WriteString("</" + name + ">")
-			if len(open) > 0 && open[len(open)-1] == name {
-				open = open[:len(open)-1]
-			}
-		}
-	}
-	if last < len(s) && data(s[last:], true) {
-		return finish()
-	}
-	return out.String()
-}
-
 // truncateHTMLFilter returns Django's truncatechars_html or
 // truncatewords_html. The result is marked safe only when the input is, so
 // markup in text that is not trusted is escaped on output. pongo2's own
@@ -473,7 +364,12 @@ func truncateHTMLFilter(words bool) pongo2.FilterFunction {
 		if !ok {
 			return in, nil
 		}
-		out := truncateHTML(text(in), limit, words)
+		var out string
+		if words {
+			out = Truncator(text(in)).WordsHTML(limit, " …")
+		} else {
+			out = Truncator(text(in)).CharsHTML(limit, DefaultTruncation)
+		}
 		if isSafe(in) {
 			return safe(out)
 		}

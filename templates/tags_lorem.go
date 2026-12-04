@@ -60,31 +60,45 @@ var loremWords = []string{
 	"tenetur", "deleniti", "porro", "facere", "maxime", "corrupti",
 }
 
-// loremSample returns n different words of loremWords in random order,
-// Python's random.sample.
-func loremSample(n int) []string {
-	perm := rand.Perm(len(loremWords))[:n]
-	out := make([]string, n)
-	for i, j := range perm {
-		out[i] = loremWords[j]
+// The generator draws its random numbers through these functions, the ones
+// of Python's random module that Django's generator calls, so that tests
+// can fix them as Django's tests patch the random module.
+var (
+	// loremRandint returns a random integer in [a, b], random.randint.
+	loremRandint = func(a, b int) int { return a + rand.IntN(b-a+1) }
+	// loremSample returns k different elements of population in random
+	// order, random.sample.
+	loremSample = func(population []string, k int) []string {
+		out := make([]string, k)
+		for i, j := range rand.Perm(len(population))[:k] {
+			out[i] = population[j]
+		}
+		return out
 	}
-	return out
-}
+	// loremChoice returns a random character of the ASCII string s,
+	// random.choice.
+	loremChoice = func(s string) string {
+		i := rand.IntN(len(s))
+		return s[i : i+1]
+	}
+)
 
 // loremSentence returns a random sentence: one to five comma-separated
-// sections of three to twelve words, capitalized, ending in "." or "?".
+// sections of three to twelve words, capitalized, ending in "." or "?",
+// Django's lorem_ipsum.sentence.
 func loremSentence() string {
-	sections := make([]string, 1+rand.IntN(5))
+	sections := make([]string, loremRandint(1, 5))
 	for i := range sections {
-		sections[i] = strings.Join(loremSample(3+rand.IntN(10)), " ")
+		sections[i] = strings.Join(loremSample(loremWords, loremRandint(3, 12)), " ")
 	}
 	s := strings.Join(sections, ", ")
-	return strings.ToUpper(s[:1]) + s[1:] + string("?."[rand.IntN(2)])
+	return strings.ToUpper(s[:1]) + s[1:] + loremChoice("?.")
 }
 
-// loremParagraph returns one to four random sentences.
+// loremParagraph returns one to four random sentences, Django's
+// lorem_ipsum.paragraph.
 func loremParagraph() string {
-	sentences := make([]string, 1+rand.IntN(4))
+	sentences := make([]string, loremRandint(1, 4))
 	for i := range sentences {
 		sentences[i] = loremSentence()
 	}
@@ -92,7 +106,7 @@ func loremParagraph() string {
 }
 
 // loremParagraphs returns count paragraphs, of which the first is the
-// standard one when common is set.
+// standard one when common is set, Django's lorem_ipsum.paragraphs.
 func loremParagraphs(count int, common bool) []string {
 	paras := make([]string, 0, max(count, 0))
 	for i := range max(count, 0) {
@@ -105,9 +119,10 @@ func loremParagraphs(count int, common bool) []string {
 	return paras
 }
 
-// loremWordsText returns count words separated by spaces. With common set the
-// first 19 are the standard ones. A count of less than 19 cuts the standard
-// words like a Python slice, so a negative count drops words from the end.
+// loremWordsText returns count words separated by spaces, Django's
+// lorem_ipsum.words. With common set the first 19 are the standard ones. A
+// count of less than 19 cuts the standard words like a Python slice, so a
+// negative count drops words from the end.
 func loremWordsText(count int, common bool) string {
 	var list []string
 	if common {
@@ -117,7 +132,7 @@ func loremWordsText(count int, common bool) string {
 		for count -= c; count > 0; {
 			n := min(count, len(loremWords))
 			count -= n
-			list = append(list, loremSample(n)...)
+			list = append(list, loremSample(loremWords, n)...)
 		}
 	} else {
 		if count < 0 {

@@ -77,9 +77,11 @@ templates alone with `python3 fidelity/oracle/render.py`.
 - `slugify` folds accented Latin letters through a table. Python's NFKD
   normalization also splits characters such as `½` and `ﬁ`, which the table
   drops.
-- `truncatechars_html` and `truncatewords_html` find tags with a regular
-  expression where Django uses `HTMLParser`. Well-formed markup gives the same
-  result; malformed markup can give a different result.
+- `truncatechars_html` and `truncatewords_html` read markup with a small
+  tokenizer modeled on Python's `HTMLParser`. Well-formed markup gives the
+  same result; some malformed markup gives a different result. Text that
+  fits exactly is kept whole, also when it holds entities, and text after
+  an `&` near the end is not dropped.
 - Only English output: `date`, `timesince`, `filesizeformat`, `pluralize` and
   `yesno` are not localized.
 

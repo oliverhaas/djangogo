@@ -179,22 +179,10 @@ package djangogo_test
 // No Go counterpart: tests/utils_tests/test_numberformat.py::TestNumberFormat.test_decimal_subclass: number localization is out of scope
 // No Go counterpart: tests/utils_tests/test_numberformat.py::TestNumberFormat.test_empty: number localization is out of scope
 //
-// django.utils.lorem_ipsum: the lorem tag comes from pongo2, whose generator
-// differs from Django's (fidelity/render_test.go). A port needs Django's
-// word lists and generator in templates and a lorem tag that uses them.
-//
-// TODO-PORT: tests/utils_tests/test_lorem_ipsum.py::LoremIpsumTests.test_negative_words: the lorem tag is pongo2's; Django's generator is not ported
-// TODO-PORT: tests/utils_tests/test_lorem_ipsum.py::LoremIpsumTests.test_same_or_less_common_words: the lorem tag is pongo2's; Django's generator is not ported
-// TODO-PORT: tests/utils_tests/test_lorem_ipsum.py::LoremIpsumTests.test_common_words_in_string: the lorem tag is pongo2's; Django's generator is not ported
-// TODO-PORT: tests/utils_tests/test_lorem_ipsum.py::LoremIpsumTests.test_more_words_than_common: the lorem tag is pongo2's; Django's generator is not ported
-// TODO-PORT: tests/utils_tests/test_lorem_ipsum.py::LoremIpsumTests.test_common_large_number_of_words: the lorem tag is pongo2's; Django's generator is not ported
-// TODO-PORT: tests/utils_tests/test_lorem_ipsum.py::LoremIpsumTests.test_not_common_words: the lorem tag is pongo2's; Django's generator is not ported
-// TODO-PORT: tests/utils_tests/test_lorem_ipsum.py::LoremIpsumTests.test_sentence_starts_with_capital: the lorem tag is pongo2's; Django's generator is not ported
-// TODO-PORT: tests/utils_tests/test_lorem_ipsum.py::LoremIpsumTests.test_sentence: the lorem tag is pongo2's; Django's generator is not ported
-// TODO-PORT: tests/utils_tests/test_lorem_ipsum.py::LoremIpsumTests.test_sentence_ending: the lorem tag is pongo2's; Django's generator is not ported
-// TODO-PORT: tests/utils_tests/test_lorem_ipsum.py::LoremIpsumTests.test_paragraph: the lorem tag is pongo2's; Django's generator is not ported
-// TODO-PORT: tests/utils_tests/test_lorem_ipsum.py::LoremIpsumTests.test_paragraphs_not_common: the lorem tag is pongo2's; Django's generator is not ported
-// TODO-PORT: tests/utils_tests/test_lorem_ipsum.py::LoremIpsumTests.test_paragraphs: the lorem tag is pongo2's; Django's generator is not ported
+// django.utils.lorem_ipsum: the LoremIpsumTests of
+// tests/utils_tests/test_lorem_ipsum.py are ported in
+// templates/django_utils_lorem_ipsum_test.go, next to the generator of the
+// lorem tag.
 //
 // django.utils.termcolors: the TermColorTests of
 // tests/utils_tests/test_termcolors.py are ported in
