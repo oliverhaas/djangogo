@@ -40,8 +40,18 @@ func asInt(v *pongo2.Value) (int, bool) {
 // filterAdd implements Django's add: the sum when both sides are integers
 // (or strings holding integers), otherwise two strings or two lists joined.
 // Sides that do not fit together give an empty string. pongo2's filter
-// appends the argument as text in that case.
+// appends the argument as text in that case. A date or a time plus a
+// duration is the later date or time, as Python adds a timedelta.
 func filterAdd(in, param *pongo2.Value) (*pongo2.Value, *pongo2.Error) {
+	if d, ok := param.Interface().(templateDuration); ok {
+		switch x := in.Interface().(type) {
+		case templateDate:
+			return pongo2.AsValue(templateDate{orm.DateFromTime(x.Time().Add(d.Duration))}), nil
+		case templateTime:
+			x.Time = x.Time.Add(d.Duration)
+			return pongo2.AsValue(x), nil
+		}
+	}
 	if a, ok := asInt(in); ok {
 		if b, ok := asInt(param); ok {
 			return pongo2.AsValue(a + b), nil
@@ -164,6 +174,44 @@ func nonFinite(v *pongo2.Value) (string, bool) {
 	return "", false
 }
 
+// sciRe matches a number in scientific notation, the mantissa and the
+// exponent.
+var sciRe = regexp.MustCompile(`^[+-]?(\d+\.?\d*|\.\d+)[eE]([+-]?\d+)$`)
+
+// maxFloatformatDigits is the number of digits and exponent above which
+// Django's floatformat gives its input back unchanged, so that "1e10000000"
+// does not expand to ten million digits.
+const maxFloatformatDigits = 200
+
+// tooManyDigits reports whether the number s holds has more significant
+// digits plus exponent than maxFloatformatDigits, counted like Python's
+// Decimal.as_tuple: the digits without leading zeros and the exponent of
+// the last digit.
+func tooManyDigits(s string) bool {
+	s = strings.TrimSpace(s)
+	mantissa, exp := s, "0"
+	if m := sciRe.FindStringSubmatch(s); m != nil {
+		mantissa, exp = m[1], m[2]
+	} else if !decimalRe.MatchString(s) {
+		return false
+	}
+	whole, frac, _ := strings.Cut(strings.TrimLeft(mantissa, "+-"), ".")
+	digits := strings.TrimLeft(whole+frac, "0")
+	if digits == "" {
+		digits = "0"
+	}
+	e, err := strconv.ParseInt(exp, 10, 64)
+	if err != nil {
+		// The exponent does not even fit an int64.
+		return true
+	}
+	e -= int64(len(frac))
+	if e < 0 {
+		e = -e
+	}
+	return int64(len(digits))+e > maxFloatformatDigits
+}
+
 // groupThousands inserts a comma between every three digits of a whole
 // number given in decimal digits.
 func groupThousands(whole string) string {
@@ -190,6 +238,9 @@ func filterFloatformat(in, param *pongo2.Value) (*pongo2.Value, *pongo2.Error) {
 	if s, ok := nonFinite(in); ok {
 		// Django gives an infinity or NaN back as Python prints it.
 		return str(s)
+	}
+	if in.IsString() && tooManyDigits(in.String()) {
+		return str(in.String())
 	}
 	digits, ok := decimalText(in)
 	if !ok {

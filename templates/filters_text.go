@@ -185,7 +185,8 @@ func expandTabs(line string) string {
 func wrapLine(line string, width int) []string {
 	var chunks []string
 	for rest := expandTabs(line); rest != ""; {
-		space := wrapSpace([]rune(rest)[0])
+		first, _ := utf8.DecodeRuneInString(rest)
+		space := wrapSpace(first)
 		end := strings.IndexFunc(rest, func(r rune) bool { return wrapSpace(r) != space })
 		if end < 0 {
 			end = len(rest)
@@ -335,6 +336,12 @@ func filterPluralize(in, param *pongo2.Value) (*pongo2.Value, *pongo2.Error) {
 	case in.IsNil():
 		return str("")
 	default:
+		if d, ok := decimalText(in); ok {
+			// An orm.Decimal.
+			f, _ := strconv.ParseFloat(d, 64)
+			one = f == 1
+			break
+		}
 		rv := reflect.ValueOf(in.Interface())
 		switch rv.Kind() {
 		case reflect.Slice, reflect.Array, reflect.Map:
