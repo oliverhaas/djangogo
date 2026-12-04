@@ -101,11 +101,19 @@ func RenderMigrationWith(pkgName string, m Migration, opts RenderOptions) (src s
 	}
 	fmt.Fprintf(&buf, "package %s\n\n", pkgName)
 	buf.WriteString("import (\n")
+	// Standard library imports form their own group, which go/format keeps
+	// apart from the module imports, like goimports does.
 	if w.usesJSON {
 		buf.WriteString("\t\"encoding/json\"\n")
 	}
+	if w.usesMath {
+		buf.WriteString("\t\"math\"\n")
+	}
 	if w.usesTime {
 		buf.WriteString("\t\"time\"\n")
+	}
+	if w.usesJSON || w.usesMath || w.usesTime {
+		buf.WriteString("\n")
 	}
 	buf.WriteString("\t\"github.com/oliverhaas/djangogo/migrations\"\n")
 	if w.usesORM {
@@ -162,6 +170,8 @@ type writer struct {
 	usesTime bool
 	// usesJSON is set when a default literal references json.RawMessage.
 	usesJSON bool
+	// usesMath is set when a float literal is infinite or NaN.
+	usesMath bool
 	// importPath is the import path of the package the file belongs to.
 	importPath string
 	// imports maps the import paths of other packages the RunGo functions
@@ -184,7 +194,8 @@ func (w *writer) migration(m Migration) (string, error) {
 	if m.NonAtomic {
 		b.WriteString("NonAtomic: true,\n")
 	}
-	writeKeys(&b, "Dependencies", m.Dependencies)
+	// Sorted, as in Django, so the order of detection does not change the file.
+	writeKeys(&b, "Dependencies", slices.SortedFunc(slices.Values(m.Dependencies), compareKeys))
 	writeKeys(&b, "RunBefore", m.RunBefore)
 	ops, err := w.operations(m.Operations)
 	if err != nil {
@@ -378,7 +389,7 @@ func (w *writer) operation(op Operation) (string, error) {
 			if len(part.args) == 0 {
 				continue
 			}
-			src, err := argLists(part.args)
+			src, err := w.argLists(part.args)
 			if err != nil {
 				return "", err
 			}
@@ -551,7 +562,7 @@ func literal(v any) string {
 // argLists renders the Args or ReverseArgs of a RunSQL. An argument is nil,
 // a bool, a string, an int, an int64 or a float64, written with its type so
 // that the value read back from the file is the same.
-func argLists(lists [][]any) (string, error) {
+func (w *writer) argLists(lists [][]any) (string, error) {
 	var b strings.Builder
 	b.WriteString("[][]any{")
 	for i, list := range lists {
@@ -575,7 +586,7 @@ func argLists(lists [][]any) (string, error) {
 			case int64:
 				fmt.Fprintf(&b, "int64(%d)", x)
 			case float64:
-				fmt.Fprintf(&b, "float64(%s)", strconv.FormatFloat(x, 'g', -1, 64))
+				b.WriteString(w.defaultLiteral(x))
 			default:
 				return "", fmt.Errorf("%w: RunSQL argument of type %T", ErrNotSerializable, x)
 			}
@@ -605,7 +616,7 @@ func (w *writer) hints(b *strings.Builder, h orm.Hints) error {
 		case int64:
 			v = fmt.Sprintf("int64(%d)", x)
 		case float64:
-			v = fmt.Sprintf("float64(%s)", strconv.FormatFloat(x, 'g', -1, 64))
+			v = w.defaultLiteral(x)
 		default:
 			return fmt.Errorf("%w: hint %q of type %T", ErrNotSerializable, k, x)
 		}

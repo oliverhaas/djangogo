@@ -100,7 +100,7 @@ func (w *writer) importName(pkg string) string {
 	if base == "" || !token.IsIdentifier(base) || token.IsKeyword(base) {
 		base = "pkg" + base
 	}
-	taken := map[string]bool{"migrations": true, "orm": true, "json": true, "time": true, "init": true}
+	taken := map[string]bool{"migrations": true, "orm": true, "json": true, "math": true, "time": true, "init": true}
 	for _, used := range w.imports {
 		taken[used] = true
 	}

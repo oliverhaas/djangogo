@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math"
 	"reflect"
 	"strconv"
 	"time"
@@ -27,6 +28,10 @@ func defaultsEqual(a, b any) bool {
 	case json.RawMessage:
 		y, ok := b.(json.RawMessage)
 		return ok && bytes.Equal(x, y)
+	case float64:
+		// NaN is not equal to itself, which would alter the field on every run.
+		y, ok := b.(float64)
+		return ok && (x == y || math.IsNaN(x) && math.IsNaN(y))
 	default:
 		return a == b
 	}
@@ -37,6 +42,19 @@ func defaultsEqual(a, b any) bool {
 func (w *writer) defaultLiteral(v any) string {
 	switch x := v.(type) {
 	case float64:
+		// Go has no literal for infinity or NaN, so these go through the math
+		// package, as Django writes float("inf") and float("nan").
+		switch {
+		case math.IsInf(x, 1):
+			w.usesMath = true
+			return "math.Inf(1)"
+		case math.IsInf(x, -1):
+			w.usesMath = true
+			return "math.Inf(-1)"
+		case math.IsNaN(x):
+			w.usesMath = true
+			return "math.NaN()"
+		}
 		return fmt.Sprintf("float64(%s)", strconv.FormatFloat(x, 'g', -1, 64))
 	case orm.Decimal:
 		w.usesORM = true

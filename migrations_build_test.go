@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"go/format"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/migrations"
@@ -58,7 +60,7 @@ func handWritten() migrations.Migration {
 	return migrations.Migration{
 		App: "people", Name: "0002_by_hand",
 		Replaces:     []migrations.Key{key("people", "0002_old")},
-		Dependencies: []migrations.Key{key("people", "0001_initial"), key("books", "0001_initial")},
+		Dependencies: []migrations.Key{key("books", "0001_initial"), key("people", "0001_initial")},
 		RunBefore:    []migrations.Key{key("books", "0002_later")},
 		Operations: []migrations.Operation{
 			migrations.CreateModel{
@@ -69,6 +71,12 @@ func handWritten() migrations.Migration {
 					{Name: "Active", Column: "active", Kind: orm.KindBool, Default: true},
 					{Name: "Rank", Column: "rank", Kind: orm.KindInt, Null: true, DBIndex: true, Default: int64(3)},
 					{Name: "Notes", Column: "notes", Kind: orm.KindText, Default: "a \"quoted\" note\nwith a line break"},
+					// These defaults are written with the math and time
+					// packages, which the file then imports in a group of its own.
+					{Name: "Ceiling", Column: "ceiling", Kind: orm.KindFloat, Default: math.Inf(1)},
+					{Name: "Floor", Column: "floor", Kind: orm.KindFloat, Default: math.Inf(-1)},
+					{Name: "Score", Column: "score", Kind: orm.KindFloat, Default: math.NaN()},
+					{Name: "Term", Column: "term", Kind: orm.KindDuration, Default: 42 * time.Minute},
 					{Name: "Created", Column: "created", Kind: orm.KindDateTime, AutoNowAdd: true},
 					{Name: "Updated", Column: "updated", Kind: orm.KindDateTime, AutoNow: true},
 					{
