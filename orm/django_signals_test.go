@@ -20,21 +20,24 @@ import (
 // func, which has no weak reference.
 
 // No Go counterpart: tests/signals/tests.py::SignalTests.test_disconnect_model,
-// LazyModelRefTests.test_invalid_sender_model_name,
-// LazyModelRefTests.test_already_loaded_model,
-// LazyModelRefTests.test_not_loaded_model,
-// LazyModelRefTests.test_disconnect_registered_model,
-// LazyModelRefTests.test_disconnect_unregistered_model and
-// LazyModelRefTests.test_register_model_class_senders_immediately name the
-// sender by its model label and an apps registry. A handler of package orm is
-// connected for a Go type, such as OnPreSave[T], which the compiler checks.
+// tests/signals/tests.py::LazyModelRefTests.test_invalid_sender_model_name,
+// tests/signals/tests.py::LazyModelRefTests.test_already_loaded_model,
+// tests/signals/tests.py::LazyModelRefTests.test_not_loaded_model,
+// tests/signals/tests.py::LazyModelRefTests.test_disconnect_registered_model,
+// tests/signals/tests.py::LazyModelRefTests.test_disconnect_unregistered_model,
+// tests/signals/tests.py::LazyModelRefTests.test_register_model_class_senders_immediately:
+// these name the sender by its model label and an apps registry. A handler of
+// package orm is connected for a Go type, such as OnPreSave[T], which the
+// compiler checks.
 
 // No Go counterpart: tests/signals/tests.py::AsyncReceiversTests.test_asend,
-// AsyncReceiversTests.test_send_robust, AsyncReceiversTests.test_asend_robust,
-// AsyncReceiversTests.test_asend_only_async_receivers and
-// AsyncReceiversTests.test_asend_robust_only_async_receivers send to async
-// receivers. Async receivers are out of scope; the dispatch package ports
-// the tests of a sync Signal.
+// tests/signals/tests.py::AsyncReceiversTests.test_send,
+// tests/signals/tests.py::AsyncReceiversTests.test_send_robust,
+// tests/signals/tests.py::AsyncReceiversTests.test_asend_robust,
+// tests/signals/tests.py::AsyncReceiversTests.test_asend_only_async_receivers,
+// tests/signals/tests.py::AsyncReceiversTests.test_asend_robust_only_async_receivers:
+// these mix sync and async receivers. Async receivers are out of scope; the
+// dispatch package ports the tests of a sync Signal.
 
 // sgPerson is tests/signals/models.py::Person.
 type sgPerson struct {

@@ -854,9 +854,11 @@ func TestMailBodyContentTransferEncoding(t *testing.T) {
 }
 
 // No Go counterpart: tests/mail/tests.py::MailTests.test_sanitize_address,
-// test_sanitize_address_invalid and test_sanitize_address_header_injection
-// test sanitize_address(), which Django deprecates. The address headers are
-// covered by TestMailAddressHeaderHandling and TestMailAddressHeaderInjection.
+// tests/mail/tests.py::MailTests.test_sanitize_address_invalid,
+// tests/mail/tests.py::MailTests.test_sanitize_address_header_injection:
+// these test sanitize_address(), which Django deprecates. The address headers
+// are covered by TestMailAddressHeaderHandling and
+// TestMailAddressHeaderInjection.
 
 // Ported from Django: tests/mail/tests.py::MailTests.test_address_header_handling
 func TestMailAddressHeaderHandling(t *testing.T) {
@@ -1124,8 +1126,14 @@ func TestMailMessagePolicyCTE7bit(t *testing.T) {
 // No Go counterpart: tests/mail/tests.py::MailTests.test_message_policy_compat32
 // serializes the message with Python's compat32 policy.
 
-// No Go counterpart: tests/mail/tests.py::MailDeprecatedPositionalArgsTests
-// checks the deprecation of positional arguments. Go has no keyword
+// No Go counterpart: tests/mail/tests.py::MailDeprecatedPositionalArgsTests.test_get_connection,
+// tests/mail/tests.py::MailDeprecatedPositionalArgsTests.test_send_mail,
+// tests/mail/tests.py::MailDeprecatedPositionalArgsTests.test_send_mass_mail,
+// tests/mail/tests.py::MailDeprecatedPositionalArgsTests.test_mail_admins,
+// tests/mail/tests.py::MailDeprecatedPositionalArgsTests.test_mail_managers,
+// tests/mail/tests.py::MailDeprecatedPositionalArgsTests.test_email_message_init,
+// tests/mail/tests.py::MailDeprecatedPositionalArgsTests.test_email_multi_alternatives_init:
+// these check the deprecation of positional arguments. Go has no keyword
 // arguments.
 
 // Ported from Django: tests/mail/tests.py::MailTimeZoneTests.test_date_header_utc
@@ -1157,5 +1165,9 @@ func TestMailDateHeaderLocaltime(t *testing.T) {
 	}
 }
 
-// No Go counterpart: tests/mail/tests.py::PythonGlobalState checks that
-// Django leaves the charset registry of Python's email package alone.
+// No Go counterpart: tests/mail/tests.py::PythonGlobalState.test_utf8,
+// tests/mail/tests.py::PythonGlobalState.test_7bit,
+// tests/mail/tests.py::PythonGlobalState.test_8bit_latin,
+// tests/mail/tests.py::PythonGlobalState.test_8bit_non_latin:
+// these check that Django leaves the charset registry of Python's email
+// package alone. The mail package has no global charset state.

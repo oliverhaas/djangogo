@@ -116,9 +116,10 @@ func TestLogs2xxAsInfo(t *testing.T) {
 	assertLogRecord(t, logs, "OK response", slog.LevelInfo, http.StatusCreated, true)
 }
 
-// No Go counterpart: tests/logging_tests/tests.py::LogResponseRealLoggerTests.test_custom_log_level
-// and test_logs_with_custom_logger. The level follows the status, and the
-// logger is slog's default logger, which slog.SetDefault replaces.
+// No Go counterpart: tests/logging_tests/tests.py::LogResponseRealLoggerTests.test_custom_log_level,
+// tests/logging_tests/tests.py::LogResponseRealLoggerTests.test_logs_with_custom_logger:
+// the level follows the status, and the logger is slog's default logger,
+// which slog.SetDefault replaces.
 
 // Go: the request carries the mark of the logged response (Track), where
 // Django sets it on the response.

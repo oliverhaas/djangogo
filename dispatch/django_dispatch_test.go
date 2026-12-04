@@ -10,13 +10,23 @@ import (
 )
 
 // No Go counterpart: tests/dispatch/tests.py::DispatcherTests.test_cannot_connect_no_kwargs,
-// test_cannot_connect_non_callable, test_send_different_no_sender,
-// test_unweakrefable_sender, test_garbage_collected_receiver,
-// test_garbage_collected_sender, test_cached_garbaged_collected,
-// test_multiple_registration and ReceiverTestCase. A Receiver is a typed Go
-// func: the compiler checks its arguments, it has no weak reference and no
-// sender, and two funcs cannot be compared, so connecting one twice adds it
-// twice; ConnectUID is the way to connect a receiver once.
+// tests/dispatch/tests.py::DispatcherTests.test_cannot_connect_non_callable:
+// a Receiver is a typed Go func, and the compiler checks its arguments.
+//
+// No Go counterpart: tests/dispatch/tests.py::DispatcherTests.test_send_different_no_sender,
+// tests/dispatch/tests.py::DispatcherTests.test_unweakrefable_sender:
+// a Signal has no senders; a program that wants one signal per sender
+// declares one Signal value for each.
+//
+// No Go counterpart: tests/dispatch/tests.py::DispatcherTests.test_garbage_collected_receiver,
+// tests/dispatch/tests.py::DispatcherTests.test_garbage_collected_sender,
+// tests/dispatch/tests.py::DispatcherTests.test_cached_garbaged_collected:
+// a Signal holds its receivers with strong references; the disconnect
+// function that Connect returns removes one.
+//
+// No Go counterpart: tests/dispatch/tests.py::DispatcherTests.test_multiple_registration:
+// two funcs cannot be compared, so connecting one twice adds it twice.
+// ConnectUID is the way to connect a receiver once (see TestUIDRegistration).
 
 // record returns a receiver that appends its argument to got.
 func record(got *[]string) dispatch.Receiver[string] {
@@ -33,8 +43,9 @@ func assertClean(t *testing.T, sig *dispatch.Signal[string]) {
 }
 
 // Ported from Django: tests/dispatch/tests.py::DispatcherTests.test_send
-//
-// Django's test_send_connected_no_sender is the same test without a sender.
+// Ported from Django: tests/dispatch/tests.py::DispatcherTests.test_send_connected_no_sender
+// Go: a Signal has no senders, so a receiver gets every send, as a receiver
+// that Django connects without a sender does.
 func TestSend(t *testing.T) {
 	var sig dispatch.Signal[string]
 	var got []string
@@ -65,8 +76,9 @@ func TestUIDRegistration(t *testing.T) {
 }
 
 // Ported from Django: tests/dispatch/tests.py::DispatcherTests.test_send_robust_success
-//
-// Django's test_send_robust_ignored_sender is the same test with a sender.
+// Ported from Django: tests/dispatch/tests.py::DispatcherTests.test_send_robust_ignored_sender
+// Go: a Signal has no senders, so a receiver gets every send, as a receiver
+// that Django connects without a sender does.
 func TestSendRobustSuccess(t *testing.T) {
 	var sig dispatch.Signal[string]
 	var got []string

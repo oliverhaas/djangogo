@@ -194,8 +194,9 @@ func TestPageNotFoundControlCharsEscaped(t *testing.T) {
 		`Not Found: /\x1b[1;31mNOW IN RED!!!1B[0m/`, http.StatusNotFound)
 }
 
-// No Go counterpart: tests/logging_tests/tests.py::HandlerLoggingTests.test_async_page_not_found_warning
-// and test_async_control_chars_escaped. Async views are out of scope.
+// No Go counterpart: tests/logging_tests/tests.py::HandlerLoggingTests.test_async_page_not_found_warning,
+// tests/logging_tests/tests.py::HandlerLoggingTests.test_async_control_chars_escaped:
+// async views are out of scope.
 
 // Ported from Django: tests/logging_tests/tests.py::HandlerLoggingTests.test_page_not_found_raised
 func TestPageNotFoundRaised(t *testing.T) {
@@ -248,8 +249,9 @@ func TestMultiPartParserErrorLogged(t *testing.T) {
 	djangotest.AssertContains(t, resp, "Bad Request (400)", djangotest.StatusCode(http.StatusBadRequest))
 }
 
-// No Go counterpart: tests/logging_tests/tests.py::I18nLoggingTests. The
-// LocaleMiddleware and its i18n URL patterns are out of scope.
+// No Go counterpart: tests/logging_tests/tests.py::I18nLoggingTests.test_i18n_page_found_no_warning,
+// tests/logging_tests/tests.py::I18nLoggingTests.test_i18n_page_not_found_warning:
+// the LocaleMiddleware and its i18n URL patterns are out of scope.
 
 // Go: the record of the suspicious operation is an error of the default slog
 // logger, which also gets the warning "Bad Request: /suspicious/" that
@@ -314,10 +316,24 @@ func TestAdminEmailsRequireDebugFalse(t *testing.T) {
 }
 
 // No Go counterpart: tests/logging_tests/tests.py::LoggingFiltersTest.test_require_debug_true_filter,
-// DefaultLoggingTests, CallbackFilterTest, SettingsConfigTest,
-// SetupConfigureLogging and SettingsCustomLoggingTest. The application logs
-// with the default slog logger, which the project configures; there are no
-// LOGGING and LOGGING_CONFIG settings and no logging filters.
+// tests/logging_tests/tests.py::DefaultLoggingTests.test_django_logger,
+// tests/logging_tests/tests.py::DefaultLoggingTests.test_django_logger_warning,
+// tests/logging_tests/tests.py::DefaultLoggingTests.test_django_logger_info,
+// tests/logging_tests/tests.py::DefaultLoggingTests.test_django_logger_debug,
+// tests/logging_tests/tests.py::CallbackFilterTest.test_sense,
+// tests/logging_tests/tests.py::CallbackFilterTest.test_passes_on_record,
+// tests/logging_tests/tests.py::SettingsConfigTest.test_circular_dependency,
+// tests/logging_tests/tests.py::SetupConfigureLogging.test_configure_initializes_logging,
+// tests/logging_tests/tests.py::SettingsCustomLoggingTest.test_custom_logging:
+// the application logs with the default slog logger, which the project
+// configures. There are no LOGGING and LOGGING_CONFIG settings, no
+// DEFAULT_LOGGING with its "django" logger and DEBUG filters, and no
+// CallbackFilter.
+//
+// TODO-PORT: tests/logging_tests/tests.py::LogFormattersTests.test_server_formatter_styles:
+// middleware.RequestLog writes plain lines. Coloring them by status needs the
+// color palette of django.core.management.color and django.utils.termcolors
+// (DJANGO_COLORS) and a terminal check in runserver, which are not ported.
 
 // No Django test exists: the mail of a panic names the panic, the path and
 // the request, and the mail of a 500 response the path; a request from one of
