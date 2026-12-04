@@ -175,6 +175,13 @@ type AdminSite struct {
 	// "password_reset_complete". The values replace those of the page.
 	// ModelAdmin.ExtraContext covers the pages of a model.
 	ExtraContext func(r *http.Request, view string) map[string]any
+	// GetURLs returns the routes of the site, Django's AdminSite.get_urls.
+	// defaults holds the default routes relative to Prefix: the pages of the
+	// site, the routes of every registered model and the catch-all view.
+	// The result takes their place, so a page can be added in front of
+	// them. Wrap the handler of a new page with AdminView. The routes are
+	// mounted under Prefix in the namespace Name.
+	GetURLs func(defaults []urls.Route) []urls.Route
 	// PasswordReset mounts the password reset pages of the auth package
 	// under Prefix, styled as the admin: "password_reset/" named
 	// "admin_password_reset", "password_reset/done/" named
@@ -477,6 +484,9 @@ func (s *AdminSite) buildRoutes() []urls.Route {
 
 	if s.FinalCatchAllView {
 		inner = append(inner, urls.RePath("^(?P<url>.*)$", urls.NoAppendSlash(s.adminView(s.catchAllView, false)), ""))
+	}
+	if s.GetURLs != nil {
+		inner = s.GetURLs(inner)
 	}
 
 	routes := urls.IncludeApp(s.prefix(), defaultSiteName, s.siteName(), inner...)

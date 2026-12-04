@@ -494,7 +494,6 @@ func TestPwdChangeCustomTemplate(t *testing.T) {
 // TODO-PORT: tests/admin_views/tests.py::AdminViewBasicTest.test_display_decorator_with_boolean_and_empty_value: no check rejects a DisplayColumn with both Boolean and EmptyValue (Django raises ValueError)
 // TODO-PORT: tests/admin_views/tests.py::AdminCustomTemplateTests.test_change_password_template_helptext_no_id: UserAdmin has no change_password_form option
 // TODO-PORT: tests/admin_views/tests.py::AdminCustomTemplateTests.test_filter_with_custom_template: list filters have no template option
-// TODO-PORT: tests/admin_views/tests.py::CustomModelAdminTest.test_custom_admin_site_view: AdminSite has no get_urls hook for extra site views
 // TODO-PORT: tests/admin_views/tests.py::AdminInheritedInlinesTest.test_inline: the Persona/Account inheritance inline models are not ported
 // TODO-PORT: tests/admin_views/tests.py::TestCustomChangeList.test_custom_changelist: ModelAdmin has no get_changelist hook for a ChangeList subclass
 // TODO-PORT: tests/admin_views/tests.py::TestInlineNotEditable.test_GET_parent_add: the Parent/Child inline with a non-editable field is not ported

@@ -13,6 +13,7 @@ import (
 	"github.com/oliverhaas/djangogo/forms"
 	"github.com/oliverhaas/djangogo/orm"
 	"github.com/oliverhaas/djangogo/templates"
+	"github.com/oliverhaas/djangogo/urls"
 )
 
 // CustomArticle stands in for tests/admin_views/models.py::CustomArticle.
@@ -402,6 +403,13 @@ func customAdminSiteEnv(t *testing.T, db *orm.DB) (*adminTestEnv, *auth.User) {
 			}
 			return nil
 		}
+		// Admin2.get_urls puts my_view in front of the default URLs.
+		site.GetURLs = func(defaults []urls.Route) []urls.Route {
+			myView := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte("Django is a magical pony!"))
+			})
+			return append([]urls.Route{urls.Path("my_view/", site.AdminView(myView), "my_view")}, defaults...)
+		}
 		site.SetTemplateSources(
 			templates.MapSource("tests", customAdminTemplates),
 			templates.FSSource("admin", admin.Templates()),
@@ -526,6 +534,15 @@ func TestCustomAdminSitePasswordChangeWithExtraContext(t *testing.T) {
 		resp := env.client.Get(mustReverse(t, env.router, "admin2:password_change"))
 		djangotest.AssertTemplateUsed(t, resp, "custom_admin/password_change_form.html")
 		djangotest.AssertContains(t, resp, "eggs")
+	})
+}
+
+// Ported from Django: tests/admin_views/tests.py::CustomModelAdminTest.test_custom_admin_site_view
+func TestCustomAdminSiteView(t *testing.T) {
+	djangotest.EachDB(t, adminViewsModels(), func(t *testing.T, db *orm.DB) {
+		env, _ := customAdminSiteEnv(t, db)
+		resp := env.client.Get(mustReverse(t, env.router, "admin2:my_view"))
+		djangotest.AssertEqual(t, resp.Content(), "Django is a magical pony!")
 	})
 }
 
