@@ -3,6 +3,7 @@ package forms_test
 import (
 	"encoding/json"
 	"fmt"
+	"html"
 	"regexp"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"github.com/oliverhaas/djangogo/files"
 	"github.com/oliverhaas/djangogo/forms"
 	"github.com/oliverhaas/djangogo/orm"
+	"github.com/oliverhaas/djangogo/templates"
 	"github.com/oliverhaas/djangogo/validators"
 )
 
@@ -248,7 +250,44 @@ func TestErrorMessagesGenericIPAddressField(t *testing.T) {
 	rejects(t, f, "127.0.0", "INVALID IP ADDRESS")
 }
 
-// TODO-PORT: tests/forms_tests/tests/test_error_messages.py::FormsErrorMessagesTestCase.test_subclassing_errorlist: a form has no error_class hook that renders its error lists with another type.
+// Ported from Django: tests/forms_tests/tests/test_error_messages.py::FormsErrorMessagesTestCase.test_subclassing_errorlist
+// Go: an ErrorRenderer on the form takes the place of the ErrorList subclass
+// passed as error_class. The renderer escapes the messages, which Django's
+// test leaves to mark_safe.
+func TestErrorMessagesSubclassingErrorList(t *testing.T) {
+	newForm := func() *forms.Form {
+		return forms.New(
+			forms.F("first_name", forms.NewCharField()),
+			forms.F("last_name", forms.NewCharField()),
+			forms.F("birthday", forms.NewDateField()),
+		).CleanWith(func(*forms.Form) error {
+			return forms.NewValidationError("I like to be awkward.", "")
+		})
+	}
+	asDivs := forms.ErrorRendererFunc(func(l forms.ErrorList) string {
+		var b strings.Builder
+		for _, msg := range l.Messages() {
+			b.WriteString("<p>" + html.EscapeString(msg) + "</p>")
+		}
+		return `<div class="error">` + b.String() + "</div>"
+	})
+
+	// This form prints errors the default way.
+	form1 := newForm().Bind(vals("first_name", "John"))
+	assertHTMLEqual(t, form1.Field("last_name").Errors().String(),
+		`<ul class="errorlist" id="id_last_name_error"><li>This field is required.</li></ul>`)
+	assertHTMLEqual(t, form1.Errors().Get(forms.NonFieldErrors).String(),
+		`<ul class="errorlist nonfield"><li>I like to be awkward.</li></ul>`)
+
+	// This one wraps error groups in the customized way.
+	form2 := newForm()
+	form2.ErrorRenderer = asDivs
+	form2 = form2.Bind(vals("first_name", "John"))
+	assertHTMLEqual(t, form2.Field("last_name").Errors().String(),
+		`<div class="error"><p>This field is required.</p></div>`)
+	assertHTMLEqual(t, form2.Errors().Get(forms.NonFieldErrors).String(),
+		`<div class="error"><p>I like to be awkward.</p></div>`)
+}
 
 // --- tests/forms_tests/tests/test_forms.py ---
 
@@ -326,7 +365,41 @@ func TestFormsEmptyDataFilesMultiValueDict(t *testing.T) {
 // No Go counterpart: tests/forms_tests/tests/test_forms.py::CustomBoundFieldTest.test_renderer_custom_bound_field: BoundField subclasses (bound_field_class).
 // No Go counterpart: tests/forms_tests/tests/test_forms.py::CustomBoundFieldTest.test_form_custom_boundfield: BoundField subclasses (bound_field_class).
 // No Go counterpart: tests/forms_tests/tests/test_forms.py::CustomBoundFieldTest.test_field_custom_bound_field: BoundField subclasses (bound_field_class).
-// TODO-PORT: tests/forms_tests/tests/test_forms.py::OverrideTests.test_errorlist_override: a form has no error_class hook for its error lists.
+
+// Ported from Django: tests/forms_tests/tests/test_forms.py::OverrideTests.test_errorlist_override
+// Go: the ErrorRenderer of the form renders Django's forms_tests/error.html
+// with the engine of the test, where Django's ErrorList subclass names the
+// template in template_name.
+func TestFormsErrorListOverride(t *testing.T) {
+	eng := templates.New(templates.MapSource("forms_tests", map[string]string{
+		"forms_tests/error.html": `{% if errors %}<div class="errorlist">{% for error in errors %}` +
+			`<div class="error">{{ error }}</div>{% endfor %}</div>{% endif %}`,
+	}))
+	f := forms.New(
+		forms.F("name", forms.NewCharField(forms.MaxLength(50), forms.Required(false))),
+		forms.F("email", forms.NewEmailField()),
+		forms.F("comment", forms.NewCharField()),
+	)
+	f.AutoID = ""
+	f.ErrorRenderer = forms.ErrorRendererFunc(func(l forms.ErrorList) string {
+		out, err := eng.Render("forms_tests/error.html", map[string]any{"errors": l})
+		if err != nil {
+			t.Errorf("render forms_tests/error.html: %v", err)
+		}
+		return out
+	})
+	f = f.Bind(vals("email", "invalid"))
+	assertHTMLEqual(t, f.AsP(),
+		`<p>Name: <input type="text" name="name" maxlength="50"></p>`+
+			`<div class="errorlist">`+
+			`<div class="error">Enter a valid email address.</div></div>`+
+			`<p>Email: `+
+			`<input type="email" name="email" value="invalid" maxlength="320" `+
+			`aria-invalid="true" required></p><div class="errorlist">`+
+			`<div class="error">This field is required.</div></div>`+
+			`<p>Comment: <input type="text" name="comment" aria-invalid="true" `+
+			`required></p>`)
+}
 
 // --- tests/forms_tests/tests/test_formsets.py ---
 
@@ -352,8 +425,36 @@ func TestFormsetCallsFormsIsValid(t *testing.T) {
 // No Go counterpart: tests/forms_tests/tests/test_formsets.py::FormsFormsetTestCase.test_custom_renderer: form renderers (one template engine).
 // No Go counterpart: tests/forms_tests/tests/test_formsets.py::FormsFormsetTestCase.test_form_default_renderer: form renderers (one template engine).
 // No Go counterpart: tests/forms_tests/tests/test_formsets.py::FormsFormsetTestCase.test_form_default_renderer_class: form renderers (one template engine).
-// TODO-PORT: tests/forms_tests/tests/test_formsets.py::FormsFormsetTestCase.test_template_name_can_be_overridden: FormSet has no TemplateName.
-// TODO-PORT: tests/forms_tests/tests/test_formsets.py::FormsFormsetTestCase.test_formset_error_class: neither FormSet nor Form has an error_class hook.
+
+// Ported from Django: tests/forms_tests/tests/test_formsets.py::FormsFormsetTestCase.test_template_name_can_be_overridden
+// Go: TemplateName is a field of the formset rather than a class attribute;
+// the test also renders it, through the Renderer of the formset.
+func TestFormsetTemplateNameCanBeOverridden(t *testing.T) {
+	fs := forms.NewFormSet(choiceForm)
+	fs.TemplateName = "a/custom/formset/template.html"
+	equal(t, fs.TemplateName, "a/custom/formset/template.html")
+
+	fs.Renderer = templates.New(templates.MapSource("test", map[string]string{
+		"a/custom/formset/template.html": `{% for form in formset %}<p>{{ form.prefix }}</p>{% endfor %}`,
+	}))
+	equal(t, fs.String(), "<p>form-0</p>")
+	if err := fs.Err(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// customErrorList is the CustomErrorList of test_formset_error_class.
+type customErrorList struct{}
+
+// RenderErrors renders the list the default way.
+func (customErrorList) RenderErrors(l forms.ErrorList) string { return l.String() }
+
+// Ported from Django: tests/forms_tests/tests/test_formsets.py::FormsFormsetTestCase.test_formset_error_class
+func TestFormsetErrorClass(t *testing.T) {
+	fs := favoriteDrinksFormSet()
+	fs.ErrorRenderer = customErrorList{}
+	equal(t, fs.Forms()[0].ErrorRenderer, forms.ErrorRenderer(customErrorList{}))
+}
 
 // --- i18n, renderers and browser tests ---
 

@@ -128,6 +128,24 @@ type FormSet struct {
 	// overrides the settings of the formset, except for the empty form,
 	// which stays optional.
 	ConfigureForm func(form *Form, index int)
+	// ErrorRenderer, when set, renders the non-form errors and is given to
+	// each form as its Form.ErrorRenderer, Django's error_class argument of
+	// a formset. A form keeps its own renderer when this one is nil.
+	ErrorRenderer ErrorRenderer
+
+	// TemplateName names the template that String renders the formset with
+	// in place of the AsDiv layout, Django's template_name. The template gets
+	// the formset as "formset" and is rendered by Renderer.
+	TemplateName string
+	// TemplateNameDiv, TemplateNameP, TemplateNameTable and TemplateNameUL
+	// name the templates of AsDiv, AsP, AsTable and AsUL, Django's
+	// template_name_div and its siblings. An empty name keeps the built-in
+	// layout.
+	TemplateNameDiv, TemplateNameP, TemplateNameTable, TemplateNameUL string
+	// Renderer renders the templates the template names above name, such as
+	// a *templates.Engine. Without it the formset uses its built-in layouts.
+	// A failed render leaves the output empty and is reported by Err.
+	Renderer Renderer
 
 	newForm  func() *Form
 	cleaners []func(*FormSet) error
@@ -409,6 +427,9 @@ func (fs *FormSet) constructForm(i int) *Form {
 	if i >= fs.InitialFormCount() && i >= fs.MinNum {
 		f.EmptyPermitted = true
 	}
+	if fs.ErrorRenderer != nil {
+		f.ErrorRenderer = fs.ErrorRenderer
+	}
 	if fs.ConfigureForm != nil {
 		fs.ConfigureForm(f, i)
 	}
@@ -640,6 +661,7 @@ func (fs *FormSet) IsValid() bool {
 func (fs *FormSet) fullClean() {
 	fs.errors = []*ErrorDict{}
 	fs.nonFormErrors = newErrorList("nonform", "")
+	fs.nonFormErrors.renderer = fs.ErrorRenderer
 	if !fs.bound {
 		return
 	}
@@ -667,6 +689,7 @@ func (fs *FormSet) fullClean() {
 	}
 	if err := fs.validate(emptyForms); err != nil {
 		list := newErrorList("nonform", "")
+		list.renderer = fs.ErrorRenderer
 		list.data = toValidationError(err).ErrorList()
 		fs.nonFormErrors = list
 	}
@@ -750,21 +773,54 @@ func (fs *FormSet) render(layout func(*Form) string) string {
 	return b.String()
 }
 
-// AsDiv renders the management form and each form as <div> elements. It is
-// the default layout.
-func (fs *FormSet) AsDiv() string { return fs.render((*Form).AsDiv) }
+// Renderer renders a named template with a context, the part of a Django
+// form renderer that a formset with a template name needs. A
+// *templates.Engine is one.
+type Renderer interface {
+	Render(name string, ctx map[string]any) (string, error)
+}
 
-// AsP renders the management form and each form as <p> elements.
-func (fs *FormSet) AsP() string { return fs.render((*Form).AsP) }
+// renderTemplate renders the named template with the formset as "formset",
+// or returns builtIn() when there is no name or no Renderer.
+func (fs *FormSet) renderTemplate(name string, builtIn func() string) string {
+	if name == "" || fs.Renderer == nil {
+		return builtIn()
+	}
+	out, err := fs.Renderer.Render(name, map[string]any{"formset": fs})
+	if err != nil {
+		fs.fail(fmt.Errorf("forms: render the formset with %q: %w", name, err))
+		return ""
+	}
+	return out
+}
 
-// AsTable renders the management form and each form as table rows.
-func (fs *FormSet) AsTable() string { return fs.render((*Form).AsTable) }
+// AsDiv renders the management form and each form as <div> elements, or the
+// template TemplateNameDiv. It is the default layout.
+func (fs *FormSet) AsDiv() string {
+	return fs.renderTemplate(fs.TemplateNameDiv, func() string { return fs.render((*Form).AsDiv) })
+}
 
-// AsUL renders the management form and each form as list items.
-func (fs *FormSet) AsUL() string { return fs.render((*Form).AsUL) }
+// AsP renders the management form and each form as <p> elements, or the
+// template TemplateNameP.
+func (fs *FormSet) AsP() string {
+	return fs.renderTemplate(fs.TemplateNameP, func() string { return fs.render((*Form).AsP) })
+}
 
-// String returns AsDiv, as str() of a Django formset does.
-func (fs *FormSet) String() string { return fs.AsDiv() }
+// AsTable renders the management form and each form as table rows, or the
+// template TemplateNameTable.
+func (fs *FormSet) AsTable() string {
+	return fs.renderTemplate(fs.TemplateNameTable, func() string { return fs.render((*Form).AsTable) })
+}
+
+// AsUL renders the management form and each form as list items, or the
+// template TemplateNameUL.
+func (fs *FormSet) AsUL() string {
+	return fs.renderTemplate(fs.TemplateNameUL, func() string { return fs.render((*Form).AsUL) })
+}
+
+// String renders the template TemplateName, or AsDiv without one, as str()
+// of a Django formset does.
+func (fs *FormSet) String() string { return fs.renderTemplate(fs.TemplateName, fs.AsDiv) }
 
 // HTML returns the rendered markup; templates print it without escaping.
 func (fs *FormSet) HTML() string { return fs.String() }
@@ -815,10 +871,10 @@ func (t TemplateFormSet) TemplateIter() []any {
 	return forms
 }
 
-// String returns the formset in its default layout.
+// String returns the formset in its default layout, see FormSet.String.
 func (t TemplateFormSet) String() string {
 	if fs, ok := t[templateSelf].(*FormSet); ok {
-		return fs.AsDiv()
+		return fs.String()
 	}
 	return ""
 }

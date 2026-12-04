@@ -11,7 +11,25 @@ type ErrorList struct {
 	data       []*ValidationError
 	errorClass string
 	fieldID    string
+	// renderer is the ErrorRenderer of the form the list belongs to.
+	renderer ErrorRenderer
 }
+
+// ErrorRenderer renders an error list as HTML. Set as Form.ErrorRenderer or
+// FormSet.ErrorRenderer, it renders every error list of the form or formset
+// in place of the default <ul class="errorlist">. It is the counterpart of
+// Django's error_class argument with an ErrorList subclass that overrides
+// __str__ or template_name. The list it gets has no renderer, so its String
+// method returns the default HTML.
+type ErrorRenderer interface {
+	RenderErrors(l ErrorList) string
+}
+
+// ErrorRendererFunc adapts a function to an ErrorRenderer.
+type ErrorRendererFunc func(l ErrorList) string
+
+// RenderErrors calls fn.
+func (fn ErrorRendererFunc) RenderErrors(l ErrorList) string { return fn(l) }
 
 // newErrorList returns an empty list. extraClass is appended to the CSS class
 // "errorlist" (Django passes "nonfield" for form-level errors) and fieldID is
@@ -108,11 +126,7 @@ func (l ErrorList) AsUL() string {
 		return ""
 	}
 	var b strings.Builder
-	class := l.errorClass
-	if class == "" {
-		class = "errorlist"
-	}
-	b.WriteString(`<ul class="` + escape(class) + `"`)
+	b.WriteString(`<ul class="` + escape(l.CSSClass()) + `"`)
 	if l.fieldID != "" {
 		b.WriteString(` id="` + escape(l.fieldID) + `_error"`)
 	}
@@ -124,8 +138,31 @@ func (l ErrorList) AsUL() string {
 	return b.String()
 }
 
-// String returns AsUL, as str() of a Django ErrorList does.
-func (l ErrorList) String() string { return l.AsUL() }
+// String returns the list rendered by the ErrorRenderer of its form, or AsUL
+// without one, as str() of a Django ErrorList does. An empty list renders as
+// the empty string without calling the renderer.
+func (l ErrorList) String() string {
+	if l.renderer == nil || len(l.data) == 0 {
+		return l.AsUL()
+	}
+	plain := l
+	plain.renderer = nil
+	return l.renderer.RenderErrors(plain)
+}
+
+// CSSClass returns the CSS class of the HTML list: "errorlist", followed by
+// "nonfield" for the errors of a form as a whole and by "nonform" for those
+// of a formset, Django's error_class attribute of an ErrorList.
+func (l ErrorList) CSSClass() string {
+	if l.errorClass == "" {
+		return "errorlist"
+	}
+	return l.errorClass
+}
+
+// FieldID returns the auto id of the field the list belongs to, "" for the
+// errors of a form or formset as a whole, Django's field_id.
+func (l ErrorList) FieldID() string { return l.fieldID }
 
 // WithErrorClass returns a copy of l whose HTML list has the CSS class
 // "errorlist" followed by class, Django's ErrorList(error_class=...).
@@ -149,6 +186,8 @@ func (l ErrorList) HTML() string { return l.String() }
 type ErrorDict struct {
 	order []string
 	lists map[string]*ErrorList
+	// renderer is given to each list the dictionary creates.
+	renderer ErrorRenderer
 }
 
 // newErrorDict returns an empty dictionary.
@@ -265,7 +304,7 @@ func (d *ErrorDict) AsUL() string {
 	var b strings.Builder
 	b.WriteString(`<ul class="errorlist">`)
 	for _, name := range d.order {
-		b.WriteString("<li>" + escape(name) + d.lists[name].AsUL() + "</li>")
+		b.WriteString("<li>" + escape(name) + d.lists[name].String() + "</li>")
 	}
 	b.WriteString("</ul>")
 	return b.String()
@@ -287,6 +326,7 @@ func (d *ErrorDict) add(field, extraClass, fieldID string, errs []*ValidationErr
 	l, ok := d.lists[field]
 	if !ok {
 		l = newErrorList(extraClass, fieldID)
+		l.renderer = d.renderer
 		d.lists[field] = l
 		d.order = append(d.order, field)
 	}

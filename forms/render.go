@@ -12,6 +12,7 @@ import "strings"
 func (f *Form) renderParts() (top ErrorList, visible, hidden []*BoundField) {
 	nonField := f.NonFieldErrors()
 	top = *newErrorList("nonfield", "")
+	top.renderer = f.ErrorRenderer
 	top.data = append(top.data, nonField.data...)
 	for _, bf := range f.Fields() {
 		if !bf.IsHidden() {
@@ -88,7 +89,7 @@ func joinLines(parts ...string) string {
 // Django's as_field_group. A grouped widget is wrapped in a <fieldset>.
 func (bf *BoundField) AsFieldGroup() string {
 	if !bf.UseFieldset() {
-		return joinLines(labelHTML(bf), helpHTML(bf, "div"), bf.Errors().AsUL(), bf.String())
+		return joinLines(labelHTML(bf), helpHTML(bf, "div"), bf.Errors().String(), bf.String())
 	}
 	open := "<fieldset"
 	if ids := bf.AriaDescribedBy(); ids != "" {
@@ -99,14 +100,14 @@ func (bf *BoundField) AsFieldGroup() string {
 	if bf.Label() != "" {
 		legend = bf.LegendTag()
 	}
-	return joinLines(open, legend, helpHTML(bf, "div"), bf.Errors().AsUL(), bf.String()+"</fieldset>")
+	return joinLines(open, legend, helpHTML(bf, "div"), bf.Errors().String(), bf.String()+"</fieldset>")
 }
 
 // AsDiv renders the form as a sequence of <div> elements, one per field. It
 // is the default layout.
 func (f *Form) AsDiv() string {
 	top, visible, hidden := f.renderParts()
-	parts := []string{top.AsUL()}
+	parts := []string{top.String()}
 	if top.Len() > 0 && len(visible) == 0 {
 		parts = append(parts, "<div>"+hiddenHTML(hidden)+"</div>")
 	}
@@ -126,7 +127,7 @@ func (f *Form) AsDiv() string {
 // AsP renders the form as a sequence of <p> elements, one per field.
 func (f *Form) AsP() string {
 	top, visible, hidden := f.renderParts()
-	parts := []string{top.AsUL()}
+	parts := []string{top.String()}
 	if top.Len() > 0 && len(visible) == 0 {
 		parts = append(parts, "<p>"+hiddenHTML(hidden)+"</p>")
 	}
@@ -135,7 +136,7 @@ func (f *Form) AsP() string {
 		if i == len(visible)-1 {
 			tail = hiddenHTML(hidden)
 		}
-		parts = append(parts, bf.Errors().AsUL(),
+		parts = append(parts, bf.Errors().String(),
 			joinLines("<p"+classAttr(bf)+">", labelHTML(bf), bf.String(), helpHTML(bf, "span"), tail, "</p>"))
 	}
 	if len(visible) == 0 && top.Len() == 0 {
@@ -150,7 +151,7 @@ func (f *Form) AsTable() string {
 	top, visible, hidden := f.renderParts()
 	var parts []string
 	if top.Len() > 0 {
-		inner := top.AsUL()
+		inner := top.String()
 		if len(visible) == 0 {
 			inner = joinLines(inner, hiddenHTML(hidden))
 		}
@@ -166,7 +167,7 @@ func (f *Form) AsTable() string {
 			help = "<br>\n" + h
 		}
 		parts = append(parts, joinLines("<tr"+classAttr(bf)+">", "<th>"+labelHTML(bf)+"</th>",
-			"<td>", bf.Errors().AsUL(), bf.String(), help, tail, "</td>", "</tr>"))
+			"<td>", bf.Errors().String(), bf.String(), help, tail, "</td>", "</tr>"))
 	}
 	if len(visible) == 0 && top.Len() == 0 {
 		parts = append(parts, hiddenHTML(hidden))
@@ -180,7 +181,7 @@ func (f *Form) AsUL() string {
 	top, visible, hidden := f.renderParts()
 	var parts []string
 	if top.Len() > 0 {
-		inner := top.AsUL()
+		inner := top.String()
 		if len(visible) == 0 {
 			inner = joinLines(inner, hiddenHTML(hidden))
 		}
@@ -191,7 +192,7 @@ func (f *Form) AsUL() string {
 		if i == len(visible)-1 {
 			tail = hiddenHTML(hidden)
 		}
-		parts = append(parts, joinLines("<li"+classAttr(bf)+">", bf.Errors().AsUL(), labelHTML(bf),
+		parts = append(parts, joinLines("<li"+classAttr(bf)+">", bf.Errors().String(), labelHTML(bf),
 			bf.String(), helpHTML(bf, "span"), tail, "</li>"))
 	}
 	if len(visible) == 0 && top.Len() == 0 {

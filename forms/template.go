@@ -35,6 +35,7 @@ type TemplateError struct {
 	Code string
 
 	class, fieldID string
+	renderer       ErrorRenderer
 }
 
 // String returns the escaped message.
@@ -53,11 +54,11 @@ func (l TemplateErrors) String() string {
 	if len(l) == 0 {
 		return ""
 	}
-	out := ErrorList{errorClass: l[0].class, fieldID: l[0].fieldID}
+	out := ErrorList{errorClass: l[0].class, fieldID: l[0].fieldID, renderer: l[0].renderer}
 	for _, e := range l {
 		out.data = append(out.data, &ValidationError{Message: e.Message, Code: e.Code})
 	}
-	return out.AsUL()
+	return out.String()
 }
 
 // HTML returns the rendered markup; templates print it without escaping.
@@ -67,7 +68,7 @@ func (l TemplateErrors) HTML() string { return l.String() }
 func (l ErrorList) TemplateValue() any {
 	out := make(TemplateErrors, len(l.data))
 	for i, e := range l.data {
-		out[i] = TemplateError{Message: e.Format(), Code: e.Code, class: l.errorClass, fieldID: l.fieldID}
+		out[i] = TemplateError{Message: e.Format(), Code: e.Code, class: l.errorClass, fieldID: l.fieldID, renderer: l.renderer}
 	}
 	return out
 }

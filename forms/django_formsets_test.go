@@ -1121,10 +1121,11 @@ func TestDisableDeleteExtraFormsetForms(t *testing.T) {
 	}
 }
 
-// test_template_name_uses_renderer_value, test_template_name_can_be_overridden,
-// test_custom_renderer, test_form_default_renderer and
-// test_form_default_renderer_class have no Go counterpart: forms has no
-// renderers, and a formset renders in Go code.
+// test_template_name_uses_renderer_value, test_custom_renderer,
+// test_form_default_renderer and test_form_default_renderer_class have no Go
+// counterpart: forms has no renderer classes or FORM_RENDERER setting. A
+// formset renders in Go code unless it has a TemplateName and a Renderer, see
+// TestFormsetTemplateNameCanBeOverridden.
 
 // choiceFormSetWithNonFormError is the ChoiceFormsetWithNonFormError of
 // Django's formset tests.

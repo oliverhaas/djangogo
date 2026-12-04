@@ -69,6 +69,9 @@ type Form struct {
 	// ExtraMedia is the form's own stylesheets and scripts, Django's class
 	// Media of a form. Media adds it after the media of the widgets.
 	ExtraMedia Media
+	// ErrorRenderer, when set, renders the error lists of the form in place
+	// of the default <ul class="errorlist">, Django's error_class argument.
+	ErrorRenderer ErrorRenderer
 
 	names  []string
 	fields map[string]Field
@@ -318,7 +321,9 @@ func (f *Form) NonFieldErrors() ErrorList {
 	if l, ok := f.Errors().lists[NonFieldErrors]; ok {
 		return *l
 	}
-	return *newErrorList("nonfield", "")
+	l := newErrorList("nonfield", "")
+	l.renderer = f.ErrorRenderer
+	return *l
 }
 
 // replaceNonFieldErrors replaces the errors of the form as a whole with err,
@@ -329,6 +334,7 @@ func (f *Form) replaceNonFieldErrors(err *ValidationError) {
 	if l, ok := f.errors.lists[NonFieldErrors]; ok {
 		*l = *newErrorList("", "")
 		l.data = []*ValidationError{err}
+		l.renderer = f.ErrorRenderer
 		return
 	}
 	f.errors.add(NonFieldErrors, "", "", []*ValidationError{err})
@@ -340,6 +346,7 @@ func (f *Form) replaceNonFieldErrors(err *ValidationError) {
 // leaves out, by setting form._errors and form.cleaned_data.
 func (f *Form) SkipValidation() {
 	f.errors = newErrorDict()
+	f.errors.renderer = f.ErrorRenderer
 	f.cleaned = make(map[string]any, len(f.Initial))
 	maps.Copy(f.cleaned, f.Initial)
 }
@@ -415,6 +422,7 @@ func (f *Form) HasError(field string, code ...string) bool {
 // fullClean validates the form, Django's full_clean.
 func (f *Form) fullClean() {
 	f.errors = newErrorDict()
+	f.errors.renderer = f.ErrorRenderer
 	if !f.bound {
 		return
 	}
