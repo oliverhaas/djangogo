@@ -197,10 +197,10 @@ func TestFixturesLoaddataEmptyLinesJSONL(t *testing.T) {
 	})
 }
 
-// Neither SQLite nor PostgreSQL interprets empty strings as nulls, so
-// test_pretty_print_xml_empty_strings, which runs only on such a database,
-// has no port.
-//
+// No Go counterpart: tests/fixtures_regress/tests.py::TestFixtures.test_pretty_print_xml_empty_strings:
+// it runs only on a database that stores empty strings as NULL, and neither
+// SQLite nor PostgreSQL does.
+
 // Ported from Django: tests/fixtures_regress/tests.py::TestFixtures.test_pretty_print_xml
 //
 // Regression test for ticket #4558 -- pretty printing of XML fixtures doesn't

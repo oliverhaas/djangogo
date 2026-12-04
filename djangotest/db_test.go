@@ -74,6 +74,13 @@ func roundTrip(t *testing.T, db *orm.DB) {
 	AssertEqual(t, got.Title, "The Dispossessed")
 }
 
+// No Go counterpart: tests/migration_test_data_persistence/tests.py::MigrationDataPersistenceTestCase.test_persistence,
+// tests/migration_test_data_persistence/tests.py::MigrationDataPersistenceClassSetup.test_data_available_in_class_setup
+// and tests/migration_test_data_persistence/tests.py::MigrationDataNormalPersistenceTestCase.test_persistence:
+// NewDB creates the tables from the registry instead of running migrations,
+// so no data comes from a migration, and every test gets its own database,
+// so there is no serialized_rollback to restore it.
+
 func TestNewDBCreatesTables(t *testing.T) {
 	roundTrip(t, NewDB(t, shelfModels...))
 }

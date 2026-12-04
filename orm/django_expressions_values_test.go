@@ -208,6 +208,7 @@ func TestIterableLookupRelabeledCloneRHS(t *testing.T) {
 // No Go counterpart: tests/expressions/tests.py::SimpleExpressionTests.test_expression_signature_uses_deferred_annotations
 // No Go counterpart: tests/expressions/tests.py::OrderByTests.test_equal
 // No Go counterpart: tests/expressions/tests.py::OrderByTests.test_hash
+// No Go counterpart: tests/expressions/tests.py::ReprTests.test_expressions
 // No Go counterpart: tests/expressions/tests.py::ReprTests.test_functions
 // No Go counterpart: tests/expressions/tests.py::ReprTests.test_aggregates
 // No Go counterpart: tests/expressions/tests.py::ReprTests.test_distinct_aggregates

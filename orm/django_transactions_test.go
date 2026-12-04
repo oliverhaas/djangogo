@@ -1079,6 +1079,7 @@ func TestTransactionsDurableTransactionCommit(t *testing.T) {
 }
 
 // Ported from Django: tests/transactions/tests.py::DurableTests.test_commit
+// Ported from Django: tests/transactions/tests.py::DurableTestsBase.test_commit
 func TestTransactionsDurableCommit(t *testing.T) {
 	trRun(t, trBodyDurableCommit)
 }
@@ -1089,6 +1090,7 @@ func TestTransactionsDurableTransactionNestedOuterDurable(t *testing.T) {
 }
 
 // Ported from Django: tests/transactions/tests.py::DurableTests.test_nested_outer_durable
+// Ported from Django: tests/transactions/tests.py::DurableTestsBase.test_nested_outer_durable
 func TestTransactionsDurableNestedOuterDurable(t *testing.T) {
 	trRun(t, trBodyDurableNestedOuterDurable)
 }
@@ -1099,6 +1101,7 @@ func TestTransactionsDurableTransactionNestedBothDurable(t *testing.T) {
 }
 
 // Ported from Django: tests/transactions/tests.py::DurableTests.test_nested_both_durable
+// Ported from Django: tests/transactions/tests.py::DurableTestsBase.test_nested_both_durable
 func TestTransactionsDurableNestedBothDurable(t *testing.T) {
 	trRun(t, trBodyDurableNestedBothDurable)
 }
@@ -1109,6 +1112,7 @@ func TestTransactionsDurableTransactionNestedInnerDurable(t *testing.T) {
 }
 
 // Ported from Django: tests/transactions/tests.py::DurableTests.test_nested_inner_durable
+// Ported from Django: tests/transactions/tests.py::DurableTestsBase.test_nested_inner_durable
 func TestTransactionsDurableNestedInnerDurable(t *testing.T) {
 	trRun(t, trBodyDurableNestedInnerDurable)
 }
@@ -1119,6 +1123,7 @@ func TestTransactionsDurableTransactionSequenceOfDurables(t *testing.T) {
 }
 
 // Ported from Django: tests/transactions/tests.py::DurableTests.test_sequence_of_durables
+// Ported from Django: tests/transactions/tests.py::DurableTestsBase.test_sequence_of_durables
 func TestTransactionsDurableSequenceOfDurables(t *testing.T) {
 	trRun(t, trBodyDurableSequenceOfDurables)
 }

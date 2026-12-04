@@ -196,7 +196,8 @@ func TestRelationshipModelMissingForeignKey(t *testing.T) {
 	}, &Person{}, &Group{}, &InvalidRelationship{})
 }
 
-// Ported from Django: tests/invalid_models_tests/test_relative_fields.py::RelativeFieldTests.test_missing_relationship_model and test_missing_relationship_model_on_model_check
+// Ported from Django: tests/invalid_models_tests/test_relative_fields.py::RelativeFieldTests.test_missing_relationship_model
+// Ported from Django: tests/invalid_models_tests/test_relative_fields.py::RelativeFieldTests.test_missing_relationship_model_on_model_check
 func TestMissingRelationshipModel(t *testing.T) {
 	type Person struct {
 		ID int64

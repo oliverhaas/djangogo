@@ -171,7 +171,7 @@ func TestDateTimeFieldToPythonMicroseconds(t *testing.T) {
 	}
 }
 
-// Ported from Django: tests/model_fields/test_datetimefield.py::DateTimeFieldTests.test_datefield_cleans_date
+// Ported from Django: tests/model_fields/test_datetimefield.py::ValidationTest.test_datefield_cleans_date
 func TestDateFieldCleansDate(t *testing.T) {
 	got, err := mfField(t, &dateTimeAllModel{}, "D").Clean("2008-10-10", nil)
 	djangotest.AssertEqual(t, err, nil)

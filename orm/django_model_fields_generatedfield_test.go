@@ -450,11 +450,14 @@ func TestGeneratedFieldDBPersistRequired(t *testing.T) {
 
 // No Go counterpart: tests/model_fields/test_generatedfield.py::StoredGeneratedFieldTests.test_unsaved_error
 // No Go counterpart: tests/model_fields/test_generatedfield.py::VirtualGeneratedFieldTests.test_unsaved_error
+// No Go counterpart: tests/model_fields/test_generatedfield.py::GeneratedFieldTestMixin.test_unsaved_error
 //
 // Go: a struct field holds its zero value before the save; no deferred
 // attribute raises.
 
-// Ported from Django: tests/model_fields/test_generatedfield.py::StoredGeneratedFieldTests.test_full_clean and VirtualGeneratedFieldTests.test_full_clean
+// Ported from Django: tests/model_fields/test_generatedfield.py::StoredGeneratedFieldTests.test_full_clean
+// Ported from Django: tests/model_fields/test_generatedfield.py::VirtualGeneratedFieldTests.test_full_clean
+// Ported from Django: tests/model_fields/test_generatedfield.py::GeneratedFieldTestMixin.test_full_clean
 func TestGeneratedFieldFullClean(t *testing.T) {
 	gfEach(t, func(t *testing.T, db *orm.DB, stored bool) {
 		if stored {
@@ -482,7 +485,9 @@ func gfFullClean[T any, P interface {
 	djangotest.AssertNumQueries(t, db, 0, func() { djangotest.AssertEqual(t, P(m).total(), 3) })
 }
 
-// Ported from Django: tests/model_fields/test_generatedfield.py::StoredGeneratedFieldTests.test_full_clean_with_check_constraint and VirtualGeneratedFieldTests.test_full_clean_with_check_constraint
+// Ported from Django: tests/model_fields/test_generatedfield.py::StoredGeneratedFieldTests.test_full_clean_with_check_constraint
+// Ported from Django: tests/model_fields/test_generatedfield.py::VirtualGeneratedFieldTests.test_full_clean_with_check_constraint
+// Ported from Django: tests/model_fields/test_generatedfield.py::GeneratedFieldTestMixin.test_full_clean_with_check_constraint
 func TestGeneratedFieldFullCleanWithCheckConstraint(t *testing.T) {
 	gfEach(t, func(t *testing.T, db *orm.DB, stored bool) {
 		ctx := context.Background()
@@ -506,7 +511,9 @@ func TestGeneratedFieldFullCleanWithCheckConstraint(t *testing.T) {
 	})
 }
 
-// Ported from Django: tests/model_fields/test_generatedfield.py::StoredGeneratedFieldTests.test_full_clean_with_unique_constraint_expression and VirtualGeneratedFieldTests.test_full_clean_with_unique_constraint_expression
+// Ported from Django: tests/model_fields/test_generatedfield.py::StoredGeneratedFieldTests.test_full_clean_with_unique_constraint_expression
+// Ported from Django: tests/model_fields/test_generatedfield.py::VirtualGeneratedFieldTests.test_full_clean_with_unique_constraint_expression
+// Ported from Django: tests/model_fields/test_generatedfield.py::GeneratedFieldTestMixin.test_full_clean_with_unique_constraint_expression
 func TestGeneratedFieldFullCleanWithUniqueConstraintExpression(t *testing.T) {
 	gfEach(t, func(t *testing.T, db *orm.DB, stored bool) {
 		ctx := context.Background()
@@ -530,7 +537,9 @@ func TestGeneratedFieldFullCleanWithUniqueConstraintExpression(t *testing.T) {
 	})
 }
 
-// Ported from Django: tests/model_fields/test_generatedfield.py::StoredGeneratedFieldTests.test_create and VirtualGeneratedFieldTests.test_create
+// Ported from Django: tests/model_fields/test_generatedfield.py::StoredGeneratedFieldTests.test_create
+// Ported from Django: tests/model_fields/test_generatedfield.py::VirtualGeneratedFieldTests.test_create
+// Ported from Django: tests/model_fields/test_generatedfield.py::GeneratedFieldTestMixin.test_create
 func TestGeneratedFieldCreate(t *testing.T) {
 	gfEach(t, func(t *testing.T, db *orm.DB, stored bool) {
 		if stored {
@@ -552,10 +561,13 @@ func gfCreate[T any, P interface {
 
 // No Go counterpart: tests/model_fields/test_generatedfield.py::StoredGeneratedFieldTests.test_non_nullable_create
 // No Go counterpart: tests/model_fields/test_generatedfield.py::VirtualGeneratedFieldTests.test_non_nullable_create
+// No Go counterpart: tests/model_fields/test_generatedfield.py::GeneratedFieldTestMixin.test_non_nullable_create
 //
 // Go: an int field holds 0, not NULL, so an object without values inserts.
 
-// Ported from Django: tests/model_fields/test_generatedfield.py::StoredGeneratedFieldTests.test_save and VirtualGeneratedFieldTests.test_save
+// Ported from Django: tests/model_fields/test_generatedfield.py::StoredGeneratedFieldTests.test_save
+// Ported from Django: tests/model_fields/test_generatedfield.py::VirtualGeneratedFieldTests.test_save
+// Ported from Django: tests/model_fields/test_generatedfield.py::GeneratedFieldTestMixin.test_save
 func TestGeneratedFieldSave(t *testing.T) {
 	gfEach(t, func(t *testing.T, db *orm.DB, stored bool) {
 		if stored {
@@ -597,7 +609,9 @@ func gfSave[T any, P interface {
 	djangotest.AssertEqual(t, P(m).total(), 12)
 }
 
-// Ported from Django: tests/model_fields/test_generatedfield.py::StoredGeneratedFieldTests.test_save_model_with_pk and VirtualGeneratedFieldTests.test_save_model_with_pk
+// Ported from Django: tests/model_fields/test_generatedfield.py::StoredGeneratedFieldTests.test_save_model_with_pk
+// Ported from Django: tests/model_fields/test_generatedfield.py::VirtualGeneratedFieldTests.test_save_model_with_pk
+// Ported from Django: tests/model_fields/test_generatedfield.py::GeneratedFieldTestMixin.test_save_model_with_pk
 func TestGeneratedFieldSaveModelWithPK(t *testing.T) {
 	gfEach(t, func(t *testing.T, db *orm.DB, stored bool) {
 		if stored {
@@ -619,7 +633,9 @@ func gfSaveWithPK[T any, P interface {
 	djangotest.AssertEqual(t, P(m).total(), 3)
 }
 
-// Ported from Django: tests/model_fields/test_generatedfield.py::StoredGeneratedFieldTests.test_save_model_with_foreign_key and VirtualGeneratedFieldTests.test_save_model_with_foreign_key
+// Ported from Django: tests/model_fields/test_generatedfield.py::StoredGeneratedFieldTests.test_save_model_with_foreign_key
+// Ported from Django: tests/model_fields/test_generatedfield.py::VirtualGeneratedFieldTests.test_save_model_with_foreign_key
+// Ported from Django: tests/model_fields/test_generatedfield.py::GeneratedFieldTestMixin.test_save_model_with_foreign_key
 func TestGeneratedFieldSaveModelWithForeignKey(t *testing.T) {
 	gfEach(t, func(t *testing.T, db *orm.DB, stored bool) {
 		if stored {
@@ -642,7 +658,9 @@ func gfSaveWithFK[T any, P interface {
 	djangotest.AssertEqual(t, P(m).total(), 3)
 }
 
-// Ported from Django: tests/model_fields/test_generatedfield.py::StoredGeneratedFieldTests.test_generated_fields_can_be_deferred and VirtualGeneratedFieldTests.test_generated_fields_can_be_deferred
+// Ported from Django: tests/model_fields/test_generatedfield.py::StoredGeneratedFieldTests.test_generated_fields_can_be_deferred
+// Ported from Django: tests/model_fields/test_generatedfield.py::VirtualGeneratedFieldTests.test_generated_fields_can_be_deferred
+// Ported from Django: tests/model_fields/test_generatedfield.py::GeneratedFieldTestMixin.test_generated_fields_can_be_deferred
 func TestGeneratedFieldCanBeDeferred(t *testing.T) {
 	gfEach(t, func(t *testing.T, db *orm.DB, stored bool) {
 		if stored {
@@ -666,7 +684,9 @@ func gfDeferred[T any, P interface {
 	djangotest.AssertEqual(t, orm.DeferredFields(&got), []string{"field"})
 }
 
-// Ported from Django: tests/model_fields/test_generatedfield.py::StoredGeneratedFieldTests.test_update and VirtualGeneratedFieldTests.test_update
+// Ported from Django: tests/model_fields/test_generatedfield.py::StoredGeneratedFieldTests.test_update
+// Ported from Django: tests/model_fields/test_generatedfield.py::VirtualGeneratedFieldTests.test_update
+// Ported from Django: tests/model_fields/test_generatedfield.py::GeneratedFieldTestMixin.test_update
 func TestGeneratedFieldUpdate(t *testing.T) {
 	gfEach(t, func(t *testing.T, db *orm.DB, stored bool) {
 		if stored {
@@ -690,7 +710,9 @@ func gfUpdate[T any, P interface {
 	djangotest.AssertEqual(t, P(&got).total(), 4)
 }
 
-// Ported from Django: tests/model_fields/test_generatedfield.py::StoredGeneratedFieldTests.test_bulk_create and VirtualGeneratedFieldTests.test_bulk_create
+// Ported from Django: tests/model_fields/test_generatedfield.py::StoredGeneratedFieldTests.test_bulk_create
+// Ported from Django: tests/model_fields/test_generatedfield.py::VirtualGeneratedFieldTests.test_bulk_create
+// Ported from Django: tests/model_fields/test_generatedfield.py::GeneratedFieldTestMixin.test_bulk_create
 func TestGeneratedFieldBulkCreate(t *testing.T) {
 	gfEach(t, func(t *testing.T, db *orm.DB, stored bool) {
 		if stored {
@@ -713,7 +735,9 @@ func gfBulkCreate[T any, P interface {
 	djangotest.AssertEqual(t, P(m).total(), 7)
 }
 
-// Ported from Django: tests/model_fields/test_generatedfield.py::StoredGeneratedFieldTests.test_bulk_update and VirtualGeneratedFieldTests.test_bulk_update
+// Ported from Django: tests/model_fields/test_generatedfield.py::StoredGeneratedFieldTests.test_bulk_update
+// Ported from Django: tests/model_fields/test_generatedfield.py::VirtualGeneratedFieldTests.test_bulk_update
+// Ported from Django: tests/model_fields/test_generatedfield.py::GeneratedFieldTestMixin.test_bulk_update
 func TestGeneratedFieldBulkUpdate(t *testing.T) {
 	gfEach(t, func(t *testing.T, db *orm.DB, stored bool) {
 		if stored {
@@ -739,7 +763,9 @@ func gfBulkUpdate[T any, P interface {
 	djangotest.AssertEqual(t, P(&got).total(), 5)
 }
 
-// Ported from Django: tests/model_fields/test_generatedfield.py::StoredGeneratedFieldTests.test_output_field_lookups and VirtualGeneratedFieldTests.test_output_field_lookups
+// Ported from Django: tests/model_fields/test_generatedfield.py::StoredGeneratedFieldTests.test_output_field_lookups
+// Ported from Django: tests/model_fields/test_generatedfield.py::VirtualGeneratedFieldTests.test_output_field_lookups
+// Ported from Django: tests/model_fields/test_generatedfield.py::GeneratedFieldTestMixin.test_output_field_lookups
 //
 // Go: Django's output field is an IntegerField; the Go field is a smallint.
 // No Go value lies beyond the int64 range of an SQLite column, so SQLite
@@ -786,7 +812,9 @@ func gfOutputFieldLookups[T any, P interface {
 	}
 }
 
-// Ported from Django: tests/model_fields/test_generatedfield.py::StoredGeneratedFieldTests.test_output_field_db_collation and VirtualGeneratedFieldTests.test_output_field_db_collation
+// Ported from Django: tests/model_fields/test_generatedfield.py::StoredGeneratedFieldTests.test_output_field_db_collation
+// Ported from Django: tests/model_fields/test_generatedfield.py::VirtualGeneratedFieldTests.test_output_field_db_collation
+// Ported from Django: tests/model_fields/test_generatedfield.py::GeneratedFieldTestMixin.test_output_field_db_collation
 //
 // Go: Django compares db_parameters with the collation and the type of the
 // output field; the Go test compares the field and the collation of the
@@ -826,7 +854,9 @@ func gfOutputFieldDBCollation[T any](t *testing.T, db *orm.DB, obj *T) {
 	djangotest.AssertColumnCollation(t, db, m.Table(), "lower_name", collation)
 }
 
-// Ported from Django: tests/model_fields/test_generatedfield.py::StoredGeneratedFieldTests.test_db_type_parameters and VirtualGeneratedFieldTests.test_db_type_parameters
+// Ported from Django: tests/model_fields/test_generatedfield.py::StoredGeneratedFieldTests.test_db_type_parameters
+// Ported from Django: tests/model_fields/test_generatedfield.py::VirtualGeneratedFieldTests.test_db_type_parameters
+// Ported from Django: tests/model_fields/test_generatedfield.py::GeneratedFieldTestMixin.test_db_type_parameters
 func TestGeneratedFieldDBTypeParameters(t *testing.T) {
 	for _, obj := range []any{&gfCollationSQLite{}, &gfCollationVirtual{}} {
 		m, err := orm.NewRegistry().RegisterApp("model_fields", obj)
@@ -838,7 +868,9 @@ func TestGeneratedFieldDBTypeParameters(t *testing.T) {
 	}
 }
 
-// Ported from Django: tests/model_fields/test_generatedfield.py::StoredGeneratedFieldTests.test_model_with_params and VirtualGeneratedFieldTests.test_model_with_params
+// Ported from Django: tests/model_fields/test_generatedfield.py::StoredGeneratedFieldTests.test_model_with_params
+// Ported from Django: tests/model_fields/test_generatedfield.py::VirtualGeneratedFieldTests.test_model_with_params
+// Ported from Django: tests/model_fields/test_generatedfield.py::GeneratedFieldTestMixin.test_model_with_params
 func TestGeneratedFieldModelWithParams(t *testing.T) {
 	gfEach(t, func(t *testing.T, db *orm.DB, stored bool) {
 		if stored {
@@ -849,7 +881,9 @@ func TestGeneratedFieldModelWithParams(t *testing.T) {
 	})
 }
 
-// Ported from Django: tests/model_fields/test_generatedfield.py::StoredGeneratedFieldTests.test_nullable and VirtualGeneratedFieldTests.test_nullable
+// Ported from Django: tests/model_fields/test_generatedfield.py::StoredGeneratedFieldTests.test_nullable
+// Ported from Django: tests/model_fields/test_generatedfield.py::VirtualGeneratedFieldTests.test_nullable
+// Ported from Django: tests/model_fields/test_generatedfield.py::GeneratedFieldTestMixin.test_nullable
 func TestGeneratedFieldNullable(t *testing.T) {
 	gfEach(t, func(t *testing.T, db *orm.DB, stored bool) {
 		name := "NaMe"

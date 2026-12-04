@@ -568,8 +568,14 @@ func TestTestCaseFixtureLoadingClassFixtures(t *testing.T) {
 	})
 }
 
-// No Go counterpart: SubclassTestCaseFixtureLoadingTests.test_class_fixtures:
+// No Go counterpart: tests/fixtures/tests.py::SubclassTestCaseFixtureLoadingTests.test_class_fixtures:
 // Python TestCase class inheritance overriding the class attribute fixtures = [].
+
+// No Go counterpart: tests/fixtures_model_package/tests.py::SampleTestCase.test_class_fixtures
+// and tests/fixtures_model_package/tests.py::FixtureTestCase.test_loaddata:
+// they load fixtures into models defined in a Python package (models/__init__.py),
+// which is Python import machinery. A Go model is a struct in any package, and
+// the loading itself is covered by the tests/fixtures ports above and below.
 
 // Ported from Django: tests/fixtures/tests.py::FixtureLoadingTests.test_loading_and_dumping
 // Check loading JSON and XML fixtures with natural keys and dumping apps and models in JSON and XML format.

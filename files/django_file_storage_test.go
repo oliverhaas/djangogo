@@ -650,7 +650,7 @@ func TestFileNameTruncationExtensionTooLong(t *testing.T) {
 	assertSuspicious(t, err, "Storage can not find an available filename")
 }
 
-// No Go counterpart: tests/file_storage/tests.py::DiscardingFalseContentStorageTests
+// No Go counterpart: tests/file_storage/tests.py::DiscardingFalseContentStorageTests.test_custom_storage_discarding_empty_content
 // checks that Storage.save() wraps a file-like object in a File that is
 // true; Go content has no truth value.
 

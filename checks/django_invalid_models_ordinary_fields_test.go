@@ -68,7 +68,8 @@ func TestBinaryFieldValidDefaultValue(t *testing.T) {
 // Go: the default= tag of a []byte field holds bytes, so a string default
 // (fields.E170) does not occur.
 
-// Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::CharFieldTests.test_bad_max_length_value and test_str_max_length_type
+// Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::CharFieldTests.test_bad_max_length_value
+// Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::CharFieldTests.test_str_max_length_type
 //
 // Go: registration refuses a max_length that is no integer, where Django's
 // check reports it (fields.E121).
@@ -90,7 +91,8 @@ func TestCharFieldBadMaxLengthValue(t *testing.T) {
 // Go: a tag holds text, and max_length=20 is the integer 20; Django refuses
 // the string "20".
 
-// Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::CharFieldTests.test_db_collation and TextFieldTests.test_db_collation
+// Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::CharFieldTests.test_db_collation
+// Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::TextFieldTests.test_db_collation
 //
 // Go: SQLite and PostgreSQL support a collation on char and text columns
 // (Django's supports_collation_on_charfield and
@@ -319,9 +321,12 @@ func (ofFixedDefaults) Meta() orm.Meta {
 	}}
 }
 
-// Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::DateFieldTests.test_fix_default_value and test_fix_default_value_tz
-// Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::DateTimeFieldTests.test_fix_default_value and test_fix_default_value_tz
-// Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::TimeFieldTests.test_fix_default_value and test_fix_default_value_tz
+// Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::DateFieldTests.test_fix_default_value
+// Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::DateFieldTests.test_fix_default_value_tz
+// Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::DateTimeFieldTests.test_fix_default_value
+// Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::DateTimeFieldTests.test_fix_default_value_tz
+// Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::TimeFieldTests.test_fix_default_value
+// Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::TimeFieldTests.test_fix_default_value_tz
 //
 // Go: one model holds the fields of the three tests. A time.Time carries its
 // zone, so the default in another zone stands for USE_TZ=True; Django's
@@ -360,7 +365,8 @@ func TestFixDefaultValue(t *testing.T) {
 // Go: a decimal field without max_digits and decimal_places holds numbers of
 // any precision, where Django requires both (fields.E130, fields.E132).
 
-// Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::DecimalFieldTests.test_negative_max_digits_and_decimal_places and test_bad_values_of_max_digits_and_decimal_places
+// Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::DecimalFieldTests.test_negative_max_digits_and_decimal_places
+// Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::DecimalFieldTests.test_bad_values_of_max_digits_and_decimal_places
 //
 // Go: registration refuses the first bad option, where Django's check
 // reports both (fields.E131, fields.E133).
@@ -509,7 +515,9 @@ func (ofJSONCallable) Meta() orm.Meta {
 	}}
 }
 
-// Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::JSONFieldTests.test_valid_default and test_valid_default_none and test_valid_callable_default
+// Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::JSONFieldTests.test_valid_default
+// Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::JSONFieldTests.test_valid_default_none
+// Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::JSONFieldTests.test_valid_callable_default
 //
 // Go: a JSON field without a default= tag is Django's default=None.
 func TestJSONFieldValidDefault(t *testing.T) {
@@ -558,7 +566,8 @@ func (gfVirtual) Meta() orm.Meta {
 	return orm.Meta{Generated: map[string]orm.Expr{"Field": orm.F("name")}}
 }
 
-// Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::GeneratedFieldTests.test_not_supported and test_not_supported_stored
+// Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::GeneratedFieldTests.test_not_supported
+// Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::GeneratedFieldTests.test_not_supported_stored
 //
 // Go: both backends have stored generated columns, so neither reports
 // fields.E220 or fields.E222.

@@ -570,3 +570,32 @@ func TestFieldDeconstructionBinaryField(t *testing.T) {
 	djangotest.AssertEqual(t, got["A"], `Name: "A", Column: "a", Kind: orm.KindBinary`)
 	djangotest.AssertEqual(t, got["B"], `Name: "B", Column: "b", Kind: orm.KindBinary`)
 }
+
+// fdGenerated has a stored generated field.
+type fdGenerated struct {
+	ID    int64
+	A     int
+	B     int
+	Field int `orm:"generated=stored"`
+}
+
+// Meta gives Field its expression.
+func (fdGenerated) Meta() orm.Meta {
+	return orm.Meta{Generated: map[string]orm.Expr{"Field": orm.F("a").Add(orm.F("b"))}}
+}
+
+// Ported from Django: tests/model_fields/test_generatedfield.py::BaseGeneratedFieldTests.test_deconstruct
+//
+// Go: the output field of Django is the kind of the struct field, and the
+// state records the expression as Go source.
+func TestGeneratedFieldDeconstruct(t *testing.T) {
+	got := fdSources(t, "fdGenerated", &fdGenerated{})["Field"]
+	for _, want := range []string{
+		`Name: "Field", Column: "field", Kind: orm.KindInt`,
+		"Generated: new(", `orm.F("a")`, `orm.F("b")`, "DBPersist: true",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("FieldSource = %s, want it to hold %s", got, want)
+		}
+	}
+}

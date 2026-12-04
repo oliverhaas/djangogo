@@ -238,11 +238,12 @@ func ixConstraints(t *testing.T, db *orm.DB, table string) map[string]orm.Constr
 	return constraints
 }
 
-// No Go counterpart: IntrospectionTests.test_django_table_names,
-// test_django_table_names_retval_type, test_unmanaged_through_model and
-// test_installed_models. Django's django_table_names and installed_models
-// serve its commands; the Go commands list the tables of the registry
-// themselves.
+// No Go counterpart: tests/introspection/tests.py::IntrospectionTests.test_django_table_names,
+// tests/introspection/tests.py::IntrospectionTests.test_django_table_names_retval_type,
+// tests/introspection/tests.py::IntrospectionTests.test_unmanaged_through_model and
+// tests/introspection/tests.py::IntrospectionTests.test_installed_models:
+// Django's django_table_names and installed_models serve its commands; the Go
+// commands list the tables of the registry themselves.
 
 // Go: TableList holds the views, as Django's table_names(include_views=True)
 // does.
@@ -337,8 +338,8 @@ func TestIntrospectionBigautofield(t *testing.T) {
 	})
 }
 
-// No Go counterpart: IntrospectionTests.test_smallautofield. The orm has no
-// small auto field; every auto field is a 64-bit integer.
+// No Go counterpart: tests/introspection/tests.py::IntrospectionTests.test_smallautofield:
+// the orm has no small auto field; every auto field is a 64-bit integer.
 
 // Ported from Django: tests/introspection/tests.py::IntrospectionTests.test_db_comments
 func TestIntrospectionDbComments(t *testing.T) {
