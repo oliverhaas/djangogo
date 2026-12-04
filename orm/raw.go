@@ -21,6 +21,15 @@ func (db *DB) Exec(ctx context.Context, query string, args ...any) (sql.Result, 
 	return db.conn(ctx).ExecContext(ctx, db.Rebind(query), args...)
 }
 
+// ExecMany runs query once for each parameter set of argsList, Django's
+// cursor.executemany, and returns the sum of the rows affected. The runs
+// stop at the first error. The execute wrappers see the statement once,
+// with Many set and the parameter sets in ArgsList; the query hooks see
+// every run. See Exec for transactions and parameters.
+func (db *DB) ExecMany(ctx context.Context, query string, argsList [][]any) (int64, error) {
+	return db.hooked(ctx).execMany(ctx, db.Rebind(query), argsList)
+}
+
 // QueryRows runs a statement that returns rows and hands back the raw
 // *sql.Rows, which the caller must close. See Exec for transactions, hooks,
 // and parameters, and Raw for mapping the rows to a model.

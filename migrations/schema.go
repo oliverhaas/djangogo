@@ -315,12 +315,12 @@ func uniqueField(f FieldState) bool {
 
 // fieldIndexName returns the name of the single-column index of a field.
 func (e *SchemaEditor) fieldIndexName(table, column string) string {
-	return orm.CreateIndexName(table, []string{column}, "", maxNameLength(e.dialect))
+	return orm.CreateIndexName(table, []string{column}, "", orm.MaxNameLength(e.dialect))
 }
 
 // uniqueTogetherName returns the name of a unique-together constraint.
 func (e *SchemaEditor) uniqueTogetherName(table string, columns []string) string {
-	return orm.CreateIndexName(table, columns, "_uniq", maxNameLength(e.dialect))
+	return orm.CreateIndexName(table, columns, "_uniq", orm.MaxNameLength(e.dialect))
 }
 
 // createIndexSQL renders CREATE INDEX.

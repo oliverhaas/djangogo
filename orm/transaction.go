@@ -202,6 +202,11 @@ func errNoAtomicBlock() error {
 // conn returns the active transaction bound to ctx, or the underlying *sql.DB,
 // wrapped so that every statement is reported to the DB's query hooks.
 func (db *DB) conn(ctx context.Context) querier {
+	return db.hooked(ctx)
+}
+
+// hooked is conn as the concrete hookedQuerier.
+func (db *DB) hooked(ctx context.Context) hookedQuerier {
 	if st := db.txState(ctx); st != nil {
 		return hookedQuerier{db: db, q: st.tx, st: st}
 	}

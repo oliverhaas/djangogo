@@ -1,13 +1,31 @@
 package orm_test
 
 import (
+	"context"
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/orm"
 )
 
-// TODO-PORT: tests/backends/test_utils.py::TestUtils.test_truncate_name: Go has no truncate_name; it does not shorten table and sequence names to the limit of the dialect.
+// Ported from Django: tests/backends/test_utils.py::TestUtils.test_truncate_name
+// Go: Django's length None is 0 and its default hash_len is 4. The orm
+// shortens the names of indexes and constraints, but not the default
+// table name of a model, which Django shortens with the max_name_length of
+// the default connection: a Registry has no dialect, and one Registry
+// serves databases of different dialects.
+func TestBackendsUtilsTruncateName(t *testing.T) {
+	djangotest.AssertEqual(t, orm.TruncateName("some_table", 10, 4), "some_table")
+	djangotest.AssertEqual(t, orm.TruncateName("some_long_table", 10, 4), "some_la38a")
+	djangotest.AssertEqual(t, orm.TruncateName("some_long_table", 10, 3), "some_loa38")
+	djangotest.AssertEqual(t, orm.TruncateName("some_long_table", 0, 4), "some_long_table")
+	// "user"."table" syntax
+	djangotest.AssertEqual(t, orm.TruncateName(`username"."some_table`, 10, 4), `username"."some_table`)
+	djangotest.AssertEqual(t, orm.TruncateName(`username"."some_long_table`, 10, 4), `username"."some_la38a`)
+	djangotest.AssertEqual(t, orm.TruncateName(`username"."some_long_table`, 10, 3), `username"."some_loa38`)
+}
 
 // Ported from Django: tests/backends/test_utils.py::TestUtils.test_split_identifier
 func TestBackendsUtilsSplitIdentifier(t *testing.T) {
@@ -112,14 +130,208 @@ func TestBackendsBaseInitializationDisplayName(t *testing.T) {
 // No Go counterpart: tests/backends/base/test_base.py::DatabaseWrapperLoggingTests.test_rollback_debug_log: Go has no django.db.backends logger, and the query hooks do not see ROLLBACK.
 // No Go counterpart: tests/backends/base/test_base.py::DatabaseWrapperLoggingTests.test_no_logs_without_debug: Go has no django.db.backends logger and keeps no queries log.
 
-// TODO-PORT: tests/backends/base/test_base.py::ExecuteWrapperTests.test_wrapper_invoked: Go has no execute_wrapper; AddQueryHook observes a statement but cannot change or block it.
-// TODO-PORT: tests/backends/base/test_base.py::ExecuteWrapperTests.test_wrapper_invoked_many: Go has no execute_wrapper, and database/sql has no executemany.
-// TODO-PORT: tests/backends/base/test_base.py::ExecuteWrapperTests.test_database_queried: Go has no execute_wrapper; AddQueryHook observes a statement but cannot change or block it.
-// TODO-PORT: tests/backends/base/test_base.py::ExecuteWrapperTests.test_nested_wrapper_invoked: Go has no execute_wrapper; AddQueryHook observes a statement but cannot change or block it.
-// TODO-PORT: tests/backends/base/test_base.py::ExecuteWrapperTests.test_outer_wrapper_blocks: Go has no execute_wrapper; AddQueryHook observes a statement but cannot change or block it.
-// TODO-PORT: tests/backends/base/test_base.py::ExecuteWrapperTests.test_wrapper_gets_sql: Go has no execute_wrapper; AddQueryHook observes a statement but cannot change or block it.
-// TODO-PORT: tests/backends/base/test_base.py::ExecuteWrapperTests.test_wrapper_connection_specific: Go has no execute_wrapper; AddQueryHook observes a statement but cannot change or block it.
-// TODO-PORT: tests/backends/base/test_base.py::ExecuteWrapperTests.test_wrapper_debug: Go has no execute_wrapper; AddQueryHook observes a statement but cannot change or block it.
+// xwModels returns the models of the execute wrapper tests.
+func xwModels() []any {
+	return []any{djangotest.App("backends", &bkSquare{}, &bkPerson{})}
+}
+
+// xwRecorder is Django's mock_wrapper: an execute wrapper that records the
+// statements it sees and runs them.
+type xwRecorder struct {
+	calls []orm.Execution
+}
+
+// wrap records x and calls next.
+func (r *xwRecorder) wrap(ctx context.Context, x orm.Execution, next orm.ExecuteFunc) error {
+	r.calls = append(r.calls, x)
+	return next(ctx, x)
+}
+
+// last returns the last statement r saw, failing the test when there is none.
+func (r *xwRecorder) last(t *testing.T) orm.Execution {
+	t.Helper()
+	if len(r.calls) == 0 {
+		t.Fatal("the wrapper was not called")
+	}
+	return r.calls[len(r.calls)-1]
+}
+
+// xwCallExecute is Django's call_execute without parameters.
+func xwCallExecute(t *testing.T, db *orm.DB) {
+	t.Helper()
+	if _, err := db.Exec(context.Background(), "SELECT 1"); err != nil {
+		t.Fatalf("Exec: %v", err)
+	}
+}
+
+// xwCallExecuteMany is Django's call_executemany: a DELETE that removes
+// nothing, run for three parameter sets.
+func xwCallExecuteMany(t *testing.T, db *orm.DB) {
+	t.Helper()
+	argsList := [][]any{{0}, {1}, {2}}
+	if _, err := db.ExecMany(context.Background(), `DELETE FROM "backends_square" WHERE 0=1 AND 0=?`, argsList); err != nil {
+		t.Fatalf("ExecMany: %v", err)
+	}
+}
+
+// Ported from Django: tests/backends/base/test_base.py::ExecuteWrapperTests.test_wrapper_invoked
+// Go: Django's None parameters are nil Args, and the connection of the
+// context is the DB field of the Execution.
+func TestBackendsExecuteWrapperInvoked(t *testing.T) {
+	djangotest.EachDB(t, xwModels(), func(t *testing.T, db *orm.DB) {
+		var wrapper xwRecorder
+		remove := db.AddExecuteWrapper(wrapper.wrap)
+		xwCallExecute(t, db)
+		remove()
+		x := wrapper.last(t)
+		if !strings.Contains(x.SQL, "SELECT") {
+			t.Errorf("SQL = %q, want a SELECT", x.SQL)
+		}
+		if x.Args != nil {
+			t.Errorf("Args = %v, want nil", x.Args)
+		}
+		djangotest.AssertEqual(t, x.Many, false)
+		djangotest.AssertEqual(t, x.DB, db)
+	})
+}
+
+// Ported from Django: tests/backends/base/test_base.py::ExecuteWrapperTests.test_wrapper_invoked_many
+// Go: database/sql has no executemany; DB.ExecMany runs the statement once
+// for each parameter set and passes the wrappers once, with Many set and the
+// sets in ArgsList. BulkCreate and BulkUpdate send one statement per batch,
+// as Django's do, so the wrappers see each batch with Many unset.
+func TestBackendsExecuteWrapperInvokedMany(t *testing.T) {
+	djangotest.EachDB(t, xwModels(), func(t *testing.T, db *orm.DB) {
+		var wrapper xwRecorder
+		remove := db.AddExecuteWrapper(wrapper.wrap)
+		xwCallExecuteMany(t, db)
+		remove()
+		x := wrapper.last(t)
+		if !strings.Contains(x.SQL, "DELETE") {
+			t.Errorf("SQL = %q, want a DELETE", x.SQL)
+		}
+		djangotest.AssertEqual(t, len(x.ArgsList), 3)
+		djangotest.AssertEqual(t, x.Many, true)
+		djangotest.AssertEqual(t, x.DB, db)
+	})
+}
+
+// Ported from Django: tests/backends/base/test_base.py::ExecuteWrapperTests.test_database_queried
+func TestBackendsExecuteWrapperDatabaseQueried(t *testing.T) {
+	djangotest.EachDB(t, xwModels(), func(t *testing.T, db *orm.DB) {
+		var wrapper xwRecorder
+		defer db.AddExecuteWrapper(wrapper.wrap)()
+		var seventeen int
+		bkQueryRow(t, db, "SELECT 17", nil, &seventeen)
+		djangotest.AssertEqual(t, seventeen, 17)
+		xwCallExecuteMany(t, db)
+	})
+}
+
+// Ported from Django: tests/backends/base/test_base.py::ExecuteWrapperTests.test_nested_wrapper_invoked
+func TestBackendsExecuteWrapperNestedInvoked(t *testing.T) {
+	djangotest.EachDB(t, xwModels(), func(t *testing.T, db *orm.DB) {
+		var outer, inner xwRecorder
+		defer db.AddExecuteWrapper(outer.wrap)()
+		defer db.AddExecuteWrapper(inner.wrap)()
+		xwCallExecute(t, db)
+		djangotest.AssertEqual(t, len(inner.calls), 1)
+		xwCallExecuteMany(t, db)
+		djangotest.AssertEqual(t, len(inner.calls), 2)
+	})
+}
+
+// Ported from Django: tests/backends/base/test_base.py::ExecuteWrapperTests.test_outer_wrapper_blocks
+// Go: a skipped Exec affects no rows and returns no error, as Django's
+// execute returns None. A skipped query has no rows to read and returns
+// orm.ErrExecutionSkipped.
+func TestBackendsExecuteWrapperOuterBlocks(t *testing.T) {
+	djangotest.EachDB(t, xwModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		var wrapper xwRecorder
+		blocker := func(context.Context, orm.Execution, orm.ExecuteFunc) error { return nil }
+		defer db.AddExecuteWrapper(wrapper.wrap)()
+		defer db.AddExecuteWrapper(blocker)()
+		defer db.AddExecuteWrapper(wrapper.wrap)()
+		res, err := db.Exec(ctx, "The database never sees this")
+		if err != nil {
+			t.Fatalf("Exec: %v", err)
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			t.Fatalf("RowsAffected: %v", err)
+		}
+		djangotest.AssertEqual(t, n, int64(0))
+		djangotest.AssertEqual(t, len(wrapper.calls), 1)
+		if _, err := db.ExecMany(ctx, "The database never sees this ?", [][]any{{"either"}}); err != nil {
+			t.Fatalf("ExecMany: %v", err)
+		}
+		djangotest.AssertEqual(t, len(wrapper.calls), 2)
+		rows, err := db.QueryRows(ctx, "The database never sees this")
+		if rows != nil {
+			_ = rows.Close()
+		}
+		djangotest.AssertEqual(t, errors.Is(err, orm.ErrExecutionSkipped), true)
+		djangotest.AssertEqual(t, len(wrapper.calls), 3)
+	})
+}
+
+// Ported from Django: tests/backends/base/test_base.py::ExecuteWrapperTests.test_wrapper_gets_sql
+func TestBackendsExecuteWrapperGetsSQL(t *testing.T) {
+	djangotest.EachDB(t, xwModels(), func(t *testing.T, db *orm.DB) {
+		var wrapper xwRecorder
+		query := "SELECT 'aloha'"
+		remove := db.AddExecuteWrapper(wrapper.wrap)
+		_, err := db.Exec(context.Background(), query)
+		remove()
+		if err != nil {
+			t.Fatalf("Exec: %v", err)
+		}
+		djangotest.AssertEqual(t, wrapper.last(t).SQL, query)
+	})
+}
+
+// Ported from Django: tests/backends/base/test_base.py::ExecuteWrapperTests.test_wrapper_connection_specific
+// Go: the DB keeps no list of its wrappers to compare; the test checks that
+// the removed wrapper of other sees no statement of other either.
+func TestBackendsExecuteWrapperConnectionSpecific(t *testing.T) {
+	djangotest.EachDB(t, xwModels(), func(t *testing.T, db *orm.DB) {
+		other := djangotest.NewDB(t, append(xwModels(), djangotest.Alias("other"))...)
+		var wrapper xwRecorder
+		remove := other.AddExecuteWrapper(wrapper.wrap)
+		xwCallExecute(t, db)
+		remove()
+		djangotest.AssertEqual(t, len(wrapper.calls), 0)
+		xwCallExecute(t, other)
+		djangotest.AssertEqual(t, len(wrapper.calls), 0)
+	})
+}
+
+// Ported from Django: tests/backends/base/test_base.py::ExecuteWrapperTests.test_wrapper_debug
+func TestBackendsExecuteWrapperDebug(t *testing.T) {
+	djangotest.EachDB(t, xwModels(), func(t *testing.T, db *orm.DB) {
+		wrapWithComment := func(ctx context.Context, x orm.Execution, next orm.ExecuteFunc) error {
+			x.SQL = "/* My comment */ " + x.SQL
+			return next(ctx, x)
+		}
+		capture := djangotest.CaptureQueries(db)
+		remove := db.AddExecuteWrapper(wrapWithComment)
+		_, err := orm.Query[bkPerson](db).All(context.Background())
+		remove()
+		capture.Stop()
+		if err != nil {
+			t.Fatalf("All: %v", err)
+		}
+		queries := capture.Queries()
+		if len(queries) == 0 {
+			t.Fatal("no query captured")
+		}
+		lastQuery := queries[len(queries)-1].SQL
+		if !strings.HasPrefix(lastQuery, "/* My comment */") {
+			t.Errorf("last query = %q, want the comment first", lastQuery)
+		}
+	})
+}
 
 // No Go counterpart: tests/backends/base/test_base.py::ConnectionHealthChecksTests.test_health_checks_enabled: database/sql checks and replaces the connections of its pool; Go has no CONN_HEALTH_CHECKS.
 // No Go counterpart: tests/backends/base/test_base.py::ConnectionHealthChecksTests.test_health_checks_enabled_errors_occurred: database/sql checks and replaces the connections of its pool; Go has no CONN_HEALTH_CHECKS.

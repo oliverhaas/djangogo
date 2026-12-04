@@ -446,13 +446,13 @@ func (e *SchemaEditor) alterFieldPostgres(ctx context.Context, from, state *Proj
 		}
 	}
 	if positiveCheck(newF) && !positiveCheck(oldF) {
-		name := orm.CreateIndexName(table, []string{newF.Column}, "_check", maxNameLength(e.dialect))
+		name := orm.CreateIndexName(table, []string{newF.Column}, "_check", orm.MaxNameLength(e.dialect))
 		if err := e.Execute(ctx, alter+"ADD CONSTRAINT "+e.q(name)+" CHECK ("+col+" >= 0)"); err != nil {
 			return err
 		}
 	}
 	if newF.Unique && !newF.PrimaryKey && (!oldF.Unique || oldF.PrimaryKey) {
-		name := orm.CreateIndexName(table, []string{newF.Column}, "_uniq", maxNameLength(e.dialect))
+		name := orm.CreateIndexName(table, []string{newF.Column}, "_uniq", orm.MaxNameLength(e.dialect))
 		if err := e.Execute(ctx, alter+"ADD CONSTRAINT "+e.q(name)+" UNIQUE ("+col+")"); err != nil {
 			return err
 		}
@@ -463,7 +463,7 @@ func (e *SchemaEditor) alterFieldPostgres(ctx context.Context, from, state *Proj
 		}
 	}
 	if becamePK {
-		name := orm.CreateIndexName(table, []string{newF.Column}, "_pk", maxNameLength(e.dialect))
+		name := orm.CreateIndexName(table, []string{newF.Column}, "_pk", orm.MaxNameLength(e.dialect))
 		if err := e.Execute(ctx, alter+"ADD CONSTRAINT "+e.q(name)+" PRIMARY KEY ("+col+")"); err != nil {
 			return err
 		}
@@ -625,7 +625,7 @@ func (e *SchemaEditor) retypeColumn(ctx context.Context, table string, oldF, new
 		}
 	}
 	if positiveCheck(newF) && !positiveCheck(oldF) {
-		name := orm.CreateIndexName(table, []string{newF.Column}, "_check", maxNameLength(e.dialect))
+		name := orm.CreateIndexName(table, []string{newF.Column}, "_check", orm.MaxNameLength(e.dialect))
 		return e.Execute(ctx, alter+"ADD CONSTRAINT "+e.q(name)+" CHECK ("+col+" >= 0)")
 	}
 	return nil
@@ -663,7 +663,7 @@ func (e *SchemaEditor) addForeignKey(ctx context.Context, state *ProjectState, t
 // that refers to toTable(toColumn), Django's _fk_constraint_name.
 func fkName(d orm.Dialect, table, column, toTable, toColumn string) string {
 	_, toTable = orm.SplitIdentifier(toTable)
-	return orm.CreateIndexName(table, []string{column}, "_fk_"+toTable+"_"+toColumn, maxNameLength(d))
+	return orm.CreateIndexName(table, []string{column}, "_fk_"+toTable+"_"+toColumn, orm.MaxNameLength(d))
 }
 
 // fkConstraintName returns the name of the FOREIGN KEY constraint of the

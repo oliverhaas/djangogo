@@ -3,6 +3,7 @@ package orm
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"sync"
 )
 
@@ -13,11 +14,15 @@ import (
 // database/sql issues for the outermost Atomic block.
 type QueryHook func(ctx context.Context, query string, args []any)
 
-// queryHooks is the concurrency-safe set of hooks registered on a DB.
+// queryHooks is the concurrency-safe set of hooks and execute wrappers
+// registered on a DB.
 type queryHooks struct {
 	mu    sync.RWMutex
 	next  int
 	hooks map[int]QueryHook
+	// wrappers holds the execute wrappers in the order they were added. It is
+	// replaced, not changed in place, when one is removed.
+	wrappers []executeWrapper
 }
 
 // AddQueryHook registers h to observe every statement db executes and returns a
@@ -57,10 +62,11 @@ func (db *DB) notify(ctx context.Context, query string, args []any) {
 	}
 }
 
-// hookedQuerier wraps a querier so that every statement is reported to the DB's
-// query hooks before it runs, and a constraint violation comes back as an
-// *IntegrityError. In a transaction marked for rollback it runs no statement
-// and returns the error of a broken transaction, as Django does.
+// hookedQuerier wraps a querier so that every statement passes the DB's
+// execute wrappers and is reported to its query hooks before it runs, and a
+// constraint violation comes back as an *IntegrityError. In a transaction
+// marked for rollback it runs no statement and returns the error of a broken
+// transaction, as Django does.
 type hookedQuerier struct {
 	db *DB
 	q  querier
@@ -68,26 +74,81 @@ type hookedQuerier struct {
 	st *txState
 }
 
-// ExecContext reports the statement to the hooks and executes it.
+// ExecContext runs the statement through the wrappers and hooks. A
+// statement that a wrapper skips affects no rows.
 func (h hookedQuerier) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
 	if h.st != nil {
 		if err := h.st.brokenErr(); err != nil {
 			return nil, err
 		}
 	}
-	h.db.notify(ctx, query, args)
-	result, err := h.q.ExecContext(ctx, query, args...)
-	return result, h.db.classify(err)
+	var result sql.Result = driver.RowsAffected(0)
+	err := h.db.execute(ctx, Execution{SQL: query, Args: args, DB: h.db}, func(ctx context.Context, x Execution) error {
+		h.db.notify(ctx, x.SQL, x.Args)
+		r, err := h.q.ExecContext(ctx, x.SQL, x.Args...)
+		if err != nil {
+			return h.db.classify(err)
+		}
+		result = r
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
 }
 
-// QueryContext reports the statement to the hooks and runs the query.
+// QueryContext runs the query through the wrappers and hooks. A query that
+// a wrapper skips returns ErrExecutionSkipped.
 func (h hookedQuerier) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
 	if h.st != nil {
 		if err := h.st.brokenErr(); err != nil {
 			return nil, err
 		}
 	}
-	h.db.notify(ctx, query, args)
-	rows, err := h.q.QueryContext(ctx, query, args...)
-	return rows, h.db.classify(err)
+	var rows *sql.Rows
+	err := h.db.execute(ctx, Execution{SQL: query, Args: args, DB: h.db}, func(ctx context.Context, x Execution) error {
+		h.db.notify(ctx, x.SQL, x.Args)
+		r, err := h.q.QueryContext(ctx, x.SQL, x.Args...)
+		if err != nil {
+			return h.db.classify(err)
+		}
+		rows = r
+		return nil
+	})
+	switch {
+	case err != nil:
+		if rows != nil {
+			_ = rows.Close()
+		}
+		return nil, err
+	case rows == nil:
+		return nil, ErrExecutionSkipped
+	}
+	return rows, nil
+}
+
+// execMany runs query once for each set of argsList, with a single pass
+// through the wrappers, and returns the sum of the rows affected.
+func (h hookedQuerier) execMany(ctx context.Context, query string, argsList [][]any) (int64, error) {
+	if h.st != nil {
+		if err := h.st.brokenErr(); err != nil {
+			return 0, err
+		}
+	}
+	var total int64
+	err := h.db.execute(ctx, Execution{SQL: query, ArgsList: argsList, Many: true, DB: h.db}, func(ctx context.Context, x Execution) error {
+		for _, args := range x.ArgsList {
+			h.db.notify(ctx, x.SQL, args)
+			r, err := h.q.ExecContext(ctx, x.SQL, args...)
+			if err != nil {
+				return h.db.classify(err)
+			}
+			if n, err := r.RowsAffected(); err == nil {
+				total += n
+			}
+		}
+		return nil
+	})
+	return total, err
 }

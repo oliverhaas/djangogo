@@ -1,32 +1,10 @@
 package migrations
 
 import (
-	"crypto/md5"
-	"encoding/hex"
 	"strings"
 
 	"github.com/oliverhaas/djangogo/orm"
 )
-
-// maxNameLength is the longest identifier the dialect accepts. The values are
-// the ones Django uses: 63 for PostgreSQL, and 200 as its fallback elsewhere.
-func maxNameLength(d orm.Dialect) int {
-	if d.Name() == "postgres" {
-		return 63
-	}
-	return 200
-}
-
-// namesDigest returns the first length hex digits of the MD5 of the
-// concatenated args (Django's names_digest), so names match Django's. MD5
-// only shortens names here; nothing relies on it for security.
-func namesDigest(length int, args ...string) string {
-	h := md5.New()
-	for _, a := range args {
-		h.Write([]byte(a))
-	}
-	return hex.EncodeToString(h.Sum(nil))[:length]
-}
 
 // truncate cuts s to at most n bytes.
 func truncate(s string, n int) string {
@@ -44,7 +22,7 @@ func IndexName(table string, columns []string) string {
 	if len(columns) > 0 {
 		first = columns[0]
 	}
-	digest := namesDigest(6, append(append([]string{table}, columns...), "idx")...)
+	digest := orm.NamesDigest(6, append(append([]string{table}, columns...), "idx")...)
 	name := truncate(table, 11) + "_" + truncate(first, 7) + "_" + digest + "_idx"
 	if name[0] == '_' || (name[0] >= '0' && name[0] <= '9') {
 		name = "D" + name[1:]

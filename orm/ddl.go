@@ -28,7 +28,7 @@ func PatternOps(d Dialect, f *Field) string {
 // LikeIndexName returns the name of the index with the PatternOps operator
 // class of column of table, the name Django gives it with the suffix "_like".
 func LikeIndexName(d Dialect, table, column string) string {
-	return CreateIndexName(table, []string{column}, "_like", maxNameLength(d))
+	return CreateIndexName(table, []string{column}, "_like", MaxNameLength(d))
 }
 
 // DeterministicCollation reports whether the PostgreSQL collation is
@@ -59,7 +59,7 @@ func DeterministicCollation(ctx context.Context, q interface {
 // model-level Meta.Indexes, and Meta.UniqueTogether constraints.
 func (db *DB) createTableExtras(ctx context.Context, m *Model) error {
 	d := db.dialect
-	maxLen := maxNameLength(d)
+	maxLen := MaxNameLength(d)
 	table := m.Table()
 
 	for _, f := range m.LocalFields() {

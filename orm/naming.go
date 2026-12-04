@@ -6,24 +6,43 @@ import (
 	"strings"
 )
 
-// maxNameLength returns the maximum identifier length for dialect d, matching
-// Django's backend limits: 63 for PostgreSQL, 200 elsewhere.
-func maxNameLength(d Dialect) int {
+// MaxNameLength returns the longest identifier that the names of indexes
+// and constraints of dialect d get: 63 for PostgreSQL, Django's
+// max_name_length, and 200 elsewhere, the fallback of Django's index names.
+func MaxNameLength(d Dialect) int {
 	if d.Name() == "postgres" {
 		return 63
 	}
 	return 200
 }
 
-// namesDigest returns the first length hex digits of the MD5 of the
-// concatenated args (Django's names_digest). MD5 is used solely to match
-// Django's deterministic identifier shortening.
-func namesDigest(length int, args ...string) string {
+// NamesDigest returns the first length hex digits of the MD5 of the
+// concatenated args, Django's names_digest. MD5 only makes the shortened
+// names repeatable and equal to Django's; nothing relies on it for security.
+func NamesDigest(length int, args ...string) string {
 	h := md5.New()
 	for _, a := range args {
 		h.Write([]byte(a))
 	}
 	return hex.EncodeToString(h.Sum(nil))[:length]
+}
+
+// TruncateName shortens an SQL identifier longer than length to a
+// repeatable name of length bytes: its start and a digest of hashLen hex
+// digits, Django's truncate_name. Of a name that a namespace qualifies,
+// such as `user"."table`, only the table part is shortened. A length of
+// zero or less leaves the identifier as it is, Django's None. Django's
+// hash_len defaults to 4.
+func TruncateName(identifier string, length, hashLen int) string {
+	namespace, name := SplitIdentifier(identifier)
+	if length <= 0 || len(name) <= length {
+		return identifier
+	}
+	prefix := ""
+	if namespace != "" {
+		prefix = namespace + `"."`
+	}
+	return prefix + name[:length-hashLen] + NamesDigest(hashLen, name)
 }
 
 // truncate cuts s to at most n bytes.
@@ -43,7 +62,7 @@ func CreateIndexName(table string, columns []string, suffix string, maxLen int) 
 	args := make([]string, 0, len(columns)+1)
 	args = append(args, table)
 	args = append(args, columns...)
-	hashPart := namesDigest(8, args...) + suffix
+	hashPart := NamesDigest(8, args...) + suffix
 	joined := strings.Join(columns, "_")
 	name := table + "_" + joined + "_" + hashPart
 	if len(name) <= maxLen {
@@ -94,7 +113,7 @@ func IndexName(table string, columns []string) string {
 	args = append(args, table)
 	args = append(args, columns...)
 	args = append(args, "idx")
-	digest := namesDigest(6, args...)
+	digest := NamesDigest(6, args...)
 	name := truncate(table, 11) + "_" + truncate(first, 7) + "_" + digest + "_idx"
 	if name[0] == '_' || (name[0] >= '0' && name[0] <= '9') {
 		name = "D" + name[1:]

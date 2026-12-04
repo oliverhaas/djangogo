@@ -213,14 +213,27 @@ func iterateRows[R any](ctx context.Context, q *query, query string, args []any,
 	if hold {
 		declare += "WITH HOLD "
 	}
-	// The hooks see the query once, as Django's capture sees the one
+	// The wrappers and hooks see the query once, as Django's see the one
 	// execute of a cursor and none of its fetches.
-	q.db.notify(ctx, query, args)
-	if _, err := conn.ExecContext(ctx, declare+"FOR "+query, args...); err != nil {
-		yield(zero, fmt.Errorf("orm: query %s: %w", q.model.Name(), q.db.classify(err)))
+	declared := false
+	err = q.db.execute(ctx, Execution{SQL: query, Args: args, DB: q.db}, func(ctx context.Context, x Execution) error {
+		q.db.notify(ctx, x.SQL, x.Args)
+		if _, err := conn.ExecContext(ctx, declare+"FOR "+x.SQL, x.Args...); err != nil {
+			return q.db.classify(err)
+		}
+		declared = true
+		return nil
+	})
+	if declared {
+		defer func() { _, _ = conn.ExecContext(context.WithoutCancel(ctx), "CLOSE "+name) }()
+	}
+	if err == nil && !declared {
+		err = ErrExecutionSkipped
+	}
+	if err != nil {
+		yield(zero, fmt.Errorf("orm: query %s: %w", q.model.Name(), err))
 		return
 	}
-	defer func() { _, _ = conn.ExecContext(context.WithoutCancel(ctx), "CLOSE "+name) }()
 	fetch := fmt.Sprintf("FETCH FORWARD %d FROM %s", size, name)
 	for {
 		chunk, err := readRows(ctx, q, conn, fetch, nil, scan)
