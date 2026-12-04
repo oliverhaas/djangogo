@@ -229,9 +229,8 @@ func TestServerSideCursorValuesList(t *testing.T) {
 	})
 }
 
-// No Go counterpart: tests/backends/postgresql/test_server_side_cursors.py::ServerSideCursorsPostgres.test_values_list_flat
-// and test_values_list_fields_not_equal_to_names (ValuesList has no flat
-// iterator and takes no expressions).
+// No Go counterpart: tests/backends/postgresql/test_server_side_cursors.py::ServerSideCursorsPostgres.test_values_list_flat: ValuesList has no flat iterator.
+// No Go counterpart: tests/backends/postgresql/test_server_side_cursors.py::ServerSideCursorsPostgres.test_values_list_fields_not_equal_to_names: ValuesList takes no expressions.
 
 // Ported from Django: tests/backends/postgresql/test_server_side_cursors.py::ServerSideCursorsPostgres.test_server_side_cursor_many_cursors
 func TestServerSideCursorManyCursors(t *testing.T) {
