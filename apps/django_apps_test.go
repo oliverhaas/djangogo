@@ -419,46 +419,55 @@ func TestModelClash(t *testing.T) {
 	}
 }
 
-// No Go counterpart: tests/apps/tests.py::AppsTests.test_singleton_main: a
-// registry is a value, and a program holds as many as it builds.
-// No Go counterpart: tests/apps/tests.py::AppsTests.test_not_an_app_config,
-// test_no_such_app_config, test_no_such_app_config_with_choices,
-// test_no_config_app, test_one_config_app, test_two_configs_app,
-// test_two_default_configs_app, test_two_configs_one_default_app and
-// test_import_exception_is_not_masked: they find the AppConfig class in the
-// module of a dotted path; an installed app here is a Go value.
-// No Go counterpart: tests/apps/tests.py::AppsTests.test_clear_cache: the
-// registry builds no caches from imported modules, so there is nothing to
-// clear.
-// No Go counterpart: tests/apps/tests.py::AppsTests.test_models_not_loaded and
-// test_get_containing_app_config_apps_not_ready: the models are registered
-// explicitly before use, not imported while the registry populates, and there
-// are no modules to map to an app.
-// No Go counterpart: tests/apps/tests.py::AppsTests.test_lazy_model_operation:
-// a relation names its target by a label that Registry.Resolve resolves once
-// all models are registered; there are no pending operations to run.
-// No Go counterpart: tests/apps/tests.py::AppConfigTests.test_path_set_explicitly,
-// test_explicit_path_overrides, test_dunder_path,
-// test_no_dunder_path_fallback_to_dunder_file,
-// test_empty_dunder_path_fallback_to_dunder_file,
-// test_multiple_dunder_path_fallback_to_dunder_file,
-// test_no_dunder_path_or_dunder_file, test_empty_dunder_path_no_dunder_file,
-// test_multiple_dunder_path_no_dunder_file and
-// test_duplicate_dunder_path_no_dunder_file, and
-// NamespacePackageAppTests.test_single_path, test_multiple_paths and
-// test_multiple_paths_explicit_path: an app has no filesystem path; its
-// templates and static files are embedded file systems.
-// No Go counterpart: tests/apps/tests.py::AppConfigTests.test_app_default_auto_field
-// and test_default_auto_field_setting: a model declares its primary key as a
-// field of its struct, whose Go type picks the auto field; nothing is
-// created automatically.
-// No Go counterpart: tests/apps/tests.py::QueryPerformingAppTests.test_query_default_database_using_model,
-// test_query_other_database_using_model,
-// test_query_default_database_using_cursor,
-// test_query_other_database_using_cursor,
-// test_query_many_default_database_using_cursor,
-// test_query_many_other_database_using_cursor,
-// test_query_default_database_using_stored_procedure and
-// test_query_other_database_using_stored_procedure: Django warns of queries in
-// AppConfig.ready because the test database is not set up yet while the apps
-// load; a Ready hook here runs after the databases are open.
+// No Go counterpart: tests/apps/tests.py::AppsTests.test_singleton_main: a registry is a value, and a program holds as many as it builds.
+// No Go counterpart: tests/apps/tests.py::AppsTests.test_clear_cache: the registry builds no caches from imported modules, so there is nothing to clear.
+// No Go counterpart: tests/apps/tests.py::AppsTests.test_models_not_loaded: the models are registered explicitly before use, not imported while the registry populates.
+// No Go counterpart: tests/apps/tests.py::AppsTests.test_lazy_model_operation: a relation names its target by a label that Registry.Resolve resolves once all models are registered; there are no pending operations to run.
+//
+// The tests below find the AppConfig class in the module of a dotted path,
+// which is Python import machinery; an installed app here is a Go value.
+//
+// No Go counterpart: tests/apps/tests.py::AppsTests.test_not_an_app_config: import machinery (the class at a dotted path).
+// No Go counterpart: tests/apps/tests.py::AppsTests.test_no_such_app_config: import machinery (a module without the named class).
+// No Go counterpart: tests/apps/tests.py::AppsTests.test_no_such_app_config_with_choices: import machinery (the AppConfig classes of a module).
+// No Go counterpart: tests/apps/tests.py::AppsTests.test_no_config_app: import machinery (the default AppConfig of a module).
+// No Go counterpart: tests/apps/tests.py::AppsTests.test_one_config_app: import machinery (the one AppConfig of a module).
+// No Go counterpart: tests/apps/tests.py::AppsTests.test_two_configs_app: import machinery (two AppConfig classes in a module).
+// No Go counterpart: tests/apps/tests.py::AppsTests.test_two_default_configs_app: import machinery (two AppConfig classes marked default).
+// No Go counterpart: tests/apps/tests.py::AppsTests.test_two_configs_one_default_app: import machinery (the AppConfig class marked default).
+// No Go counterpart: tests/apps/tests.py::AppsTests.test_import_exception_is_not_masked: import machinery (an ImportError inside the apps module).
+// No Go counterpart: tests/apps/tests.py::AppsTests.test_get_containing_app_config_apps_not_ready: get_containing_app_config maps a Python module to its app; there are no modules.
+//
+// The tests below set the filesystem path of an app from its module; an app
+// here has no path, its templates and static files are embedded file systems.
+//
+// No Go counterpart: tests/apps/tests.py::AppConfigTests.test_path_set_explicitly: no app path.
+// No Go counterpart: tests/apps/tests.py::AppConfigTests.test_explicit_path_overrides: no app path.
+// No Go counterpart: tests/apps/tests.py::AppConfigTests.test_dunder_path: no app path (__path__).
+// No Go counterpart: tests/apps/tests.py::AppConfigTests.test_no_dunder_path_fallback_to_dunder_file: no app path (__file__).
+// No Go counterpart: tests/apps/tests.py::AppConfigTests.test_empty_dunder_path_fallback_to_dunder_file: no app path (__file__).
+// No Go counterpart: tests/apps/tests.py::AppConfigTests.test_multiple_dunder_path_fallback_to_dunder_file: no app path (__file__).
+// No Go counterpart: tests/apps/tests.py::AppConfigTests.test_no_dunder_path_or_dunder_file: no app path.
+// No Go counterpart: tests/apps/tests.py::AppConfigTests.test_empty_dunder_path_no_dunder_file: no app path.
+// No Go counterpart: tests/apps/tests.py::AppConfigTests.test_multiple_dunder_path_no_dunder_file: no app path.
+// No Go counterpart: tests/apps/tests.py::AppConfigTests.test_duplicate_dunder_path_no_dunder_file: no app path.
+// No Go counterpart: tests/apps/tests.py::NamespacePackageAppTests.test_single_path: namespace packages are Python import machinery.
+// No Go counterpart: tests/apps/tests.py::NamespacePackageAppTests.test_multiple_paths: namespace packages are Python import machinery.
+// No Go counterpart: tests/apps/tests.py::NamespacePackageAppTests.test_multiple_paths_explicit_path: namespace packages are Python import machinery.
+//
+// No Go counterpart: tests/apps/tests.py::AppConfigTests.test_repr: the repr of Django's AppConfig class; a Config here is a type of the app, which formats itself.
+// No Go counterpart: tests/apps/tests.py::AppConfigTests.test_app_default_auto_field: a model declares its primary key as a field of its struct, whose Go type picks the auto field; there is no default_auto_field.
+// No Go counterpart: tests/apps/tests.py::AppConfigTests.test_default_auto_field_setting: a model declares its primary key as a field of its struct; DEFAULT_AUTO_FIELD has nothing to choose.
+//
+// The tests below check Django's warning about queries in AppConfig.ready,
+// given because the test database is not set up while the apps load; a
+// Ready hook here runs after the databases are open.
+//
+// No Go counterpart: tests/apps/tests.py::QueryPerformingAppTests.test_query_default_database_using_model: no queries during app loading.
+// No Go counterpart: tests/apps/tests.py::QueryPerformingAppTests.test_query_other_database_using_model: no queries during app loading.
+// No Go counterpart: tests/apps/tests.py::QueryPerformingAppTests.test_query_default_database_using_cursor: no queries during app loading.
+// No Go counterpart: tests/apps/tests.py::QueryPerformingAppTests.test_query_other_database_using_cursor: no queries during app loading.
+// No Go counterpart: tests/apps/tests.py::QueryPerformingAppTests.test_query_many_default_database_using_cursor: no queries during app loading.
+// No Go counterpart: tests/apps/tests.py::QueryPerformingAppTests.test_query_many_other_database_using_cursor: no queries during app loading.
+// No Go counterpart: tests/apps/tests.py::QueryPerformingAppTests.test_query_default_database_using_stored_procedure: no queries during app loading.
+// No Go counterpart: tests/apps/tests.py::QueryPerformingAppTests.test_query_other_database_using_stored_procedure: no queries during app loading.
