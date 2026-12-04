@@ -10,6 +10,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/oliverhaas/djangogo/templates"
 )
 
 // TB is the part of testing.TB the assertions use. *testing.T and *testing.B
@@ -121,6 +123,20 @@ func AssertErrorIs(t TB, err, target error) {
 	t.Helper()
 	if !errors.Is(err, target) {
 		t.Errorf("got error %v, want %v", err, target)
+	}
+}
+
+// AssertErrorContains asserts that err is not nil and that its message
+// contains msg, the counterpart of Django's assertRaisesMessage for a
+// function that returns its error. msg is plain text, not a pattern.
+func AssertErrorContains(t TB, err error, msg string) {
+	t.Helper()
+	if err == nil {
+		t.Errorf("no error returned, want one containing %s", pyRepr(msg))
+		return
+	}
+	if !strings.Contains(err.Error(), msg) {
+		t.Errorf("%s not found in %s", pyRepr(msg), pyRepr(err.Error()))
 	}
 }
 
@@ -344,11 +360,66 @@ func normalizeURL(raw string) string {
 
 // AssertTemplateUsed asserts that the template with the given name was rendered
 // while serving the response (Django's assertTemplateUsed). With Count it must
-// have been rendered exactly that many times. MsgPrefix also applies.
+// have been rendered exactly that many times. MsgPrefix also applies. resp
+// must come from a Client, which records the templates; AssertTemplateUsedIn
+// checks the renders of a block of code instead.
 func AssertTemplateUsed(t TB, resp *Response, name string, opts ...AssertOption) {
 	t.Helper()
-	c := newAssertConfig(0, opts)
-	names := resp.TemplateNames()
+	checkClientResponse(t, resp, "AssertTemplateUsed")
+	assertTemplateUsed(t, resp.TemplateNames(), name, newAssertConfig(0, opts))
+}
+
+// AssertTemplateUsedIn asserts that engine renders the template with the given
+// name while fn runs, Django's assertTemplateUsed used as a context manager.
+// It sees the renders of Render, RenderTo and RenderRequest, with the
+// templates they extend and include. A template given as a string has no name
+// and does not count. A partial counts under its full name, such as
+// "page.html#card". Count and MsgPrefix apply as for AssertTemplateUsed. When
+// fn panics the panic goes on and nothing is checked, as Django skips the
+// check when the block raises.
+func AssertTemplateUsedIn(t TB, engine *templates.Engine, name string, fn func(), opts ...AssertOption) {
+	t.Helper()
+	assertTemplateUsed(t, renderedNames(engine, fn), name, newAssertConfig(0, opts))
+}
+
+// AssertTemplateNotUsedIn asserts that engine does not render the template
+// with the given name while fn runs, Django's assertTemplateNotUsed used as a
+// context manager. See AssertTemplateUsedIn for what counts as a render.
+// MsgPrefix is the only option that applies.
+func AssertTemplateNotUsedIn(t TB, engine *templates.Engine, name string, fn func(), opts ...AssertOption) {
+	t.Helper()
+	assertTemplateNotUsed(t, renderedNames(engine, fn), name, newAssertConfig(0, opts))
+}
+
+// renderedNames runs fn and returns the names of the templates engine
+// rendered meanwhile, in render order.
+func renderedNames(engine *templates.Engine, fn func()) []string {
+	rec := &templates.Recorder{}
+	stop := engine.Record(rec)
+	defer stop()
+	fn()
+	rendered := rec.Rendered()
+	names := make([]string, len(rendered))
+	for i, r := range rendered {
+		names[i] = r.Name
+	}
+	return names
+}
+
+// checkClientResponse stops the test when resp was not returned by a Client,
+// so it has no record of the templates. The assertion would otherwise report
+// that no template was used.
+func checkClientResponse(t TB, resp *Response, assertion string) {
+	t.Helper()
+	if resp.client == nil {
+		t.Fatalf("%s() is only usable on responses fetched using the djangotest Client.", assertion)
+	}
+}
+
+// assertTemplateUsed checks that name is among the rendered names, the
+// common part of AssertTemplateUsed and AssertTemplateUsedIn.
+func assertTemplateUsed(t TB, names []string, name string, c *assertConfig) {
+	t.Helper()
 	if len(names) == 0 {
 		t.Errorf("%sNo templates used to render the response", c.msgPrefix)
 		return
@@ -370,11 +441,18 @@ func AssertTemplateUsed(t TB, resp *Response, name string, opts ...AssertOption)
 
 // AssertTemplateNotUsed asserts that the template with the given name was not
 // rendered while serving the response (Django's assertTemplateNotUsed).
-// MsgPrefix is the only option that applies.
+// MsgPrefix is the only option that applies. resp must come from a Client.
 func AssertTemplateNotUsed(t TB, resp *Response, name string, opts ...AssertOption) {
 	t.Helper()
-	c := newAssertConfig(0, opts)
-	for _, n := range resp.TemplateNames() {
+	checkClientResponse(t, resp, "AssertTemplateNotUsed")
+	assertTemplateNotUsed(t, resp.TemplateNames(), name, newAssertConfig(0, opts))
+}
+
+// assertTemplateNotUsed checks that name is not among the rendered names,
+// the common part of AssertTemplateNotUsed and AssertTemplateNotUsedIn.
+func assertTemplateNotUsed(t TB, names []string, name string, c *assertConfig) {
+	t.Helper()
+	for _, n := range names {
 		if n == name {
 			t.Errorf("%sTemplate '%s' was used unexpectedly in rendering the response", c.msgPrefix, name)
 			return

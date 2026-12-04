@@ -26,7 +26,8 @@ func (e *Engine) AddContextProcessor(processors ...ContextProcessor) {
 // the context passed to Django's render() overrides processor output. When the
 // request context carries a Recorder (see WithRecorder), the render is
 // recorded with its template name and final context, followed by the
-// templates it extends and the ones it includes.
+// templates it extends and the ones it includes. So is every render while a
+// Recorder of Engine.Record listens.
 func (e *Engine) RenderRequest(r *http.Request, name string, data map[string]any) (string, error) {
 	if r == nil {
 		return "", fmt.Errorf("templates: RenderRequest %q: request must not be nil", name)
@@ -36,21 +37,14 @@ func (e *Engine) RenderRequest(r *http.Request, name string, data map[string]any
 		maps.Copy(merged, p(r))
 	}
 	maps.Copy(merged, data)
-	rec, recording := RecorderFromContext(r.Context())
-	st := &renderState{request: r, recording: recording}
+	rec, _ := RecorderFromContext(r.Context())
+	recs := e.recorders(rec)
+	st := &renderState{request: r, recording: len(recs) > 0}
 	out, err := e.render(name, merged, st)
 	if err != nil {
 		return "", err
 	}
-	if recording {
-		rec.record(Rendered{Name: name, Context: merged})
-		for _, parent := range e.loader.chain(name) {
-			rec.record(Rendered{Name: parent, Context: merged})
-		}
-		for _, inc := range st.included {
-			rec.record(inc)
-		}
-	}
+	e.recordRender(recs, name, merged, st)
 	return out, nil
 }
 

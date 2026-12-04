@@ -467,6 +467,34 @@ func (db *DB) OnCommitRobust(ctx context.Context, fn func(ctx context.Context) e
 	return db.onCommit(ctx, fn, true)
 }
 
+// OnCommitCallback is a callback that waits for the commit of a transaction,
+// as PendingOnCommit returns it.
+type OnCommitCallback struct {
+	// Func is the callback given to OnCommit or OnCommitRobust.
+	Func func(ctx context.Context) error
+	// Robust is set for a callback of OnCommitRobust.
+	Robust bool
+}
+
+// PendingOnCommit returns the callbacks that wait for the commit of the
+// transaction of ctx, in the order of registration, Django's
+// connection.run_on_commit. A callback that the rollback of a nested Atomic
+// block dropped is not among them. Outside a transaction it returns nil.
+// djangotest.CaptureOnCommitCallbacks reads it.
+func (db *DB) PendingOnCommit(ctx context.Context) []OnCommitCallback {
+	st := db.txState(ctx)
+	if st == nil {
+		return nil
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	out := make([]OnCommitCallback, len(st.hooks))
+	for i, h := range st.hooks {
+		out[i] = OnCommitCallback{Func: h.fn, Robust: h.robust}
+	}
+	return out
+}
+
 // onCommit registers fn on the transaction of db bound to ctx, or runs it at
 // once outside a transaction.
 func (db *DB) onCommit(ctx context.Context, fn func(ctx context.Context) error, robust bool) error {

@@ -18,7 +18,9 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
+	"sync"
 
 	"github.com/flosch/pongo2/v6"
 )
@@ -32,6 +34,11 @@ type Engine struct {
 	resolver   Resolver
 	processors []ContextProcessor
 	models     ModelLookup
+
+	// listeners holds the Recorders of Record. Tests add and remove them
+	// while the engine renders, hence the lock.
+	listenMu  sync.Mutex
+	listeners []*Recorder
 }
 
 // stateContextKey is the context key under which a render carries its
@@ -270,7 +277,67 @@ func (e *Engine) loadFirst(names []string) (string, *pongo2.Template, error) {
 
 // Render renders the named template with ctx and returns the output.
 func (e *Engine) Render(name string, ctx map[string]any) (string, error) {
-	return e.render(name, ctx, nil)
+	recs := e.recorders(nil)
+	st := &renderState{recording: len(recs) > 0}
+	out, err := e.render(name, ctx, st)
+	if err == nil {
+		e.recordRender(recs, name, ctx, st)
+	}
+	return out, err
+}
+
+// Record makes rec observe every render of a named template on the engine,
+// through Render, RenderTo or RenderRequest, until stop is called. It is the
+// counterpart of a listener of Django's template_rendered signal and the hook
+// behind djangotest.AssertTemplateUsedIn. A render records the template, the
+// templates it extends and the ones it includes, as RenderRequest does for
+// the Recorder of the request. A template given as a string has no name and
+// is not recorded, as in Django. Calling stop again does nothing.
+func (e *Engine) Record(rec *Recorder) (stop func()) {
+	e.listenMu.Lock()
+	e.listeners = append(e.listeners, rec)
+	e.listenMu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			e.listenMu.Lock()
+			defer e.listenMu.Unlock()
+			if i := slices.Index(e.listeners, rec); i >= 0 {
+				e.listeners = slices.Delete(slices.Clone(e.listeners), i, i+1)
+			}
+		})
+	}
+}
+
+// recorders returns the Recorders a render reports to: the ones of Record,
+// and rec unless it is nil.
+func (e *Engine) recorders(rec *Recorder) []*Recorder {
+	e.listenMu.Lock()
+	out := slices.Clone(e.listeners)
+	e.listenMu.Unlock()
+	if rec != nil {
+		out = append(out, rec)
+	}
+	return out
+}
+
+// recordRender reports the render of name with ctx to recs: the template
+// itself, then the templates it extends, nearest first, then the ones it
+// included.
+func (e *Engine) recordRender(recs []*Recorder, name string, ctx map[string]any, st *renderState) {
+	if len(recs) == 0 {
+		return
+	}
+	all := []Rendered{{Name: name, Context: ctx}}
+	for _, parent := range e.loader.chain(name) {
+		all = append(all, Rendered{Name: parent, Context: ctx})
+	}
+	all = append(all, st.included...)
+	for _, rec := range recs {
+		for _, r := range all {
+			rec.record(r)
+		}
+	}
 }
 
 // render renders the named template with the given render state.
@@ -300,11 +367,16 @@ func (e *Engine) RenderTo(w io.Writer, name string, ctx map[string]any) error {
 	if err != nil {
 		return err
 	}
+	recs := e.recorders(nil)
+	st := &renderState{current: name, recording: len(recs) > 0}
 	err = guard(fmt.Sprintf("render %q", name), func() error {
-		return tpl.ExecuteWriter(e.context(ctx, &renderState{current: name}), w)
+		return tpl.ExecuteWriter(e.context(ctx, st), w)
 	})
 	if err != nil && !errors.Is(err, errPanic) {
 		err = fmt.Errorf("templates: render %q: %w", name, wrapPongo(err))
+	}
+	if err == nil {
+		e.recordRender(recs, name, ctx, st)
 	}
 	return err
 }
