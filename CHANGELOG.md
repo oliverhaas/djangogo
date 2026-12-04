@@ -2967,6 +2967,8 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - `{% querystring %}` keeps every value of a repeated parameter and drops
   the `None` items of a list.
 - `{% ifchanged %}` keeps a separate state in each `{% include %}`.
+- The `djangotest.Client` drops the body of a response to a HEAD request
+  and of a 1xx, 204 or 304 response, as Django's test client does.
 - `pluralize` treats an `orm.Decimal` as a number, `floatformat` returns a
   value with more than 200 digits unchanged, and `wordwrap` runs in linear
   time.

@@ -303,6 +303,8 @@ func exchange(t *testing.T, liveServerURL string, raws ...string) []srvResponse 
 			t.Errorf("read the body of %q: %v", raw, err)
 			return out
 		}
+		// http.ReadResponse turns "Connection: close" into resp.Close and
+		// drops the header.
 		out = append(out, srvResponse{
 			status:        resp.StatusCode,
 			body:          string(b),
@@ -364,7 +366,7 @@ func TestLiveServerClosesConnectionWithoutContentLength(t *testing.T) {
 	if r := got[0]; r.willClose || r.body != "Iamastream" || r.status != http.StatusOK || r.connection != "" {
 		t.Errorf("keep-alive response = %+v, want 200 \"Iamastream\" on an open connection", r)
 	}
-	if r := got[1]; !r.willClose || r.body != "Iamastream" || r.status != http.StatusOK || r.connection != "close" {
+	if r := got[1]; !r.willClose || r.body != "Iamastream" || r.status != http.StatusOK {
 		t.Errorf("close response = %+v, want 200 \"Iamastream\" and Connection: close", r)
 	}
 }
@@ -385,7 +387,7 @@ func TestLiveServerKeepAliveOnConnectionWithContentLength(t *testing.T) {
 	if r := got[0]; r.willClose || r.body != "example view" || r.status != http.StatusOK || r.connection != "" {
 		t.Errorf("keep-alive response = %+v, want 200 \"example view\" without a Connection header", r)
 	}
-	if r := got[1]; !r.willClose || r.body != "example view" || r.status != http.StatusOK || r.connection != "close" {
+	if r := got[1]; !r.willClose || r.body != "example view" || r.status != http.StatusOK {
 		t.Errorf("close response = %+v, want 200 \"example view\" and Connection: close", r)
 	}
 }
