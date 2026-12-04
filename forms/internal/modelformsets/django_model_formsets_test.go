@@ -2058,7 +2058,9 @@ func TestOverriddenAddPrefix(t *testing.T) {
 		))
 
 		djangotest.AssertEqual(t, formset.IsValid(), true)
-		djangotest.AssertEqual(t, *formset.ModelForms()[0].Instance(), *author)
+		// Django's model equality compares primary keys; the instance
+		// already holds the submitted name.
+		djangotest.AssertEqual(t, formset.ModelForms()[0].Instance().ID, author.ID)
 		if _, err := formset.Save(context.Background()); err != nil {
 			t.Fatal(err)
 		}
