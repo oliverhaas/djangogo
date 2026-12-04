@@ -53,6 +53,35 @@ func TestDjangoNeverCacheDecoratorExpiresNotOverridden(t *testing.T) {
 	djangotest.AssertEqual(t, rec.Header().Get("Expires"), "tomorrow")
 }
 
+// methodView is a view type with a view method, Django's MyClass.
+type methodView struct{}
+
+// AView answers an empty 200 response.
+func (methodView) AView(http.ResponseWriter, *http.Request) {}
+
+// Ported from Django: tests/decorators/test_cache.py::CacheControlDecoratorTest.test_cache_control_decorator_http_request_proxy
+//
+// Go: a method value is a view of the same type as a function, so
+// CacheControl wraps it without Django's method_decorator, and there is no
+// request proxy to pass.
+func TestDjangoCacheControlDecoratorHTTPRequestProxy(t *testing.T) {
+	rec := serve(httpcache.CacheControl("a=b")(http.HandlerFunc(methodView{}.AView)))
+	djangotest.AssertEqual(t, rec.Header().Get("Cache-Control"), "a=b")
+}
+
+// Ported from Django: tests/decorators/test_cache.py::NeverCacheDecoratorTest.test_never_cache_decorator_http_request_proxy
+//
+// Go: as for CacheControl, NeverCache wraps a method value as it is.
+func TestDjangoNeverCacheDecoratorHTTPRequestProxy(t *testing.T) {
+	rec := serve(httpcache.NeverCache(http.HandlerFunc(methodView{}.AView)))
+	djangotest.AssertEqual(t, rec.Header().Get("Cache-Control") != "", true)
+	djangotest.AssertEqual(t, rec.Header().Get("Expires") != "", true)
+}
+
+// No Go counterpart: tests/decorators/test_cache.py::CacheControlDecoratorTest.test_cache_control_decorator_http_request: CacheControl takes an http.Handler, so the compiler rejects a method that is decorated as a function; there is no runtime TypeError to raise
+// No Go counterpart: tests/decorators/test_cache.py::NeverCacheDecoratorTest.test_never_cache_decorator_http_request: same reason
+// No Go counterpart: tests/decorators/test_cache.py::CachePageDecoratorTest.test_cache_page: cache_page needs a cache backend, which is out of scope
+
 // TestNeverCacheBeforeBody covers a view that writes its body: the headers
 // are added before the header is sent, and a header the view set before is
 // kept.
@@ -102,3 +131,29 @@ func TestDjangoConditionalPageDecoratorSuccessful(t *testing.T) {
 	djangotest.AssertEqual(t, rec.Code, http.StatusOK)
 	djangotest.AssertEqual(t, rec.Header().Get("ETag") != "", true)
 }
+
+// Async views are out of scope: a Go handler is never a coroutine function,
+// and a goroutine serves each request.
+//
+// No Go counterpart: tests/decorators/test_cache.py::CacheControlDecoratorTest.test_wrapped_sync_function_is_not_coroutine_function: see above
+// No Go counterpart: tests/decorators/test_cache.py::CacheControlDecoratorTest.test_wrapped_async_function_is_coroutine_function: async
+// No Go counterpart: tests/decorators/test_cache.py::CacheControlDecoratorTest.test_cache_control_decorator_http_request_async_view: async
+// No Go counterpart: tests/decorators/test_cache.py::CacheControlDecoratorTest.test_cache_control_empty_decorator_async_view: async
+// No Go counterpart: tests/decorators/test_cache.py::CacheControlDecoratorTest.test_cache_control_full_decorator_async_view: async
+// No Go counterpart: tests/decorators/test_cache.py::NeverCacheDecoratorTest.test_wrapped_sync_function_is_not_coroutine_function: see above
+// No Go counterpart: tests/decorators/test_cache.py::NeverCacheDecoratorTest.test_wrapped_async_function_is_coroutine_function: async
+// No Go counterpart: tests/decorators/test_cache.py::NeverCacheDecoratorTest.test_never_cache_decorator_headers_async_view: async
+// No Go counterpart: tests/decorators/test_cache.py::NeverCacheDecoratorTest.test_never_cache_decorator_expires_not_overridden_async_view: async
+// No Go counterpart: tests/decorators/test_cache.py::NeverCacheDecoratorTest.test_never_cache_decorator_http_request_async_view: async
+// No Go counterpart: tests/decorators/test_vary.py::VaryOnHeadersTests.test_wrapped_sync_function_is_not_coroutine_function: see above
+// No Go counterpart: tests/decorators/test_vary.py::VaryOnHeadersTests.test_wrapped_async_function_is_coroutine_function: async
+// No Go counterpart: tests/decorators/test_vary.py::VaryOnHeadersTests.test_vary_on_headers_decorator_async_view: async
+// No Go counterpart: tests/decorators/test_vary.py::VaryOnCookieTests.test_wrapped_sync_function_is_not_coroutine_function: see above
+// No Go counterpart: tests/decorators/test_vary.py::VaryOnCookieTests.test_wrapped_async_function_is_coroutine_function: async
+// No Go counterpart: tests/decorators/test_vary.py::VaryOnCookieTests.test_vary_on_cookie_decorator_async_view: async
+// No Go counterpart: tests/decorators/test_http.py::ConditionDecoratorTest.test_wrapped_sync_function_is_not_coroutine_function: see above
+// No Go counterpart: tests/decorators/test_http.py::ConditionDecoratorTest.test_wrapped_async_function_is_coroutine_function: async
+// No Go counterpart: tests/decorators/test_http.py::ConditionDecoratorTest.test_condition_decorator_async_view: async
+// No Go counterpart: tests/decorators/test_http.py::ConditionalPageTests.test_wrapped_sync_function_is_not_coroutine_function: see above
+// No Go counterpart: tests/decorators/test_http.py::ConditionalPageTests.test_wrapped_async_function_is_coroutine_function: async
+// No Go counterpart: tests/decorators/test_http.py::ConditionalPageTests.test_conditional_page_decorator_successful_async_view: async

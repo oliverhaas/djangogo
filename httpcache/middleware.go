@@ -28,7 +28,7 @@ import (
 // from it is wrong.
 func ConditionalGet() func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		return &decorated{view: next, serve: func(w http.ResponseWriter, r *http.Request) {
 			if r.Method != http.MethodGet {
 				next.ServeHTTP(w, r)
 				return
@@ -36,7 +36,7 @@ func ConditionalGet() func(http.Handler) http.Handler {
 			cw := &conditionalWriter{ResponseWriter: w, r: r, outer: w.Header().Clone()}
 			next.ServeHTTP(cw, r)
 			cw.finish()
-		})
+		}}
 	}
 }
 

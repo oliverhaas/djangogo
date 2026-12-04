@@ -58,6 +58,19 @@ func TestXFrameOptionsDecoratorKeepsHeader(t *testing.T) {
 	djangotest.AssertSequenceEqual(t, xframeHeaders(t, view), []string{"SAMEORIGIN"})
 }
 
+// Async views are out of scope: a Go handler is never a coroutine function,
+// and a goroutine serves each request.
+//
+// No Go counterpart: tests/decorators/test_clickjacking.py::XFrameOptionsDenyTests.test_wrapped_sync_function_is_not_coroutine_function: see above
+// No Go counterpart: tests/decorators/test_clickjacking.py::XFrameOptionsDenyTests.test_wrapped_async_function_is_coroutine_function: async
+// No Go counterpart: tests/decorators/test_clickjacking.py::XFrameOptionsDenyTests.test_decorator_sets_x_frame_options_to_deny_async_view: async
+// No Go counterpart: tests/decorators/test_clickjacking.py::XFrameOptionsSameoriginTests.test_wrapped_sync_function_is_not_coroutine_function: see above
+// No Go counterpart: tests/decorators/test_clickjacking.py::XFrameOptionsSameoriginTests.test_wrapped_async_function_is_coroutine_function: async
+// No Go counterpart: tests/decorators/test_clickjacking.py::XFrameOptionsSameoriginTests.test_decorator_sets_x_frame_options_to_sameorigin_async_view: async
+// No Go counterpart: tests/decorators/test_clickjacking.py::XFrameOptionsExemptTests.test_wrapped_sync_function_is_not_coroutine_function: see above
+// No Go counterpart: tests/decorators/test_clickjacking.py::XFrameOptionsExemptTests.test_wrapped_async_function_is_coroutine_function: async
+// No Go counterpart: tests/decorators/test_clickjacking.py::XFrameOptionsExemptTests.test_exempt_decorator_async_view: async
+
 // Go: gzip_page is GZip around one handler.
 //
 // Ported from Django: tests/decorators/test_gzip.py::GzipPageTests.test_gzip_page_decorator

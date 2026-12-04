@@ -33,4 +33,9 @@
 // A decorator that changes the response headers, such as NeverCache, does it
 // right before the header is sent, which is the moment Django's decorators
 // see the response. A header the view sets is there by then.
+//
+// The handler a decorator returns has an Unwrap() http.Handler method that
+// returns the view, as functools.wraps keeps the name and the attributes of
+// a Django view: urls.ResolverMatch.FuncPath names the view under the
+// decorator, and a mark under it, such as csrf.Exempt, is still found.
 package httpcache

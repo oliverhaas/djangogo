@@ -32,9 +32,9 @@ type sensitivePost struct {
 // password pages hide every value.
 func SensitivePostParameters(names ...string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		return &decorated{view: next, serve: func(w http.ResponseWriter, r *http.Request) {
 			next.ServeHTTP(w, MarkSensitivePost(r, names...))
-		})
+		}}
 	}
 }
 

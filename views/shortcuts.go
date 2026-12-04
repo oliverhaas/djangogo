@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/oliverhaas/djangogo/internal/reqlog"
@@ -75,17 +76,30 @@ func NotAllowed(w http.ResponseWriter, r *http.Request, permitted ...string) {
 // 405 with an Allow header otherwise, Django's require_http_methods decorator.
 func RequireMethods(methods ...string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			for _, m := range methods {
-				if r.Method == m {
-					next.ServeHTTP(w, r)
-					return
-				}
-			}
-			NotAllowed(w, r, methods...)
-		})
+		return &methodsHandler{view: next, methods: methods}
 	}
 }
+
+// methodsHandler is a view under RequireMethods.
+type methodsHandler struct {
+	view    http.Handler
+	methods []string
+}
+
+// ServeHTTP serves a request with an allowed method and answers 405
+// otherwise.
+func (h *methodsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if slices.Contains(h.methods, r.Method) {
+		h.view.ServeHTTP(w, r)
+		return
+	}
+	NotAllowed(w, r, h.methods...)
+}
+
+// Unwrap returns the view, so that urls.ResolverMatch.FuncPath names it and
+// csrf.IsExempt finds a mark under the decorator, as functools.wraps keeps
+// the name and the attributes of a Django view.
+func (h *methodsHandler) Unwrap() http.Handler { return h.view }
 
 // RequireGET lets only GET requests through, Django's require_GET decorator.
 func RequireGET(next http.Handler) http.Handler {

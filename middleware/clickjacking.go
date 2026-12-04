@@ -64,20 +64,35 @@ func XFrameOptionsSameOrigin(next http.Handler) http.Handler {
 // xframeOptionsDecorator returns next with the header value added to its
 // responses. It runs inside XFrameOptions, which keeps the value.
 func xframeOptionsDecorator(next http.Handler, value string) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return &decorated{view: next, serve: func(w http.ResponseWriter, r *http.Request) {
 		rw := newResponseWriter(w, func() { setDefaultHeader(w.Header(), "X-Frame-Options", value) })
 		defer rw.runBeforeHeader()
 		next.ServeHTTP(rw, r)
-	})
+	}}
 }
+
+// decorated is a view with a decorator around it. Its Unwrap method lets
+// urls.ResolverMatch.FuncPath name the view and csrf.IsExempt find a mark
+// under the decorator, as functools.wraps keeps the name and the attributes
+// of a Django view.
+type decorated struct {
+	view  http.Handler
+	serve func(w http.ResponseWriter, r *http.Request)
+}
+
+// ServeHTTP serves the request through the decorator.
+func (d *decorated) ServeHTTP(w http.ResponseWriter, r *http.Request) { d.serve(w, r) }
+
+// Unwrap returns the view.
+func (d *decorated) Unwrap() http.Handler { return d.view }
 
 // XFrameOptionsExempt is Django's xframe_options_exempt decorator as a
 // wrapper: it calls ExemptXFrameOptions for every request of next.
 func XFrameOptionsExempt(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return &decorated{view: next, serve: func(w http.ResponseWriter, r *http.Request) {
 		ExemptXFrameOptions(r)
 		next.ServeHTTP(w, r)
-	})
+	}}
 }
 
 // ExemptXFrameOptions is Django's xframe_options_exempt decorator: it keeps

@@ -210,3 +210,19 @@ func TestDoesTokenMatchWrongTokenLength(t *testing.T) {
 		t.Error("a token of 16 characters matches")
 	}
 }
+
+// Async views are out of scope: a Go handler is never a coroutine function,
+// and a goroutine serves each request.
+//
+// No Go counterpart: tests/decorators/test_csrf.py::CsrfProtectTests.test_wrapped_sync_function_is_not_coroutine_function: see above
+// No Go counterpart: tests/decorators/test_csrf.py::CsrfProtectTests.test_wrapped_async_function_is_coroutine_function: async
+// No Go counterpart: tests/decorators/test_csrf.py::CsrfProtectTests.test_csrf_protect_decorator_async_view: async
+// No Go counterpart: tests/decorators/test_csrf.py::RequiresCsrfTokenTests.test_wrapped_sync_function_is_not_coroutine_function: see above
+// No Go counterpart: tests/decorators/test_csrf.py::RequiresCsrfTokenTests.test_wrapped_async_function_is_coroutine_function: async
+// No Go counterpart: tests/decorators/test_csrf.py::RequiresCsrfTokenTests.test_requires_csrf_token_decorator_async_view: async
+// No Go counterpart: tests/decorators/test_csrf.py::EnsureCsrfCookieTests.test_wrapped_sync_function_is_not_coroutine_function: see above
+// No Go counterpart: tests/decorators/test_csrf.py::EnsureCsrfCookieTests.test_wrapped_async_function_is_coroutine_function: async
+// No Go counterpart: tests/decorators/test_csrf.py::EnsureCsrfCookieTests.test_ensure_csrf_cookie_decorator_async_view: async
+// No Go counterpart: tests/decorators/test_csrf.py::CsrfExemptTests.test_wrapped_sync_function_is_not_coroutine_function: see above
+// No Go counterpart: tests/decorators/test_csrf.py::CsrfExemptTests.test_wrapped_async_function_is_coroutine_function: async
+// No Go counterpart: tests/decorators/test_csrf.py::CsrfExemptTests.test_csrf_exempt_decorator_async_view: async

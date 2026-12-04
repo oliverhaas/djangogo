@@ -55,6 +55,14 @@ func TestRequireSafeAcceptsOnlySafeMethods(t *testing.T) {
 	}
 }
 
+// Async views are out of scope: a Go handler is never a coroutine function,
+// and a goroutine serves each request.
+//
+// No Go counterpart: tests/decorators/test_http.py::RequireHttpMethodsTest.test_wrapped_sync_function_is_not_coroutine_function: see above
+// No Go counterpart: tests/decorators/test_http.py::RequireHttpMethodsTest.test_wrapped_async_function_is_coroutine_function: async
+// No Go counterpart: tests/decorators/test_http.py::RequireHttpMethodsTest.test_require_http_methods_methods_async_view: async
+// No Go counterpart: tests/decorators/test_http.py::RequireSafeDecoratorTest.test_require_safe_accepts_only_safe_methods_async_view: async
+
 // TestRequireGETAndPOST covers require_GET and require_POST, which Django
 // defines as require_http_methods(["GET"]) and require_http_methods(["POST"]).
 func TestRequireGETAndPOST(t *testing.T) {

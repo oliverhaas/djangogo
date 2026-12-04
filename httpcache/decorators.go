@@ -78,21 +78,36 @@ func serveWithHook(next http.Handler, w http.ResponseWriter, r *http.Request, ho
 	hw.run()
 }
 
+// decorated is a view with a decorator around it. Its Unwrap method lets
+// urls.ResolverMatch.FuncPath name the view and csrf.IsExempt find a mark
+// under the decorator, as functools.wraps keeps the name and the attributes
+// of a Django view.
+type decorated struct {
+	view  http.Handler
+	serve func(w http.ResponseWriter, r *http.Request)
+}
+
+// ServeHTTP serves the request through the decorator.
+func (d *decorated) ServeHTTP(w http.ResponseWriter, r *http.Request) { d.serve(w, r) }
+
+// Unwrap returns the view.
+func (d *decorated) Unwrap() http.Handler { return d.view }
+
 // NeverCache adds the headers to the responses of next that keep them from
 // ever being cached (Django's never_cache decorator).
 func NeverCache(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return &decorated{view: next, serve: func(w http.ResponseWriter, r *http.Request) {
 		serveWithHook(next, w, r, func() { AddNeverCacheHeaders(w.Header()) })
-	})
+	}}
 }
 
 // CacheControl adds directives to the Cache-Control header of the responses
 // of next, as PatchCacheControl does (Django's cache_control decorator).
 func CacheControl(directives ...string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		return &decorated{view: next, serve: func(w http.ResponseWriter, r *http.Request) {
 			serveWithHook(next, w, r, func() { PatchCacheControl(w.Header(), directives...) })
-		})
+		}}
 	}
 }
 
@@ -101,9 +116,9 @@ func CacheControl(directives ...string) func(http.Handler) http.Handler {
 // of these names as well (Django's vary_on_headers decorator).
 func VaryOnHeaders(names ...string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		return &decorated{view: next, serve: func(w http.ResponseWriter, r *http.Request) {
 			serveWithHook(next, w, r, func() { PatchVaryHeaders(w.Header(), names...) })
-		})
+		}}
 	}
 }
 
@@ -128,7 +143,7 @@ func VaryOnCookie(next http.Handler) http.Handler {
 // headers to the response, unless the view set them.
 func Condition(etagFunc func(*http.Request) string, lastModifiedFunc func(*http.Request) time.Time) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		return &decorated{view: next, serve: func(w http.ResponseWriter, r *http.Request) {
 			var lastModified time.Time
 			if lastModifiedFunc != nil {
 				if t := lastModifiedFunc(r); !t.IsZero() {
@@ -167,7 +182,7 @@ func Condition(etagFunc func(*http.Request) string, lastModifiedFunc func(*http.
 			default:
 				serveWithHook(next, w, r, setHeaders)
 			}
-		})
+		}}
 	}
 }
 
