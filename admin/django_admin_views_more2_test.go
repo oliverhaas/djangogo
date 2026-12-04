@@ -492,7 +492,6 @@ func TestPwdChangeCustomTemplate(t *testing.T) {
 // TODO-PORT: tests/admin_views/tests.py::AdminCustomTemplateTests.test_filter_with_custom_template: list filters have no template option
 // TODO-PORT: tests/admin_views/tests.py::AdminInheritedInlinesTest.test_inline: the Persona/Account inheritance inline models are not ported
 // TODO-PORT: tests/admin_views/tests.py::TestCustomChangeList.test_custom_changelist: ModelAdmin has no get_changelist hook for a ChangeList subclass
-// TODO-PORT: tests/admin_views/tests.py::TestInlineNotEditable.test_GET_parent_add: the Parent/Child inline with a non-editable field is not ported
 // TODO-PORT: tests/admin_views/tests.py::UserAdminTest.test_user_permission_performance: counts the queries of the change page, which differ in the Go admin
 // TODO-PORT: tests/admin_views/tests.py::GroupAdminTest.test_group_permission_performance: counts the queries of the change page, which differ in the Go admin
 // No Go counterpart: tests/admin_views/tests.py::AdminViewBasicTest.test_render_views_no_subtitle: assertNoLogs on DTL variable resolution; the Go engine logs no missing variables

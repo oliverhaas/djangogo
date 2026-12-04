@@ -549,3 +549,15 @@ func TestUserAdminFormURLPresentInContext(t *testing.T) {
 		djangotest.AssertEqual(t, ctxVal(t, resp, "form_url"), any("pony"))
 	})
 }
+
+// Ported from Django: tests/admin_views/tests.py::TestInlineNotEditable.test_GET_parent_add
+func TestInlineNotEditableGETParentAdd(t *testing.T) {
+	djangotest.EachDB(t, saveAsModels(), func(t *testing.T, db *orm.DB) {
+		env := newAdminTestEnv(t, db, func(site *admin.AdminSite) {
+			admin.Register[Parent](site, parentAdmin())
+		})
+		env.client.ForceLogin(createTestUser(t, db, "super", "secret", true, true))
+		resp := env.client.Get(mustReverse(t, env.router, "admin:admin_views_parent_add"))
+		djangotest.AssertStatus(t, resp, http.StatusOK)
+	})
+}
