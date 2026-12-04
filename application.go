@@ -98,6 +98,8 @@ type Application struct {
 
 	// PreMigrate goes out before the migrate command applies its plan, once
 	// for every installed app with models (Django's pre_migrate signal).
+	// The receiver of contenttypes connects in New: it puts a
+	// contenttypes.RenameContentType after every RenameModel of the plan.
 	PreMigrate dispatch.Signal[MigrateEvent]
 	// PostMigrate goes out after the migrate command brought the database to
 	// its target and after flush emptied the tables, once for every
@@ -256,9 +258,11 @@ func New(settings conf.Settings, appConfigs ...apps.Config) (*Application, error
 	// is then UTC.
 	loc, _ := app.Settings.Location()
 	timezone.Configure(timezone.Config{Location: loc, UseTZ: app.Settings.UseTZ})
-	// The receivers of post_migrate that contenttypes, auth and sites connect
-	// when they are ready, so they run before the receivers of the project.
+	// The receivers of pre_migrate and post_migrate that contenttypes, auth
+	// and sites connect when they are ready, so they run before the
+	// receivers of the project.
 	if appReg.IsInstalled(contenttypes.App{}.Name()) {
+		app.PreMigrate.Connect(app.injectRenameContentTypes)
 		app.PostMigrate.Connect(app.syncContentTypes)
 	}
 	if appReg.IsInstalled(sites.App{}.Name()) {

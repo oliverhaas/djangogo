@@ -550,6 +550,29 @@ func (a *Application) contextProcessors() ([]templates.ContextProcessor, error) 
 	return out, nil
 }
 
+// injectRenameContentTypes is the pre-migrate receiver of the contenttypes
+// app: on the signal for the contenttypes app it puts a RenameContentType
+// operation after every RenameModel operation of the plan, so that a renamed
+// model keeps its content type (Django's
+// inject_rename_contenttypes_operations). The content type table exists
+// before the plan runs when the applied migrations created the ContentType
+// model, or when the contenttypes app has no migrations, as Django's
+// migration state holds the models of the apps without migrations.
+func (a *Application) injectRenameContentTypes(_ context.Context, ev MigrateEvent) error {
+	ct := contenttypes.App{}.Name()
+	if ev.AppConfig.Name() != ct || ev.DB == nil || len(ev.Plan) == 0 {
+		return nil
+	}
+	available := len(a.Migrations.ForApp(ct)) == 0
+	if ev.State != nil {
+		if _, ok := ev.State.Model(ct, "ContentType"); ok {
+			available = true
+		}
+	}
+	contenttypes.InjectRenameOperations(ev.DB, ev.Plan, available)
+	return nil
+}
+
 // syncContentTypes is the post-migrate receiver of the contenttypes and auth
 // apps: on the signal for the contenttypes app it creates the content type of
 // every model and, with the auth app installed, the default permissions of

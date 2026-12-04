@@ -63,8 +63,3 @@ func TestMultidb(t *testing.T) {
 // runs add_legacy_name of the 0002_remove_content_type_name migration. The Go
 // contenttypes app starts from the table without the legacy name column and
 // has no such migration.
-
-// TODO-PORT: tests/contenttypes_tests/test_operations.py::ContentTypeOperationsTests.test_existing_content_type_rename: migrate does not insert a RenameContentType operation after RenameModel.
-// TODO-PORT: tests/contenttypes_tests/test_operations.py::ContentTypeOperationsTests.test_existing_content_type_rename_other_database: migrate does not insert a RenameContentType operation after RenameModel.
-// TODO-PORT: tests/contenttypes_tests/test_operations.py::ContentTypeOperationsTests.test_missing_content_type_rename_ignore: migrate does not insert a RenameContentType operation after RenameModel.
-// TODO-PORT: tests/contenttypes_tests/test_operations.py::ContentTypeOperationsTests.test_content_type_rename_conflict: migrate does not insert a RenameContentType operation after RenameModel.

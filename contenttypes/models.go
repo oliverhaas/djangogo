@@ -17,6 +17,8 @@
 //	ct.model_class()                               contenttypes.ModelClass(db, ct)
 //	ct.natural_key()                               ct.NaturalKey()
 //	create_contenttypes (post_migrate)             contenttypes.Sync(ctx, db)
+//	inject_rename_contenttypes_operations          contenttypes.InjectRenameOperations(db, plan, available)
+//	RenameContentType(app_label, old, new)         contenttypes.RenameContentType{AppLabel: a, OldModel: o, NewModel: n}
 //	manage.py remove_stale_contenttypes            the remove_stale_contenttypes command of djangogo
 //
 // A model is identified by its app label and its lowercased type name, as in
