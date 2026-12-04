@@ -12,6 +12,7 @@ import (
 	"github.com/oliverhaas/djangogo/auth"
 	"github.com/oliverhaas/djangogo/contenttypes"
 	"github.com/oliverhaas/djangogo/djangotest"
+	"github.com/oliverhaas/djangogo/forms"
 	"github.com/oliverhaas/djangogo/messages"
 	"github.com/oliverhaas/djangogo/orm"
 )
@@ -753,5 +754,66 @@ func TestSiteActionsAndCustomPermissions(t *testing.T) {
 		})
 		djangotest.AssertRedirects(t, resp, bookURL)
 		djangotest.AssertEqual(t, customActionRan, true)
+	})
+}
+
+// Ported from Django: tests/admin_views/test_actions.py::AdminActionsTest.test_model_without_action_still_has_jquery
+func TestModelWithoutActionStillHasJquery(t *testing.T) {
+	// A ModelAdmin without any actions still has jQuery included on the
+	// page.
+	djangotest.EachDB(t, adminActionModels(), func(t *testing.T, db *orm.DB) {
+		env := newAdminTestEnv(t, db, func(site *admin.AdminSite) {
+			// OldSubscriberAdmin
+			admin.Register[ActOldSubscriber](site, admin.ModelAdmin{DisableActions: true})
+		})
+		env.client.ForceLogin(createTestUser(t, db, "super", "secret", true, true))
+		resp := env.client.Get(mustReverse(t, env.router, "admin:admin_views_actoldsubscriber_changelist"))
+		djangotest.AssertEqual(t, ctxVal(t, resp, "action_form"), any(nil))
+		djangotest.AssertContains(t, resp, "jquery.min.js",
+			djangotest.MsgPrefix("jQuery missing from admin pages for model with no admin actions"))
+	})
+}
+
+// mediaActionForm is tests/admin_views/forms.py::MediaActionForm, an action
+// form with a script of its own.
+func mediaActionForm() *forms.Form {
+	f := admin.NewActionForm()
+	f.ExtraMedia = forms.NewMedia(nil, []string{"path/to/media.js"})
+	return f
+}
+
+// Go: Django checks that the action form is a MediaActionForm; the Go test
+// checks that it carries the script of mediaActionForm.
+//
+// Ported from Django: tests/admin_views/test_actions.py::AdminActionsTest.test_media_from_actions_form
+func TestMediaFromActionsForm(t *testing.T) {
+	// The action form's media is included in the changelist view's media.
+	djangotest.EachDB(t, adminActionModels(), func(t *testing.T, db *orm.DB) {
+		env := newAdminTestEnv(t, db, func(site *admin.AdminSite) {
+			// SubscriberAdmin
+			admin.Register[ActSubscriber](site, admin.ModelAdmin{
+				Actions: []admin.Action{{
+					Name: "mail_admin",
+					Handler: func(http.ResponseWriter, *http.Request, *admin.ActionContext) (bool, error) {
+						return false, nil
+					},
+				}},
+				ActionForm: mediaActionForm,
+			})
+		})
+		env.client.ForceLogin(createTestUser(t, db, "super", "secret", true, true))
+		resp := env.client.Get(mustReverse(t, env.router, "admin:admin_views_actsubscriber_changelist"))
+		mediaPath := "path/to/media.js"
+		actionForm, ok := ctxVal(t, resp, "action_form").(*forms.Form)
+		if !ok {
+			t.Fatalf("action_form is %T, want *forms.Form", ctxVal(t, resp, "action_form"))
+		}
+		djangotest.AssertIn(t, mediaPath, actionForm.ExtraMedia.JS())
+		media, ok := ctxVal(t, resp, "media").(forms.Media)
+		if !ok {
+			t.Fatalf("media is %T, want forms.Media", ctxVal(t, resp, "media"))
+		}
+		djangotest.AssertIn(t, mediaPath, media.JS())
+		djangotest.AssertContains(t, resp, mediaPath)
 	})
 }

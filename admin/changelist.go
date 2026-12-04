@@ -1323,7 +1323,16 @@ func (s *AdminSite) changelist(w http.ResponseWriter, r *http.Request, e *entry)
 	ctx["selection_note"] = fmt.Sprintf("0 of %d selected", len(cl.objects))
 	ctx["selection_note_all"] = selectionNoteAll
 	ctx["show_select_across"] = cl.resultCount != len(cl.objects)
-	ctx["media"] = e.media(s)
+	// The form of the action bar, Django's action_form, adds its media to
+	// the page. A changelist without actions has none.
+	media := e.media(s)
+	ctx["action_form"] = nil
+	if len(actions) > 0 {
+		actionForm := s.actionForm(e, actions)
+		ctx["action_form"] = actionForm
+		media = media.Add(actionForm.Media())
+	}
+	ctx["media"] = media
 	ctx["jsi18n_url"] = s.jsi18nURL()
 
 	// The formset of list_editable.
@@ -1332,7 +1341,7 @@ func (s *AdminSite) changelist(w http.ResponseWriter, r *http.Request, e *entry)
 	ctx["result_hidden_fields"] = hiddenFields
 	if set != nil {
 		fs := set.base()
-		ctx["media"] = e.media(s).Add(fs.Media())
+		ctx["media"] = media.Add(fs.Media())
 		ctx["management_form"] = templates.MarkSafe(fs.ManagementForm().String())
 		ctx["formset_multipart"] = fs.IsMultipart()
 		// Django tests the list of the errors of the forms, which a bound

@@ -16,6 +16,46 @@ import (
 // blankActionChoiceLabel is Django 6's blank choice label for the action dropdown.
 const blankActionChoiceLabel = "- Select an option -"
 
+// NewActionForm returns the form of the action bar of the changelist,
+// Django's helpers.ActionForm: the choice "action", labeled "Action:", and
+// the hidden flag "select_across". ModelAdmin.ActionForm builds on it to add
+// media or fields.
+func NewActionForm() *forms.Form {
+	form := forms.New()
+	form.AddField("action", forms.NewChoiceField(forms.Label("Action:")))
+	form.AddField("select_across", forms.NewBooleanField(
+		forms.Label(""),
+		forms.Required(false),
+		forms.Initial(0),
+		forms.UseWidget(forms.HiddenInput{Attrs: forms.Attrs{"class": "select-across"}}),
+	))
+	return form
+}
+
+// actionForm returns the form of the action bar of the changelist for
+// actions, as Django's changelist_view builds it: without ids and with the
+// actions as the choices of the field "action".
+func (s *AdminSite) actionForm(e *entry, actions []Action) *forms.Form {
+	newForm := NewActionForm
+	if e.admin.ActionForm != nil {
+		newForm = e.admin.ActionForm
+	}
+	form := newForm()
+	form.AutoID = ""
+	if field, ok := form.FieldDef("action"); ok {
+		if cf, ok := field.(*forms.ChoiceField); ok {
+			choices := s.actionChoices(e, actions)
+			cf.Choices = make([]forms.Choice, 0, len(choices))
+			for _, c := range choices {
+				value, _ := c["value"].(string)
+				label, _ := c["label"].(string)
+				cf.Choices = append(cf.Choices, forms.Choice{Value: value, Label: label})
+			}
+		}
+	}
+	return form
+}
+
 // defaultDeleteSelectedAction returns Django's built-in "delete_selected" bulk
 // action (mirroring django/contrib/admin/actions.py::delete_selected).
 func defaultDeleteSelectedAction() Action {

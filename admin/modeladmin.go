@@ -581,6 +581,14 @@ type ModelAdmin struct {
 	ActionsOnTop *bool
 	// ActionsOnBottom renders the action bar below the result table (default false).
 	ActionsOnBottom bool
+	// ActionForm returns the unbound form of the action bar, Django's
+	// action_form. When the changelist has actions, it builds the form
+	// without ids, sets the actions as the choices of its field "action",
+	// puts it in the template context as "action_form" and adds its media
+	// to the page. The default template draws the select of the actions
+	// and the select_across input itself, so other fields of the form show
+	// only in a template that renders them. Nil is NewActionForm.
+	ActionForm func() *forms.Form
 	// ActionsSelectionCounter shows the "0 of N selected" counter (default true when nil).
 	ActionsSelectionCounter *bool
 	// DeleteConfirmationMaxDisplay caps the number of items listed on the
