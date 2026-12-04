@@ -107,6 +107,15 @@ func ViewOnSiteURL(ctx context.Context, site *AdminSite, app, slug string, obj a
 	return site.viewOnSiteURL(ctx, e, e.admin.ViewOnSite, e.admin.ViewOnSiteURL, obj)
 }
 
+// ChangeListError returns the error of building the changelist of the model
+// app.slug of site for r, the exception of Django's
+// ModelAdmin.get_changelist_instance.
+func ChangeListError(site *AdminSite, app, slug string, r *http.Request) error {
+	e := site.byKey[entryKey{app: app, slug: slug}]
+	_, err := site.buildChangeList(r, e, site.allowedActions(r, e))
+	return err
+}
+
 // ErrIncorrectLookup is errIncorrectLookup for external tests.
 var ErrIncorrectLookup = errIncorrectLookup
 

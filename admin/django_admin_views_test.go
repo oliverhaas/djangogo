@@ -361,8 +361,8 @@ func TestChangeFormValidatesUnique(t *testing.T) {
 			admin.Register[AFDepartment](site, admin.ModelAdmin{})
 		})
 		env.client.ForceLogin(createTestUser(t, db, "super", "secret", true, true))
-		create(t, db, &AFDepartment{Code: "DEV", Description: "Development"})
-		design := create(t, db, &AFDepartment{Code: "DSGN", Description: "Design"})
+		create(t, db, &AFDepartment{Code: "DEV", Description: strPtr("Development")})
+		design := create(t, db, &AFDepartment{Code: "DSGN", Description: strPtr("Design")})
 		want := []string{"Af department with this Code already exists."}
 
 		resp := env.client.Post(mustReverse(t, env.router, "admin:admin_filters_afdepartment_add"),

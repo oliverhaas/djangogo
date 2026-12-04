@@ -919,10 +919,13 @@ func TestContextlistKeys(t *testing.T) {
 }
 
 // Ported from Django: tests/test_client_regress/tests.py::ContextTests.test_contextlist_get
+//
+// Go: Templates lists the outermost render last, so Django's first context
+// comes last here.
 func TestContextlistGet(t *testing.T) {
 	resp := &djangotest.Response{Templates: []templates.Rendered{
-		{Context: map[string]any{"hello": "world", "goodbye": "john"}},
 		{Context: map[string]any{"goodbye": "world", "python": "rocks"}},
+		{Context: map[string]any{"hello": "world", "goodbye": "john"}},
 	}}
 	for key, want := range map[string]string{"hello": "world", "goodbye": "john", "python": "rocks"} {
 		v, ok := resp.Context(key)

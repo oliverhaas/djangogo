@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oliverhaas/djangogo/conf"
 	"github.com/oliverhaas/djangogo/orm"
 	"github.com/oliverhaas/djangogo/timezone"
 )
@@ -162,7 +163,11 @@ func lookupAllowed(e *entry, lookup, value string, listFilter []any) bool {
 		f, ok := resolveModelField(cur, part)
 		if ok {
 			isRel := f.Rel != nil
-			if !prevRel || (isRel || !f.PrimaryKey) {
+			// The to_field of the previous relation is no further relation
+			// when the related model has an auto field, as in Django.
+			toField := prevField != nil && prevField.Rel != nil && prevField.Rel.ToField != "" &&
+				prevField.Rel.TargetKey() == f && cur.PrimaryKey() != nil && cur.PrimaryKey().Kind == orm.KindAuto
+			if !prevRel || (!toField && (isRel || !f.PrimaryKey)) {
 				relationParts = append(relationParts, f.Attr)
 			}
 			if !isRel || f.Rel.Target == nil {
@@ -190,7 +195,6 @@ func lookupAllowed(e *entry, lookup, value string, listFilter []any) bool {
 		// Non-field trailing lookup (e.g. exact, isnull, startswith).
 		break
 	}
-	_ = prevField
 
 	if len(relationParts) <= 1 {
 		return true
@@ -261,9 +265,15 @@ func (s *AdminSite) buildFilters(
 		switch v := item.(type) {
 		case SimpleListFilter:
 			sf := v
+			if err := checkSimpleListFilter(&sf); err != nil {
+				return nil, err
+			}
 			spec = newSimpleFilterSpec(r, &sf, lookupParams)
 		case *SimpleListFilter:
 			if v != nil {
+				if err := checkSimpleListFilter(v); err != nil {
+					return nil, err
+				}
 				spec = newSimpleFilterSpec(r, v, lookupParams)
 			}
 		case string:
@@ -463,6 +473,16 @@ func (s *AdminSite) newFieldFilterSpec(
 	case FilterDate:
 		return newDateFilterSpec(fieldPath, title, info.Field, params, currentZone(ctx)), nil
 	case FilterEmpty:
+		// Only a field or a forward foreign key can refuse empty values: a
+		// many-to-many, a reverse or a generic relation can be empty, as in
+		// Django. The path of the latter ends on the related primary key.
+		f := info.Field
+		concrete := f != nil && !info.IsM2M && info.Reverse == nil && (!info.IsRelation || f.Rel != nil)
+		if concrete && !f.Null && !emptyStringsAllowed(f) {
+			return nil, &conf.ImproperlyConfigured{Msg: fmt.Sprintf(
+				"The list filter 'EmptyFieldListFilter' cannot be used with field '%s' "+
+					"which doesn't allow empty strings and nulls.", f.Attr)}
+		}
 		return newEmptyFilterSpec(fieldPath, title, info.Field, params), nil
 	default:
 		return s.newAllValuesFilterSpec(ctx, e, fieldPath, title, info, emptyVal, params, baseSpec)
@@ -477,6 +497,23 @@ type simpleFilterSpec struct {
 	lookups  []FilterLookup
 	val      string
 	selected bool
+}
+
+// checkSimpleListFilter refuses a SimpleListFilter without a title or a
+// parameter name, as the constructors of Django's ListFilter and
+// SimpleListFilter do. A Go filter has no class name, so the message names
+// the parameter of a filter without a title and the title of a filter
+// without a parameter.
+func checkSimpleListFilter(def *SimpleListFilter) error {
+	if def.Title == "" {
+		return &conf.ImproperlyConfigured{Msg: fmt.Sprintf(
+			"The list filter '%s' does not specify a 'title'.", def.ParameterName)}
+	}
+	if def.ParameterName == "" {
+		return &conf.ImproperlyConfigured{Msg: fmt.Sprintf(
+			"The list filter '%s' does not specify a 'parameter_name'.", def.Title)}
+	}
+	return nil
 }
 
 func newSimpleFilterSpec(r *http.Request, def *SimpleListFilter, params url.Values) *simpleFilterSpec {
@@ -808,9 +845,12 @@ func (f *choicesFilterSpec) Choices(cl *changeList, counts map[string]int64) []f
 // --- RelatedFieldListFilter & RelatedOnlyFieldListFilter ---
 
 type relatedFilterSpec struct {
-	fieldPath    string
-	title        string
-	targetModel  *orm.Model
+	fieldPath   string
+	title       string
+	targetModel *orm.Model
+	// keyField is the field of targetModel the filter values hold, Django's
+	// target_field: the to_field of a foreign key, else the primary key.
+	keyField     *orm.Field
 	lookupKwarg  string
 	lookupNull   string
 	vals         []string
@@ -836,14 +876,18 @@ func (s *AdminSite) newRelatedFilterSpec(
 	if target == nil || target.PrimaryKey() == nil {
 		return nil, nil
 	}
-	pkAttr := target.PrimaryKey().Attr
-	kwarg := fieldPath + "__" + pkAttr + "__exact"
+	key := target.PrimaryKey()
+	if info.Reverse == nil && !info.IsM2M && info.Field != nil && info.Field.Rel != nil && info.Field.Rel.TargetKey() != nil {
+		key = info.Field.Rel.TargetKey()
+	}
+	kwarg := fieldPath + "__" + key.Attr + "__exact"
 	kwargNull := fieldPath + "__isnull"
 
 	spec := &relatedFilterSpec{
 		fieldPath:    fieldPath,
 		title:        title,
 		targetModel:  target,
+		keyField:     key,
 		lookupKwarg:  kwarg,
 		lookupNull:   kwargNull,
 		includeEmpty: info.IsM2M || info.Reverse != nil || (info.Field != nil && info.Field.Null),
@@ -863,27 +907,29 @@ func (s *AdminSite) newRelatedFilterSpec(
 	// falling back to related Model.Ordering(), then PK.
 	ordering := s.relatedOrdering(r, target)
 
-	var limitPKs []any
+	var limitKeys []any
 	if onlyUsed {
-		rawPKs, err := e.ops.distinctValues(ctx, baseSpec, fieldPath+"__pk")
+		rawKeys, err := e.ops.distinctValues(ctx, baseSpec, fieldPath+"__"+key.Attr)
 		if err != nil {
 			return nil, err
 		}
-		limitPKs = make([]any, 0, len(rawPKs))
-		for _, v := range rawPKs {
+		limitKeys = make([]any, 0, len(rawKeys))
+		for _, v := range rawKeys {
 			if v != nil {
-				limitPKs = append(limitPKs, v)
+				limitKeys = append(limitKeys, v)
 			}
 		}
 	}
 
 	// Like Django's Field.get_choices the choices of a forward relation are
 	// the rows that match its LimitChoicesTo; the rows in use replace them.
+	// A choice holds the key the relation references, as Django's
+	// get_choices does for a to_field.
 	var where orm.Cond
 	if !onlyUsed && info.Field != nil {
 		where = info.Field.Rel.LimitChoicesTo()
 	}
-	rows, err := orm.LabeledRowsWhere(ctx, s.db, target, where, ordering, limitPKs)
+	rows, err := orm.LabeledKeyRows(ctx, s.db, target, key, where, ordering, limitKeys)
 	if err != nil {
 		return nil, err
 	}
@@ -904,13 +950,12 @@ func (f *relatedFilterSpec) HasOutput() bool {
 func (f *relatedFilterSpec) Apply() (orm.Cond, bool, error) {
 	var cond orm.Cond
 	has := false
-	pkField := f.targetModel.PrimaryKey()
 	if len(f.vals) > 0 {
 		var orCond orm.Cond
 		for i, raw := range f.vals {
-			v, ok := parseFieldValue(pkField, raw, false)
+			v, ok := parseFieldValue(f.keyField, raw, false)
 			if !ok {
-				return orm.Cond{}, false, fmt.Errorf("%w: invalid related pk %q", errIncorrectLookup, raw)
+				return orm.Cond{}, false, fmt.Errorf("%w: invalid related key %q", errIncorrectLookup, raw)
 			}
 			leaf := orm.Q(f.lookupKwarg, v)
 			if i == 0 {
@@ -938,13 +983,12 @@ func (f *relatedFilterSpec) ExpectedParameters() []string {
 	return []string{f.lookupKwarg, f.lookupNull}
 }
 
-// Facets counts each related object by its primary key, and the rows
+// Facets counts each related object by its key, and the rows
 // without one.
 func (f *relatedFilterSpec) Facets() []facet {
-	pkField := f.targetModel.PrimaryKey()
 	out := make([]facet, 0, len(f.choices)+1)
 	for _, pair := range f.choices {
-		if v, ok := parseFieldValue(pkField, pair[0], false); ok {
+		if v, ok := parseFieldValue(f.keyField, pair[0], false); ok {
 			out = append(out, facet{key: pair[0] + "__c", cond: orm.Q(f.lookupKwarg, v)})
 		}
 	}
@@ -1300,6 +1344,13 @@ func (f *allValuesFilterSpec) Choices(cl *changeList, counts map[string]int64) [
 }
 
 // --- EmptyFieldListFilter ---
+
+// emptyStringsAllowed reports whether f stores the empty string as a value,
+// Django's Field.empty_strings_allowed: the text and file fields, and binary
+// data. A foreign key never does, also one to a text field.
+func emptyStringsAllowed(f *orm.Field) bool {
+	return f.Rel == nil && (isTextKind(f.Kind) || f.Kind == orm.KindBinary)
+}
 
 type emptyFilterSpec struct {
 	fieldPath   string

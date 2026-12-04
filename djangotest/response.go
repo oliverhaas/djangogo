@@ -73,11 +73,13 @@ func (r *Response) TemplateNames() []string {
 }
 
 // Context returns the value stored under key in the context of a rendered
-// template. Like Django's response.context[key] it searches every rendered
-// context in render order, and reports whether the key was found.
+// template, and reports whether the key was found. Like Django's
+// response.context[key] it searches every rendered context, the outermost
+// render first: Templates lists a template after the templates it renders
+// inside it, so the search runs from the end.
 func (r *Response) Context(key string) (any, bool) {
-	for _, t := range r.Templates {
-		if v, ok := t.Context[key]; ok {
+	for i := len(r.Templates) - 1; i >= 0; i-- {
+		if v, ok := r.Templates[i].Context[key]; ok {
 			return v, true
 		}
 	}

@@ -2,8 +2,12 @@ package admin_test
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -11,6 +15,7 @@ import (
 
 	"github.com/oliverhaas/djangogo/admin"
 	"github.com/oliverhaas/djangogo/auth"
+	"github.com/oliverhaas/djangogo/conf"
 	"github.com/oliverhaas/djangogo/contenttypes"
 	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/orm"
@@ -21,16 +26,21 @@ import (
 
 type AFDepartment struct {
 	ID          int64
-	Code        string `orm:"max_length=4;unique"`
-	Description string `orm:"max_length=50;blank"`
+	Code        string  `orm:"max_length=4;unique"`
+	Description *string `orm:"max_length=50;blank;null"`
 }
 
-func (d AFDepartment) String() string { return d.Description }
+func (d AFDepartment) String() string {
+	if d.Description == nil {
+		return ""
+	}
+	return *d.Description
+}
 
 type AFEmployee struct {
 	ID         int64
-	Name       string `orm:"max_length=100"`
-	Department orm.FK[AFDepartment]
+	Name       string               `orm:"max_length=100"`
+	Department orm.FK[AFDepartment] `orm:"to_field=code"`
 }
 
 func (e AFEmployee) String() string { return e.Name }
@@ -51,6 +61,8 @@ type AFBook struct {
 	Category       *string            `orm:"max_length=20;null;blank"`
 	Status         string             `orm:"max_length=20;blank"`
 	Availability   *bool              `orm:"null;blank"`
+	// No is two characters long on purpose (Django #16080).
+	No *int64 `orm:"null;blank;verbose_name=number"`
 }
 
 func (b AFBook) String() string { return b.Title }
@@ -79,6 +91,44 @@ func (AFBook) Meta() orm.Meta {
 	}
 }
 
+// AFImprovedBook is Django's ImprovedBook. Go: its reverse query name is
+// "afimprovedbook", where Django's is "improvedbook".
+type AFImprovedBook struct {
+	ID   int64
+	Book orm.O2O[AFBook]
+}
+
+type AFTaggedItem struct {
+	ID            int64
+	Tag           string                           `orm:"type=slug"`
+	ContentType   orm.FK[contenttypes.ContentType] `orm:"related_name=tagged_items"`
+	ObjectID      int64                            `orm:"type=positive_int"`
+	ContentObject contenttypes.GenericForeignKey
+}
+
+func (t AFTaggedItem) String() string { return t.Tag }
+
+type AFBookmark struct {
+	ID         int64
+	URL        string `orm:"type=url"`
+	Tags       contenttypes.GenericRelation[AFTaggedItem]
+	NoneOrNull *string `orm:"max_length=20;blank;null"`
+}
+
+func (b AFBookmark) String() string { return b.URL }
+
+func (AFBookmark) Meta() orm.Meta {
+	return orm.Meta{
+		Choices: map[string][]orm.Choice{
+			"NoneOrNull": {
+				orm.ChoiceOf("a", "A"),
+				orm.ChoiceOf(nil, "None"),
+				orm.ChoiceOf("", "-"),
+			},
+		},
+	}
+}
+
 func adminFilterModels() []any {
 	return []any{
 		auth.App{},
@@ -88,6 +138,9 @@ func adminFilterModels() []any {
 			&AFDepartment{},
 			&AFEmployee{},
 			&AFBook{},
+			&AFImprovedBook{},
+			&AFTaggedItem{},
+			&AFBookmark{},
 		),
 	}
 }
@@ -129,15 +182,15 @@ func setupAdminFiltersFixture(t *testing.T, db *orm.DB) *afFixture {
 	lisa.Email = "lisa@example.com"
 	_ = orm.Query[auth.User](db).Save(ctx, lisa)
 
-	dev := &AFDepartment{Code: "DEV", Description: "Development"}
-	design := &AFDepartment{Code: "DSN", Description: "Design"}
+	dev := &AFDepartment{Code: "DEV", Description: strPtr("Development")}
+	design := &AFDepartment{Code: "DSN", Description: strPtr("Design")}
 	_ = orm.Query[AFDepartment](db).Create(ctx, dev)
 	_ = orm.Query[AFDepartment](db).Create(ctx, design)
 
 	john := &AFEmployee{Name: "John Blue"}
-	john.Department.SetPK(dev.ID)
+	john.Department.SetKey(dev.Code)
 	jack := &AFEmployee{Name: "Jack Red"}
-	jack.Department.SetPK(design.ID)
+	jack.Department.SetKey(design.Code)
 	_ = orm.Query[AFEmployee](db).Create(ctx, john)
 	_ = orm.Query[AFEmployee](db).Create(ctx, jack)
 
@@ -163,6 +216,7 @@ func setupAdminFiltersFixture(t *testing.T, db *orm.DB) *afFixture {
 		Availability: boolPtr(false),
 		Category:     strPtr("fiction"),
 		Status:       "draft",
+		No:           int64Ptr(207),
 	}
 	b2.Author.SetPK(alfred.ID)
 	b2.Employee.SetPK(john.ID)
@@ -175,6 +229,7 @@ func setupAdminFiltersFixture(t *testing.T, db *orm.DB) *afFixture {
 		DateRegistered: &dToday,
 		Availability:   boolPtr(true),
 		Status:         "pub",
+		No:             int64Ptr(103),
 	}
 	b3.Author.SetPK(bob.ID)
 	b3.Employee.SetPK(jack.ID)
@@ -219,6 +274,7 @@ func bookAdminDefault() admin.ModelAdmin {
 			"contributors",
 			"is_best_seller",
 			"date_registered",
+			"no",
 			"status",
 			"availability",
 		},
@@ -226,44 +282,152 @@ func bookAdminDefault() admin.ModelAdmin {
 	}
 }
 
+// afChoice is one choice of a list filter: its display, whether it is
+// selected and its query string.
+type afChoice struct {
+	Display     string
+	Selected    bool
+	QueryString string
+}
+
+// afSpecChoices returns the title and the choices of the filter at index i
+// of the changelist in resp. A negative i counts from the end.
+func afSpecChoices(t *testing.T, resp *djangotest.Response, i int) (string, []afChoice) {
+	t.Helper()
+	specs, ok := ctxVal(t, resp, "filter_specs").([]map[string]any)
+	if !ok {
+		t.Fatalf("filter_specs = %T, want []map[string]any", ctxVal(t, resp, "filter_specs"))
+	}
+	if i < 0 {
+		i += len(specs)
+	}
+	if i < 0 || i >= len(specs) {
+		t.Fatalf("filter %d of %d", i, len(specs))
+	}
+	raw := specs[i]["choices"].([]map[string]any)
+	out := make([]afChoice, 0, len(raw))
+	for _, ch := range raw {
+		out = append(out, afChoice{
+			Display:     ch["display"].(string),
+			Selected:    ch["selected"].(bool),
+			QueryString: ch["query_string"].(string),
+		})
+	}
+	return specs[i]["title"].(string), out
+}
+
+// afSortedChoices returns choices sorted by display, for Django's
+// assertCountEqual.
+func afSortedChoices(choices []afChoice) []afChoice {
+	out := slices.Clone(choices)
+	slices.SortFunc(out, func(a, b afChoice) int { return strings.Compare(a.Display, b.Display) })
+	return out
+}
+
+// afPKSet returns the primary keys of result_pks in resp sorted, for
+// Django's assertCountEqual on a queryset.
+func afPKSet(t *testing.T, resp *djangotest.Response) []int64 {
+	t.Helper()
+	pks := ctxVal(t, resp, "result_pks").([]any)
+	out := make([]int64, 0, len(pks))
+	for _, pk := range pks {
+		out = append(out, pk.(int64))
+	}
+	slices.Sort(out)
+	return out
+}
+
+// afSortedPKs returns pks sorted.
+func afSortedPKs(pks ...int64) []int64 {
+	slices.Sort(pks)
+	return pks
+}
+
+// afChangelist registers ma for T on a new admin site and returns the
+// client logged in as alfred and the URL of the changelist of T, whose
+// model name is name.
+func afChangelist[T any](t *testing.T, db *orm.DB, f *afFixture, name string, ma admin.ModelAdmin, extra ...func(*admin.AdminSite)) (*adminTestEnv, string) {
+	t.Helper()
+	env := newAdminTestEnv(t, db, func(site *admin.AdminSite) {
+		admin.Register[T](site, ma)
+		for _, fn := range extra {
+			fn(site)
+		}
+	})
+	env.client.ForceLogin(f.alfred)
+	app := "admin_filters"
+	if name == "user" {
+		app = "auth"
+	}
+	return env, mustReverse(t, env.router, "admin:"+app+"_"+name+"_changelist")
+}
+
 // Ported from Django: tests/admin_filters/tests.py::ListFiltersTests.test_booleanfieldlistfilter
 // Ported from Django: tests/admin_filters/tests.py::ListFiltersTests.test_booleanfieldlistfilter_choices
 func TestBooleanFieldListFilter(t *testing.T) {
+	assertBooleanFieldListFilter(t, bookAdminDefault())
+}
+
+// Ported from Django: tests/admin_filters/tests.py::ListFiltersTests.test_booleanfieldlistfilter_tuple
+// Ported from Django: tests/admin_filters/tests.py::ListFiltersTests.test_booleanfieldlistfilter_tuple_choices
+func TestBooleanFieldListFilterTuple(t *testing.T) {
+	// Go: admin.BooleanFilter is the (field, BooleanFieldListFilter) tuple.
+	assertBooleanFieldListFilter(t, admin.ModelAdmin{
+		ListFilter: []any{
+			"year",
+			"author",
+			"contributors",
+			admin.BooleanFilter("is_best_seller"),
+			"date_registered",
+			"no",
+			admin.BooleanFilter("availability"),
+		},
+		Ordering: []string{"-id"},
+	})
+}
+
+// assertBooleanFieldListFilter is Django's verify_booleanfieldlistfilter and
+// verify_booleanfieldlistfilter_choices.
+func assertBooleanFieldListFilter(t *testing.T, ma admin.ModelAdmin) {
+	t.Helper()
 	djangotest.EachDB(t, adminFilterModels(), func(t *testing.T, db *orm.DB) {
 		f := setupAdminFiltersFixture(t, db)
-		env := newAdminTestEnv(t, db, func(site *admin.AdminSite) {
-			admin.Register[AFBook](site, bookAdminDefault())
-		})
-		env.client.ForceLogin(f.alfred)
-		bookURL := mustReverse(t, env.router, "admin:admin_filters_afbook_changelist")
-
-		// is_best_seller__exact=0 -> only bio_book.
-		resp := env.client.Get(bookURL, djangotest.Query(url.Values{"is_best_seller__exact": {"0"}}))
-		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]any{f.bio.ID}))
-		djangotest.AssertContains(t, resp, `<li class="selected"><a href="?is_best_seller__exact=0">No</a></li>`, djangotest.HTML())
-
-		// is_best_seller__exact=1 -> guitar, djangonaut.
-		resp = env.client.Get(bookURL, djangotest.Query(url.Values{"is_best_seller__exact": {"1"}}))
-		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]any{f.guitar.ID, f.djangonaut.ID}))
-		djangotest.AssertContains(t, resp, `<li class="selected"><a href="?is_best_seller__exact=1">Yes</a></li>`, djangotest.HTML())
-
-		// is_best_seller__isnull=True -> django_book.
-		resp = env.client.Get(bookURL, djangotest.Query(url.Values{"is_best_seller__isnull": {"True"}}))
-		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]any{f.djangoBook.ID}))
-		djangotest.AssertContains(t, resp, `<li class="selected"><a href="?is_best_seller__isnull=True">Unknown</a></li>`, djangotest.HTML())
-
-		// Boolean with custom choices (Paid / Free / Obscure).
-		resp = env.client.Get(bookURL, djangotest.Query(url.Values{"availability__exact": {"0"}}))
-		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]any{f.bio.ID}))
-		djangotest.AssertContains(t, resp, `<li class="selected"><a href="?availability__exact=0">Paid</a></li>`, djangotest.HTML())
-
-		resp = env.client.Get(bookURL, djangotest.Query(url.Values{"availability__exact": {"1"}}))
-		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]any{f.djangoBook.ID, f.djangonaut.ID}))
-		djangotest.AssertContains(t, resp, `<li class="selected"><a href="?availability__exact=1">Free</a></li>`, djangotest.HTML())
-
-		resp = env.client.Get(bookURL, djangotest.Query(url.Values{"availability__isnull": {"True"}}))
-		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]any{f.guitar.ID}))
-		djangotest.AssertContains(t, resp, `<li class="selected"><a href="?availability__isnull=True">Obscure</a></li>`, djangotest.HTML())
+		env, bookURL := afChangelist[AFBook](t, db, f, "afbook", ma)
+		cases := []struct {
+			query    url.Values
+			want     []any
+			title    string
+			selected string
+			qs       string
+		}{
+			{url.Values{"is_best_seller__exact": {"0"}}, []any{f.bio.ID}, "is best seller", "No", "?is_best_seller__exact=0"},
+			{url.Values{"is_best_seller__exact": {"1"}}, []any{f.guitar.ID, f.djangonaut.ID}, "is best seller", "Yes", "?is_best_seller__exact=1"},
+			{url.Values{"is_best_seller__isnull": {"True"}}, []any{f.djangoBook.ID}, "is best seller", "Unknown", "?is_best_seller__isnull=True"},
+			{url.Values{"availability__exact": {"0"}}, []any{f.bio.ID}, "availability", "Paid", "?availability__exact=0"},
+			{url.Values{"availability__exact": {"1"}}, []any{f.djangoBook.ID, f.djangonaut.ID}, "availability", "Free", "?availability__exact=1"},
+			{url.Values{"availability__isnull": {"True"}}, []any{f.guitar.ID}, "availability", "Obscure", "?availability__isnull=True"},
+			{url.Values{}, []any{f.guitar.ID, f.djangoBook.ID, f.bio.ID, f.djangonaut.ID}, "availability", "All", "?"},
+		}
+		for _, tc := range cases {
+			resp := env.client.Get(bookURL, djangotest.Query(tc.query))
+			djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any(tc.want))
+			idx := 3
+			if tc.title == "availability" {
+				idx = -1
+			}
+			title, choices := afSpecChoices(t, resp, idx)
+			djangotest.AssertEqual(t, title, tc.title)
+			found := false
+			for _, ch := range choices {
+				if ch.Display == tc.selected {
+					found = true
+					djangotest.AssertEqual(t, ch, afChoice{tc.selected, true, tc.qs})
+				}
+			}
+			if !found {
+				t.Errorf("%v: no choice %q in %v", tc.query, tc.selected, choices)
+			}
+		}
 	})
 }
 
@@ -798,3 +962,707 @@ func TestFacetsDisallowed(t *testing.T) {
 
 // No Go counterpart: tests/admin_filters/tests.py::FacetsMixinTests.test_get_facet_counts
 // checks the NotImplementedError of an abstract Python method.
+//
+// No Go counterpart: tests/admin_filters/tests.py::ListFiltersTests.test_lookup_using_custom_divider:
+// a FieldFilter is one of the built-in filter kinds; there is no
+// FieldListFilter subclass with its own list_separator.
+
+// afSave saves obj and fails the test on error.
+func afSave[T any](t *testing.T, db *orm.DB, obj *T) {
+	t.Helper()
+	if err := orm.Query[T](db).Save(context.Background(), obj); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+}
+
+// afCreate creates obj and fails the test on error.
+func afCreate[T any](t *testing.T, db *orm.DB, obj *T) *T {
+	t.Helper()
+	if err := orm.Query[T](db).Create(context.Background(), obj); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	return obj
+}
+
+// Ported from Django: tests/admin_filters/tests.py::ListFiltersTests.test_relatedfieldlistfilter_reverse_relationships_default_ordering
+func TestRelatedFieldListFilterReverseRelationshipsDefaultOrdering(t *testing.T) {
+	// Go: a Meta cannot change for one test, so the test reads the ordering
+	// of AFEmployee (name) through the reverse relation of AFDepartment, in
+	// place of the ordering of Book set for the reverse relations of User.
+	djangotest.EachDB(t, adminFilterModels(), func(t *testing.T, db *orm.DB) {
+		f := setupAdminFiltersFixture(t, db)
+		env, deptURL := afChangelist[AFDepartment](t, db, f, "afdepartment", admin.ModelAdmin{
+			ListFilter: []any{"afemployee"},
+		})
+		_, choices := afSpecChoices(t, env.client.Get(deptURL), 0)
+		djangotest.AssertEqual(t, choices[1:3], []afChoice{
+			{"Jack Red", false, "?afemployee__id__exact=" + strconv.FormatInt(f.jack.ID, 10)},
+			{"John Blue", false, "?afemployee__id__exact=" + strconv.FormatInt(f.john.ID, 10)},
+		})
+	})
+}
+
+// Ported from Django: tests/admin_filters/tests.py::ListFiltersTests.test_relatedonlyfieldlistfilter_foreignkey_reverse_relationships
+func TestRelatedOnlyFieldListFilterForeignKeyReverseRelationships(t *testing.T) {
+	djangotest.EachDB(t, adminFilterModels(), func(t *testing.T, db *orm.DB) {
+		f := setupAdminFiltersFixture(t, db)
+		f.djangonaut.Employee.SetPK(f.john.ID)
+		afSave(t, db, f.djangonaut)
+		f.djangoBook.Employee.SetPK(f.jack.ID)
+		afSave(t, db, f.djangoBook)
+
+		// Go: the reverse query name of AFBook.Employee is "afbook".
+		env, empURL := afChangelist[AFEmployee](t, db, f, "afemployee", admin.ModelAdmin{
+			ListFilter: []any{admin.RelatedOnlyFilter("afbook")},
+		})
+		_, choices := afSpecChoices(t, env.client.Get(empURL), 0)
+		displays := make([]string, 0, len(choices)-1)
+		for _, ch := range choices[1:] {
+			displays = append(displays, ch.Display)
+		}
+		slices.Sort(displays)
+		djangotest.AssertEqual(t, displays, []string{"-", "Django: a biography", "Djangonaut: an art of living", "The Django Book"})
+	})
+}
+
+// Ported from Django: tests/admin_filters/tests.py::ListFiltersTests.test_relatedonlyfieldlistfilter_manytomany_reverse_relationships
+func TestRelatedOnlyFieldListFilterManyToManyReverseRelationships(t *testing.T) {
+	djangotest.EachDB(t, adminFilterModels(), func(t *testing.T, db *orm.DB) {
+		f := setupAdminFiltersFixture(t, db)
+		env, userURL := afChangelist[auth.User](t, db, f, "user", admin.ModelAdmin{
+			ListFilter: []any{admin.RelatedOnlyFilter("books_contributed")},
+		})
+		_, choices := afSpecChoices(t, env.client.Get(userURL), 0)
+		djangotest.AssertEqual(t, choices[1:len(choices)-1], []afChoice{
+			{"Guitar for dummies", false, "?books_contributed__id__exact=" + strconv.FormatInt(f.guitar.ID, 10)},
+		})
+	})
+}
+
+// afAlbertFixture adds Albert Green of the DEV department as the employee
+// of the Djangonaut book, and Jack Red as the employee of the biography.
+func afAlbertFixture(t *testing.T, db *orm.DB, f *afFixture) *AFEmployee {
+	t.Helper()
+	albert := &AFEmployee{Name: "Albert Green"}
+	albert.Department.SetKey(f.dev.Code)
+	afCreate(t, db, albert)
+	f.djangonaut.Employee.SetPK(albert.ID)
+	afSave(t, db, f.djangonaut)
+	f.bio.Employee.SetPK(f.jack.ID)
+	afSave(t, db, f.bio)
+	return albert
+}
+
+// Ported from Django: tests/admin_filters/tests.py::ListFiltersTests.test_relatedonlyfieldlistfilter_foreignkey_ordering
+func TestRelatedOnlyFieldListFilterForeignKeyOrdering(t *testing.T) {
+	djangotest.EachDB(t, adminFilterModels(), func(t *testing.T, db *orm.DB) {
+		f := setupAdminFiltersFixture(t, db)
+		albert := afAlbertFixture(t, db, f)
+		// Go: AFEmployee orders by name in its Meta, so the ModelAdmin
+		// orders by -name to tell the two orderings apart.
+		env, bookURL := afChangelist[AFBook](t, db, f, "afbook", admin.ModelAdmin{
+			ListFilter: []any{admin.RelatedOnlyFilter("employee")},
+		}, func(site *admin.AdminSite) {
+			admin.Register[AFEmployee](site, admin.ModelAdmin{Ordering: []string{"-name"}})
+		})
+		_, choices := afSpecChoices(t, env.client.Get(bookURL), 0)
+		djangotest.AssertEqual(t, choices[1:3], []afChoice{
+			{"Jack Red", false, "?employee__id__exact=" + strconv.FormatInt(f.jack.ID, 10)},
+			{"Albert Green", false, "?employee__id__exact=" + strconv.FormatInt(albert.ID, 10)},
+		})
+	})
+}
+
+// Ported from Django: tests/admin_filters/tests.py::ListFiltersTests.test_relatedonlyfieldlistfilter_foreignkey_default_ordering
+func TestRelatedOnlyFieldListFilterForeignKeyDefaultOrdering(t *testing.T) {
+	djangotest.EachDB(t, adminFilterModels(), func(t *testing.T, db *orm.DB) {
+		f := setupAdminFiltersFixture(t, db)
+		albert := afAlbertFixture(t, db, f)
+		// Go: AFEmployee orders by name in its Meta for every test.
+		env, bookURL := afChangelist[AFBook](t, db, f, "afbook", admin.ModelAdmin{
+			ListFilter: []any{admin.RelatedOnlyFilter("employee")},
+		})
+		_, choices := afSpecChoices(t, env.client.Get(bookURL), 0)
+		djangotest.AssertEqual(t, choices[1:3], []afChoice{
+			{"Albert Green", false, "?employee__id__exact=" + strconv.FormatInt(albert.ID, 10)},
+			{"Jack Red", false, "?employee__id__exact=" + strconv.FormatInt(f.jack.ID, 10)},
+		})
+	})
+}
+
+// afBookAdminRelatedOnlyFilter is Django's BookAdminRelatedOnlyFilter.
+func afBookAdminRelatedOnlyFilter() admin.ModelAdmin {
+	return admin.ModelAdmin{
+		ListFilter: []any{
+			"year",
+			"is_best_seller",
+			"date_registered",
+			"no",
+			admin.RelatedOnlyFilter("author"),
+			admin.RelatedOnlyFilter("contributors"),
+			admin.RelatedOnlyFilter("employee__department"),
+		},
+		Ordering: []string{"-id"},
+	}
+}
+
+// Ported from Django: tests/admin_filters/tests.py::ListFiltersTests.test_relatedonlyfieldlistfilter_underscorelookup_foreignkey
+func TestRelatedOnlyFieldListFilterUnderscoreLookupForeignKey(t *testing.T) {
+	djangotest.EachDB(t, adminFilterModels(), func(t *testing.T, db *orm.DB) {
+		f := setupAdminFiltersFixture(t, db)
+		afCreate(t, db, &AFDepartment{Code: "TEST", Description: strPtr("Testing")})
+		f.djangonaut.Employee.SetPK(f.john.ID)
+		afSave(t, db, f.djangonaut)
+		f.bio.Employee.SetPK(f.jack.ID)
+		afSave(t, db, f.bio)
+
+		env, bookURL := afChangelist[AFBook](t, db, f, "afbook", afBookAdminRelatedOnlyFilter())
+		// Only the departments in use are choices, by the code that
+		// references them. The department of an employee is required, so
+		// there is no empty choice after them.
+		_, choices := afSpecChoices(t, env.client.Get(bookURL), 6)
+		djangotest.AssertEqual(t, afSortedChoices(choices[1:]), []afChoice{
+			{"Design", false, "?employee__department__code__exact=DSN"},
+			{"Development", false, "?employee__department__code__exact=DEV"},
+		})
+	})
+}
+
+// afBookmarks creates the bookmarks of djangoproject.com, python.org and
+// kernel.org, each tagged with the matching tag of tags when there is one.
+func afBookmarks(t *testing.T, db *orm.DB, tags ...string) (djangoBM, pythonBM, kernelBM *AFBookmark) {
+	t.Helper()
+	ctx := context.Background()
+	djangoBM = afCreate(t, db, &AFBookmark{URL: "https://www.djangoproject.com/"})
+	pythonBM = afCreate(t, db, &AFBookmark{URL: "https://www.python.org/"})
+	kernelBM = afCreate(t, db, &AFBookmark{URL: "https://www.kernel.org/"})
+	for i, bm := range []*AFBookmark{djangoBM, pythonBM, kernelBM} {
+		if i >= len(tags) {
+			break
+		}
+		item := &AFTaggedItem{Tag: tags[i]}
+		if err := contenttypes.SetObject(ctx, db, item, "content_object", bm); err != nil {
+			t.Fatalf("SetObject: %v", err)
+		}
+		afCreate(t, db, item)
+	}
+	return djangoBM, pythonBM, kernelBM
+}
+
+// Ported from Django: tests/admin_filters/tests.py::ListFiltersTests.test_listfilter_genericrelation
+func TestListFilterGenericRelation(t *testing.T) {
+	djangotest.EachDB(t, adminFilterModels(), func(t *testing.T, db *orm.DB) {
+		f := setupAdminFiltersFixture(t, db)
+		djangoBM, pythonBM, _ := afBookmarks(t, db, "python", "python", "linux")
+		env, bmURL := afChangelist[AFBookmark](t, db, f, "afbookmark", admin.ModelAdmin{
+			ListFilter: []any{"tags__tag"},
+		})
+		resp := env.client.Get(bmURL, djangotest.Query(url.Values{"tags__tag": {"python"}}))
+		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]any{pythonBM.ID, djangoBM.ID}))
+	})
+}
+
+// Ported from Django: tests/admin_filters/tests.py::ListFiltersTests.test_fieldlistfilter_multiple_invalid_lookup_parameters
+func TestFieldListFilterMultipleInvalidLookupParameters(t *testing.T) {
+	djangotest.EachDB(t, adminFilterModels(), func(t *testing.T, db *orm.DB) {
+		f := setupAdminFiltersFixture(t, db)
+		env, bookURL := afChangelist[AFBook](t, db, f, "afbook", bookAdminDefault())
+		resp := env.client.Get(bookURL, djangotest.Query(url.Values{
+			"author__id__exact": {strconv.FormatInt(f.alfred.ID, 10) + "," + strconv.FormatInt(f.bob.ID, 10)},
+		}))
+		djangotest.AssertRedirects(t, resp, bookURL+"?e=1", djangotest.FetchRedirectResponse(false))
+	})
+}
+
+// afAssertImproperlyConfigured checks that the changelist of the model slug
+// of admin_filters fails with the ImproperlyConfigured error want, Django's
+// assertRaisesMessage(ImproperlyConfigured, want) around
+// get_changelist_instance, and that the page at url is a 500.
+//
+// Go: the changelist view answers the error with the 500 page.
+func afAssertImproperlyConfigured(t *testing.T, env *adminTestEnv, slug, url, want string) {
+	t.Helper()
+	err := admin.ChangeListError(env.site, "admin_filters", slug, httptest.NewRequest(http.MethodGet, url, nil))
+	var ic *conf.ImproperlyConfigured
+	if !errors.As(err, &ic) || ic.Msg != want {
+		t.Errorf("ChangeListError = %v, want ImproperlyConfigured %q", err, want)
+	}
+	djangotest.AssertStatus(t, env.client.Get(url), http.StatusInternalServerError)
+}
+
+// Ported from Django: tests/admin_filters/tests.py::ListFiltersTests.test_listfilter_without_title
+func TestListFilterWithoutTitle(t *testing.T) {
+	djangotest.EachDB(t, adminFilterModels(), func(t *testing.T, db *orm.DB) {
+		f := setupAdminFiltersFixture(t, db)
+		filter := afDecadeFilter()
+		filter.Title = ""
+		env, bookURL := afChangelist[AFBook](t, db, f, "afbook", admin.ModelAdmin{ListFilter: []any{filter}})
+		// Go: a SimpleListFilter has no class name, so the message names
+		// its parameter.
+		afAssertImproperlyConfigured(t, env, "afbook", bookURL,
+			"The list filter 'publication-decade' does not specify a 'title'.")
+	})
+}
+
+// Ported from Django: tests/admin_filters/tests.py::ListFiltersTests.test_simplelistfilter_without_parameter
+func TestSimpleListFilterWithoutParameter(t *testing.T) {
+	djangotest.EachDB(t, adminFilterModels(), func(t *testing.T, db *orm.DB) {
+		f := setupAdminFiltersFixture(t, db)
+		filter := afDecadeFilter()
+		filter.ParameterName = ""
+		env, bookURL := afChangelist[AFBook](t, db, f, "afbook", admin.ModelAdmin{ListFilter: []any{filter}})
+		// Go: a SimpleListFilter has no class name, so the message names
+		// its title.
+		afAssertImproperlyConfigured(t, env, "afbook", bookURL,
+			"The list filter 'publication decade' does not specify a 'parameter_name'.")
+	})
+}
+
+// Ported from Django: tests/admin_filters/tests.py::ListFiltersTests.test_simplelistfilter_with_none_returning_lookups
+func TestSimpleListFilterWithNoneReturningLookups(t *testing.T) {
+	djangotest.EachDB(t, adminFilterModels(), func(t *testing.T, db *orm.DB) {
+		f := setupAdminFiltersFixture(t, db)
+		filter := afDecadeFilter()
+		filter.Lookups = func(*http.Request) []admin.FilterLookup { return nil }
+		env, bookURL := afChangelist[AFBook](t, db, f, "afbook", admin.ModelAdmin{ListFilter: []any{filter}})
+		specs := ctxVal(t, env.client.Get(bookURL), "filter_specs").([]map[string]any)
+		djangotest.AssertEqual(t, len(specs), 0)
+	})
+}
+
+// Ported from Django: tests/admin_filters/tests.py::ListFiltersTests.test_filter_with_failing_queryset
+func TestFilterWithFailingQueryset(t *testing.T) {
+	djangotest.EachDB(t, adminFilterModels(), func(t *testing.T, db *orm.DB) {
+		f := setupAdminFiltersFixture(t, db)
+		filter := afDecadeFilter()
+		zero := 0
+		filter.Filter = func(*http.Request, string, bool) (orm.Cond, bool) {
+			_ = 1 / zero
+			return orm.Cond{}, false
+		}
+		env, bookURL := afChangelist[AFBook](t, db, f, "afbook", admin.ModelAdmin{ListFilter: []any{filter}})
+		// The failure of the filter reaches the caller and is not swallowed.
+		defer func() {
+			err, ok := recover().(error)
+			if !ok || !strings.Contains(err.Error(), "divide by zero") {
+				t.Errorf("panic = %v, want a division by zero", err)
+			}
+		}()
+		env.client.Get(bookURL)
+	})
+}
+
+// Ported from Django: tests/admin_filters/tests.py::ListFiltersTests.test_simplelistfilter_with_queryset_based_lookups
+func TestSimpleListFilterWithQuerysetBasedLookups(t *testing.T) {
+	djangotest.EachDB(t, adminFilterModels(), func(t *testing.T, db *orm.DB) {
+		f := setupAdminFiltersFixture(t, db)
+		filter := afDecadeFilter()
+		filter.Lookups = func(r *http.Request) []admin.FilterLookup {
+			var out []admin.FilterLookup
+			for _, lk := range []struct {
+				from, to       int
+				value, display string
+			}{
+				{1980, 1989, "the 80s", "the 1980's"},
+				{1990, 1999, "the 90s", "the 1990's"},
+				{2000, 2009, "the 00s", "the 2000's"},
+			} {
+				ok, err := orm.Query[AFBook](db).Filter("year__gte", lk.from, "year__lte", lk.to).Exists(r.Context())
+				if err != nil {
+					t.Errorf("Exists: %v", err)
+				}
+				if ok {
+					out = append(out, admin.FilterLookup{Value: lk.value, Display: lk.display})
+				}
+			}
+			return out
+		}
+		env, bookURL := afChangelist[AFBook](t, db, f, "afbook", admin.ModelAdmin{ListFilter: []any{filter}})
+		title, choices := afSpecChoices(t, env.client.Get(bookURL), 0)
+		djangotest.AssertEqual(t, title, "publication decade")
+		djangotest.AssertEqual(t, choices, []afChoice{
+			{"All", true, "?"},
+			{"the 1990's", false, "?publication-decade=the+90s"},
+			{"the 2000's", false, "?publication-decade=the+00s"},
+		})
+	})
+}
+
+// Ported from Django: tests/admin_filters/tests.py::ListFiltersTests.test_multi_related_field_filter
+func TestMultiRelatedFieldFilter(t *testing.T) {
+	djangotest.EachDB(t, adminFilterModels(), func(t *testing.T, db *orm.DB) {
+		f := setupAdminFiltersFixture(t, db)
+		env, bookURL := afChangelist[AFBook](t, db, f, "afbook", afDecadeFilterBookAdmin(db, admin.ShowFacetsAllow))
+		alfredPK := strconv.FormatInt(f.alfred.ID, 10)
+		bobPK := strconv.FormatInt(f.bob.ID, 10)
+		resp := env.client.Get(bookURL, djangotest.Query(url.Values{"author__id__exact": {alfredPK, bobPK}}))
+		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]any{f.djangoBook.ID, f.bio.ID, f.djangonaut.ID}))
+		_, choices := afSpecChoices(t, resp, 0)
+		djangotest.AssertEqual(t, choices[:4], []afChoice{
+			{"All", false, "?"},
+			{"alfred", true, "?author__id__exact=" + alfredPK},
+			{"bob", true, "?author__id__exact=" + bobPK},
+			{"lisa", false, "?author__id__exact=" + strconv.FormatInt(f.lisa.ID, 10)},
+		})
+	})
+}
+
+// Ported from Django: tests/admin_filters/tests.py::ListFiltersTests.test_multi_choice_field_filter
+func TestMultiChoiceFieldFilter(t *testing.T) {
+	djangotest.EachDB(t, adminFilterModels(), func(t *testing.T, db *orm.DB) {
+		f := setupAdminFiltersFixture(t, db)
+		env, bookURL := afChangelist[AFBook](t, db, f, "afbook", afDecadeFilterBookAdmin(db, admin.ShowFacetsAllow))
+		resp := env.client.Get(bookURL, djangotest.Query(url.Values{"category__exact": {"non-fiction", "fiction"}}))
+		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]any{f.bio.ID, f.djangonaut.ID}))
+		_, choices := afSpecChoices(t, resp, 3)
+		djangotest.AssertEqual(t, choices, []afChoice{
+			{"All", false, "?"},
+			{"Non-Fictional", true, "?category__exact=non-fiction"},
+			{"Fictional", true, "?category__exact=fiction"},
+			{"We don't know", false, "?category__exact="},
+			{"Not categorized", false, "?category__isnull=True"},
+		})
+	})
+}
+
+// Ported from Django: tests/admin_filters/tests.py::ListFiltersTests.test_multi_all_values_field_filter
+func TestMultiAllValuesFieldFilter(t *testing.T) {
+	djangotest.EachDB(t, adminFilterModels(), func(t *testing.T, db *orm.DB) {
+		f := setupAdminFiltersFixture(t, db)
+		env, bookURL := afChangelist[AFBook](t, db, f, "afbook", afDecadeFilterBookAdmin(db, admin.ShowFacetsAllow))
+		resp := env.client.Get(bookURL, djangotest.Query(url.Values{"author__email": {"bob@example.com", "lisa@example.com"}}))
+		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]any{f.djangoBook.ID}))
+		_, choices := afSpecChoices(t, resp, 5)
+		djangotest.AssertEqual(t, choices[:4], []afChoice{
+			{"All", false, "?"},
+			{"alfred@example.com", false, "?author__email=alfred%40example.com"},
+			{"bob@example.com", true, "?author__email=bob%40example.com"},
+			{"lisa@example.com", true, "?author__email=lisa%40example.com"},
+		})
+	})
+}
+
+// Ported from Django: tests/admin_filters/tests.py::ListFiltersTests.test_two_characters_long_field
+func TestTwoCharactersLongField(t *testing.T) {
+	djangotest.EachDB(t, adminFilterModels(), func(t *testing.T, db *orm.DB) {
+		f := setupAdminFiltersFixture(t, db)
+		env, bookURL := afChangelist[AFBook](t, db, f, "afbook", bookAdminDefault())
+		resp := env.client.Get(bookURL, djangotest.Query(url.Values{"no": {"207"}}))
+		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]any{f.bio.ID}))
+		title, choices := afSpecChoices(t, resp, 5)
+		djangotest.AssertEqual(t, title, "number")
+		djangotest.AssertEqual(t, choices[2], afChoice{"207", true, "?no=207"})
+	})
+}
+
+// Ported from Django: tests/admin_filters/tests.py::ListFiltersTests.test_parameter_ends_with__in__or__isnull
+func TestParameterEndsWithInOrIsnull(t *testing.T) {
+	djangotest.EachDB(t, adminFilterModels(), func(t *testing.T, db *orm.DB) {
+		f := setupAdminFiltersFixture(t, db)
+		for _, param := range []string{"decade__in", "decade__isnull"} {
+			filter := afDecadeFilter()
+			filter.ParameterName = param
+			env, bookURL := afChangelist[AFBook](t, db, f, "afbook", admin.ModelAdmin{ListFilter: []any{filter}})
+			resp := env.client.Get(bookURL, djangotest.Query(url.Values{param: {"the 90s"}}))
+			djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]any{f.bio.ID}))
+			title, choices := afSpecChoices(t, resp, 0)
+			djangotest.AssertEqual(t, title, "publication decade")
+			djangotest.AssertEqual(t, choices[2], afChoice{"the 1990's", true, "?" + param + "=the+90s"})
+		}
+	})
+}
+
+// afDepartmentFilter is Django's DepartmentListFilterLookupWithNonStringValue
+// under the parameter name param. Go: FilterLookup.Value is a string, so the
+// lookups format the id of the department.
+func afDepartmentFilter(db *orm.DB, param string) admin.SimpleListFilter {
+	return admin.SimpleListFilter{
+		Title:         "department",
+		ParameterName: param,
+		Lookups: func(r *http.Request) []admin.FilterLookup {
+			rows, err := orm.Query[AFEmployee](db).
+				ValuesList("department__id", "department__code").
+				Distinct().
+				OrderBy("department__id").
+				All(r.Context())
+			if err != nil {
+				panic(err)
+			}
+			out := make([]admin.FilterLookup, 0, len(rows))
+			for _, row := range rows {
+				out = append(out, admin.FilterLookup{Value: fmt.Sprint(row[0]), Display: fmt.Sprint(row[1])})
+			}
+			return out
+		},
+		Filter: func(_ *http.Request, val string, _ bool) (orm.Cond, bool) {
+			if val == "" {
+				return orm.Cond{}, false
+			}
+			return orm.Q("department__id", val), true
+		},
+	}
+}
+
+// Ported from Django: tests/admin_filters/tests.py::ListFiltersTests.test_lookup_with_non_string_value
+// Ported from Django: tests/admin_filters/tests.py::ListFiltersTests.test_lookup_with_non_string_value_underscored
+func TestLookupWithNonStringValue(t *testing.T) {
+	djangotest.EachDB(t, adminFilterModels(), func(t *testing.T, db *orm.DB) {
+		f := setupAdminFiltersFixture(t, db)
+		devPK := strconv.FormatInt(f.dev.ID, 10)
+		for _, param := range []string{"department", "department__whatever"} {
+			env, empURL := afChangelist[AFEmployee](t, db, f, "afemployee", admin.ModelAdmin{
+				ListDisplay: []string{"name", "department"},
+				ListFilter:  []any{afDepartmentFilter(db, param)},
+			})
+			resp := env.client.Get(empURL, djangotest.Query(url.Values{param: {devPK}}))
+			djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]any{f.john.ID}))
+			title, choices := afSpecChoices(t, resp, -1)
+			djangotest.AssertEqual(t, title, "department")
+			djangotest.AssertEqual(t, choices[1], afChoice{"DEV", true, "?" + param + "=" + devPK})
+		}
+	})
+}
+
+// Ported from Django: tests/admin_filters/tests.py::ListFiltersTests.test_fk_with_to_field
+func TestFKWithToField(t *testing.T) {
+	djangotest.EachDB(t, adminFilterModels(), func(t *testing.T, db *orm.DB) {
+		f := setupAdminFiltersFixture(t, db)
+		env, empURL := afChangelist[AFEmployee](t, db, f, "afemployee", admin.ModelAdmin{
+			ListDisplay: []string{"name", "department"},
+			ListFilter:  []any{"department"},
+		})
+		resp := env.client.Get(empURL)
+		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]any{f.jack.ID, f.john.ID}))
+		title, choices := afSpecChoices(t, resp, -1)
+		djangotest.AssertEqual(t, title, "department")
+		djangotest.AssertEqual(t, afSortedChoices(choices), []afChoice{
+			{"All", true, "?"},
+			{"Design", false, "?department__code__exact=DSN"},
+			{"Development", false, "?department__code__exact=DEV"},
+		})
+
+		// Filter by the Development department.
+		resp = env.client.Get(empURL, djangotest.Query(url.Values{"department__code__exact": {"DEV"}}))
+		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]any{f.john.ID}))
+		title, choices = afSpecChoices(t, resp, -1)
+		djangotest.AssertEqual(t, title, "department")
+		djangotest.AssertEqual(t, afSortedChoices(choices), []afChoice{
+			{"All", false, "?"},
+			{"Design", false, "?department__code__exact=DSN"},
+			{"Development", true, "?department__code__exact=DEV"},
+		})
+	})
+}
+
+// Ported from Django: tests/admin_filters/tests.py::ListFiltersTests.test_lookup_with_dynamic_value
+func TestLookupWithDynamicValue(t *testing.T) {
+	djangotest.EachDB(t, adminFilterModels(), func(t *testing.T, db *orm.DB) {
+		f := setupAdminFiltersFixture(t, db)
+		filter := afDecadeFilter()
+		// Go: the lookups read the value of the filter from the request,
+		// where Django's call self.value().
+		filter.Lookups = func(r *http.Request) []admin.FilterLookup {
+			switch r.URL.Query().Get("publication-decade") {
+			case "the 80s":
+				return []admin.FilterLookup{{Value: "the 90s", Display: "the 1990's"}}
+			case "the 90s":
+				return []admin.FilterLookup{{Value: "the 80s", Display: "the 1980's"}}
+			default:
+				return []admin.FilterLookup{
+					{Value: "the 80s", Display: "the 1980's"},
+					{Value: "the 90s", Display: "the 1990's"},
+				}
+			}
+		}
+		env, bookURL := afChangelist[AFBook](t, db, f, "afbook", admin.ModelAdmin{ListFilter: []any{filter}})
+		for _, tc := range []struct {
+			query url.Values
+			want  []string
+		}{
+			{url.Values{}, []string{"All", "the 1980's", "the 1990's"}},
+			{url.Values{"publication-decade": {"the 80s"}}, []string{"All", "the 1990's"}},
+			{url.Values{"publication-decade": {"the 90s"}}, []string{"All", "the 1980's"}},
+		} {
+			title, choices := afSpecChoices(t, env.client.Get(bookURL, djangotest.Query(tc.query)), 0)
+			djangotest.AssertEqual(t, title, "publication decade")
+			var displays []string
+			for _, ch := range choices {
+				displays = append(displays, ch.Display)
+			}
+			djangotest.AssertEqual(t, displays, tc.want)
+		}
+	})
+}
+
+// Ported from Django: tests/admin_filters/tests.py::ListFiltersTests.test_list_filter_queryset_filtered_by_default
+func TestListFilterQuerysetFilteredByDefault(t *testing.T) {
+	djangotest.EachDB(t, adminFilterModels(), func(t *testing.T, db *orm.DB) {
+		f := setupAdminFiltersFixture(t, db)
+		// NotNinetiesListFilter leaves out the nineties unless they are
+		// selected.
+		filter := admin.SimpleListFilter{
+			Title:         "Not nineties books",
+			ParameterName: "book_year",
+			Lookups: func(*http.Request) []admin.FilterLookup {
+				return []admin.FilterLookup{{Value: "the 90s", Display: "the 1990's"}}
+			},
+			Filter: func(_ *http.Request, val string, _ bool) (orm.Cond, bool) {
+				nineties := orm.Q("year__gte", 1990, "year__lte", 1999)
+				if val == "the 90s" {
+					return nineties, true
+				}
+				return orm.Not(nineties), true
+			},
+		}
+		env, bookURL := afChangelist[AFBook](t, db, f, "afbook", admin.ModelAdmin{ListFilter: []any{filter}})
+		resp := env.client.Get(bookURL)
+		djangotest.AssertEqual(t, ctxVal(t, resp, "full_result_count"), any(4))
+	})
+}
+
+// afBookAdminWithEmptyFieldListFilter is Django's
+// BookAdminWithEmptyFieldListFilter. Go: the reverse query name of
+// AFImprovedBook.Book is "afimprovedbook".
+func afBookAdminWithEmptyFieldListFilter() admin.ModelAdmin {
+	return admin.ModelAdmin{
+		ListFilter: []any{
+			admin.EmptyFilter("author"),
+			admin.EmptyFilter("title"),
+			admin.EmptyFilter("afimprovedbook"),
+		},
+	}
+}
+
+// afDepartmentAdminWithEmptyFieldListFilter is Django's
+// DepartmentAdminWithEmptyFieldListFilter. Go: the reverse query name of
+// AFEmployee.Department is "afemployee".
+func afDepartmentAdminWithEmptyFieldListFilter() admin.ModelAdmin {
+	return admin.ModelAdmin{
+		ListFilter: []any{
+			admin.EmptyFilter("description"),
+			admin.EmptyFilter("afemployee"),
+		},
+	}
+}
+
+// Ported from Django: tests/admin_filters/tests.py::ListFiltersTests.test_emptylistfieldfilter
+func TestEmptyListFieldFilter(t *testing.T) {
+	djangotest.EachDB(t, adminFilterModels(), func(t *testing.T, db *orm.DB) {
+		f := setupAdminFiltersFixture(t, db)
+		emptyDescription := afCreate(t, db, &AFDepartment{Code: "EMPT", Description: strPtr("")})
+		noneDescription := afCreate(t, db, &AFDepartment{Code: "NONE"})
+		emptyTitle := &AFBook{Title: ""}
+		emptyTitle.Author.SetPK(f.alfred.ID)
+		afCreate(t, db, emptyTitle)
+
+		deptEnv, deptURL := afChangelist[AFDepartment](t, db, f, "afdepartment", afDepartmentAdminWithEmptyFieldListFilter())
+		bookEnv, bookURL := afChangelist[AFBook](t, db, f, "afbook", afBookAdminWithEmptyFieldListFilter())
+		for _, tc := range []struct {
+			env   *adminTestEnv
+			url   string
+			query url.Values
+			want  []int64
+		}{
+			// Allows nulls and empty strings.
+			{deptEnv, deptURL, url.Values{"description__isempty": {"1"}}, afSortedPKs(emptyDescription.ID, noneDescription.ID)},
+			{deptEnv, deptURL, url.Values{"description__isempty": {"0"}}, afSortedPKs(f.dev.ID, f.design.ID)},
+			// Allows nulls.
+			{bookEnv, bookURL, url.Values{"author__isempty": {"1"}}, afSortedPKs(f.guitar.ID)},
+			{bookEnv, bookURL, url.Values{"author__isempty": {"0"}}, afSortedPKs(f.djangoBook.ID, f.bio.ID, f.djangonaut.ID, emptyTitle.ID)},
+			// Allows empty strings.
+			{bookEnv, bookURL, url.Values{"title__isempty": {"1"}}, afSortedPKs(emptyTitle.ID)},
+			{bookEnv, bookURL, url.Values{"title__isempty": {"0"}}, afSortedPKs(f.djangoBook.ID, f.bio.ID, f.djangonaut.ID, f.guitar.ID)},
+		} {
+			resp := tc.env.client.Get(tc.url, djangotest.Query(tc.query))
+			djangotest.AssertEqual(t, afPKSet(t, resp), tc.want)
+		}
+	})
+}
+
+// Ported from Django: tests/admin_filters/tests.py::ListFiltersTests.test_emptylistfieldfilter_reverse_relationships
+func TestEmptyListFieldFilterReverseRelationships(t *testing.T) {
+	djangotest.EachDB(t, adminFilterModels(), func(t *testing.T, db *orm.DB) {
+		f := setupAdminFiltersFixture(t, db)
+		improved := &AFImprovedBook{}
+		improved.Book.SetPK(f.guitar.ID)
+		afCreate(t, db, improved)
+		noEmployees := afCreate(t, db, &AFDepartment{Code: "NONE"})
+
+		bookEnv, bookURL := afChangelist[AFBook](t, db, f, "afbook", afBookAdminWithEmptyFieldListFilter())
+		deptEnv, deptURL := afChangelist[AFDepartment](t, db, f, "afdepartment", afDepartmentAdminWithEmptyFieldListFilter())
+		userEnv, userURL := afChangelist[auth.User](t, db, f, "user", admin.ModelAdmin{
+			ListFilter: []any{admin.EmptyFilter("books_contributed")},
+		})
+		for _, tc := range []struct {
+			env   *adminTestEnv
+			url   string
+			query url.Values
+			want  []int64
+		}{
+			// Reverse one-to-one relationship.
+			{bookEnv, bookURL, url.Values{"afimprovedbook__isempty": {"1"}}, afSortedPKs(f.djangoBook.ID, f.bio.ID, f.djangonaut.ID)},
+			{bookEnv, bookURL, url.Values{"afimprovedbook__isempty": {"0"}}, afSortedPKs(f.guitar.ID)},
+			// Reverse foreign key relationship.
+			{deptEnv, deptURL, url.Values{"afemployee__isempty": {"1"}}, afSortedPKs(noEmployees.ID)},
+			{deptEnv, deptURL, url.Values{"afemployee__isempty": {"0"}}, afSortedPKs(f.dev.ID, f.design.ID)},
+			// Reverse many-to-many relationship.
+			{userEnv, userURL, url.Values{"books_contributed__isempty": {"1"}}, afSortedPKs(f.alfred.ID)},
+			{userEnv, userURL, url.Values{"books_contributed__isempty": {"0"}}, afSortedPKs(f.bob.ID, f.lisa.ID)},
+		} {
+			resp := tc.env.client.Get(tc.url, djangotest.Query(tc.query))
+			djangotest.AssertEqual(t, afPKSet(t, resp), tc.want)
+		}
+	})
+}
+
+// Ported from Django: tests/admin_filters/tests.py::ListFiltersTests.test_emptylistfieldfilter_genericrelation
+func TestEmptyListFieldFilterGenericRelation(t *testing.T) {
+	djangotest.EachDB(t, adminFilterModels(), func(t *testing.T, db *orm.DB) {
+		f := setupAdminFiltersFixture(t, db)
+		djangoBM, pythonBM, noneTags := afBookmarks(t, db, "python", "python")
+		env, bmURL := afChangelist[AFBookmark](t, db, f, "afbookmark", admin.ModelAdmin{
+			ListFilter: []any{admin.EmptyFilter("tags")},
+		})
+		resp := env.client.Get(bmURL, djangotest.Query(url.Values{"tags__isempty": {"1"}}))
+		djangotest.AssertEqual(t, afPKSet(t, resp), afSortedPKs(noneTags.ID))
+		resp = env.client.Get(bmURL, djangotest.Query(url.Values{"tags__isempty": {"0"}}))
+		djangotest.AssertEqual(t, afPKSet(t, resp), afSortedPKs(djangoBM.ID, pythonBM.ID))
+	})
+}
+
+// Ported from Django: tests/admin_filters/tests.py::ListFiltersTests.test_emptylistfieldfilter_choices
+func TestEmptyListFieldFilterChoices(t *testing.T) {
+	djangotest.EachDB(t, adminFilterModels(), func(t *testing.T, db *orm.DB) {
+		f := setupAdminFiltersFixture(t, db)
+		env, bookURL := afChangelist[AFBook](t, db, f, "afbook", afBookAdminWithEmptyFieldListFilter())
+		title, choices := afSpecChoices(t, env.client.Get(bookURL), 0)
+		djangotest.AssertEqual(t, title, "Verbose Author")
+		djangotest.AssertEqual(t, choices, []afChoice{
+			{"All", true, "?"},
+			{"Empty", false, "?author__isempty=1"},
+			{"Not empty", false, "?author__isempty=0"},
+		})
+	})
+}
+
+// Ported from Django: tests/admin_filters/tests.py::ListFiltersTests.test_emptylistfieldfilter_non_empty_field
+func TestEmptyListFieldFilterNonEmptyField(t *testing.T) {
+	djangotest.EachDB(t, adminFilterModels(), func(t *testing.T, db *orm.DB) {
+		f := setupAdminFiltersFixture(t, db)
+		env, empURL := afChangelist[AFEmployee](t, db, f, "afemployee", admin.ModelAdmin{
+			ListFilter: []any{admin.EmptyFilter("department")},
+		})
+		afAssertImproperlyConfigured(t, env, "afemployee", empURL,
+			"The list filter 'EmptyFieldListFilter' cannot be used with field 'department' which doesn't allow empty strings and nulls.")
+	})
+}
+
+// Ported from Django: tests/admin_filters/tests.py::ListFiltersTests.test_emptylistfieldfilter_invalid_lookup_parameters
+func TestEmptyListFieldFilterInvalidLookupParameters(t *testing.T) {
+	djangotest.EachDB(t, adminFilterModels(), func(t *testing.T, db *orm.DB) {
+		f := setupAdminFiltersFixture(t, db)
+		env, bookURL := afChangelist[AFBook](t, db, f, "afbook", afBookAdminWithEmptyFieldListFilter())
+		resp := env.client.Get(bookURL, djangotest.Query(url.Values{"author__isempty": {"42"}}))
+		djangotest.AssertRedirects(t, resp, bookURL+"?e=1", djangotest.FetchRedirectResponse(false))
+	})
+}

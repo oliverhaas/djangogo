@@ -1352,7 +1352,7 @@ func (s *AdminSite) handleChangeListError(w http.ResponseWriter, r *http.Request
 		http.Redirect(w, r, urls.RequestPath(r)+"?"+errorFlag+"=1", http.StatusFound)
 		return
 	}
-	http.Error(w, "failed to load rows", http.StatusInternalServerError)
+	views.ServeError(w, r, s.engine, err)
 }
 
 // cloneValues returns a deep copy of url.Values.

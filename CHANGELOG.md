@@ -2755,12 +2755,15 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   instead of adding to it, as Django's `query_params` does. A test that
   passes a query in the path and in `Query` now sends only the `Query`
   values.
-- **BREAKING**: `djangotest.Response.Context` returns the value of the first
-  rendered context that holds the key, in render order, as Django's
-  `response.context[key]` does. It returned the value of the last one
-  before.
 - `djangotest.Client.Logout` sends `auth.UserLoggedOut` also when nobody is
   logged in, with a nil user, as Django does.
+- An admin changelist with a misconfigured list filter now fails with a
+  `*conf.ImproperlyConfigured` error and a 500 response, with Django's
+  messages. Before, the filter was shown or skipped without an error. This
+  affects a `SimpleListFilter` without `Title` or `ParameterName`, and an
+  `admin.EmptyFilter` on a field that allows neither NULL nor the empty
+  string. Other errors of the changelist now go to `views.ServeError`, which
+  logs them and shows the debug page under DEBUG.
 
 ### Fixed
 
@@ -3252,6 +3255,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   500 response. It now gives a 400 response, logged as "Bad request (Unable
   to parse request body): path". The error wraps the new
   `files.ErrMultiPartParser`.
+- The admin filter of a foreign key with `to_field` used the primary key of
+  the related model in its choices. It now uses the referenced field, as
+  Django does: `?department__code__exact=DEV`. Before, a changelist link
+  with that lookup got a 400 response.
 
 ### Security
 
