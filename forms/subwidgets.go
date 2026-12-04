@@ -23,6 +23,10 @@ type BoundWidget struct {
 	Index int
 	// Attrs are the HTML attributes of the option.
 	Attrs Attrs
+	// Instance is the Instance of the choice of an option: the row of an
+	// option of a model choice field, Django's value.instance in
+	// create_option.
+	Instance any
 
 	render func(wrapLabel bool) string
 }
@@ -79,37 +83,31 @@ func (bf *BoundField) Subwidgets() []BoundWidget {
 	}}
 }
 
-// selectOption returns one <option> of a <select>, Django's
-// select_option.html.
-func selectOption(c Choice, selected bool) string {
-	s := `<option value="` + escape(c.Value) + `"`
-	if selected {
-		s += " selected"
-	}
-	return s + ">" + escape(c.Label) + "</option>"
+// selectOption returns one <option> of a <select> with its attributes,
+// Django's select_option.html.
+func selectOption(o BoundWidget, _ bool) string {
+	return `<option value="` + escape(pyString(o.Value)) + `"` + RenderAttrs(o.Attrs) + ">" + escape(o.Label) + "</option>"
 }
 
 // selectGroups returns the options of a <select> in their groups. An option
-// does not take the attributes of the widget, as in Django.
-func selectGroups(name string, choices []Choice, value any, multiple bool) []optGroup {
-	return optGroups(choices, value, multiple, func(c Choice, _ string, selected bool) BoundWidget {
+// does not take the attributes of the widget, as in Django. createOption is
+// the CreateOption hook of the widget, or nil.
+func selectGroups(name string, choices []Choice, value any, multiple bool, createOption func(*BoundWidget)) []optGroup {
+	return optGroups(choices, value, multiple, createOption, func(c Choice, _ string, selected bool) BoundWidget {
 		attrs := Attrs{}
 		if selected {
 			attrs["selected"] = true
 		}
-		return BoundWidget{
-			Name: name, Value: c.Value, Label: c.Label, Selected: selected, Attrs: attrs,
-			render: func(bool) string { return selectOption(c, selected) },
-		}
-	})
+		return BoundWidget{Name: name, Value: c.Value, Label: c.Label, Selected: selected, Attrs: attrs}
+	}, selectOption)
 }
 
 // inputOption returns one radio button or checkbox, in its <label> when
 // wrapLabel is true, Django's input_option.html.
-func inputOption(inputType, name string, c Choice, attrs Attrs, wrapLabel bool) string {
+func inputOption(inputType string, o BoundWidget, wrapLabel bool) string {
 	var b strings.Builder
 	if wrapLabel {
-		if id, _ := attrs["id"].(string); id != "" {
+		if id, _ := o.Attrs["id"].(string); id != "" {
 			b.WriteString(`<label for="` + escape(id) + `">`)
 		} else {
 			b.WriteString("<label>")
@@ -117,10 +115,10 @@ func inputOption(inputType, name string, c Choice, attrs Attrs, wrapLabel bool) 
 	}
 	// The value attribute is written even when empty, so that the empty
 	// choice submits "" and not the browser default "on".
-	b.WriteString(`<input type="` + inputType + `" name="` + escape(name) + `" value="` + escape(c.Value) + `"`)
-	b.WriteString(RenderAttrs(attrs) + ">")
+	b.WriteString(`<input type="` + inputType + `" name="` + escape(o.Name) + `" value="` + escape(pyString(o.Value)) + `"`)
+	b.WriteString(RenderAttrs(o.Attrs) + ">")
 	if wrapLabel {
-		b.WriteString(" " + escape(c.Label) + "</label>")
+		b.WriteString(" " + escape(o.Label) + "</label>")
 	}
 	return b.String()
 }
@@ -128,9 +126,10 @@ func inputOption(inputType, name string, c Choice, attrs Attrs, wrapLabel bool) 
 // inputGroups returns the radio buttons or checkboxes of a widget in their
 // option groups, one per option. Each takes the attributes of the widget,
 // with the id suffixed by the index of the option, such as "id_media_1_0".
-func inputGroups(inputType, name string, choices []Choice, value any, multiple bool, attrs Attrs) []optGroup {
+// createOption is the CreateOption hook of the widget, or nil.
+func inputGroups(inputType, name string, choices []Choice, value any, multiple bool, attrs Attrs, createOption func(*BoundWidget)) []optGroup {
 	id, _ := attrs["id"].(string)
-	return optGroups(choices, value, multiple, func(c Choice, index string, selected bool) BoundWidget {
+	return optGroups(choices, value, multiple, createOption, func(c Choice, index string, selected bool) BoundWidget {
 		option := mergeAttrs(attrs)
 		if id != "" {
 			option["id"] = id + "_" + index
@@ -138,9 +137,6 @@ func inputGroups(inputType, name string, choices []Choice, value any, multiple b
 		if selected {
 			option["checked"] = true
 		}
-		return BoundWidget{
-			Name: name, Value: c.Value, Label: c.Label, Selected: selected, Attrs: option,
-			render: func(wrapLabel bool) string { return inputOption(inputType, name, c, option, wrapLabel) },
-		}
-	})
+		return BoundWidget{Name: name, Value: c.Value, Label: c.Label, Selected: selected, Attrs: option}
+	}, func(o BoundWidget, wrapLabel bool) string { return inputOption(inputType, o, wrapLabel) })
 }

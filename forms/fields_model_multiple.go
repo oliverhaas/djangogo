@@ -28,6 +28,7 @@ type ModelMultipleChoiceField struct {
 // data source whose cleaned value is the list of row values.
 func newModelMultipleChoiceField(o *fieldOptions) *ModelMultipleChoiceField {
 	f := &ModelMultipleChoiceField{collect: rowValues}
+	f.Iterator, f.labelOf = o.iterator, o.labelOf
 	f.init(f, SelectMultiple{}, map[string]string{
 		"invalid_list":     "Enter a list of values.",
 		"invalid_choice":   invalidChoiceMessage,
@@ -59,14 +60,18 @@ func NewModelMultipleChoiceField[T any](db *orm.DB, qs *orm.QuerySet[T], opts ..
 	f.key, f.toFieldName = key, o.toFieldName
 	f.keyOf = func(value any) (string, bool) { return instanceKey(model, key, value) }
 	f.load, f.find = queryRows(db, qs, model, key, labelFunc[T](o))
-	f.collect = func(rows []modelRow) any {
-		out := make([]*T, len(rows))
-		for i, r := range rows {
-			out[i], _ = r.value.(*T)
-		}
-		return out
-	}
+	f.collect = objectList[T]
 	return f
+}
+
+// objectList returns the objects of rows loaded by queryRows as a []*T, the
+// cleaned value of a field over the rows of a queryset.
+func objectList[T any](rows []modelRow) any {
+	out := make([]*T, len(rows))
+	for i, r := range rows {
+		out[i], _ = r.value.(*T)
+	}
+	return out
 }
 
 // newRelatedMultipleChoiceField returns the field of the many-to-many relation

@@ -20,6 +20,12 @@ type Choice struct {
 	// A Select shows them in an <optgroup>, a RadioSelect and a
 	// CheckboxSelectMultiple under the name of the group.
 	Group []Choice
+	// Instance is the row of an option of a model choice field, the
+	// instance of Django's ModelChoiceIteratorValue, and nil for other
+	// choices. The field of a foreign key of a model form loads only keys
+	// and labels, so its options have none unless WithQuerySet or
+	// SetQuerySet gives it rows. The CreateOption hook of a widget reads it.
+	Instance any
 }
 
 // EmptyChoiceLabel is the label of the empty option that a model choice field
@@ -66,12 +72,19 @@ type optGroup struct {
 	options []BoundWidget
 }
 
+// optionRenderer returns the HTML of an option, with its <label> when
+// wrapLabel is true.
+type optionRenderer func(o BoundWidget, wrapLabel bool) string
+
 // optGroups returns the options of choices in their groups, Django's
 // ChoiceWidget.optgroups. makeOption builds an option from its choice, its
 // index ("2", or "1_0" for the first option of the second choice, a group)
-// and whether it is selected. A single-valued widget selects only the first
-// match.
-func optGroups(choices []Choice, value any, multiple bool, makeOption func(c Choice, index string, selected bool) BoundWidget) []optGroup {
+// and whether it is selected. createOption, the CreateOption hook of the
+// widget, then changes the option, and render renders it as it ends up. A
+// single-valued widget selects only the first match.
+func optGroups(choices []Choice, value any, multiple bool, createOption func(*BoundWidget),
+	makeOption func(c Choice, index string, selected bool) BoundWidget, render optionRenderer,
+) []optGroup {
 	chosen := map[string]bool{}
 	for _, v := range choiceValues(value, multiple) {
 		chosen[v] = true
@@ -81,8 +94,12 @@ func optGroups(choices []Choice, value any, multiple bool, makeOption func(c Cho
 		selected := (multiple || !found) && chosen[c.Value]
 		found = found || selected
 		o := makeOption(c, index, selected)
-		o.Index = position
+		o.Index, o.Instance = position, c.Instance
 		position++
+		if createOption != nil {
+			createOption(&o)
+		}
+		o.render = func(wrapLabel bool) string { return render(o, wrapLabel) }
 		return o
 	}
 	groups := make([]optGroup, len(choices))
@@ -110,15 +127,15 @@ func flatOptions(groups []optGroup) []BoundWidget {
 }
 
 // renderSelect returns a <select> element with its options, Django's
-// select.html.
-func renderSelect(name string, choices []Choice, value any, multiple bool, layers ...Attrs) string {
+// select.html. createOption is the CreateOption hook of the widget, or nil.
+func renderSelect(name string, choices []Choice, value any, multiple bool, createOption func(*BoundWidget), layers ...Attrs) string {
 	attrs := mergeAttrs(layers...)
 	if multiple {
 		attrs["multiple"] = true
 	}
 	var b strings.Builder
 	b.WriteString(`<select name="` + escape(name) + `"` + RenderAttrs(attrs) + ">")
-	for _, g := range selectGroups(name, choices, value, multiple) {
+	for _, g := range selectGroups(name, choices, value, multiple, createOption) {
 		if g.label != "" {
 			b.WriteString("\n  <optgroup label=\"" + escape(g.label) + "\">")
 		}
@@ -140,11 +157,16 @@ type Select struct {
 	Attrs Attrs
 	// Choices are the options.
 	Choices []Choice
+	// CreateOption, when set, changes each option before it renders,
+	// Django's create_option overridden in a widget class. The option
+	// carries the Instance of its choice, the row of a model choice field,
+	// and renders with the attributes and the label it ends up with.
+	CreateOption func(option *BoundWidget)
 }
 
 // Render implements Widget.
 func (w Select) Render(name string, value any, attrs Attrs) string {
-	return renderSelect(name, w.Choices, value, false, w.Attrs, attrs)
+	return renderSelect(name, w.Choices, value, false, w.CreateOption, w.Attrs, attrs)
 }
 
 // Attributes implements Widget.
@@ -158,7 +180,7 @@ func (w Select) WithChoices(choices []Choice) Widget {
 
 // options implements optionWidget.
 func (w Select) options(name string, value any, _ Attrs) []BoundWidget {
-	return flatOptions(selectGroups(name, w.Choices, value, false))
+	return flatOptions(selectGroups(name, w.Choices, value, false, w.CreateOption))
 }
 
 // UseRequiredAttribute allows the required attribute only when the first
@@ -216,12 +238,12 @@ func nullBooleanOption(value any) string {
 
 // Render implements Widget.
 func (w NullBooleanSelect) Render(name string, value any, attrs Attrs) string {
-	return renderSelect(name, nullBooleanChoices, nullBooleanOption(value), false, w.Attrs, attrs)
+	return renderSelect(name, nullBooleanChoices, nullBooleanOption(value), false, nil, w.Attrs, attrs)
 }
 
 // options implements optionWidget.
 func (NullBooleanSelect) options(name string, value any, _ Attrs) []BoundWidget {
-	return flatOptions(selectGroups(name, nullBooleanChoices, nullBooleanOption(value), false))
+	return flatOptions(selectGroups(name, nullBooleanChoices, nullBooleanOption(value), false, nil))
 }
 
 // Attributes implements Widget.
@@ -242,11 +264,14 @@ type SelectMultiple struct {
 	Attrs Attrs
 	// Choices are the options.
 	Choices []Choice
+	// CreateOption, when set, changes each option before it renders, as
+	// Select.CreateOption does.
+	CreateOption func(option *BoundWidget)
 }
 
 // Render implements Widget.
 func (w SelectMultiple) Render(name string, value any, attrs Attrs) string {
-	return renderSelect(name, w.Choices, value, true, w.Attrs, attrs)
+	return renderSelect(name, w.Choices, value, true, w.CreateOption, w.Attrs, attrs)
 }
 
 // Attributes implements Widget.
@@ -260,7 +285,7 @@ func (w SelectMultiple) WithChoices(choices []Choice) Widget {
 
 // options implements optionWidget.
 func (w SelectMultiple) options(name string, value any, _ Attrs) []BoundWidget {
-	return flatOptions(selectGroups(name, w.Choices, value, true))
+	return flatOptions(selectGroups(name, w.Choices, value, true, w.CreateOption))
 }
 
 // ValueFromData returns every value submitted under name.
@@ -274,8 +299,9 @@ func (SelectMultiple) ValueOmittedFromData(url.Values, string) bool { return fal
 
 // renderInputGroup returns a group of radio buttons or checkboxes, one per
 // choice, each wrapped in its label, Django's multiple_input.html. The
-// options of an option group follow the name of the group.
-func renderInputGroup(inputType, name string, choices []Choice, value any, multiple bool, layers ...Attrs) string {
+// options of an option group follow the name of the group. createOption is
+// the CreateOption hook of the widget, or nil.
+func renderInputGroup(inputType, name string, choices []Choice, value any, multiple bool, createOption func(*BoundWidget), layers ...Attrs) string {
 	attrs := mergeAttrs(layers...)
 	id, _ := attrs["id"].(string)
 	var b strings.Builder
@@ -287,7 +313,7 @@ func renderInputGroup(inputType, name string, choices []Choice, value any, multi
 		b.WriteString(` class="` + escape(pyString(class)) + `"`)
 	}
 	b.WriteString(">")
-	for _, g := range inputGroups(inputType, name, choices, value, multiple, attrs) {
+	for _, g := range inputGroups(inputType, name, choices, value, multiple, attrs, createOption) {
 		if g.label != "" {
 			b.WriteString("\n  <div><label>" + escape(g.label) + "</label>")
 		}
@@ -309,11 +335,14 @@ type RadioSelect struct {
 	Attrs Attrs
 	// Choices are the options.
 	Choices []Choice
+	// CreateOption, when set, changes each option before it renders, as
+	// Select.CreateOption does.
+	CreateOption func(option *BoundWidget)
 }
 
 // Render implements Widget.
 func (w RadioSelect) Render(name string, value any, attrs Attrs) string {
-	return renderInputGroup("radio", name, w.Choices, value, false, w.Attrs, attrs)
+	return renderInputGroup("radio", name, w.Choices, value, false, w.CreateOption, w.Attrs, attrs)
 }
 
 // Attributes implements Widget.
@@ -327,7 +356,7 @@ func (w RadioSelect) WithChoices(choices []Choice) Widget {
 
 // options implements optionWidget.
 func (w RadioSelect) options(name string, value any, attrs Attrs) []BoundWidget {
-	return flatOptions(inputGroups("radio", name, w.Choices, value, false, mergeAttrs(w.Attrs, attrs)))
+	return flatOptions(inputGroups("radio", name, w.Choices, value, false, mergeAttrs(w.Attrs, attrs), w.CreateOption))
 }
 
 // IDForLabel returns the empty string: a label pointing at the first button
@@ -344,11 +373,14 @@ type CheckboxSelectMultiple struct {
 	Attrs Attrs
 	// Choices are the options.
 	Choices []Choice
+	// CreateOption, when set, changes each option before it renders, as
+	// Select.CreateOption does.
+	CreateOption func(option *BoundWidget)
 }
 
 // Render implements Widget.
 func (w CheckboxSelectMultiple) Render(name string, value any, attrs Attrs) string {
-	return renderInputGroup("checkbox", name, w.Choices, value, true, w.Attrs, attrs)
+	return renderInputGroup("checkbox", name, w.Choices, value, true, w.CreateOption, w.Attrs, attrs)
 }
 
 // Attributes implements Widget.
@@ -362,7 +394,7 @@ func (w CheckboxSelectMultiple) WithChoices(choices []Choice) Widget {
 
 // options implements optionWidget.
 func (w CheckboxSelectMultiple) options(name string, value any, attrs Attrs) []BoundWidget {
-	return flatOptions(inputGroups("checkbox", name, w.Choices, value, true, mergeAttrs(w.Attrs, attrs)))
+	return flatOptions(inputGroups("checkbox", name, w.Choices, value, true, mergeAttrs(w.Attrs, attrs), w.CreateOption))
 }
 
 // ValueFromData returns every value submitted under name.

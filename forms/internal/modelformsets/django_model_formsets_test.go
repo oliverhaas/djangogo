@@ -233,11 +233,10 @@ func TestDeletionNotAllowedOutsideFormsetQuerysetEditablePK(t *testing.T) {
 	})
 }
 
-// Ported from Django: tests/model_formsets/tests.py::ModelFormsetTest.test_modelformset_factory_without_fields
-func TestModelFormsetFactoryWithoutFields(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: NewModelForm without WithFields takes every field by design, " +
-		"Django: modelformset_factory without fields or exclude raises ImproperlyConfigured")
-}
+// No Go counterpart: tests/model_formsets/tests.py::ModelFormsetTest.test_modelformset_factory_without_fields:
+// without WithFields a Go model form takes every editable field (see
+// forms.FromModel); Go makes no field list mandatory, so nothing raises
+// Django's ImproperlyConfigured.
 
 // Ported from Django: tests/model_formsets/tests.py::ModelFormsetTest.test_simple_save
 func TestSimpleSave(t *testing.T) {
@@ -2032,9 +2031,39 @@ func TestPreventChangeOuterModelAndCreateInvalidData(t *testing.T) {
 }
 
 // Ported from Django: tests/model_formsets/tests.py::ModelFormsetTest.test_overridden_add_prefix
+//
+// Go: the AddPrefixFunc of the form takes the place of an add_prefix method
+// of the AuthorForm class.
 func TestOverriddenAddPrefix(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: a form has no add_prefix to override, " +
-		"Django: an AuthorForm whose add_prefix joins with a dot finds form-0.id")
+	eachDB(t, func(t *testing.T, db *orm.DB) {
+		author := create(t, db, &Author{Name: "Charles Baudelaire"})
+		authorFormSet := forms.NewModelFormSet[Author](db)
+		authorFormSet.NewForm = func() *forms.ModelForm[Author] {
+			form := forms.NewModelForm[Author](db)
+			form.AddPrefixFunc = func(prefix, name string) string {
+				if prefix == "" {
+					return name
+				}
+				return prefix + "." + name
+			}
+			return form
+		}
+		authorFormSet.QuerySet = orm.Query[Author](db)
+		formset := authorFormSet.Bind(postData(
+			"form-TOTAL_FORMS", "1",
+			"form-INITIAL_FORMS", "1",
+			"form-MAX_NUM_FORMS", "0",
+			"form-0.id", fmt.Sprint(author.ID),
+			"form-0.name", "Charles P. Baudelaire",
+		))
+
+		djangotest.AssertEqual(t, formset.IsValid(), true)
+		djangotest.AssertEqual(t, *formset.ModelForms()[0].Instance(), *author)
+		if _, err := formset.Save(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, get[Author](t, db, "pk", author.ID).Name, "Charles P. Baudelaire")
+	})
 }
 
 // Ported from Django: tests/model_formsets/tests.py::ModelFormsetTest.test_form_initialized_once_with_default_add_prefix

@@ -283,6 +283,7 @@ type fieldOptions struct {
 	emptyLabel     *string
 	toFieldName    string
 	labelOf        any // func(*T) string for the model T of the field
+	iterator       func([]Choice) []Choice
 	allowUnicode   bool
 	assumeScheme   string
 	protocol       string
@@ -489,6 +490,13 @@ func ToFieldName(name string) FieldOption {
 // not their model.
 func LabelFromInstance[T any](label func(obj *T) string) FieldOption {
 	return func(o *fieldOptions) { o.labelOf = label }
+}
+
+// ChoiceIterator sets the Iterator of a model choice field, which turns the
+// options of the rows into the options the widget offers, Django's iterator
+// attribute of a ModelChoiceField subclass.
+func ChoiceIterator(fn func(choices []Choice) []Choice) FieldOption {
+	return func(o *fieldOptions) { o.iterator = fn }
 }
 
 // AllowUnicode lets a slug field accept Unicode letters (allow_unicode=True).

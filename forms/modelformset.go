@@ -86,6 +86,9 @@ type modelFormSetState[T any] struct {
 	pkRowsLoaded bool
 	data         url.Values // the data of the forms when it differs from the formset's
 	forms        map[*Form]*ModelForm[T]
+	// addPrefix is the Form.AddPrefixFunc of the forms, nil until the first
+	// form is made.
+	addPrefix func(prefix, name string) string
 
 	newObjects     []*T
 	changedObjects []ChangedObject[T]
@@ -265,9 +268,16 @@ func (s *ModelFormSet[T]) pkKey(raw string) (string, any, bool) {
 	return raw, raw, true
 }
 
-// submittedPK returns the primary key submitted for form i.
+// submittedPK returns the primary key submitted for form i. The forms name
+// it with their AddPrefixFunc, as Django builds a form to call its
+// overridden add_prefix.
 func (s *ModelFormSet[T]) submittedPK(i int) (string, bool) {
-	values, ok := s.data[s.AddPrefix(i)+"-"+s.model.PrimaryKey().Attr]
+	name := s.model.PrimaryKey().Attr
+	key := s.AddPrefix(i) + "-" + name
+	if s.st.addPrefix != nil {
+		key = s.st.addPrefix(s.AddPrefix(i), name)
+	}
+	values, ok := s.data[key]
 	if !ok || len(values) == 0 {
 		return "", false
 	}
@@ -300,6 +310,9 @@ func (s *ModelFormSet[T]) formObject(i int) *T {
 // _construct_form up to the formset settings.
 func (s *ModelFormSet[T]) makeForm(i int) *Form {
 	mf := s.NewForm()
+	// The forms of a formset are alike, so the hook of this one names the
+	// primary key of every form.
+	s.st.addPrefix = mf.AddPrefixFunc
 	if s.inline.fkAttr() != "" && mf.model != nil {
 		mf.includedFields = maps.Clone(mf.includedFields)
 		mf.includedFields[s.inline.fk.Attr] = true

@@ -283,6 +283,9 @@ type modelRow struct {
 	key   string // the submitted value: the primary key or the ToFieldName field
 	label string
 	value any // the cleaned value: the object or its primary key
+	// instance is the object of the row, nil for a row loaded as a key and
+	// a label.
+	instance any
 }
 
 // ContextField is implemented by a field that queries a database to clean a
@@ -326,6 +329,12 @@ type ModelChoiceField struct {
 	// The field of a foreign key takes it from the blank option of the model
 	// field.
 	Blank bool
+	// Iterator, when set, turns the options of the rows into the options
+	// the widget offers after the empty one, Django's iterator attribute of
+	// a ModelChoiceField subclass. It gets one option per row, whose
+	// Instance is the row, and can change, drop, add or group options. The
+	// ChoiceIterator option sets it.
+	Iterator func(choices []Choice) []Choice
 
 	// rows are the options of SetChoices, for a field without a loader.
 	rows []modelRow
@@ -342,6 +351,9 @@ type ModelChoiceField struct {
 	find func(ctx context.Context, attr string, values []any) ([]modelRow, error)
 	// keyOf returns the submitted key of an initial value that is an object.
 	keyOf func(value any) (string, bool)
+	// labelOf is the function of LabelFromInstance, a func(*T) string, for
+	// SetQuerySet.
+	labelOf any
 	// ctx is the context of WithContext for the queries of cleaning.
 	ctx context.Context
 }
@@ -382,7 +394,7 @@ const invalidModelChoiceMessage = "Select a valid choice. That choice is not one
 
 // newModelChoiceField returns a ModelChoiceField without a data source.
 func newModelChoiceField(o *fieldOptions) *ModelChoiceField {
-	f := &ModelChoiceField{EmptyLabel: o.emptyLabel}
+	f := &ModelChoiceField{EmptyLabel: o.emptyLabel, Iterator: o.iterator, labelOf: o.labelOf}
 	f.init(f, Select{}, map[string]string{"invalid_choice": invalidModelChoiceMessage}, o)
 	return f
 }
@@ -403,6 +415,39 @@ func NewModelChoiceField[T any](db *orm.DB, qs *orm.QuerySet[T], opts ...FieldOp
 	f.keyOf = func(value any) (string, bool) { return instanceKey(model, key, value) }
 	f.load, f.find = queryRows(db, qs, model, key, labelFunc[T](o))
 	return f
+}
+
+// SetQuerySet makes a ModelChoiceField or a ModelMultipleChoiceField offer
+// the rows of qs from then on, Django's assignment to the queryset of the
+// field. A form constructor uses it to limit the rows per request, such as
+// for a field made with a nil queryset, Django's queryset=None:
+//
+//	form := forms.New(forms.F("category", forms.NewModelChoiceField[Category](db, nil)))
+//	field, _ := form.FieldDef("category")
+//	forms.SetQuerySet(field, orm.Query[Category](db).Filter("owner", userID))
+//
+// The cleaned value becomes the selected *T, or the []*T of a multiple choice
+// field, as with WithQuerySet. The field keeps its ToFieldName,
+// LabelFromInstance and Iterator; the choices of SetChoices are dropped. qs
+// must not be nil. SetQuerySet panics when field is not a model choice field
+// or its LabelFromInstance is for another model than T.
+func SetQuerySet[T any](field Field, qs *orm.QuerySet[T]) {
+	var f *ModelChoiceField
+	switch v := field.(type) {
+	case *ModelChoiceField:
+		f = v
+	case *ModelMultipleChoiceField:
+		f = &v.ModelChoiceField
+		v.collect = objectList[T]
+	default:
+		panic(fmt.Sprintf("forms: SetQuerySet: %T is not a model choice field", field))
+	}
+	model := qs.Model()
+	key := keyField(model, f.toFieldName)
+	f.key = key
+	f.keyOf = func(value any) (string, bool) { return instanceKey(model, key, value) }
+	f.rows = nil
+	f.load, f.find = queryRows(qs.DB(), qs, model, key, labelFunc[T](&fieldOptions{labelOf: f.labelOf}))
 }
 
 // labelFunc returns the function of LabelFromInstance, nil without one. It
@@ -449,7 +494,7 @@ func queryRows[T any](db *orm.DB, qs *orm.QuerySet[T], model *orm.Model, key *or
 					return nil, err
 				}
 			}
-			rows[i] = modelRow{key: k, label: label, value: obj}
+			rows[i] = modelRow{key: k, label: label, value: obj, instance: obj}
 		}
 		return rows, nil
 	}
@@ -592,7 +637,8 @@ func (f *ModelChoiceField) queryContext() context.Context {
 }
 
 // widgetChoices implements choiceField: the empty option, then one option per
-// row. A field with a loader queries the rows on each call.
+// row, or the options of Iterator. A field with a loader queries the rows on
+// each call.
 func (f *ModelChoiceField) widgetChoices(ctx context.Context) ([]Choice, error) {
 	rows := f.rows
 	if f.load != nil {
@@ -601,14 +647,18 @@ func (f *ModelChoiceField) widgetChoices(ctx context.Context) ([]Choice, error) 
 			return nil, err
 		}
 	}
-	out := make([]Choice, 0, len(rows)+1)
+	choices := make([]Choice, len(rows))
+	for i, r := range rows {
+		choices[i] = Choice{Value: r.key, Label: r.label, Instance: r.instance}
+	}
+	if f.Iterator != nil {
+		choices = f.Iterator(choices)
+	}
+	out := make([]Choice, 0, len(choices)+1)
 	if f.hasEmptyOption() {
 		out = append(out, Choice{Value: "", Label: *f.EmptyLabel})
 	}
-	for _, r := range rows {
-		out = append(out, Choice{Value: r.key, Label: r.label})
-	}
-	return out, nil
+	return append(out, choices...), nil
 }
 
 // keyAttr returns the attribute that the submitted keys are values of: the

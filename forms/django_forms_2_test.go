@@ -1419,9 +1419,9 @@ func TestSubclassingForms(t *testing.T) {
 
 // Ported from Django: tests/forms_tests/tests/test_forms.py::FormsTestCase.test_forms_with_prefixes
 //
-// A form cannot override add_prefix in Go, so the last part of the Django
-// test, a Person subclass with its own add_prefix, is left out. Form.Field
-// returns nil for an unknown name where Django raises KeyError.
+// Go: Form.Field returns nil for an unknown name where Django raises
+// KeyError, and the AddPrefixFunc of the form takes the place of the
+// add_prefix method of the Person subclass.
 func TestFormsWithPrefixes(t *testing.T) {
 	newForm := func(prefix string) *forms.Form {
 		f := personForm()
@@ -1493,6 +1493,38 @@ func TestFormsWithPrefixes(t *testing.T) {
 	equal(t, p2.CleanedData()["first_name"], any("Jim"))
 	equal(t, p2.CleanedData()["last_name"], any("Morrison"))
 	equal(t, p2.CleanedData()["birthday"], any(date(1943, 12, 8)))
+
+	// By default, forms append a hyphen between the prefix and the field
+	// name, but a form can alter that behavior with AddPrefixFunc. It takes
+	// the prefix and a field name and returns the prefixed field.
+	newCustom := func() *forms.Form {
+		f := newForm("foo")
+		f.AddPrefixFunc = func(prefix, name string) string {
+			if prefix == "" {
+				return name
+			}
+			return prefix + "-prefix-" + name
+		}
+		return f
+	}
+	assertHTMLEqual(t, newCustom().AsUL(), `
+            <li><label for="id_foo-prefix-first_name">First name:</label>
+            <input type="text" name="foo-prefix-first_name"
+                id="id_foo-prefix-first_name" required></li>
+            <li><label for="id_foo-prefix-last_name">Last name:</label>
+            <input type="text" name="foo-prefix-last_name" id="id_foo-prefix-last_name"
+                required></li>
+            <li><label for="id_foo-prefix-birthday">Birthday:</label>
+            <input type="text" name="foo-prefix-birthday" id="id_foo-prefix-birthday"
+                required></li>`)
+	p = newCustom().Bind(vals(
+		"foo-prefix-first_name", "John",
+		"foo-prefix-last_name", "Lennon",
+		"foo-prefix-birthday", "1940-10-9"))
+	equal(t, p.IsValid(), true)
+	equal(t, p.CleanedData()["first_name"], any("John"))
+	equal(t, p.CleanedData()["last_name"], any("Lennon"))
+	equal(t, p.CleanedData()["birthday"], any(date(1940, 10, 9)))
 }
 
 // Ported from Django: tests/forms_tests/tests/test_forms.py::FormsTestCase.test_class_prefix

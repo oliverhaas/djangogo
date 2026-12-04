@@ -145,9 +145,19 @@ func TestMultiWidgetValueOmittedFromDataSubwidgetsName(t *testing.T) {
 	}
 }
 
-// FIXME-PORT: tests/forms_tests/widget_tests/test_multiwidget.py::MultiWidgetTest.test_needs_multipart_true
-// and test_needs_multipart_false need FileInput and needs_multipart_form,
-// which the Go forms package does not have.
+// Ported from Django: tests/forms_tests/widget_tests/test_multiwidget.py::MultiWidgetTest.test_needs_multipart_true
+func TestMultiWidgetNeedsMultipartTrue(t *testing.T) {
+	// needs_multipart_form should be True if any widgets need it.
+	w := myMultiWidget(nil, forms.TextInput{}, forms.FileInput{})
+	equal(t, w.NeedsMultipartForm(), true)
+}
+
+// Ported from Django: tests/forms_tests/widget_tests/test_multiwidget.py::MultiWidgetTest.test_needs_multipart_false
+func TestMultiWidgetNeedsMultipartFalse(t *testing.T) {
+	// needs_multipart_form should be False if no widgets need it.
+	w := myMultiWidget(nil, forms.TextInput{}, forms.TextInput{})
+	equal(t, w.NeedsMultipartForm(), false)
+}
 
 // Ported from Django: tests/forms_tests/widget_tests/test_multiwidget.py::MultiWidgetTest.test_nested_multiwidget
 func TestMultiWidgetNestedMultiwidget(t *testing.T) {
@@ -279,8 +289,8 @@ func TestSplitHiddenDateTimeWidgetRenderValue(t *testing.T) {
 		`<input type="hidden" name="date_0" value="2007-09-17"><input type="hidden" name="date_1" value="12:51:00">`)
 }
 
-// FIXME-PORT: tests/forms_tests/widget_tests/test_splithiddendatetimewidget.py::SplitHiddenDateTimeWidgetTest.test_l10n
-// needs localized formats, which the Go forms package does not have.
+// No Go counterpart: tests/forms_tests/widget_tests/test_splithiddendatetimewidget.py::SplitHiddenDateTimeWidgetTest.test_l10n:
+// localization, the Go forms package renders no localized formats.
 
 // Ported from Django: tests/forms_tests/widget_tests/test_splithiddendatetimewidget.py::SplitHiddenDateTimeWidgetTest.test_constructor_different_attrs
 func TestSplitHiddenDateTimeWidgetConstructorDifferentAttrs(t *testing.T) {

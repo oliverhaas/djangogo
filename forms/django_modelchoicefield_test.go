@@ -86,10 +86,7 @@ func choiceRender(t *testing.T, f *forms.ModelChoiceField) string {
 	return form.Field("c").String()
 }
 
-var (
-	choiceOptionRe = regexp.MustCompile(`<option value="([^"]*)"[^>]*>([^<]*)</option>`)
-	choiceValueRe  = regexp.MustCompile(`value="([^"]*)"`)
-)
+var choiceOptionRe = regexp.MustCompile(`<option value="([^"]*)"[^>]*>([^<]*)</option>`)
 
 // choiceOptions returns the (value, label) pairs of a rendered select.
 func choiceOptions(t *testing.T, f *forms.ModelChoiceField) [][2]string {
@@ -98,18 +95,6 @@ func choiceOptions(t *testing.T, f *forms.ModelChoiceField) [][2]string {
 	out := make([][2]string, 0, len(matches))
 	for _, m := range matches {
 		out = append(out, [2]string{m[1], m[2]})
-	}
-	return out
-}
-
-// choiceValues returns the submitted values of the options of a rendered
-// select or radio list.
-func choiceValues(t *testing.T, f *forms.ModelChoiceField) []string {
-	t.Helper()
-	matches := choiceValueRe.FindAllStringSubmatch(choiceRender(t, f), -1)
-	out := make([]string, 0, len(matches))
-	for _, m := range matches {
-		out = append(out, m[1])
 	}
 	return out
 }
@@ -351,10 +336,11 @@ func TestModelChoiceFieldChoicesRadioBlank(t *testing.T) {
 	})
 }
 
-// Ported from Django: tests/model_forms/test_modelchoicefield.py::ModelChoiceFieldTests.test_deepcopies_widget
-func TestModelChoiceFieldDeepcopiesWidget(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: a form holds no deep-copied fields and the widget has no choices.field back reference, Django: field1.widget.choices.field is field1 and not the base field")
-}
+// No Go counterpart: tests/model_forms/test_modelchoicefield.py::ModelChoiceFieldTests.test_deepcopies_widget:
+// a Go form has no class-level base_fields to deep-copy; a constructor
+// function builds new fields for each form, and a widget gets the choices
+// of its field through WithChoices on each render, so it keeps no
+// choices.field back reference that a copy would have to repoint.
 
 // Ported from Django: tests/model_forms/test_modelchoicefield.py::ModelChoiceFieldTests.test_result_cache_not_shared
 //
@@ -379,14 +365,33 @@ func TestModelChoiceFieldResultCacheNotShared(t *testing.T) {
 }
 
 // Ported from Django: tests/model_forms/test_modelchoicefield.py::ModelChoiceFieldTests.test_queryset_none
+//
+// Go: the form constructor calls forms.SetQuerySet on the field made with a
+// nil queryset where Django's __init__ assigns field.queryset; Form.Choices
+// lists the rows. The test also checks that cleaning reads the new rows.
 func TestModelChoiceFieldQuerysetNone(t *testing.T) {
 	djangotest.EachDB(t, choiceModels(), func(t *testing.T, db *orm.DB) {
-		_, c2, c3 := choiceCategories(t, db)
-		// The field is created with the queryset set later in Django's
-		// form constructor; Go passes the queryset when it builds the field.
-		f := forms.NewModelChoiceField(db, orm.Query[ChoiceCategory](db).Filter("slug__contains", "test").OrderBy("id"))
-		djangotest.AssertEqual(t, choiceValues(t, f), []string{"", choiceID(c2.ID), choiceID(c3.ID)})
-		t.Skip("FIXME-PORT: Go: NewModelChoiceField(db, nil) means every row and the queryset of a field cannot be assigned afterwards, Django: ModelChoiceField(queryset=None) takes its queryset from the form constructor")
+		c1, c2, c3 := choiceCategories(t, db)
+		newModelChoiceForm := func() *forms.Form {
+			form := forms.New(forms.F("category", forms.NewModelChoiceField[ChoiceCategory](db, nil)))
+			field, _ := form.FieldDef("category")
+			forms.SetQuerySet(field, orm.Query[ChoiceCategory](db).Filter("slug__contains", "test"))
+			return form
+		}
+
+		form := newModelChoiceForm()
+		choices := form.Choices("category")[1:]
+		values := make([]string, 0, len(choices))
+		for _, c := range choices {
+			values = append(values, c.Value)
+		}
+		djangotest.AssertSequenceEqual(t, values, []string{choiceID(c2.ID), choiceID(c3.ID)}, djangotest.Unordered())
+
+		bound := newModelChoiceForm().Bind(vals("category", choiceID(c2.ID)))
+		equal(t, bound.IsValid(), true)
+		equal(t, bound.CleanedData()["category"].(*ChoiceCategory).ID, c2.ID)
+		equal(t, errorsOf(newModelChoiceForm().Bind(vals("category", choiceID(c1.ID))), "category"),
+			[]string{"Select a valid choice. That choice is not one of the available choices."})
 	})
 }
 
@@ -504,16 +509,89 @@ func TestModelChoiceFieldDisabledModelMultipleHasChanged(t *testing.T) {
 
 // No Go counterpart: tests/model_forms/test_modelchoicefield.py::ModelChoiceFieldTests.test_overridable_choice_iterator
 // and test_choice_value_hash: Go has no ModelChoiceIterator or
-// ModelChoiceIteratorValue class to subclass or hash.
+// ModelChoiceIteratorValue class to subclass or hash; the ChoiceIterator
+// option is a function over the options, and an option carries its row in
+// Choice.Instance.
+
+// choiceRenderNamed renders the field as "name" in a form without ids, the
+// field.widget.render("name", []) of Django's tests.
+func choiceRenderNamed(f forms.Field) string {
+	form := forms.New(forms.F("name", f))
+	form.AutoID = ""
+	return form.Field("name").String()
+}
 
 // Ported from Django: tests/model_forms/test_modelchoicefield.py::ModelChoiceFieldTests.test_choice_iterator_passes_model_to_widget
+//
+// Go: the CreateOption hook of the widget takes the place of a
+// create_option method of a widget subclass, and the option carries the row
+// as Instance where Django's carries it as value.instance.
 func TestModelChoiceFieldChoiceIteratorPassesModelToWidget(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: a widget option carries only its value and label and a widget has no create_option hook, Django: create_option reads value.instance to add data-slug")
+	djangotest.EachDB(t, choiceModels(), func(t *testing.T, db *orm.DB) {
+		c1, c2, c3 := choiceCategories(t, db)
+		customCheckboxSelectMultiple := forms.CheckboxSelectMultiple{
+			CreateOption: func(option *forms.BoundWidget) {
+				// Modify the HTML based on the object being rendered.
+				c := option.Instance.(*ChoiceCategory)
+				option.Attrs["data-slug"] = c.Slug
+			},
+		}
+		field := forms.NewModelMultipleChoiceField(db, orm.Query[ChoiceCategory](db).OrderBy("pk"),
+			forms.UseWidget(customCheckboxSelectMultiple))
+		assertHTMLEqual(t, choiceRenderNamed(field), "<div>"+
+			`<div><label><input type="checkbox" name="name" value="`+choiceID(c1.ID)+`" `+
+			`data-slug="entertainment">Entertainment</label></div>`+
+			`<div><label><input type="checkbox" name="name" value="`+choiceID(c2.ID)+`" `+
+			`data-slug="test">A test</label></div>`+
+			`<div><label><input type="checkbox" name="name" value="`+choiceID(c3.ID)+`" `+
+			`data-slug="third-test">Third</label></div>`+
+			"</div>")
+	})
 }
 
 // Ported from Django: tests/model_forms/test_modelchoicefield.py::ModelChoiceFieldTests.test_custom_choice_iterator_passes_model_to_widget
+//
+// Go: the ChoiceIterator option of the field takes the place of the
+// iterator class, and it wraps the Instance of each option where Django's
+// iterator wraps the value: the value of a Go option is the submitted text.
+// The CreateOption hook of the widget takes the place of create_option.
 func TestModelChoiceFieldCustomChoiceIteratorPassesModelToWidget(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: a field has no replaceable choice iterator and a widget has no create_option hook, Django: a custom iterator wraps each value with its object for the widget")
+	type customModelChoiceValue struct {
+		value string
+		obj   *ChoiceCategory
+	}
+	djangotest.EachDB(t, choiceModels(), func(t *testing.T, db *orm.DB) {
+		c1, c2, c3 := choiceCategories(t, db)
+		customModelChoiceIterator := func(choices []forms.Choice) []forms.Choice {
+			for i, c := range choices {
+				choices[i].Instance = customModelChoiceValue{value: c.Value, obj: c.Instance.(*ChoiceCategory)}
+			}
+			return choices
+		}
+		customCheckboxSelectMultiple := forms.CheckboxSelectMultiple{
+			CreateOption: func(option *forms.BoundWidget) {
+				// Modify the HTML based on the object being rendered.
+				v := option.Instance.(customModelChoiceValue)
+				if option.Value != v.value {
+					t.Errorf("option value %v, wrapped value %q", option.Value, v.value)
+				}
+				option.Attrs["data-slug"] = v.obj.Slug
+			},
+		}
+		field := forms.NewModelMultipleChoiceField(db, orm.Query[ChoiceCategory](db).OrderBy("pk"),
+			forms.ChoiceIterator(customModelChoiceIterator), forms.UseWidget(customCheckboxSelectMultiple))
+		assertHTMLEqual(t, choiceRenderNamed(field), `
+            <div><div>
+            <label><input type="checkbox" name="name" value="`+choiceID(c1.ID)+`"
+                data-slug="entertainment">Entertainment
+            </label></div>
+            <div><label>
+            <input type="checkbox" name="name" value="`+choiceID(c2.ID)+`" data-slug="test">A test
+            </label></div>
+            <div><label>
+            <input type="checkbox" name="name" value="`+choiceID(c3.ID)+`" data-slug="third-test">Third
+            </label></div></div>`)
+	})
 }
 
 // Ported from Django: tests/model_forms/test_modelchoicefield.py::ModelChoiceFieldTests.test_choices_not_fetched_when_not_rendering

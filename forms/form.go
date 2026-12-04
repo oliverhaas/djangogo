@@ -72,6 +72,12 @@ type Form struct {
 	// ErrorRenderer, when set, renders the error lists of the form in place
 	// of the default <ul class="errorlist">, Django's error_class argument.
 	ErrorRenderer ErrorRenderer
+	// AddPrefixFunc, when set, returns the HTML name of a field from the
+	// prefix of the form and the field name in place of "prefix-name",
+	// Django's add_prefix overridden in a form class. It is also called
+	// when the prefix is empty. A model formset finds the submitted primary
+	// key of a form with it too.
+	AddPrefixFunc func(prefix, name string) string
 
 	names  []string
 	fields map[string]Field
@@ -294,8 +300,12 @@ func (f *Form) CleanWith(fn func(form *Form) error) *Form {
 	return f
 }
 
-// AddPrefix returns the HTML name of a field: "prefix-name" with a prefix.
+// AddPrefix returns the HTML name of a field: "prefix-name" with a prefix,
+// or what AddPrefixFunc returns.
 func (f *Form) AddPrefix(name string) string {
+	if f.AddPrefixFunc != nil {
+		return f.AddPrefixFunc(f.Prefix, name)
+	}
 	if f.Prefix == "" {
 		return name
 	}

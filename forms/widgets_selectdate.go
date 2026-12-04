@@ -100,7 +100,7 @@ func (w SelectDateWidget) Render(name string, value any, attrs Attrs) string {
 			v = strconv.Itoa(selected)
 		}
 		subName := name + "_" + part
-		b.WriteString(renderSelect(subName, choices, v, false, final, Attrs{"id": "id_" + subName}))
+		b.WriteString(renderSelect(subName, choices, v, false, nil, final, Attrs{"id": "id_" + subName}))
 	}
 	return b.String()
 }
