@@ -2553,6 +2553,25 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - `templates.Truncator`, Django's `django.utils.text.Truncator`: `Chars`,
   `Words`, `CharsHTML` and `WordsHTML`, with an end text that can hold
   `%(truncated_text)s`.
+- `templates.TemplateDebug` returns Django's `template_debug` of a template
+  error: the template name, the message, the source lines around the error
+  and the failing tag with its byte offsets. `Engine.ExceptionInfo` is
+  Django's `Template.get_exception_info`; for a partial it reads the source
+  of the template that defines it.
+- `forms.Form.AddPrefixFunc` replaces how a form prefixes its field names,
+  Django's overridden `add_prefix`. Model formsets find the submitted
+  primary key with it.
+- `forms.FormSet.ShouldDeleteForm` decides which forms a formset deletes,
+  Django's `_should_delete_form`.
+- The choice widgets take a `CreateOption` hook, Django's `create_option`.
+  `BoundWidget.Instance` and `Choice.Instance` give it the model instance of
+  a model choice. `forms.ChoiceIterator` replaces the choice iterator of a
+  model choice field, and `forms.SetQuerySet` sets the queryset of a field
+  created without one.
+- `forms.NewStylesheet`, `MediaAsset.RenderWithAttrs` and
+  `Media.RenderWithAttrs` (for example for a CSP nonce), and values with an
+  `HTML()` method as media assets. These come from Django's main branch,
+  after 6.0.3.
 
 ### Changed
 
@@ -3102,6 +3121,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   HTML filters read markup like Python's `HTMLParser`.
 - The `date` and `naturalday` filters return an error for a time specifier
   such as `H` on a date, where they printed the time of midnight.
+- Save, model validation and `Model.PKOf` treat the zero value of a primary
+  key as a key when the key is no auto field, relation or pointer and has no
+  default, as Django treats only `None` as unset. An integer primary key of
+  0 (`orm:"pk;type=int"`) now saves and loads. Saving an object with an
+  empty string key now updates the row with that key or inserts it.
 
 ### Fixed
 

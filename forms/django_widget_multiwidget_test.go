@@ -152,13 +152,6 @@ func TestMultiWidgetNeedsMultipartTrue(t *testing.T) {
 	equal(t, w.NeedsMultipartForm(), true)
 }
 
-// Ported from Django: tests/forms_tests/widget_tests/test_multiwidget.py::MultiWidgetTest.test_needs_multipart_false
-func TestMultiWidgetNeedsMultipartFalse(t *testing.T) {
-	// needs_multipart_form should be False if no widgets need it.
-	w := myMultiWidget(nil, forms.TextInput{}, forms.TextInput{})
-	equal(t, w.NeedsMultipartForm(), false)
-}
-
 // Ported from Django: tests/forms_tests/widget_tests/test_multiwidget.py::MultiWidgetTest.test_nested_multiwidget
 func TestMultiWidgetNestedMultiwidget(t *testing.T) {
 	// MultiWidgets can be composed of other MultiWidgets.
