@@ -84,6 +84,10 @@
 //	staticfiles.E002  StaticFilesDirs holds the StaticRoot
 //	staticfiles.W004  an entry of StaticFilesDirs is no directory
 //
+// Django's files check is tagged files:
+//
+//	files.E001  FileUploadTempDir is set and is no directory
+//
 // The model checks tagged models read the metadata of the model registry:
 // field names (fields.E001, E002, E003), a nullable primary key (fields.E007),
 // choices longer than max_length (fields.E009), the max_length of a string

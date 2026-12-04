@@ -110,3 +110,19 @@ func absPath(path string) string {
 	}
 	return abs
 }
+
+// checkFileUploadTempDir reports a FileUploadTempDir that is no directory
+// (files.E001, Django's check_setting_file_upload_temp_dir).
+func checkFileUploadTempDir(s *conf.Settings) []Message {
+	dir := s.FileUploadTempDir
+	if dir == "" {
+		return nil
+	}
+	if info, err := os.Stat(dir); err == nil && info.IsDir() {
+		return nil
+	}
+	return []Message{Error(
+		fmt.Sprintf("The FILE_UPLOAD_TEMP_DIR setting refers to the nonexistent directory '%s'.", dir),
+		ID("files.E001"),
+	)}
+}

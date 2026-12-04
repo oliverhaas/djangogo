@@ -154,6 +154,7 @@ func (a *Application) configureFiles() {
 	cfg.MediaURL = s.MediaURL
 	cfg.FileUploadPermissions = s.FileUploadPermissions
 	cfg.FileUploadDirectoryPermissions = s.FileUploadDirectoryPermissions
+	cfg.FileUploadTempDir = s.FileUploadTempDir
 	cfg.DataUploadMaxMemorySize = s.DataUploadMaxMemorySize
 	cfg.DataUploadMaxNumberFields = s.DataUploadMaxNumberFields
 	cfg.DataUploadMaxNumberFiles = s.DataUploadMaxNumberFiles

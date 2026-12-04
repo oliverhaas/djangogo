@@ -142,6 +142,9 @@ type Settings struct {
 	// environment gives it in octal. Zero leaves the mode 0o777 less the
 	// umask.
 	FileUploadDirectoryPermissions fs.FileMode `env:"FILE_UPLOAD_DIRECTORY_PERMISSIONS"`
+	// FileUploadTempDir is the directory of the temporary files of uploads
+	// (FILE_UPLOAD_TEMP_DIR). Empty means the directory of os.TempDir.
+	FileUploadTempDir string `env:"FILE_UPLOAD_TEMP_DIR"`
 	// DataUploadMaxMemorySize is the most bytes of form data, without the
 	// uploaded files, that files.ParseForm and files.ReadBody accept
 	// (DATA_UPLOAD_MAX_MEMORY_SIZE, default 2621440). Zero, set on the
