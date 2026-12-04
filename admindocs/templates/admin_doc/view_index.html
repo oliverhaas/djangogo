@@ -1,0 +1,58 @@
+{% extends "admin/base_site.html" %}
+
+{% block coltype %}colSM{% endblock %}
+{% block breadcrumbs %}
+<div class="breadcrumbs">
+<a href="{% url 'admin:index' %}">Home</a>
+&rsaquo; <a href="{% url 'django-admindocs-docroot' %}">Documentation</a>
+&rsaquo; Views
+</div>
+{% endblock %}
+{% block title %}Views{% endblock %}
+
+{% block content %}
+
+<h1>View documentation</h1>
+
+{% regroup views|dictsort:'namespace' by namespace as views_by_ns %}
+
+<div id="content-related" class="sidebar">
+<div class="module">
+<h2>Jump to namespace</h2>
+<ul>
+{% for ns_views in views_by_ns %}
+    <li><a href="#ns|{{ ns_views.grouper }}">
+    {% if ns_views.grouper %}{{ ns_views.grouper }}
+    {% else %}Empty namespace{% endif %}
+    </a></li>
+{% endfor %}
+</ul>
+</div>
+</div>
+
+<div id="content-main">
+
+{% for ns_views in views_by_ns %}
+<div class="module">
+<h2 id="ns|{{ ns_views.grouper }}">
+{% if ns_views.grouper %}
+    Views by namespace {{ ns_views.grouper }}
+{% else %}
+    Views by empty namespace
+{% endif %}
+</h2>
+
+{% for view in ns_views.list|dictsort:"url" %}
+{% ifchanged %}
+<h3><a href="{% url 'django-admindocs-views-detail' view=view.full_name %}">{{ view.url }}</a></h3>
+<p class="small quiet">
+    View function: <code>{{ view.full_name }}</code>. Name: <code>{{ view.url_name }}</code>.
+</p>
+<p>{{ view.title }}</p>
+<hr>
+{% endifchanged %}
+{% endfor %}
+</div>
+{% endfor %}
+</div>
+{% endblock %}

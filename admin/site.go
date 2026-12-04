@@ -340,14 +340,16 @@ func (s *AdminSite) HasPermission(r *http.Request) bool {
 // AdminView wraps h with the admin site's permission gate and never-cache
 // headers (Django's AdminSite.admin_view).
 func (s *AdminSite) AdminView(h http.Handler) http.Handler {
-	return s.adminView(h.ServeHTTP, false)
+	v := s.adminView(h.ServeHTTP, false).(adminViewHandler)
+	v.view = h
+	return v
 }
 
 // adminView wraps fn with HasPermission gating and optional never-cache
 // headers. Requests that fail HasPermission are redirected to login (or to
 // admin:index when hitting the logout URL, matching Django).
 func (s *AdminSite) adminView(fn http.HandlerFunc, cacheable bool) http.Handler {
-	return adminViewHandler{site: s, HandlerFunc: func(w http.ResponseWriter, r *http.Request) {
+	return adminViewHandler{site: s, view: fn, HandlerFunc: func(w http.ResponseWriter, r *http.Request) {
 		if !cacheable {
 			httpcache.AddNeverCacheHeaders(w.Header())
 		}
@@ -367,6 +369,8 @@ func (s *AdminSite) adminView(fn http.HandlerFunc, cacheable bool) http.Handler 
 type adminViewHandler struct {
 	http.HandlerFunc
 	site *AdminSite
+	// view is the wrapped view, for Unwrap.
+	view http.Handler
 }
 
 // LoginRedirect sends anonymous users of auth.LoginRequiredMiddleware to the
