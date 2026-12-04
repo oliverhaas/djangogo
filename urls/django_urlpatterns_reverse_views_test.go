@@ -413,6 +413,7 @@ func TestDefaultErrorHandler(t *testing.T) {
 // No Go counterpart: tests/urlpatterns_reverse/tests.py::ViewLoadingTests.test_string_without_dot: same reason
 // No Go counterpart: tests/urlpatterns_reverse/tests.py::ViewLoadingTests.test_module_does_not_exist: same reason
 // No Go counterpart: tests/urlpatterns_reverse/tests.py::ViewLoadingTests.test_parent_module_does_not_exist: same reason
+// No Go counterpart: tests/urlpatterns_reverse/tests.py::ViewLoadingTests.test_not_callable: same reason; a route holds an http.Handler, which is callable by its type
 // No Go counterpart: tests/urlpatterns_reverse/tests.py::IncludeTests.test_include_4_tuple: Include takes its namespaces as typed arguments, not as a tuple
 // No Go counterpart: tests/urlpatterns_reverse/tests.py::IncludeTests.test_include_3_tuple: same reason
 // No Go counterpart: tests/urlpatterns_reverse/tests.py::IncludeTests.test_include_3_tuple_namespace: same reason

@@ -137,6 +137,11 @@ func TestCompressStreamingResponse(t *testing.T) {
 	assertNoHeader(t, resp, "Content-Length")
 }
 
+// No Go counterpart: tests/middleware/tests.py::GZipMiddlewareTest.test_compress_async_streaming_response:
+// an async iterator as the body is async, which is out of scope. A Go
+// handler writes its stream from its own goroutine, as
+// TestCompressStreamingResponse does.
+
 // TestCompressStreamingResponseUnicode checks that compression is performed on
 // responses with streaming Unicode content.
 //

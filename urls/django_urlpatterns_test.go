@@ -426,6 +426,44 @@ func TestPathInclusionIsReversible(t *testing.T) {
 	assertReverse(t, pathURLs(t), "/included_urls/extra/something/", "inner-extra", urls.Kwargs{"extra": "something"})
 }
 
+// No Go counterpart: tests/urlpatterns/tests.py::SimplifiedURLTests.test_invalid_kwargs:
+// Path takes the name as its third argument and the extra keyword arguments
+// through Route.WithKwargs, which takes a Kwargs. The compiler rejects a
+// string in their place.
+//
+// No Go counterpart: tests/urlpatterns/tests.py::SimplifiedURLTests.test_invalid_view:
+// Path takes an http.Handler, so the compiler rejects a string as the view.
+//
+// No Go counterpart: tests/urlpatterns/tests.py::SimplifiedURLTests.test_invalid_view_instance:
+// a generic view value such as views.TemplateView is an http.Handler itself;
+// there is no as_view() step to forget.
+//
+// No Go counterpart: tests/urlpatterns/test_resolvers.py::RegexPatternTests.test_str,
+// tests/urlpatterns/test_resolvers.py::RoutePatternTests.test_str,
+// tests/urlpatterns/test_resolvers.py::RoutePatternTests.test_match_lazy_route_without_converters,
+// tests/urlpatterns/test_resolvers.py::RoutePatternTests.test_match_lazy_route_endpoint,
+// tests/urlpatterns/test_resolvers.py::RoutePatternTests.test_match_lazy_route_with_converters,
+// tests/urlpatterns/test_resolvers.py::ResolverLazyIncludeTests.test_lazy_route_resolves:
+// patterns translated with gettext_lazy are i18n, which is out of scope.
+//
+// No Go counterpart: tests/urlpatterns/test_resolvers.py::RoutePatternTests.test_has_converters:
+// half of it is about translated patterns; the other half counts the
+// converters of a RoutePattern, which the router keeps unexported. The
+// converters are tested through resolve and reverse in
+// TestConverterResolve and TestConverterReverse.
+//
+// No Go counterpart: tests/urlpatterns/test_resolvers.py::ResolverCacheTests.test_resolver_cache_default__root_urlconf:
+// get_resolver caches a resolver for each URLconf module path. A Router is a
+// value that the program builds once; there is no module path to look up.
+//
+// No Go counterpart: tests/urlpatterns_reverse/test_localeregexdescriptor.py::LocaleRegexDescriptorTests.test_translated_regex_compiled_per_language,
+// tests/urlpatterns_reverse/test_localeregexdescriptor.py::LocaleRegexDescriptorTests.test_nontranslated_regex_compiled_once,
+// tests/urlpatterns_reverse/test_localeregexdescriptor.py::LocaleRegexDescriptorTests.test_regex_compile_error,
+// tests/urlpatterns_reverse/test_localeregexdescriptor.py::LocaleRegexDescriptorTests.test_access_locale_regex_descriptor:
+// LocaleRegexDescriptor compiles a pattern once for each language, which is
+// i18n and out of scope. A Go route compiles its pattern once, when the
+// router is built.
+
 // TestInvalidConverter checks the message for an unknown converter. Django
 // raises it from path(); here it surfaces when the router is built, because
 // Path cannot return an error.

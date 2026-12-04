@@ -147,9 +147,19 @@ func TestSelectTemplate(t *testing.T) {
 	}
 }
 
-// TestSelectTemplateEmpty checks the error for an empty list of names. Django's
-// test_select_template_string (a string in place of a list) has no
-// counterpart: the Go signature takes names only.
+// No Go counterpart: tests/template_loader/tests.py::TemplateLoaderTests.test_get_template_using_engine,
+// tests/template_loader/tests.py::TemplateLoaderTests.test_select_template_using_engine,
+// tests/template_loader/tests.py::TemplateLoaderTests.test_render_to_string_using_engine,
+// tests/template_loader/tests.py::TemplateLoaderTests.test_render_to_string_with_list_using_engine:
+// the argument using picks one of several template engines. A project has
+// one Engine, whose sources take the place of Django's engines.
+//
+// No Go counterpart: tests/template_loader/tests.py::TemplateLoaderTests.test_select_template_string:
+// a string in place of a list of names. SelectTemplate takes names ...string,
+// so one string is a list of one name, not a sequence of characters as in
+// Python.
+
+// TestSelectTemplateEmpty checks the error for an empty list of names.
 //
 // Ported from Django: tests/template_loader/tests.py::TemplateLoaderTests.test_select_template_empty
 // Ported from Django: tests/template_loader/tests.py::TemplateLoaderTests.test_render_to_string_with_list_empty
