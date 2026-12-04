@@ -192,12 +192,23 @@ func (v ListView[T]) get(w http.ResponseWriter, r *http.Request) error {
 // MultipleObjectMixin.get_context_data, after the allow_empty check of
 // BaseListView.get.
 func (v ListView[T]) listContext(r *http.Request, list ObjectList[T]) (map[string]any, error) {
-	ctx := r.Context()
 	allowEmpty := v.AllowEmpty == nil || *v.AllowEmpty
+	return v.pageContext(r, list, allowEmpty, !allowEmpty)
+}
+
+// pageContext builds the context of the list, Django's
+// MultipleObjectMixin.get_context_data. allowEmpty is the
+// allow_empty_first_page of the paginator. checkEmpty answers an empty list
+// with a 404, the check of BaseListView.get, which the date views make
+// themselves before they build the list.
+func (v ListView[T]) pageContext(
+	r *http.Request, list ObjectList[T], allowEmpty, checkEmpty bool,
+) (map[string]any, error) {
+	ctx := r.Context()
 	out := map[string]any{"paginator": nil, "page_obj": nil, "is_paginated": false}
 	var objects []T
 	if v.PaginateBy > 0 {
-		if !allowEmpty {
+		if checkEmpty {
 			// EXISTS is cheaper than loading the unpaginated list.
 			empty, err := isEmpty(ctx, list)
 			if err != nil {
@@ -218,7 +229,7 @@ func (v ListView[T]) listContext(r *http.Request, list ObjectList[T]) (map[strin
 		if objects, err = allObjects(ctx, list); err != nil {
 			return nil, err
 		}
-		if !allowEmpty && len(objects) == 0 {
+		if checkEmpty && len(objects) == 0 {
 			return nil, NotFound(emptyListMessage)
 		}
 	}
