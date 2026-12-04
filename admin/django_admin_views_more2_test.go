@@ -449,3 +449,149 @@ func TestCustomFunctionMailAction(t *testing.T) {
 		}
 	})
 }
+
+// Go: Django's CustomPwdTemplateUserAdmin names its template in a list; the
+// Go UserAdmin renders the default template, so the port checks the page of
+// a second site.
+//
+// Ported from Django: tests/admin_views/tests.py::CustomModelAdminTest.test_pwd_change_custom_template
+func TestPwdChangeCustomTemplate(t *testing.T) {
+	djangotest.EachDB(t, adminViewsModels(), func(t *testing.T, db *orm.DB) {
+		env := newAdminTestEnv(t, db, func(site *admin.AdminSite) {
+			site.Name = "admin4"
+			admin.Register[auth.User](site, admin.UserAdmin(db))
+		})
+		su := createTestUser(t, db, "super", "secret", true, true)
+		env.client.ForceLogin(su)
+		resp := env.client.Get(mustReverse(t, env.router, "admin4:auth_user_password_change", su.ID))
+		djangotest.AssertStatus(t, resp, http.StatusOK)
+	})
+}
+
+// No Go counterpart: tests/admin_views/tests.py::AdminViewBasicTest.test_i18n_language_non_english_default: i18n
+// No Go counterpart: tests/admin_views/tests.py::AdminViewBasicTest.test_i18n_language_non_english_fallback: i18n
+// No Go counterpart: tests/admin_views/tests.py::ReadonlyTest.test_label_suffix_translated: i18n
+// No Go counterpart: tests/admin_views/test_actions.py::AdminActionsTest.test_non_localized_pk: l10n (USE_THOUSAND_SEPARATOR)
+// No Go counterpart: tests/admin_views/tests.py::AdminViewBasicTest.test_resolve_admin_views: checks the Python attributes of resolved view functions
+// No Go counterpart: tests/admin_views/tests.py::AdminViewBasicTest.test_allows_attributeerror_to_bubble_up: a Python AttributeError raised by a model property
+// No Go counterpart: tests/admin_views/test_templatetags.py::AdminTemplateTagsTest.test_inclusion_admin_node_deferred_annotation: Python 3.14 deferred annotations
+// No Go counterpart: tests/admin_views/tests.py::AdminViewBasicTest.test_has_related_field_in_list_display_fk: calls a method of the ChangeList object in the context, which the Go context does not hold
+// No Go counterpart: tests/admin_views/tests.py::AdminViewBasicTest.test_has_related_field_in_list_display_o2o: calls a method of the ChangeList object in the context, which the Go context does not hold
+// No Go counterpart: tests/admin_views/test_actions.py::AdminActionsTest.test_popup_template_escaping: Python json.dumps output rendered with render_to_string; the Go popup response builds its JSON itself
+// No Go counterpart: tests/admin_views/test_nav_sidebar.py::AdminSidebarTests.test_sidebar_aria_current_page_missing_without_request_context_processor: the Go template engine always adds the request processor
+// No Go counterpart: tests/admin_views/test_nav_sidebar.py::AdminSidebarTests.test_included_app_list_template_context_fully_set: assertNoLogs on the template variable resolution of DTL
+// TODO-PORT: tests/admin_views/test_multidb.py::MultiDatabaseTests.test_add_view: the admin views do not route their transaction and reads through the database routers (Django asserts atomic(using=db) with a mock)
+// TODO-PORT: tests/admin_views/test_multidb.py::MultiDatabaseTests.test_read_only_methods_add_view: the admin views do not route their transaction and reads through the database routers (Django asserts atomic(using=db) with a mock)
+// TODO-PORT: tests/admin_views/test_multidb.py::MultiDatabaseTests.test_change_view: the admin views do not route their transaction and reads through the database routers (Django asserts atomic(using=db) with a mock)
+// TODO-PORT: tests/admin_views/test_multidb.py::MultiDatabaseTests.test_read_only_methods_change_view: the admin views do not route their transaction and reads through the database routers (Django asserts atomic(using=db) with a mock)
+// TODO-PORT: tests/admin_views/test_multidb.py::MultiDatabaseTests.test_delete_view: the admin views do not route their transaction and reads through the database routers (Django asserts atomic(using=db) with a mock)
+// TODO-PORT: tests/admin_views/test_multidb.py::MultiDatabaseTests.test_read_only_methods_delete_view: the admin views do not route their transaction and reads through the database routers (Django asserts atomic(using=db) with a mock)
+//
+// TODO-PORT: tests/admin_views/test_multidb.py::ViewOnSiteTests.test_contenttype_in_separate_db: the view_on_site shortcut reads the object through the content type database, not a router (needs a second database in djangotest.EachDB)
+// TODO-PORT: tests/admin_views/test_actions.py::AdminActionsTest.test_model_without_action_still_has_jquery: the changelist context has no action_form key
+// TODO-PORT: tests/admin_views/test_actions.py::AdminActionsTest.test_media_from_actions_form: ModelAdmin has no ActionForm with its own media
+// TODO-PORT: tests/admin_views/test_autocomplete_view.py::AutocompleteJsonViewTests.test_serialize_result: the autocomplete view has no serialize_result hook
+// TODO-PORT: tests/admin_views/tests.py::AdminViewBasicTest.test_display_decorator_with_boolean_and_empty_value: no check rejects a DisplayColumn with both Boolean and EmptyValue (Django raises ValueError)
+// TODO-PORT: tests/admin_views/tests.py::AdminViewBasicTest.test_relation_spanning_filters: the ChapterXtra1 and Book/Promo/Chapter test models are not ported
+// TODO-PORT: tests/admin_views/tests.py::AdminViewBasicTest.test_named_group_field_choices_change_list: the Fabric test model with grouped choices is not ported
+// TODO-PORT: tests/admin_views/tests.py::AdminViewBasicTest.test_named_group_field_choices_filter: the Fabric test model with grouped choices is not ported
+// TODO-PORT: tests/admin_views/tests.py::AdminViewBasicTest.test_disallowed_filtering: the Album owner and Person/WorkHour lookups of the test are not ported
+// TODO-PORT: tests/admin_views/tests.py::AdminViewBasicTest.test_allowed_filtering_15103: the Inquisition leader lookups of the test are not ported
+// TODO-PORT: tests/admin_views/tests.py::AdminViewBasicTest.test_date_hierarchy_empty_queryset: the Answer2 proxy with a date_hierarchy across a relation is not ported
+// TODO-PORT: tests/admin_views/tests.py::AdminCustomTemplateTests.test_change_password_template_helptext_no_id: UserAdmin has no change_password_form option
+// TODO-PORT: tests/admin_views/tests.py::AdminCustomTemplateTests.test_filter_with_custom_template: list filters have no template option
+// TODO-PORT: tests/admin_views/tests.py::AdminViewFormUrlTest.test_change_form_URL_has_correct_value: change_view takes no form_url
+// TODO-PORT: tests/admin_views/tests.py::CustomModelAdminTest.test_custom_admin_site_view: AdminSite has no get_urls hook for extra site views
+// TODO-PORT: tests/admin_views/tests.py::AdminViewPermissionsTest.test_add_view_with_view_only_inlines: not ported yet (inline permission counts with SectionedPost)
+// TODO-PORT: tests/admin_views/tests.py::AdminViewPermissionsTest.test_change_view_with_view_only_inlines: not ported yet (inline permission counts with SectionedPost)
+// TODO-PORT: tests/admin_views/tests.py::AdminViewPermissionsTest.test_change_view_with_view_only_last_inline: not ported yet (inline permission counts with SectionedPost)
+// TODO-PORT: tests/admin_views/tests.py::AdminViewPermissionsTest.test_change_view_with_view_and_add_inlines: not ported yet (inline permission counts with SectionedPost)
+// TODO-PORT: tests/admin_views/tests.py::AdminViewPermissionsTest.test_change_view_with_view_and_delete_inlines: not ported yet (inline permission counts with SectionedPost)
+// TODO-PORT: tests/admin_views/tests.py::AdminViewPermissionsTest.test_conditionally_show_add_section_link: the article model with section and sub_section keys is not ported
+// TODO-PORT: tests/admin_views/tests.py::AdminViewPermissionsTest.test_conditionally_show_change_section_link: the article model with section and sub_section keys is not ported
+// TODO-PORT: tests/admin_views/tests.py::AdminViewPermissionsTest.test_conditionally_show_delete_section_link: the article model with section and sub_section keys is not ported
+// TODO-PORT: tests/admin_views/tests.py::AdminViewProxyModelPermissionsTests.test_add: the UserProxy model and its split date_joined form data are not ported
+// TODO-PORT: tests/admin_views/tests.py::AdminViewProxyModelPermissionsTests.test_view: the UserProxy model is not ported
+// TODO-PORT: tests/admin_views/tests.py::AdminViewProxyModelPermissionsTests.test_change: the UserProxy model and its split date_joined form data are not ported
+// TODO-PORT: tests/admin_views/tests.py::AdminViewProxyModelPermissionsTests.test_delete: the UserProxy model is not ported
+// TODO-PORT: tests/admin_views/tests.py::AdminViewDeletedObjectsTest.test_generic_relations_with_related_query_name: the generic relation test models (FunkyTag, Plot with tags) are not ported here
+// TODO-PORT: tests/admin_views/tests.py::TestGenericRelations.test_generic_content_object_in_list_display: the generic relation test models (FunkyTag) are not ported here
+// TODO-PORT: tests/admin_views/tests.py::AdminViewUnicodeTest.test_unicode_edit: the Book/Chapter/ChapterXtra1 unicode fixtures are not ported
+// TODO-PORT: tests/admin_views/tests.py::AdminViewUnicodeTest.test_unicode_delete: the Book/Chapter/ChapterXtra1 unicode fixtures are not ported
+// TODO-PORT: tests/admin_views/tests.py::AdminSearchTest.test_search_on_sibling_models: the Recommendation/Recommender search models are not ported
+// TODO-PORT: tests/admin_views/tests.py::AdminSearchTest.test_with_fk_to_field: the search fixtures of AdminSearchTest are not ported
+// TODO-PORT: tests/admin_views/tests.py::AdminSearchTest.test_exact_matches: the search fixtures of AdminSearchTest are not ported
+// TODO-PORT: tests/admin_views/tests.py::AdminSearchTest.test_beginning_matches: the search fixtures of AdminSearchTest are not ported
+// TODO-PORT: tests/admin_views/tests.py::AdminSearchTest.test_pluggable_search: the PluggableSearchPerson admin with get_search_results is not ported
+// TODO-PORT: tests/admin_views/tests.py::AdminSearchTest.test_reset_link: the search fixtures of AdminSearchTest are not ported
+// TODO-PORT: tests/admin_views/tests.py::AdminSearchTest.test_no_total_count: the search fixtures and query counts of AdminSearchTest are not ported
+// TODO-PORT: tests/admin_views/tests.py::AdminSearchTest.test_search_with_spaces: the search fixtures of AdminSearchTest are not ported
+// TODO-PORT: tests/admin_views/tests.py::AdminInheritedInlinesTest.test_inline: the Persona/Account inheritance inline models are not ported
+// TODO-PORT: tests/admin_views/tests.py::TestCustomChangeList.test_custom_changelist: ModelAdmin has no get_changelist hook for a ChangeList subclass
+// TODO-PORT: tests/admin_views/tests.py::TestInlineNotEditable.test_GET_parent_add: the Parent/Child inline with a non-editable field is not ported
+// TODO-PORT: tests/admin_views/tests.py::ReadonlyTest.test_user_password_change_limited_queryset: not ported yet (readonly User admin with a limited queryset)
+// TODO-PORT: tests/admin_views/tests.py::ReadonlyTest.test_readonly_onetoone_backwards_ref: the Plot/PlotProxy one-to-one readonly models are not ported
+// TODO-PORT: tests/admin_views/tests.py::ReadonlyTest.test_readonly_field_overrides: the FieldOverridePost model is not ported
+// TODO-PORT: tests/admin_views/tests.py::UserAdminTest.test_user_permission_performance: counts the queries of the change page, which differ in the Go admin
+// TODO-PORT: tests/admin_views/tests.py::GroupAdminTest.test_group_permission_performance: counts the queries of the change page, which differ in the Go admin
+// TODO-PORT: tests/admin_views/tests.py::UserAdminTest.test_form_url_present_in_context: UserAdmin has no user_change_password method to override with a form_url
+// TODO-PORT: tests/admin_views/tests.py::AdminDocsTest.test_tags: the admindocs tags page assertions are not ported here
+// TODO-PORT: tests/admin_views/tests.py::AdminDocsTest.test_filters: the admindocs filters page assertions are not ported here
+// TODO-PORT: tests/admin_views/tests.py::AdminDocsTest.test_index_headers: the admindocs index page assertions are not ported here
+// No Go counterpart: tests/admin_views/tests.py::AdminViewBasicTest.test_render_views_no_subtitle: assertNoLogs on DTL variable resolution; the Go engine logs no missing variables
+// No Go counterpart: tests/admin_views/tests.py::AdminViewBasicTest.test_render_delete_selected_confirmation_no_subtitle: assertNoLogs on DTL variable resolution; the Go engine logs no missing variables
+
+// Browser tests: Go has no Selenium runner.
+//
+// No Go counterpart: tests/admin_views/test_autocomplete_view.py::SeleniumTests.test_select: Selenium
+// No Go counterpart: tests/admin_views/test_autocomplete_view.py::SeleniumTests.test_select_multiple: Selenium
+// No Go counterpart: tests/admin_views/test_autocomplete_view.py::SeleniumTests.test_inline_add_another_widgets: Selenium
+// No Go counterpart: tests/admin_views/test_history_view.py::SeleniumTests.test_pagination: Selenium
+// No Go counterpart: tests/admin_views/test_nav_sidebar.py::SeleniumTests.test_sidebar_starts_open: Selenium
+// No Go counterpart: tests/admin_views/test_nav_sidebar.py::SeleniumTests.test_sidebar_can_be_closed: Selenium
+// No Go counterpart: tests/admin_views/test_nav_sidebar.py::SeleniumTests.test_sidebar_state_persists: Selenium
+// No Go counterpart: tests/admin_views/test_nav_sidebar.py::SeleniumTests.test_sidebar_filter_persists: Selenium
+// No Go counterpart: tests/admin_views/test_password_form.py::SeleniumAuthTests.test_add_new_user: Selenium
+// No Go counterpart: tests/admin_views/test_password_form.py::SeleniumAuthTests.test_change_password_for_existing_user: Selenium
+// No Go counterpart: tests/admin_views/test_password_form.py::SeleniumAuthTests.test_fieldset_legend_wide_alignment: Selenium
+// No Go counterpart: tests/admin_views/test_related_object_lookups.py::SeleniumTests.test_related_object_link_images_attributes: Selenium
+// No Go counterpart: tests/admin_views/test_related_object_lookups.py::SeleniumTests.test_related_object_lookup_link_initial_state: Selenium
+// No Go counterpart: tests/admin_views/test_related_object_lookups.py::SeleniumTests.test_related_object_lookup_link_enabled: Selenium
+// No Go counterpart: tests/admin_views/test_related_object_lookups.py::SeleniumTests.test_related_object_update_with_camel_casing: Selenium
+// No Go counterpart: tests/admin_views/test_related_object_lookups.py::SeleniumTests.test_related_object_add_js_actions: Selenium
+// No Go counterpart: tests/admin_views/test_skip_link_to_content.py::SeleniumTests.test_use_skip_link_to_content: Selenium
+// No Go counterpart: tests/admin_views/test_skip_link_to_content.py::SeleniumTests.test_dont_use_skip_link_to_content: Selenium
+// No Go counterpart: tests/admin_views/test_skip_link_to_content.py::SeleniumTests.test_skip_link_with_RTL_language_doesnt_create_horizontal_scrolling: Selenium
+// No Go counterpart: tests/admin_views/test_skip_link_to_content.py::SeleniumTests.test_skip_link_keyboard_navigation_in_changelist: Selenium
+// No Go counterpart: tests/admin_views/tests.py::SeleniumTests.test_login_button_centered: Selenium
+// No Go counterpart: tests/admin_views/tests.py::SeleniumTests.test_prepopulated_fields: Selenium
+// No Go counterpart: tests/admin_views/tests.py::SeleniumTests.test_populate_existing_object: Selenium
+// No Go counterpart: tests/admin_views/tests.py::SeleniumTests.test_collapsible_fieldset: Selenium
+// No Go counterpart: tests/admin_views/tests.py::SeleniumTests.test_selectbox_height_collapsible_fieldset: Selenium
+// No Go counterpart: tests/admin_views/tests.py::SeleniumTests.test_selectbox_height_not_collapsible_fieldset: Selenium
+// No Go counterpart: tests/admin_views/tests.py::SeleniumTests.test_selectbox_selected_rows: Selenium
+// No Go counterpart: tests/admin_views/tests.py::SeleniumTests.test_first_field_focus: Selenium
+// No Go counterpart: tests/admin_views/tests.py::SeleniumTests.test_cancel_delete_confirmation: Selenium
+// No Go counterpart: tests/admin_views/tests.py::SeleniumTests.test_cancel_delete_related_confirmation: Selenium
+// No Go counterpart: tests/admin_views/tests.py::SeleniumTests.test_list_editable_popups: Selenium
+// No Go counterpart: tests/admin_views/tests.py::SeleniumTests.test_inline_uuid_pk_edit_with_popup: Selenium
+// No Go counterpart: tests/admin_views/tests.py::SeleniumTests.test_inline_uuid_pk_add_with_popup: Selenium
+// No Go counterpart: tests/admin_views/tests.py::SeleniumTests.test_inline_uuid_pk_delete_with_popup: Selenium
+// No Go counterpart: tests/admin_views/tests.py::SeleniumTests.test_inline_with_popup_cancel_delete: Selenium
+// No Go counterpart: tests/admin_views/tests.py::SeleniumTests.test_list_editable_raw_id_fields: Selenium
+// No Go counterpart: tests/admin_views/tests.py::SeleniumTests.test_input_element_font: Selenium
+// No Go counterpart: tests/admin_views/tests.py::SeleniumTests.test_search_input_filtered_page: Selenium
+// No Go counterpart: tests/admin_views/tests.py::SeleniumTests.test_related_popup_index: Selenium
+// No Go counterpart: tests/admin_views/tests.py::SeleniumTests.test_related_popup_incorrect_close: Selenium
+// No Go counterpart: tests/admin_views/tests.py::SeleniumTests.test_hidden_fields_small_window: Selenium
+// No Go counterpart: tests/admin_views/tests.py::SeleniumTests.test_updating_related_objects_updates_fk_selects_except_autocompletes: Selenium
+// No Go counterpart: tests/admin_views/tests.py::SeleniumTests.test_redirect_on_add_view_add_another_button: Selenium
+// No Go counterpart: tests/admin_views/tests.py::SeleniumTests.test_redirect_on_add_view_continue_button: Selenium
+// No Go counterpart: tests/admin_views/tests.py::SeleniumTests.test_use_fieldset_fields_render: Selenium
+// No Go counterpart: tests/admin_views/tests.py::SeleniumTests.test_use_fieldset_with_grouped_fields: Selenium
+// No Go counterpart: tests/admin_views/tests.py::SeleniumTests.test_messages: Selenium
+// No Go counterpart: tests/admin_views/tests.py::SeleniumTests.test_list_editable_with_filter: Selenium
+// No Go counterpart: tests/admin_views/tests.py::SeleniumTests.test_object_tools: Selenium
+// No Go counterpart: tests/admin_views/tests.py::SeleniumTests.test_long_header_with_object_tools_layout: Selenium
+// No Go counterpart: tests/admin_views/tests.py::SeleniumTests.test_pagination_layout: Selenium
+// No Go counterpart: tests/admin_views/tests.py::SeleniumTests.test_changelist_filter_sidebar_with_long_verbose_fields: Selenium

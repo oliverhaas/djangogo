@@ -235,9 +235,6 @@ func TestJSMinifiedOnlyIfDebugIsFalse(t *testing.T) {
 // The Go admin has no translations, so its catalog always holds the English
 // formats.
 //
-// FIXME-PORT: test_jsi18n_with_context needs a site whose views take an extra
-// context, which the Go admin does not have.
-//
 // Ported from Django: tests/admin_views/tests.py::AdminViewBasicTest.test_jsi18n_format_fallback
 func TestJSI18nFormatFallback(t *testing.T) {
 	djangotest.EachDB(t, adminViewsModels(), func(t *testing.T, db *orm.DB) {
