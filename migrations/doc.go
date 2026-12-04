@@ -16,4 +16,17 @@
 // the state the migrations produce with the state of the registered models
 // and returns the missing migrations; RenderMigration and WriteMigration turn
 // them into Go files.
+//
+// A custom operation is a type of any package that implements Operation. The
+// writer writes it as a composite literal of its exported fields, with the
+// import of its package, and leaves out a field at its zero value:
+//
+//	customops.Backfill{
+//		Table: "blog_post",
+//		Batch: 500,
+//	},
+//
+// The type must be exported and must not belong to package main, and an
+// unexported field must keep its zero value, as a literal of another package
+// cannot set it.
 package migrations

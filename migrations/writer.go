@@ -17,8 +17,8 @@ import (
 )
 
 // ErrNotSerializable is returned by RenderMigration for an operation that has
-// no Go source form: RunGo, whose functions cannot be printed, and operation
-// types defined outside this package.
+// no Go source form: a RunGo whose function has no name a file can refer to,
+// and an operation that holds a value without a Go literal.
 var ErrNotSerializable = errors.New("migrations: operation cannot be written as Go source")
 
 // PackageName returns the Go package name for the migrations of an app: the
@@ -102,7 +102,17 @@ func RenderMigrationWith(pkgName string, m Migration, opts RenderOptions) (src s
 	fmt.Fprintf(&buf, "package %s\n\n", pkgName)
 	buf.WriteString("import (\n")
 	// Standard library imports form their own group, which go/format keeps
-	// apart from the module imports, like goimports does.
+	// apart from the module imports, like goimports does. go/format sorts
+	// the imports of each group.
+	var std, mod []string
+	for _, path := range slices.Sorted(maps.Keys(w.imports)) {
+		line := fmt.Sprintf("\t%s %q\n", w.imports[path], path)
+		if isStdImportPath(path) {
+			std = append(std, line)
+		} else {
+			mod = append(mod, line)
+		}
+	}
 	if w.usesJSON {
 		buf.WriteString("\t\"encoding/json\"\n")
 	}
@@ -112,16 +122,15 @@ func RenderMigrationWith(pkgName string, m Migration, opts RenderOptions) (src s
 	if w.usesTime {
 		buf.WriteString("\t\"time\"\n")
 	}
-	if w.usesJSON || w.usesMath || w.usesTime {
+	buf.WriteString(strings.Join(std, ""))
+	if w.usesJSON || w.usesMath || w.usesTime || len(std) > 0 {
 		buf.WriteString("\n")
 	}
 	buf.WriteString("\t\"github.com/oliverhaas/djangogo/migrations\"\n")
 	if w.usesORM {
 		buf.WriteString("\t\"github.com/oliverhaas/djangogo/orm\"\n")
 	}
-	for _, path := range slices.Sorted(maps.Keys(w.imports)) {
-		fmt.Fprintf(&buf, "\t%s %q\n", w.imports[path], path)
-	}
+	buf.WriteString(strings.Join(mod, ""))
 	buf.WriteString(")\n\n")
 	if len(w.porting) > 0 {
 		porting = slices.Sorted(maps.Keys(w.porting))
@@ -234,7 +243,8 @@ func (w *writer) operations(ops []Operation) (string, error) {
 	return b.String(), nil
 }
 
-// operation renders one operation as a composite literal.
+// operation renders one operation as a composite literal. An operation of a
+// type the writer does not know is written by its exported fields.
 func (w *writer) operation(op Operation) (string, error) {
 	var b strings.Builder
 	switch o := op.(type) {
@@ -435,7 +445,7 @@ func (w *writer) operation(op Operation) (string, error) {
 		}
 		b.WriteString("}")
 	default:
-		return "", fmt.Errorf("%w: %T", ErrNotSerializable, op)
+		return w.customOperation(op)
 	}
 	return b.String(), nil
 }

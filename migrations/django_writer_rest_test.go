@@ -317,15 +317,6 @@ func TestWriterModelsImportOmitted(t *testing.T) {
 	assertNotContains(t, src, "djangogo/orm")
 }
 
-// TODO-PORT: tests/migrations/test_writer.py::OperationWriterTests.test_empty_signature: the writer refuses an operation of another package; writing a custom operation as a struct literal of its exported fields is missing.
-// TODO-PORT: tests/migrations/test_writer.py::OperationWriterTests.test_args_signature: the writer refuses an operation of another package; writing a custom operation as a struct literal of its exported fields is missing.
-// TODO-PORT: tests/migrations/test_writer.py::OperationWriterTests.test_kwargs_signature: the writer refuses an operation of another package; writing a custom operation as a struct literal of its exported fields is missing.
-// TODO-PORT: tests/migrations/test_writer.py::OperationWriterTests.test_args_kwargs_signature: the writer refuses an operation of another package; writing a custom operation as a struct literal of its exported fields is missing.
-// TODO-PORT: tests/migrations/test_writer.py::OperationWriterTests.test_nested_args_signature: the writer refuses an operation of another package; writing a custom operation as a struct literal of its exported fields is missing.
-// TODO-PORT: tests/migrations/test_writer.py::OperationWriterTests.test_multiline_args_signature: the writer refuses an operation of another package; writing a custom operation as a struct literal of its exported fields is missing.
-// TODO-PORT: tests/migrations/test_writer.py::OperationWriterTests.test_expand_args_signature: the writer refuses an operation of another package; writing a custom operation as a struct literal of its exported fields is missing.
-// TODO-PORT: tests/migrations/test_writer.py::OperationWriterTests.test_nested_operation_expand_args_signature: the writer refuses an operation of another package; writing a custom operation as a struct literal of its exported fields is missing.
-// TODO-PORT: tests/migrations/test_writer.py::WriterTests.test_custom_operation: the writer refuses an operation of another package; writing a custom operation as a struct literal of its exported fields is missing.
 // No Go counterpart: tests/migrations/test_writer.py::OperationWriterTests.test_keyword_only_args_signature: Go has no keyword-only parameters; an operation is a struct literal with named fields.
 
 // No Go counterpart: tests/migrations/test_writer.py::WriterTests.test_serialize_builtin_types: Go types are not values that a migration holds.
