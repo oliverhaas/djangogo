@@ -76,7 +76,7 @@ func Override(ctx context.Context, change func(*Settings)) (restore func() error
 	restore = func() error {
 		once.Do(func() {
 			active.Store(previous)
-			var errs []error
+			errs := make([]error, 0, len(changed))
 			for _, name := range changed {
 				errs = append(errs, SettingChanged.SendRobust(ctx, SettingChange{Setting: name, Value: before[name]}))
 			}

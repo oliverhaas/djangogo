@@ -513,7 +513,7 @@ func (*requiredConstantOptionCommand) RequiredFlags() []string {
 	return []string{"append_const", "const", "count", "flag_false", "flag_true"}
 }
 
-func (c *requiredConstantOptionCommand) Flags(fs *flag.FlagSet) { c.constOptions.flags(fs) }
+func (c *requiredConstantOptionCommand) Flags(fs *flag.FlagSet) { c.flags(fs) }
 
 func (c *requiredConstantOptionCommand) Run(_ []string) error {
 	_, err := fmt.Fprintln(c.Stdout(), strings.Join(c.lines(), "\n"))
@@ -543,7 +543,7 @@ func (*mutuallyExclusiveRequiredCommand) ExclusiveGroups() []manage.ExclusiveGro
 }
 
 func (c *mutuallyExclusiveRequiredCommand) Flags(fs *flag.FlagSet) {
-	c.constOptions.flags(fs)
+	c.flags(fs)
 	c.fooID, c.fooList = optionalInt{}, nil
 	fs.Var(&c.fooID, "foo-id", "")
 	fs.StringVar(&c.fooName, "foo-name", "", "")

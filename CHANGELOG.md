@@ -2348,6 +2348,15 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   for a request.
 - `admin.AdminSite.Engine` and `admin.AdminSite.DB` return the template
   engine and the database of a site.
+- Management commands can declare required options (`manage.Requirer`),
+  mutually exclusive options (`manage.ExclusiveGrouper`) and subcommands
+  (`manage.Subcommander`), with argparse's error messages. A command that
+  implements `manage.MigrationChecker` prints the notice about unapplied
+  migrations before it runs, as Django's `requires_migrations_checks` does.
+- `conf.Override` changes the active settings for a test and returns the
+  function that restores them, Django's `override_settings`.
+  `conf.SettingChanged` is sent for every changed setting as the override
+  starts and ends.
 
 ### Changed
 
