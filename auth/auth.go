@@ -124,7 +124,8 @@ func Login(sess *sessions.Session, db *orm.DB, u BaseUser) error {
 //
 // u normally comes from Authenticate. For any other user the single
 // configured backend is used, and with several backends the caller chooses
-// with SetBackend; otherwise the result is ErrMultipleBackends.
+// with SetBackend; otherwise the result is ErrMultipleBackends, or
+// ErrNoBackends when no backend is configured.
 func LoginRequest(r *http.Request, db *orm.DB, u BaseUser) error {
 	sess, ok := sessions.FromContext(r.Context())
 	if !ok {
@@ -134,7 +135,10 @@ func LoginRequest(r *http.Request, db *orm.DB, u BaseUser) error {
 		return errNoUser
 	}
 	if u.Backend() == "" {
-		all := backends()
+		all, err := configuredBackends()
+		if err != nil {
+			return err
+		}
 		if len(all) != 1 {
 			return ErrMultipleBackends
 		}

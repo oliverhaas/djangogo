@@ -240,7 +240,10 @@ func addUserGroups(t *testing.T, db *orm.DB, u auth.BaseUser, groups ...*auth.Gr
 	must(t, orm.Many[auth.Group](db, u, "groups").Add(context.Background(), groups...))
 }
 
-// runHasPerm is BaseModelBackendTest.test_has_perm.
+// Ported from Django: tests/auth_tests/test_auth_backends.py::BaseModelBackendTest.test_has_perm
+//
+// runHasPerm runs the test of the mixin; the Test functions below run it for
+// each of its subclasses.
 func runHasPerm(t *testing.T, c backendCase) {
 	t.Helper()
 	c.eachDB(t, func(t *testing.T, db *orm.DB) {
@@ -269,7 +272,9 @@ func runHasPerm(t *testing.T, c backendCase) {
 	})
 }
 
-// runCustomPerms is BaseModelBackendTest.test_custom_perms.
+// Ported from Django: tests/auth_tests/test_auth_backends.py::BaseModelBackendTest.test_custom_perms
+//
+// runCustomPerms runs the test for one subclass of the mixin.
 func runCustomPerms(t *testing.T, c backendCase) {
 	t.Helper()
 	c.eachDB(t, func(t *testing.T, db *orm.DB) {
@@ -370,10 +375,11 @@ func backendPerms(t *testing.T, db *orm.DB, u auth.BaseUser) (user, group, all [
 	return user, group, all
 }
 
-// runAnonymousHasNoPermissions is
-// BaseModelBackendTest.test_anonymous_has_no_permissions. Django patches
-// is_anonymous on the user model; the port wraps the user in
-// patchedAnonymous.
+// Ported from Django: tests/auth_tests/test_auth_backends.py::BaseModelBackendTest.test_anonymous_has_no_permissions
+// Go: Django patches is_anonymous on the user model; the port wraps the user
+// in patchedAnonymous.
+//
+// runAnonymousHasNoPermissions runs the test for one subclass of the mixin.
 func runAnonymousHasNoPermissions(t *testing.T, c backendCase) {
 	t.Helper()
 	c.eachDB(t, func(t *testing.T, db *orm.DB) {
@@ -390,8 +396,9 @@ func runAnonymousHasNoPermissions(t *testing.T, c backendCase) {
 	})
 }
 
-// runInactiveHasNoPermissions is
-// BaseModelBackendTest.test_inactive_has_no_permissions.
+// Ported from Django: tests/auth_tests/test_auth_backends.py::BaseModelBackendTest.test_inactive_has_no_permissions
+//
+// runInactiveHasNoPermissions runs the test for one subclass of the mixin.
 func runInactiveHasNoPermissions(t *testing.T, c backendCase) {
 	t.Helper()
 	c.eachDB(t, func(t *testing.T, db *orm.DB) {
@@ -409,9 +416,10 @@ func runInactiveHasNoPermissions(t *testing.T, c backendCase) {
 	})
 }
 
-// runGetAllSuperuserPermissions is
-// BaseModelBackendTest.test_get_all_superuser_permissions: a superuser has
-// all permissions. Refs #14795.
+// Ported from Django: tests/auth_tests/test_auth_backends.py::BaseModelBackendTest.test_get_all_superuser_permissions
+//
+// runGetAllSuperuserPermissions runs the test for one subclass of the mixin:
+// a superuser has all permissions. Refs #14795.
 func runGetAllSuperuserPermissions(t *testing.T, c backendCase) {
 	t.Helper()
 	c.eachDB(t, func(t *testing.T, db *orm.DB) {
@@ -599,8 +607,12 @@ func TestAllowAllUsersModelBackendAuthenticate(t *testing.T) {
 	djangotest.AssertEqual(t, got.(*auth.User).ID, user.ID)
 }
 
-// TestAuthenticateBackendError checks that an unexpected backend error is
-// returned to the caller and not reported as bad credentials.
+// Ported from Django: tests/auth_tests/test_auth_backends.py::AuthenticateTests.test_type_error_raised
+//
+// An error within a backend is propagated properly (#18171) and not reported
+// as bad credentials.
+// Go: the TypeError of Django's TypeErrorBackend is an error the backend
+// returns.
 func TestAuthenticateBackendError(t *testing.T) {
 	useBackends(t, failingBackend{})
 	db := newTestDB(t)
@@ -708,9 +720,47 @@ func TestImproperlyConfiguredUserModelDoesNotShadowError(t *testing.T) {
 		"AUTH_USER_MODEL refers to model 'thismodel.doesntexist' that has not been installed")
 }
 
-// No Go counterpart: the async variants test_aauthenticate_user_without_is_active_field,
-// CustomUserModelBackendAuthenticateTest.test_aauthenticate and
-// UUIDUserTests.test_alogin; the ORM has no async API.
+// No Go counterpart: tests/auth_tests/test_auth_backends.py::BaseBackendTest.test_aget_user_permissions: async is out of scope
+// No Go counterpart: tests/auth_tests/test_auth_backends.py::BaseBackendTest.test_aget_group_permissions: async is out of scope
+// No Go counterpart: tests/auth_tests/test_auth_backends.py::BaseBackendTest.test_aget_all_permissions: async is out of scope
+// No Go counterpart: tests/auth_tests/test_auth_backends.py::BaseBackendTest.test_ahas_perm: async is out of scope
+// No Go counterpart: tests/auth_tests/test_auth_backends.py::BaseBackendTest.test_ahas_perms_perm_list_invalid: async is out of scope
+// No Go counterpart: tests/auth_tests/test_auth_backends.py::BaseModelBackendTest.test_ahas_perm: async is out of scope
+// No Go counterpart: tests/auth_tests/test_auth_backends.py::BaseModelBackendTest.test_acustom_perms: async is out of scope
+// No Go counterpart: tests/auth_tests/test_auth_backends.py::BaseModelBackendTest.test_ahas_no_object_perm: async is out of scope
+// No Go counterpart: tests/auth_tests/test_auth_backends.py::BaseModelBackendTest.test_aanonymous_has_no_permissions: async is out of scope
+// No Go counterpart: tests/auth_tests/test_auth_backends.py::BaseModelBackendTest.test_ainactive_has_no_permissions: async is out of scope
+// No Go counterpart: tests/auth_tests/test_auth_backends.py::BaseModelBackendTest.test_aget_all_superuser_permissions: async is out of scope
+// No Go counterpart: tests/auth_tests/test_auth_backends.py::BaseModelBackendTest.test_aauthentication_timing: async is out of scope
+// No Go counterpart: tests/auth_tests/test_auth_backends.py::ModelBackendTest.test_aauthenticate_inactive: async is out of scope
+// No Go counterpart: tests/auth_tests/test_auth_backends.py::ModelBackendTest.test_aauthenticate_user_without_is_active_field: async is out of scope
+// No Go counterpart: tests/auth_tests/test_auth_backends.py::CustomUserModelBackendAuthenticateTest.test_aauthenticate: async is out of scope
+// No Go counterpart: tests/auth_tests/test_auth_backends.py::UUIDUserTests.test_alogin: async is out of scope
+// No Go counterpart: tests/auth_tests/test_auth_backends.py::AnonymousUserBackendTest.test_ahas_perm: async is out of scope
+// No Go counterpart: tests/auth_tests/test_auth_backends.py::AnonymousUserBackendTest.test_ahas_perms: async is out of scope
+// No Go counterpart: tests/auth_tests/test_auth_backends.py::AnonymousUserBackendTest.test_ahas_perms_perm_list_invalid: async is out of scope
+// No Go counterpart: tests/auth_tests/test_auth_backends.py::AnonymousUserBackendTest.test_ahas_module_perms: async is out of scope
+// No Go counterpart: tests/auth_tests/test_auth_backends.py::AnonymousUserBackendTest.test_aget_all_permissions: async is out of scope
+// No Go counterpart: tests/auth_tests/test_auth_backends.py::NoBackendsTest.test_araises_exception: async is out of scope
+// No Go counterpart: tests/auth_tests/test_auth_backends.py::PermissionDeniedBackendTest.test_aauthenticate_permission_denied: async is out of scope
+// No Go counterpart: tests/auth_tests/test_auth_backends.py::PermissionDeniedBackendTest.test_aauthenticate: async is out of scope
+// No Go counterpart: tests/auth_tests/test_auth_backends.py::PermissionDeniedBackendTest.test_ahas_perm_denied: async is out of scope
+// No Go counterpart: tests/auth_tests/test_auth_backends.py::PermissionDeniedBackendTest.test_ahas_perm: async is out of scope
+// No Go counterpart: tests/auth_tests/test_auth_backends.py::AuthenticateTests.test_aauthenticate_sensitive_variables: async is out of scope
+
+// No Go counterpart: tests/auth_tests/test_auth_backends.py::BaseBackendTest.test_has_perms_perm_list_invalid: HasPerms takes ...string, so a string or another value in place of the list does not compile
+// No Go counterpart: tests/auth_tests/test_auth_backends.py::AnonymousUserBackendTest.test_has_perms_perm_list_invalid: HasPerms takes ...string, so a string or another value in place of the list does not compile
+
+// No Go counterpart: tests/auth_tests/test_auth_backends.py::AuthenticateTests.test_authenticate_sensitive_variables: the Go technical 500 page shows no local variables of frames, so there are none to hide
+// No Go counterpart: tests/auth_tests/test_auth_backends.py::AuthenticateTests.test_clean_credentials_sensitive_variables: the Go technical 500 page shows no local variables of frames, so there are none to hide
+// No Go counterpart: tests/auth_tests/test_auth_backends.py::AuthenticateTests.test_login_process_sensitive_variables: the Go technical 500 page shows no local variables of frames, so there are none to hide
+// No Go counterpart: tests/auth_tests/test_auth_backends.py::AuthenticateTests.test_setpasswordform_validate_passwords_sensitive_variables: the Go technical 500 page shows no local variables of frames, so there are none to hide
+// No Go counterpart: tests/auth_tests/test_auth_backends.py::AuthenticateTests.test_setpasswordform_validate_password_for_user_sensitive_variables: the Go technical 500 page shows no local variables of frames, so there are none to hide
+// No Go counterpart: tests/auth_tests/test_auth_backends.py::AuthenticateTests.test_passwordchangeform_clean_old_password_sensitive_variables: the Go technical 500 page shows no local variables of frames, so there are none to hide
+
+// No Go counterpart: tests/auth_tests/test_auth_backends.py::AuthenticateTests.test_skips_backends_with_decorated_method: it checks that inspect.signature sees through the sensitive_variables decorator; Go has no decorators, and the Backend interface fixes the arguments of Authenticate
+// No Go counterpart: tests/auth_tests/test_auth_backends.py::AuthenticateTests.test_backend_uses_deferred_annotations: deferred annotations are a Python 3.14 language feature
+// No Go counterpart: tests/auth_tests/test_auth_backends.py::SelectingBackendTests.test_non_string_backend: SetBackend takes a string, so a backend class in its place does not compile
 
 // No Django test exists: a user model that implements
 // auth.UserPermissionChecker answers HasPerm, HasPerms and HasModulePerms

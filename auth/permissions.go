@@ -352,8 +352,12 @@ func permApp(perm string) string {
 // collectPerms gathers the permissions every backend reports through get into
 // one sorted list without duplicates.
 func collectPerms(get func(Backend) ([]string, error)) ([]string, error) {
+	all, err := configuredBackends()
+	if err != nil {
+		return nil, err
+	}
 	set := make(map[string]struct{})
-	for _, b := range backends() {
+	for _, b := range all {
 		perms, err := get(b)
 		if err != nil {
 			return nil, err
@@ -430,7 +434,7 @@ type UserPermissionChecker interface {
 // "<app_label>.<codename>" (Django's user.has_perm). An active superuser holds
 // every permission; otherwise the backends are asked in order until one
 // grants it. A user model that implements UserPermissionChecker decides
-// itself.
+// itself. Without backends the result is ErrNoBackends.
 func HasPerm(ctx context.Context, db *orm.DB, u BaseUser, perm string) (bool, error) {
 	if isNilUser(u) {
 		return false, nil
@@ -441,7 +445,11 @@ func HasPerm(ctx context.Context, db *orm.DB, u BaseUser, perm string) (bool, er
 	if IsActive(u) && IsSuperuser(u) {
 		return true, nil
 	}
-	for _, b := range backends() {
+	all, err := configuredBackends()
+	if err != nil {
+		return false, err
+	}
+	for _, b := range all {
 		ok, err := backendHasPerm(ctx, db, b, u, perm)
 		if errors.Is(err, ErrPermissionDenied) {
 			return false, nil
@@ -490,7 +498,8 @@ func HasPerms(ctx context.Context, db *orm.DB, u BaseUser, perms ...string) (boo
 
 // HasModulePerms reports whether u holds any permission of the app labeled
 // appLabel (Django's user.has_module_perms). An active superuser does. A
-// user model that implements UserPermissionChecker decides itself.
+// user model that implements UserPermissionChecker decides itself. Without
+// backends the result is ErrNoBackends.
 func HasModulePerms(ctx context.Context, db *orm.DB, u BaseUser, appLabel string) (bool, error) {
 	if isNilUser(u) {
 		return false, nil
@@ -501,7 +510,11 @@ func HasModulePerms(ctx context.Context, db *orm.DB, u BaseUser, appLabel string
 	if IsActive(u) && IsSuperuser(u) {
 		return true, nil
 	}
-	for _, b := range backends() {
+	all, err := configuredBackends()
+	if err != nil {
+		return false, err
+	}
+	for _, b := range all {
 		mc, ok := b.(ModulePermissionChecker)
 		if !ok {
 			continue

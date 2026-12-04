@@ -18,6 +18,11 @@ var ErrInvalidCredentials = errors.New("auth: invalid credentials")
 // (Django's PermissionDenied).
 var ErrPermissionDenied = errors.New("auth: permission denied")
 
+// ErrNoBackends is returned by the functions that ask the backends when
+// Config.Backends is empty but not nil (Django's ImproperlyConfigured for an
+// empty AUTHENTICATION_BACKENDS). A nil Config.Backends means ModelBackend.
+var ErrNoBackends = errors.New("auth: no authentication backends are defined; Config.Backends is empty")
+
 // Backend is one way to authenticate a user (Django's authentication backend).
 // The configured backends are asked in order.
 type Backend interface {
@@ -103,9 +108,14 @@ func authenticate(ctx context.Context, r *http.Request, db *orm.DB, username, pa
 // accepts, asking each with try in order, and sets the backend on the user
 // (the loop of Django's authenticate). When no backend accepts, firstUser
 // sends UserLoginFailed with credentials and the request r, nil for none, and
-// returns ErrInvalidCredentials, or the error of a receiver.
+// returns ErrInvalidCredentials, or the error of a receiver. Without
+// backends it returns ErrNoBackends.
 func firstUser(ctx context.Context, r *http.Request, db *orm.DB, credentials map[string]string, try func(b Backend) (BaseUser, error)) (BaseUser, error) {
-	for _, b := range backends() {
+	all, err := configuredBackends()
+	if err != nil {
+		return nil, err
+	}
+	for _, b := range all {
 		u, err := try(b)
 		if errors.Is(err, ErrPermissionDenied) {
 			// The backend ends the search: the user must not be let in

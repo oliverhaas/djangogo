@@ -114,6 +114,16 @@ func backends() []Backend {
 	return defaultBackends
 }
 
+// configuredBackends returns the backends to ask, or ErrNoBackends when
+// Config.Backends is empty but not nil (Django's _get_backends).
+func configuredBackends() ([]Backend, error) {
+	all := backends()
+	if len(all) == 0 {
+		return nil, ErrNoBackends
+	}
+	return all, nil
+}
+
 // defaultBackends is Django's default AUTHENTICATION_BACKENDS.
 var defaultBackends = []Backend{ModelBackend{}}
 

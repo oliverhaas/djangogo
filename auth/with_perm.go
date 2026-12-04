@@ -38,7 +38,8 @@ type UsersWithPermOptions struct {
 	// permission themselves (Django's include_superusers=False).
 	ExcludeSuperusers bool
 	// Backend is the backend to ask. Nil means the configured backend, and
-	// fails with ErrMultipleBackends when more than one is configured.
+	// fails with ErrMultipleBackends when more than one is configured and
+	// with ErrNoBackends when none is.
 	Backend Backend
 	// Obj is the object to check the permission for. Nil checks the
 	// permission itself.
@@ -66,7 +67,10 @@ func UsersWithPerm(db *orm.DB, perm any, opts UsersWithPermOptions) (*orm.ModelQ
 	}
 	backend := opts.Backend
 	if backend == nil {
-		configured := backends()
+		configured, err := configuredBackends()
+		if err != nil {
+			return nil, err
+		}
 		if len(configured) != 1 {
 			return nil, ErrMultipleBackends
 		}
