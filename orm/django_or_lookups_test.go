@@ -151,6 +151,21 @@ func TestQNegated(t *testing.T) {
 	})
 }
 
+// Ported from Django: tests/or_lookups/tests.py::OrLookupsTests.test_complex_filter
+//
+// Go: there is no complex_filter. Filter takes both forms Django's
+// complex_filter takes: a field and value, and a Cond.
+func TestComplexFilter(t *testing.T) {
+	djangotest.EachDB(t, orlModels(), func(t *testing.T, db *orm.DB) {
+		f := orlSetUp(t, db)
+		djangotest.AssertQuerySetEqual(t,
+			orlArticles(db).Filter("pk", f.a1), []string{"Hello"}, orlHeadline)
+		djangotest.AssertQuerySetEqual(t,
+			orlArticles(db).Filter(orm.Q("pk", f.a1).Or(orm.Q("pk", f.a2))),
+			[]string{"Hello", "Goodbye"}, orlHeadline)
+	})
+}
+
 // Ported from Django: tests/or_lookups/tests.py::OrLookupsTests.test_empty_in
 func TestEmptyIn(t *testing.T) {
 	djangotest.EachDB(t, orlModels(), func(t *testing.T, db *orm.DB) {

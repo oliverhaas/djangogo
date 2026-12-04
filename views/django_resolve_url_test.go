@@ -96,11 +96,29 @@ func TestResolveURLDomain(t *testing.T) {
 // Ported from Django: tests/resolve_url/tests.py::ResolveUrlTests.test_non_view_callable_raises_no_reverse_match
 //
 // Go: Resolve takes no view values, so every func value, a view or not, is
-// an error. Router.ReverseView reverses a handler value; Django's
-// test_view_function has no counterpart here.
+// an error. Router.ReverseView reverses a handler value, as
+// TestResolveURLViewFunction shows.
 func TestResolveURLNonViewCallable(t *testing.T) {
 	rd, _ := resolveURLRedirector()
 	if _, err := rd.Resolve(func() string { return "asdf" }); err == nil {
 		t.Error("Resolve of a func succeeded, want an error")
 	}
+}
+
+// someView is some_view of Django's tests/resolve_url/urls.py.
+func someView(http.ResponseWriter, *http.Request) {}
+
+// Ported from Django: tests/resolve_url/tests.py::ResolveUrlTests.test_view_function
+//
+// Passing a view function to resolve_url() results in the URL path mapping
+// to that view name. Go: Resolve takes no view values, so the port reverses
+// the view with Router.ReverseView, the reverse() that Django's resolve_url
+// calls for a view.
+func TestResolveURLViewFunction(t *testing.T) {
+	router := urls.NewRouter(urls.PathFunc("/some-url/", someView, "some-view"))
+	got, err := router.ReverseView(someView, urls.ReverseOptions{})
+	if err != nil {
+		t.Fatalf("ReverseView: %v", err)
+	}
+	djangotest.AssertEqual(t, got, "/some-url/")
 }

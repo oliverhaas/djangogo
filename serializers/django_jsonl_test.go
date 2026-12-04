@@ -34,7 +34,7 @@ func TestJsonlSerializerNoIndentation(t *testing.T) {
 	})
 }
 
-// No Go counterpart: JsonlSerializerTestCase.test_custom_encoder: passes a custom json.JSONEncoder subclass via **options to Python's json.dump.
+// No Go counterpart: tests/serializers/test_jsonl.py::JsonlSerializerTestCase.test_custom_encoder: passes a custom json.JSONEncoder subclass via **options to Python's json.dump.
 
 // Ported from Django: tests/serializers/test_jsonl.py::JsonlSerializerTestCase.test_json_deserializer_exception
 // Check that malformed JSONL input yields a DeserializationError.

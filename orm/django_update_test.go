@@ -381,7 +381,19 @@ func TestUpdateUpdateReverseMTIParentLinkDescriptor(t *testing.T) {
 	})
 }
 
-// Ported from Django: tests/update/tests.py::AdvancedTests.test_order_by_update_on_parent_unique_constraint
+// MySQLUpdateOrderByTest runs only on MySQL and MariaDB, whose UPDATE takes
+// an ORDER BY so that an ordered update does not break a unique constraint
+// halfway. MySQL is out of scope.
+//
+// No Go counterpart: tests/update/tests.py::MySQLUpdateOrderByTest.test_order_by_update_on_unique_constraint: MySQL
+// No Go counterpart: tests/update/tests.py::MySQLUpdateOrderByTest.test_order_by_update_on_unique_constraint_annotation: MySQL
+// No Go counterpart: tests/update/tests.py::MySQLUpdateOrderByTest.test_order_by_update_on_unique_constraint_annotation_desc: MySQL
+// No Go counterpart: tests/update/tests.py::MySQLUpdateOrderByTest.test_order_by_update_on_related_field: MySQL
+
+// Ported from Django: tests/update/tests.py::MySQLUpdateOrderByTest.test_order_by_update_on_parent_unique_constraint
+//
+// Go: the test runs on every backend. None orders the UPDATE, so each one
+// raises the IntegrityError that MySQL raises for an inherited field.
 func TestUpdateOrderByUpdateOnParentUniqueConstraint(t *testing.T) {
 	djangotest.EachDB(t, updModels(), func(t *testing.T, db *orm.DB) {
 		// Ordering by inherited fields is omitted because joined fields cannot

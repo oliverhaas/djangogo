@@ -115,7 +115,7 @@ func TestDeserializerInvalidModelIdentifier(t *testing.T) {
 	djangotest.AssertEqual(t, ok, false)
 }
 
-// No Go counterpart: TestDeserializer.test_custom_deserializer: subclasses Python's Deserializer to override the private _get_model_from_node staticmethod.
+// No Go counterpart: tests/serializers/test_deserialization.py::TestDeserializer.test_custom_deserializer: subclasses Python's Deserializer to override the private _get_model_from_node staticmethod.
 
 // Ported from Django: tests/serializers/test_deserialization.py::TestDeserializer.test_empty_object_list
 // Check that FromObjects on an empty object list finishes immediately without yielding any objects.
@@ -189,6 +189,16 @@ func TestDeserializerJSONLBytesInput(t *testing.T) {
 func TestDeserializerYAMLBytesInput(t *testing.T) {
 	t.Skip("FIXME-PORT: Go: yaml serializer format, Django: test_yaml_bytes_input deserializes YAML bytes into Author objects")
 }
+
+// TODO-PORT: tests/serializers/test_yaml.py::YamlSerializerTestCase.test_yaml_deserializer_exception: needs the yaml serializer format, as test_yaml_bytes_input does.
+//
+// NoYamlSerializerTestCase stubs importlib.import_module so that the import
+// of PyYAML fails, and checks the ImportError. A Go binary has its formats
+// compiled in, so no import fails at run time.
+//
+// No Go counterpart: tests/serializers/test_yaml.py::NoYamlSerializerTestCase.test_serializer_pyyaml_error_message: Python import machinery
+// No Go counterpart: tests/serializers/test_yaml.py::NoYamlSerializerTestCase.test_deserializer_pyyaml_error_message: Python import machinery
+// No Go counterpart: tests/serializers/test_yaml.py::NoYamlSerializerTestCase.test_dumpdata_pyyaml_error_message: Python import machinery
 
 // Ported from Django: tests/serializers/test_deserialization.py::TestDeserializer.test_crafted_xml_performance
 // Check that the xml deserializer processes deeply nested crafted XML in linear time.

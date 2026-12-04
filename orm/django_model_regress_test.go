@@ -408,3 +408,14 @@ func TestModelRegressDateMin(t *testing.T) {
 		djangotest.AssertEqual(t, *got.When, first)
 	})
 }
+
+// Pickling is out of scope: a Go model is a plain struct, and no pickle
+// protocol or Django version stamp exists.
+//
+// No Go counterpart: tests/model_regress/test_pickle.py::ModelPickleTests.test_missing_django_version_unpickling: pickling
+// No Go counterpart: tests/model_regress/test_pickle.py::ModelPickleTests.test_unsupported_unpickle: pickling
+// No Go counterpart: tests/model_regress/test_pickle.py::ModelPickleTests.test_with_getstate: pickling
+
+// No Go counterpart: tests/model_regress/test_state.py::ModelStateTests.test_fields_cache_descriptor:
+// it checks the type of a Python descriptor on ModelState; a Go model keeps
+// its related objects in orm.RelCache.

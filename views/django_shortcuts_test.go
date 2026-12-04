@@ -74,6 +74,10 @@ func TestRenderWithStatus(t *testing.T) {
 	djangotest.AssertEqual(t, resp.Content(), "FOO.BAR../render/status/\n")
 }
 
+// No Go counterpart: tests/shortcuts/tests.py::RenderTests.test_render_with_using:
+// it picks one of two template engines, DTL and Jinja2, by name. Multiple
+// template engines are out of scope.
+
 // Ported from Django: tests/shortcuts/tests.py::RedirectTests.test_redirect_response_status_code
 func TestRedirectResponseStatusCode(t *testing.T) {
 	tests := []struct {
@@ -295,6 +299,10 @@ func TestGetOr404QuerysetError(t *testing.T) {
 		t.Errorf("GetListOr404 error = %v, want the queryset error", err)
 	}
 }
+
+// No Go counterpart: tests/get_object_or_404/tests.py::GetObjectOr404Tests.test_bad_class:
+// GetObjectOr404 and GetListOr404 take a *orm.QuerySet[T], so a string, a
+// class or a list does not compile.
 
 // TestJSONResponse covers the JsonResponse counterpart.
 func TestJSONResponse(t *testing.T) {

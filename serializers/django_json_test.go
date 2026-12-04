@@ -53,7 +53,7 @@ func TestJSONSerializerIndentZero(t *testing.T) {
 	})
 }
 
-// No Go counterpart: JsonSerializerTestCase.test_custom_encoder: passes a custom json.JSONEncoder subclass via **options to Python's json.dump.
+// No Go counterpart: tests/serializers/test_json.py::JsonSerializerTestCase.test_custom_encoder: passes a custom json.JSONEncoder subclass via **options to Python's json.dump.
 
 // Ported from Django: tests/serializers/test_json.py::JsonSerializerTestCase.test_json_deserializer_exception
 // Check that malformed JSON input yields a DeserializationError.
@@ -291,7 +291,7 @@ func TestJSONSerializerHelpfulErrorMessageForMany2ManyNotIterable(t *testing.T) 
 	})
 }
 
-// No Go counterpart: DjangoJSONEncoderTests.test_lazy_string_encoding: tests gettext_lazy Promise objects with locale override.
+// No Go counterpart: tests/serializers/test_json.py::DjangoJSONEncoderTests.test_lazy_string_encoding: tests gettext_lazy Promise objects with locale override.
 
 // Ported from Django: tests/serializers/test_json.py::DjangoJSONEncoderTests.test_timedelta
 // Check that DjangoJSONDefault encodes time.Duration values in Django's ISO 8601 duration format.

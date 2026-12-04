@@ -388,8 +388,8 @@ func TestUpdateOnlyFieldsNumQueriesInheritance(t *testing.T) {
 	})
 }
 
-// No Go counterpart: UpdateOnlyFieldsTests.test_update_non_concrete_field
-// saves a field of type NonConcreteField, a field without a column. A Go
+// No Go counterpart: tests/update_only_fields/tests.py::UpdateOnlyFieldsTests.test_update_non_concrete_field:
+// it saves a field of type NonConcreteField, a field without a column. A Go
 // model has no such field.
 
 // Ported from Django: tests/update_only_fields/tests.py::UpdateOnlyFieldsTests.test_update_pk_field

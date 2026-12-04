@@ -732,7 +732,7 @@ func TestSerializersDeterministicMappingOrdering(t *testing.T) {
 	}
 }
 
-// No Go counterpart: SerializersTestBase.test_deserialize_force_insert: mocks Python's Model.save_base to check **kwargs forwarding.
+// No Go counterpart: tests/serializers/tests.py::SerializersTestBase.test_deserialize_force_insert: mocks Python's Model.save_base to check **kwargs forwarding.
 
 // Ported from Django: tests/serializers/tests.py::SerializersTestBase.test_serialize_proxy_model
 // Check that proxy models serialize using their concrete parent model.
@@ -863,7 +863,32 @@ func TestSerializersSerializeNoOnlyPKWithNaturalKeys(t *testing.T) {
 	}
 }
 
-// No Go counterpart: SerializerAPITests.test_stream_class: subclasses Python Serializer to override the stream_class attribute; Go uses SerializeTo with an io.Writer.
+// lineFile is the File class of test_stream_class: a stream that keeps the
+// pieces written to it.
+type lineFile struct{ lines []string }
+
+// Write keeps p as one piece.
+func (f *lineFile) Write(p []byte) (int, error) {
+	f.lines = append(f.lines, string(p))
+	return len(p), nil
+}
+
+// Ported from Django: tests/serializers/tests.py::SerializerAPITests.test_stream_class
+//
+// Go: there is no stream_class to override on a Serializer subclass.
+// SerializeTo writes to any io.Writer, here one that keeps the pieces
+// written to it.
+func TestSerializerAPIStreamClass(t *testing.T) {
+	djangotest.EachDB(t, serializerModels(), func(t *testing.T, db *orm.DB) {
+		file := &lineFile{}
+		err := serializers.SerializeTo(context.Background(), db, file, "json", []Score{{ID: 1, Score: 3.4}})
+		if err != nil {
+			t.Fatalf("SerializeTo: %v", err)
+		}
+		djangotest.AssertEqual(t, strings.Join(file.lines, ""),
+			`[{"model": "serializers.score", "pk": 1, "fields": {"score": 3.4}}]`+"\n")
+	})
+}
 
 // Ported from Django: tests/serializers/tests.py::SerializersTransactionTestBase.test_forward_refs
 // Check that objects referencing primary keys defined later in the fixture save inside an atomic transaction.

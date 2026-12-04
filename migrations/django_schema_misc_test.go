@@ -160,3 +160,7 @@ func TestSchemaAlterSmallintPKToSmallAutoFieldPK(t *testing.T) {
 // No Go counterpart: tests/schema/tests.py::SchemaTests.test_alter_field_with_custom_db_type
 //
 // Go: djangogo has no ArrayField.
+
+// No Go counterpart: tests/schema/test_logging.py::SchemaLoggerTests.test_extra_args:
+// the schema editor logs no statements to a logger, and so there is no
+// django.db.backends.schema record with sql and params.

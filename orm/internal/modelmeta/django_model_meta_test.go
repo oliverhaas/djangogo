@@ -490,10 +490,13 @@ func TestGetFieldDoesNotExist(t *testing.T) {
 	}
 }
 
-// No Go counterpart: tests/model_meta/tests.py::RelationTreeTests checks
-// the cache of Django's private Options._relation_tree. Registry.Resolve
-// builds the reverse relations once; TestRelatedObjectsIncludeHidden checks
-// them.
+// RelationTreeTests check the cache of Django's private
+// Options._relation_tree. Registry.Resolve builds the reverse relations once;
+// TestRelatedObjectsIncludeHidden checks them.
+//
+// No Go counterpart: tests/model_meta/tests.py::RelationTreeTests.test_clear_cache_clears_relation_tree: private cache
+// No Go counterpart: tests/model_meta/tests.py::RelationTreeTests.test_first_relation_tree_access_populates_all: private cache
+// No Go counterpart: tests/model_meta/tests.py::RelationTreeTests.test_relations_related_objects: private cache
 
 // No Go counterpart: tests/model_meta/tests.py::AllParentsTests.test_all_parents
 // and tests/model_meta/tests.py::AllParentsTests.test_get_parent_list read Child, which has two concrete parents. The

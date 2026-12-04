@@ -325,9 +325,9 @@ func mediaFormFields(t *testing.T, db *orm.DB, inlines ...admin.Inline) []string
 // Ported from Django: tests/generic_inline_admin/tests.py::GenericInlineModelAdminTest.test_get_fieldsets
 // Ported from Django: tests/generic_inline_admin/tests.py::GenericInlineModelAdminTest.test_get_inline_instances_override_get_inlines
 func TestGenericInlineModelAdmin(t *testing.T) {
-	// No Go counterpart: test_get_formsets_with_inlines_returns_tuples
-	// compares the formset classes of get_formsets_with_inlines; an Inline
-	// builds its formset itself.
+	// No Go counterpart: tests/generic_inline_admin/tests.py::GenericInlineModelAdminTest.test_get_formsets_with_inlines_returns_tuples:
+	// it compares the formset classes of get_formsets_with_inlines; an Inline
+	// builds its formset itself, and there are no formset classes.
 	djangotest.EachDB(t, genericInlineAdminModels(), func(t *testing.T, db *orm.DB) {
 		media := admin.GenericTabularInline[Media]
 

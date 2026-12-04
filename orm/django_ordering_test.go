@@ -380,6 +380,30 @@ func TestOrderingRelatedOrderingDuplicateTableReference(t *testing.T) {
 	})
 }
 
+// Ported from Django: tests/ordering/tests.py::OrderingTests.test_alias_with_period_shadows_table_name
+func TestOrderingAliasWithPeriodShadowsTableName(t *testing.T) {
+	djangotest.EachDB(t, ordModels(), func(t *testing.T, db *orm.DB) {
+		fx := ordSetUp(t, db)
+		ctx := context.Background()
+		if _, err := orm.Query[ordArticle](db).Update(ctx, "author", fx.author2); err != nil {
+			t.Fatalf("Update: %v", err)
+		}
+		create(t, db, &ordArticle{Headline: "Backdated", PubDate: day(1900, 1, 1), Author: fkTo[ordAuthor](fx.author1.ID)})
+		crafted := "ordering_article.pub_date"
+
+		first, err := orm.Query[ordArticle](db).Annotate(crafted, orm.F("author")).OrderBy("-" + crafted).First(ctx)
+		if err != nil {
+			t.Fatalf("First: %v", err)
+		}
+		if first.Headline == "Backdated" {
+			t.Errorf("the first article is %q, want one of author2", first.Headline)
+		}
+
+		_, err = orm.Query[ordArticle](db).Annotate(crafted, orm.FilteredRelation("author")).OrderBy(crafted).All(ctx)
+		assertErrorContains(t, err, "FilteredRelation doesn't support aliases with periods (got 'ordering_article.pub_date')")
+	})
+}
+
 // A term that spans a nullable relation keeps the rows without one.
 func TestOrderingByNullableRelationKeepsRows(t *testing.T) {
 	djangotest.EachDB(t, ordModels(), func(t *testing.T, db *orm.DB) {

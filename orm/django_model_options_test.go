@@ -8,9 +8,31 @@ import (
 	"github.com/oliverhaas/djangogo/orm"
 )
 
-// No Go counterpart: tests/model_options/test_default_pk.py. A model declares
-// its primary key field, and the auto-created table of a many-to-many
-// relation has a BigAutoField id, the default of DEFAULT_AUTO_FIELD.
+// A model declares its primary key as a field of its struct, and the
+// auto-created table of a many-to-many relation has a BigAutoField id, the
+// default of DEFAULT_AUTO_FIELD. There is no DEFAULT_AUTO_FIELD setting and no
+// AppConfig.default_auto_field to choose, check or reject.
+//
+// No Go counterpart: tests/model_options/test_default_pk.py::TestDefaultPK.test_default_value_of_default_auto_field_setting: no setting
+// No Go counterpart: tests/model_options/test_default_pk.py::TestDefaultPK.test_default_auto_field_setting_nonexistent: no setting
+// No Go counterpart: tests/model_options/test_default_pk.py::TestDefaultPK.test_app_default_auto_field_nonexistent: no setting
+// No Go counterpart: tests/model_options/test_default_pk.py::TestDefaultPK.test_default_auto_field_setting_non_auto: no setting
+// No Go counterpart: tests/model_options/test_default_pk.py::TestDefaultPK.test_app_default_auto_field_non_auto: no setting
+// No Go counterpart: tests/model_options/test_default_pk.py::TestDefaultPK.test_default_auto_field_setting_none: no setting
+// No Go counterpart: tests/model_options/test_default_pk.py::TestDefaultPK.test_app_default_auto_field_none: no setting
+// No Go counterpart: tests/model_options/test_default_pk.py::TestDefaultPK.test_default_auto_field_setting: no setting
+// No Go counterpart: tests/model_options/test_default_pk.py::TestDefaultPK.test_default_auto_field_setting_bigautofield_subclass: no setting
+// No Go counterpart: tests/model_options/test_default_pk.py::TestDefaultPK.test_app_default_auto_field: no setting
+// No Go counterpart: tests/model_options/test_default_pk.py::TestDefaultPK.test_m2m_default_auto_field_setting: no setting
+// No Go counterpart: tests/model_options/test_default_pk.py::TestDefaultPK.test_m2m_app_default_auto_field: no setting
+
+// Go: djangogo has no db_tablespace option and no DEFAULT_TABLESPACE setting.
+//
+// No Go counterpart: tests/model_options/test_tablespaces.py::TablespacesTests.test_tablespace_for_model: no tablespaces
+// No Go counterpart: tests/model_options/test_tablespaces.py::TablespacesTests.test_tablespace_ignored_for_model: no tablespaces
+// No Go counterpart: tests/model_options/test_tablespaces.py::TablespacesTests.test_tablespace_for_indexed_field: no tablespaces
+// No Go counterpart: tests/model_options/test_tablespaces.py::TablespacesTests.test_tablespace_ignored_for_indexed_field: no tablespaces
+// No Go counterpart: tests/model_options/test_tablespaces.py::TablespacesTests.test_tablespace_for_many_to_many_field: no tablespaces
 
 // drnAuthor is tests/model_options/models/default_related_name.py::Author.
 type drnAuthor struct {

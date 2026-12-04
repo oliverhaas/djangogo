@@ -150,3 +150,12 @@ func TestAbstractFKRelatedName(t *testing.T) {
 	}
 	djangotest.AssertEqual(t, foreign.Source.Label(), "tests.Referent")
 }
+
+// These tests check that a field of a child class replaces a class attribute,
+// property or method of its parent with Django's DeferredAttribute
+// descriptor. In Go a field of the child struct shadows a promoted field or
+// method of the embedded parent by the selector rules of the language.
+//
+// No Go counterpart: tests/model_inheritance/tests.py::ModelInheritanceTests.test_shadow_parent_attribute_with_field: Python descriptors
+// No Go counterpart: tests/model_inheritance/tests.py::ModelInheritanceTests.test_shadow_parent_property_with_field: Python descriptors
+// No Go counterpart: tests/model_inheritance/tests.py::ModelInheritanceTests.test_shadow_parent_method_with_field: Python descriptors

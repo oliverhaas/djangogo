@@ -350,3 +350,43 @@ func TestGetChoicesLimitChoicesToReverseRelatedField(t *testing.T) {
 			gcoObjs("gcoBar", d.bar1.ID, d.bar2.ID))
 	})
 }
+
+// FieldCacheMixin is the private cache protocol of Django's related fields.
+// Go keeps cached related objects in orm.RelCache by relation name, and the
+// related-object tests cover that cache.
+//
+// No Go counterpart: tests/model_fields/test_mixins.py::FieldCacheMixinTests.test_cache_name_not_implemented: FieldCacheMixin
+// No Go counterpart: tests/model_fields/test_mixins.py::FieldCacheMixinTests.test_cache_name: FieldCacheMixin
+// No Go counterpart: tests/model_fields/test_mixins.py::FieldCacheMixinTests.test_get_cached_value_missing: FieldCacheMixin
+// No Go counterpart: tests/model_fields/test_mixins.py::FieldCacheMixinTests.test_get_cached_value_default: FieldCacheMixin
+// No Go counterpart: tests/model_fields/test_mixins.py::FieldCacheMixinTests.test_get_cached_value_after_set: FieldCacheMixin
+// No Go counterpart: tests/model_fields/test_mixins.py::FieldCacheMixinTests.test_is_cached_false: FieldCacheMixin
+// No Go counterpart: tests/model_fields/test_mixins.py::FieldCacheMixinTests.test_is_cached_true: FieldCacheMixin
+// No Go counterpart: tests/model_fields/test_mixins.py::FieldCacheMixinTests.test_delete_cached_value: FieldCacheMixin
+
+// PromiseTest passes lazy() proxies, as the i18n machinery makes them, to
+// get_prep_value. Go has no lazy proxy values: a field gets a plain Go value.
+//
+// No Go counterpart: tests/model_fields/test_promises.py::PromiseTest.test_AutoField: Python laziness
+// No Go counterpart: tests/model_fields/test_promises.py::PromiseTest.test_BinaryField: Python laziness
+// No Go counterpart: tests/model_fields/test_promises.py::PromiseTest.test_BooleanField: Python laziness
+// No Go counterpart: tests/model_fields/test_promises.py::PromiseTest.test_CharField: Python laziness
+// No Go counterpart: tests/model_fields/test_promises.py::PromiseTest.test_DateField: Python laziness
+// No Go counterpart: tests/model_fields/test_promises.py::PromiseTest.test_DateTimeField: Python laziness
+// No Go counterpart: tests/model_fields/test_promises.py::PromiseTest.test_DecimalField: Python laziness
+// No Go counterpart: tests/model_fields/test_promises.py::PromiseTest.test_EmailField: Python laziness
+// No Go counterpart: tests/model_fields/test_promises.py::PromiseTest.test_FileField: Python laziness
+// No Go counterpart: tests/model_fields/test_promises.py::PromiseTest.test_FilePathField: Python laziness
+// No Go counterpart: tests/model_fields/test_promises.py::PromiseTest.test_FloatField: Python laziness
+// No Go counterpart: tests/model_fields/test_promises.py::PromiseTest.test_ImageField: Python laziness
+// No Go counterpart: tests/model_fields/test_promises.py::PromiseTest.test_IntegerField: Python laziness
+// No Go counterpart: tests/model_fields/test_promises.py::PromiseTest.test_IPAddressField: Python laziness
+// No Go counterpart: tests/model_fields/test_promises.py::PromiseTest.test_GenericIPAddressField: Python laziness
+// No Go counterpart: tests/model_fields/test_promises.py::PromiseTest.test_PositiveIntegerField: Python laziness
+// No Go counterpart: tests/model_fields/test_promises.py::PromiseTest.test_PositiveSmallIntegerField: Python laziness
+// No Go counterpart: tests/model_fields/test_promises.py::PromiseTest.test_PositiveBigIntegerField: Python laziness
+// No Go counterpart: tests/model_fields/test_promises.py::PromiseTest.test_SlugField: Python laziness
+// No Go counterpart: tests/model_fields/test_promises.py::PromiseTest.test_SmallIntegerField: Python laziness
+// No Go counterpart: tests/model_fields/test_promises.py::PromiseTest.test_TextField: Python laziness
+// No Go counterpart: tests/model_fields/test_promises.py::PromiseTest.test_TimeField: Python laziness
+// No Go counterpart: tests/model_fields/test_promises.py::PromiseTest.test_URLField: Python laziness
