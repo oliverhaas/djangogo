@@ -490,7 +490,6 @@ func TestPwdChangeCustomTemplate(t *testing.T) {
 // TODO-PORT: tests/admin_views/test_multidb.py::ViewOnSiteTests.test_contenttype_in_separate_db: the view_on_site shortcut reads the object through the content type database, not a router (needs a second database in djangotest.EachDB)
 // TODO-PORT: tests/admin_views/tests.py::AdminViewBasicTest.test_display_decorator_with_boolean_and_empty_value: no check rejects a DisplayColumn with both Boolean and EmptyValue (Django raises ValueError)
 // TODO-PORT: tests/admin_views/tests.py::AdminCustomTemplateTests.test_filter_with_custom_template: list filters have no template option
-// TODO-PORT: tests/admin_views/tests.py::AdminInheritedInlinesTest.test_inline: the Persona/Account inheritance inline models are not ported
 // TODO-PORT: tests/admin_views/tests.py::TestCustomChangeList.test_custom_changelist: ModelAdmin has no get_changelist hook for a ChangeList subclass
 // TODO-PORT: tests/admin_views/tests.py::UserAdminTest.test_user_permission_performance: counts the queries of the change page, which differ in the Go admin
 // TODO-PORT: tests/admin_views/tests.py::GroupAdminTest.test_group_permission_performance: counts the queries of the change page, which differ in the Go admin

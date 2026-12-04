@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -547,6 +549,139 @@ func TestUserAdminFormURLPresentInContext(t *testing.T) {
 		resp := env.client.Get(mustReverse(t, env.router, "admin3:auth_user_password_change", u.ID))
 		djangotest.AssertStatus(t, resp, http.StatusOK)
 		djangotest.AssertEqual(t, ctxVal(t, resp, "form_url"), any("pony"))
+	})
+}
+
+// Persona stands in for tests/admin_views/models.py::Persona.
+type Persona struct {
+	ID   int64
+	Name string `orm:"max_length=80"`
+}
+
+// String returns the name.
+func (p Persona) String() string { return p.Name }
+
+// Account stands in for tests/admin_views/models.py::Account.
+type Account struct {
+	ID       int64
+	Username string          `orm:"max_length=80"`
+	Persona  orm.FK[Persona] `orm:"on_delete=cascade;related_name=accounts"`
+}
+
+// FooAccount stands in for tests/admin_views/models.py::FooAccount.
+type FooAccount struct{ Account }
+
+// BarAccount stands in for tests/admin_views/models.py::BarAccount.
+type BarAccount struct{ Account }
+
+// Ported from Django: tests/admin_views/tests.py::AdminInheritedInlinesTest.test_inline
+func TestAdminInheritedInlinesInline(t *testing.T) {
+	models := append(adminViewsModels(), djangotest.App("admin_views",
+		&Persona{}, &Account{}, &FooAccount{}, &BarAccount{},
+	))
+	djangotest.EachDB(t, models, func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		env := newAdminTestEnv(t, db, func(site *admin.AdminSite) {
+			// PersonaAdmin with FooAccountAdmin and BarAccountAdmin
+			admin.Register[Persona](site, admin.ModelAdmin{
+				Inlines: []admin.Inline{
+					admin.StackedInline[Persona, FooAccount](admin.InlineModelAdmin{Extra: new(1)}),
+					admin.StackedInline[Persona, BarAccount](admin.InlineModelAdmin{Extra: new(1)}),
+				},
+			})
+		})
+		env.client.ForceLogin(createTestUser(t, db, "super", "secret", true, true))
+		fooUser := "foo username"
+		barUser := "bar username"
+
+		nameRE := regexp.MustCompile(`name="(.*?)"`)
+		// assertUniqueNames checks that the page has no duplicate HTML names
+		// besides the one CSRF token.
+		assertUniqueNames := func(t *testing.T, resp *djangotest.Response) {
+			t.Helper()
+			var names []string
+			for _, m := range nameRE.FindAllStringSubmatch(resp.Content(), -1) {
+				names = append(names, m[1])
+			}
+			i := slices.Index(names, "csrfmiddlewaretoken")
+			if i < 0 {
+				t.Fatalf("no csrfmiddlewaretoken in %q", names)
+			}
+			names = slices.Delete(names, i, i+1)
+			seen := map[string]bool{}
+			for _, n := range names {
+				if seen[n] {
+					t.Errorf("duplicate HTML name %q", n)
+				}
+				seen[n] = true
+			}
+		}
+		assertRows := func(t *testing.T, foo, bar string) {
+			t.Helper()
+			count := func(n int64, err error) int64 {
+				t.Helper()
+				if err != nil {
+					t.Fatalf("Count: %v", err)
+				}
+				return n
+			}
+			djangotest.AssertEqual(t, count(orm.Query[Persona](db).Count(ctx)), int64(1))
+			djangotest.AssertEqual(t, count(orm.Query[FooAccount](db).Count(ctx)), int64(1))
+			djangotest.AssertEqual(t, count(orm.Query[BarAccount](db).Count(ctx)), int64(1))
+			djangotest.AssertEqual(t, only(t, db, func(a FooAccount) string { return a.Username }), foo)
+			djangotest.AssertEqual(t, only(t, db, func(a BarAccount) string { return a.Username }), bar)
+			personaID := only(t, db, func(p Persona) int64 { return p.ID })
+			// Go: Persona.accounts.count() reads the accounts of the persona.
+			djangotest.AssertEqual(t, count(orm.Query[Account](db).Filter("persona", personaID).Count(ctx)), int64(2))
+		}
+
+		// test the add case
+		addURL := mustReverse(t, env.router, "admin:admin_views_persona_add")
+		assertUniqueNames(t, env.client.Get(addURL))
+
+		// test the add case
+		postData := url.Values{
+			"name": {"Test Name"},
+			// inline data
+			"accounts-TOTAL_FORMS":     {"1"},
+			"accounts-INITIAL_FORMS":   {"0"},
+			"accounts-MAX_NUM_FORMS":   {"0"},
+			"accounts-0-username":      {fooUser},
+			"accounts-2-TOTAL_FORMS":   {"1"},
+			"accounts-2-INITIAL_FORMS": {"0"},
+			"accounts-2-MAX_NUM_FORMS": {"0"},
+			"accounts-2-0-username":    {barUser},
+		}
+		resp := env.client.Post(addURL, postData)
+		djangotest.AssertEqual(t, resp.StatusCode, 302) // redirect somewhere
+		assertRows(t, fooUser, barUser)
+
+		personaID := only(t, db, func(p Persona) int64 { return p.ID })
+		fooID := only(t, db, func(a FooAccount) int64 { return a.ID })
+		barID := only(t, db, func(a BarAccount) int64 { return a.ID })
+
+		// test the edit case
+		changeURL := mustReverse(t, env.router, "admin:admin_views_persona_change", personaID)
+		assertUniqueNames(t, env.client.Get(changeURL))
+
+		postData = url.Values{
+			"name":                     {"Test Name"},
+			"accounts-TOTAL_FORMS":     {"2"},
+			"accounts-INITIAL_FORMS":   {"1"},
+			"accounts-MAX_NUM_FORMS":   {"0"},
+			"accounts-0-username":      {fooUser + "-1"},
+			"accounts-0-account_ptr":   {strconv.FormatInt(fooID, 10)},
+			"accounts-0-persona":       {strconv.FormatInt(personaID, 10)},
+			"accounts-2-TOTAL_FORMS":   {"2"},
+			"accounts-2-INITIAL_FORMS": {"1"},
+			"accounts-2-MAX_NUM_FORMS": {"0"},
+			"accounts-2-0-username":    {barUser + "-1"},
+			"accounts-2-0-account_ptr": {strconv.FormatInt(barID, 10)},
+			"accounts-2-0-persona":     {strconv.FormatInt(personaID, 10)},
+		}
+		resp = env.client.Post(changeURL, postData)
+		djangotest.AssertEqual(t, resp.StatusCode, 302)
+		assertRows(t, fooUser+"-1", barUser+"-1")
 	})
 }
 
