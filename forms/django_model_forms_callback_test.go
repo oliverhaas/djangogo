@@ -1,6 +1,7 @@
 package forms_test
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/oliverhaas/djangogo/forms"
@@ -71,13 +72,49 @@ func TestFormFieldCallbackCustomCallback(t *testing.T) {
 	}
 }
 
+// No Go counterpart: tests/model_forms/tests.py::FormFieldCallbackTests.test_bad_callback: a string as the callback is a type error that Go's types rule out.
+
+// Ported from Django: tests/model_forms/tests.py::FormFieldCallbackTests.test_inherit_after_custom_callback
+//
+// Go: forms have no classes. A form class is its list of options, so
+// NewForm and the InheritedForm without options of its own are built from
+// the same list.
+func TestFormFieldCallbackInheritAfterCustomCallback(t *testing.T) {
+	m := personModel(t)
+	callback := func(mf *orm.Field, f forms.Field) forms.Field {
+		if mf.Kind == orm.KindChar {
+			return forms.NewCharField(forms.UseWidget(forms.Textarea{}))
+		}
+		return f
+	}
+	newForm := []forms.ModelFormOption{forms.WithFields(forms.AllFields), forms.WithFormFieldCallback(callback)}
+	form, inherited := forms.FromModel(m, newForm...), forms.FromModel(m, newForm...)
+	for _, name := range form.FieldNames() {
+		equal(t, reflect.TypeOf(widgetOf(t, inherited, name)), reflect.TypeOf(widgetOf(t, form, name)))
+	}
+}
+
+// Ported from Django: tests/model_forms/tests.py::FormFieldCallbackTests.test_custom_callback_from_base_form_meta
+//
+// Go: the callback in the Meta of BaseForm is an option of its list, which
+// NewForm and InheritedForm reuse.
+func TestFormFieldCallbackCustomCallbackFromBaseFormMeta(t *testing.T) {
+	m := personModel(t)
+	callback := func(*orm.Field, forms.Field) forms.Field {
+		return forms.NewCharField(forms.UseWidget(forms.Textarea{}))
+	}
+	baseForm := []forms.ModelFormOption{forms.WithFields(forms.AllFields), forms.WithFormFieldCallback(callback)}
+	form, inherited := forms.FromModel(m, baseForm...), forms.FromModel(m, baseForm...)
+	for _, name := range form.FieldNames() {
+		if _, ok := widgetOf(t, form, name).(forms.Textarea); !ok {
+			t.Errorf("%s widget = %T, want forms.Textarea", name, widgetOf(t, form, name))
+		}
+		equal(t, reflect.TypeOf(widgetOf(t, inherited, name)), reflect.TypeOf(widgetOf(t, form, name)))
+	}
+}
+
 // The Go form leaves out the auto primary key that the Django test names in
 // Meta.fields, so only the name field is checked.
-//
-// FIXME-PORT: test_inherit_after_custom_callback and
-// test_custom_callback_from_base_form_meta subclass a form class; Go forms
-// have no classes to inherit from. test_bad_callback passes a string as the
-// callback, which the Go types reject at compile time.
 //
 // Ported from Django: tests/model_forms/tests.py::FormFieldCallbackTests.test_custom_callback_in_meta
 func TestFormFieldCallbackCustomCallbackInMeta(t *testing.T) {

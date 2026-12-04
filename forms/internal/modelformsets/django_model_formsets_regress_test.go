@@ -405,8 +405,9 @@ func assertCustomWidgets(t *testing.T, form *forms.Form) {
 			t.Errorf("the widget of %q is %T, want customWidget", name, field.Base().Widget)
 		}
 	}
-	// FIXME-PORT: Go: forms have no localize; Django: assertFalse(form.fields["id"].localize)
-	// and assertTrue(form.fields["data"].localize).
+	// Go: Django's assertFalse(form.fields["id"].localize) and
+	// assertTrue(form.fields["data"].localize) have no Go counterpart:
+	// localization is out of scope.
 }
 
 // Ported from Django: tests/model_formsets_regress/tests.py::FormfieldCallbackTests.test_inlineformset_factory_default
@@ -440,10 +441,11 @@ func (c *callbackLog) callback(mf *orm.Field, f forms.Field) forms.Field {
 
 // assertCallbackCalled checks the log of FormfieldCallbackTests.
 //
-// FIXME-PORT: Go: the callback is not called for the auto primary key and
-// receives the default form field, WithWidget applies to the field it
-// returns; Django: the log holds (id_field, {"widget": CustomWidget}),
-// (user_field, {}) and (data_field, {"widget": CustomWidget, "localize": True}).
+// Go: the callback receives the default form field in place of Django's
+// keyword arguments (widget, localize), so the log holds the field names. It
+// is not called for the auto primary key, which has no default form field to
+// pass; a nil field would break callbacks that change their field, such as
+// the admin's.
 func assertCallbackCalled(t *testing.T, log *callbackLog) {
 	t.Helper()
 	djangotest.AssertEqual(t, log.fields, []string{"user", "data"})
@@ -601,9 +603,54 @@ func TestShouldDeleteAllDelete(t *testing.T) {
 }
 
 // Ported from Django: tests/model_formsets_regress/tests.py::FormfieldShouldDeleteFormTests.test_custom_delete
+//
+// Go: the ShouldDeleteForm function of the formset takes the place of the
+// _should_delete_form of BaseCustomDeleteFormSet and of the should_delete
+// method of CustomDeleteUserForm. Without CanDelete the forms have no DELETE
+// field, as the add_fields of the mixin removes it.
 func TestShouldDeleteCustomDelete(t *testing.T) {
-	t.Skip("FIXME-PORT: Go: a formset has no hook that decides whether a form is deleted and none that " +
-		"drops the DELETE field; Django: BaseCustomDeleteFormSet overrides _should_delete_form and add_fields")
+	// Verify DeleteFormset ignores DELETE field and uses form method.
+	eachDB(t, func(t *testing.T, db *orm.DB) {
+		// Reload database.
+		initShouldDeleteDatabase(t, db)
+
+		// Create formset with custom Delete function; create data dict with
+		// all fields marked for deletion.
+		data := withUserIDs(t, db, shouldDeleteData())
+		for k, v := range deleteAllIDs {
+			data[k] = v
+		}
+		fs := forms.NewModelFormSet[User](db, forms.WithFields(forms.AllFields))
+		fs.QuerySet = orm.Query[User](db)
+		formset := fs.Bind(postData(flatten(data)...))
+		formset.ShouldDeleteForm = func(f *forms.Form) bool {
+			// Delete form if odd serial.
+			for _, mf := range formset.ModelForms() {
+				if mf.Form == f {
+					return mf.Instance().Serial%2 != 0
+				}
+			}
+			return false
+		}
+
+		// Three with odd serial values were deleted.
+		djangotest.AssertEqual(t, formset.IsValid(), true)
+		saved, err := formset.Save(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, len(saved), 0)
+		djangotest.AssertEqual(t, count[User](t, db), int64(1))
+
+		// No odd serial values left.
+		var oddSerials []int
+		for _, user := range all(t, orm.Query[User](db)) {
+			if user.Serial%2 != 0 {
+				oddSerials = append(oddSerials, user.Serial)
+			}
+		}
+		djangotest.AssertEqual(t, len(oddSerials), 0)
+	})
 }
 
 // redeleteData is the data of RedeleteTests for the user u and the row us.

@@ -100,6 +100,13 @@ type FormSet struct {
 	CanDelete bool
 	// CanDeleteExtra adds DELETE to the extra forms too; true by default.
 	CanDeleteExtra bool
+	// ShouldDeleteForm, when set, decides whether a form is deleted in place
+	// of its DELETE field, Django's _should_delete_form overridden in a
+	// formset class. It is called for a form after the form is validated.
+	// With it the formset deletes forms also without CanDelete, which then
+	// only adds the DELETE field; the function can read that field from the
+	// cleaned data of the form.
+	ShouldDeleteForm func(form *Form) bool
 	// ValidateMin rejects a submission with fewer than MinNum filled-in
 	// forms.
 	ValidateMin bool
@@ -543,8 +550,20 @@ func (fs *FormSet) CleanedData() []map[string]any {
 	return out
 }
 
-// shouldDelete reports whether the form is marked for deletion.
-func shouldDelete(f *Form) bool {
+// canDelete reports whether the formset deletes forms, Django's can_delete:
+// with CanDelete or a ShouldDeleteForm function.
+func (fs *FormSet) canDelete() bool { return fs.CanDelete || fs.ShouldDeleteForm != nil }
+
+// shouldDelete reports whether the form is deleted, Django's can_delete and
+// _should_delete_form: by ShouldDeleteForm when it is set, and otherwise by
+// its DELETE field when the formset has CanDelete.
+func (fs *FormSet) shouldDelete(f *Form) bool {
+	if fs.ShouldDeleteForm != nil {
+		return fs.ShouldDeleteForm(f)
+	}
+	if !fs.CanDelete {
+		return false
+	}
 	del, _ := f.CleanedData()[DeletionFieldName].(bool)
 	return del
 }
@@ -555,10 +574,10 @@ func (fs *FormSet) unchangedExtra(i int, f *Form) bool {
 }
 
 // DeletedForms returns the forms marked for deletion; it is empty unless the
-// formset is valid and has CanDelete. An unchanged extra form is never
-// deleted.
+// formset is valid and has CanDelete or ShouldDeleteForm. An unchanged extra
+// form is never deleted.
 func (fs *FormSet) DeletedForms() []*Form {
-	if !fs.IsValid() || !fs.CanDelete {
+	if !fs.IsValid() || !fs.canDelete() {
 		return []*Form{}
 	}
 	return fs.deletedForms()
@@ -569,7 +588,7 @@ func (fs *FormSet) DeletedForms() []*Form {
 func (fs *FormSet) deletedForms() []*Form {
 	out := []*Form{}
 	for i, f := range fs.Forms() {
-		if !fs.unchangedExtra(i, f) && shouldDelete(f) {
+		if !fs.unchangedExtra(i, f) && fs.shouldDelete(f) {
 			out = append(out, f)
 		}
 	}
@@ -591,7 +610,7 @@ func (fs *FormSet) OrderedForms() []*Form {
 	}
 	var entries []entry
 	for i, f := range fs.forms {
-		if fs.unchangedExtra(i, f) || (fs.CanDelete && shouldDelete(f)) {
+		if fs.unchangedExtra(i, f) || fs.shouldDelete(f) {
 			continue
 		}
 		order, ok := f.CleanedData()[OrderingFieldName].(int64)
@@ -682,7 +701,7 @@ func (fs *FormSet) fullClean() {
 			emptyForms++
 		}
 		errs := f.Errors()
-		if fs.CanDelete && shouldDelete(f) {
+		if fs.shouldDelete(f) {
 			continue
 		}
 		fs.errors = append(fs.errors, errs)
@@ -699,7 +718,7 @@ func (fs *FormSet) fullClean() {
 // Django, the deleted forms only count when every other form is valid.
 func (fs *FormSet) validate(emptyForms int) error {
 	deleted := 0
-	if fs.CanDelete && fs.formsValid() {
+	if fs.canDelete() && fs.formsValid() {
 		deleted = len(fs.deletedForms())
 	}
 	if (fs.ValidateMax && fs.TotalFormCount()-deleted > fs.MaxNum) ||
@@ -728,7 +747,7 @@ func (fs *FormSet) validate(emptyForms int) error {
 // the formset has no error yet.
 func (fs *FormSet) formsValid() bool {
 	for _, f := range fs.Forms() {
-		if (!fs.CanDelete || !shouldDelete(f)) && !f.IsValid() {
+		if !fs.shouldDelete(f) && !f.IsValid() {
 			return false
 		}
 	}

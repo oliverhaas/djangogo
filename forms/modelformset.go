@@ -498,7 +498,7 @@ func (s *ModelFormSet[T]) validateUnique() error {
 		return nil
 	}
 	deleted := map[*Form]bool{}
-	if s.CanDelete && s.formsValid() {
+	if s.canDelete() && s.formsValid() {
 		for _, f := range s.deletedForms() {
 			deleted[f] = true
 		}
@@ -703,7 +703,7 @@ func (s *ModelFormSet[T]) saveExistingObjects(ctx context.Context, commit bool) 
 func (s *ModelFormSet[T]) saveNewObjects(ctx context.Context, commit bool) ([]*T, error) {
 	s.st.newObjects = []*T{}
 	for _, f := range s.ExtraForms() {
-		if !f.HasChanged() || (s.CanDelete && shouldDelete(f)) {
+		if !f.HasChanged() || s.shouldDelete(f) {
 			continue
 		}
 		mf := s.st.forms[f]
