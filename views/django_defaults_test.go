@@ -158,6 +158,8 @@ func TestCustomTemplatesWrong(t *testing.T) {
 	}
 }
 
+// No Go counterpart: tests/view_tests/tests/test_defaults.py::DefaultsTests.test_get_absolute_url_attributes: it checks that Python function attributes survive the ABSOLUTE_URL_OVERRIDES wrapper, and Go methods have no attributes.
+
 // Ported from Django: tests/view_tests/tests/test_defaults.py::DefaultsTests.test_error_pages
 func TestErrorPages(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/", nil)

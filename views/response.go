@@ -2,6 +2,7 @@ package views
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"reflect"
@@ -92,11 +93,17 @@ func newResponseConfig(contentType string, opts []ResponseOption) responseConfig
 // select_template, for the request r. It returns an ErrTemplateDoesNotExist
 // naming all candidates when none exists. An error inside an existing template
 // is returned as it is and ends the search.
+//
+// The message lists the places the engine searched, so the technical 500 page
+// shows them as Django's template-loader postmortem does. The error does not
+// wrap the *templates.TemplateDoesNotExist of the engine, so errors.As finds
+// that type only in errors that come from an engine.
 func renderCandidates(r *http.Request, e *templates.Engine, names []string, ctx map[string]any) (string, error) {
 	if e == nil {
 		return "", improperlyConfigured("no template engine to render %s", strings.Join(names, ", "))
 	}
 	data := templateContext(ctx)
+	var tried []string
 	for _, name := range names {
 		out, err := e.RenderRequest(r, name, data)
 		if err == nil {
@@ -105,8 +112,18 @@ func renderCandidates(r *http.Request, e *templates.Engine, names []string, ctx 
 		if !isTemplateMissing(err, name) {
 			return "", err
 		}
+		var missing *templates.TemplateDoesNotExist
+		if errors.As(err, &missing) {
+			for _, src := range missing.Tried {
+				tried = append(tried, src.Origin+" ("+src.Reason+")")
+			}
+		}
 	}
-	return "", fmt.Errorf("%w: %s", ErrTemplateDoesNotExist, strings.Join(names, ", "))
+	msg := strings.Join(names, ", ")
+	if len(tried) > 0 {
+		msg += " (tried: " + strings.Join(tried, ", ") + ")"
+	}
+	return "", fmt.Errorf("%w: %s", ErrTemplateDoesNotExist, msg)
 }
 
 // renderResponse renders the first existing template of names and writes it.

@@ -19,11 +19,20 @@ import (
 // (Serve), the view that Django's staticfiles serve view hands a found file
 // to (Handler does both steps), and the static() helper (urls.Static).
 //
-// Not ported: the directory index tests (neither view lists a directory, as
-// Django's staticfiles view never does) and test_chunked (the chunk size of
-// Django's FileResponse). StaticHelperTest repeats every StaticTests test
-// with the URL pattern of the static() helper; here every test runs with each
-// way to serve the media directory.
+// StaticHelperTest repeats every StaticTests test with the URL pattern of the
+// static() helper; here every test runs with each way to serve the media
+// directory.
+
+// No Go counterpart: tests/view_tests/tests/test_static.py::StaticTests.test_chunked: it reads the chunks of FileResponse.block_size; Serve streams the file through http.ServeContent, which has no block size to check.
+// No Go counterpart: tests/view_tests/tests/test_static.py::StaticTests.test_index: Serve never lists a directory (no show_indexes), as Django's staticfiles view never does.
+// No Go counterpart: tests/view_tests/tests/test_static.py::StaticTests.test_index_subdir: Serve never lists a directory (no show_indexes), as Django's staticfiles view never does.
+// No Go counterpart: tests/view_tests/tests/test_static.py::StaticTests.test_index_custom_template: Serve never lists a directory, so there is no static/directory_index.html template.
+// No Go counterpart: tests/view_tests/tests/test_static.py::StaticTests.test_template_encoding: Serve never lists a directory, so there is no directory index template to open.
+// No Go counterpart: tests/view_tests/tests/test_static.py::StaticHelperTest.test_chunked: it reads the chunks of FileResponse.block_size; Serve streams the file through http.ServeContent, which has no block size to check.
+// No Go counterpart: tests/view_tests/tests/test_static.py::StaticHelperTest.test_index: Serve never lists a directory (no show_indexes), as Django's staticfiles view never does.
+// No Go counterpart: tests/view_tests/tests/test_static.py::StaticHelperTest.test_index_subdir: Serve never lists a directory (no show_indexes), as Django's staticfiles view never does.
+// No Go counterpart: tests/view_tests/tests/test_static.py::StaticHelperTest.test_index_custom_template: Serve never lists a directory, so there is no static/directory_index.html template.
+// No Go counterpart: tests/view_tests/tests/test_static.py::StaticHelperTest.test_template_encoding: Serve never lists a directory, so there is no directory index template to open.
 
 // mediaFiles lists tests/view_tests/media/. The content of the .gz file only
 // has to look compressed.

@@ -2,9 +2,13 @@ package views_test
 
 import (
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/oliverhaas/djangogo/djangotest"
@@ -197,9 +201,8 @@ func TestTechnical404ConverterRaise404(t *testing.T) {
 	djangotest.AssertContains(t, resp, "Page not found", djangotest.StatusCode(http.StatusNotFound))
 }
 
-// No Go counterpart: tests/view_tests/tests/test_debug.py::DebugViewTests.test_default_urlconf_template
-// and test_default_urlconf_script_name. An application without routes
-// answers with a plain liveness line, not Django's page for a new project.
+// No Go counterpart: tests/view_tests/tests/test_debug.py::DebugViewTests.test_default_urlconf_template: an application without routes answers with a plain liveness line, not Django's page for a new project.
+// No Go counterpart: tests/view_tests/tests/test_debug.py::DebugViewTests.test_default_urlconf_script_name: an application without routes answers with a plain liveness line, not Django's page for a new project.
 
 // No Go counterpart: tests/view_tests/tests/test_debug.py::DebugViewTests.test_template_encoding.
 // The page is embedded in the binary, not opened as a file.
@@ -334,9 +337,140 @@ func TestDebug400BadRequest(t *testing.T) {
 	}
 }
 
-// No Go counterpart: tests/view_tests/tests/test_debug.py::NonDjangoTemplatesDebugViewTests.
-// The debug pages do not render with the template engines of the project, so
-// the tests above cover an application with any engine.
+// No Go counterpart: tests/view_tests/tests/test_debug.py::DebugViewTests.test_non_l10ned_numeric_ids: the page has no source context blocks of frames, whose ids Django must not localize, and Go does not localize numbers.
+// No Go counterpart: tests/view_tests/tests/test_debug.py::DebugViewTests.test_template_exceptions: it reads the last frame of the Python traceback that the test client raises again; a Go view returns its error.
+// No Go counterpart: tests/view_tests/tests/test_debug.py::DebugViewTests.test_exception_reporter_from_request: there is no reporter class to set on the request; AdminEmailHandler.Report replaces the report of the mail.
+// No Go counterpart: tests/view_tests/tests/test_debug.py::DebugViewTests.test_exception_reporter_from_settings: there is no DEFAULT_EXCEPTION_REPORTER dotted path; AdminEmailHandler.Report replaces the report of the mail.
+// No Go counterpart: tests/view_tests/tests/test_debug.py::DebugViewTests.test_template_override_exception_reporter: the page is built in Go code, not from templates that a reporter subclass replaces.
+
+// templateDoesNotExistClient returns a debug client of the route of
+// Django's raises_template_does_not_exist view, which renders the template
+// named by the path with e.
+func templateDoesNotExistClient(t *testing.T, e *templates.Engine) *djangotest.Client {
+	t.Helper()
+	view := func(w http.ResponseWriter, r *http.Request) error {
+		return views.Render(w, r, e, r.PathValue("path"), nil)
+	}
+	return debugClient(t, urls.Path("raises_template_does_not_exist/<path:path>",
+		views.Handler(e, view), "raises_template_does_not_exist"))
+}
+
+// Go: the engine reads a temporary directory, and the value of the error
+// lists the places that the engine searched. Django shows them in the
+// template-loader postmortem, with the name of the loader.
+//
+// Ported from Django: tests/view_tests/tests/test_debug.py::DebugViewTests.test_template_loader_postmortem
+func TestTemplateLoaderPostmortem(t *testing.T) {
+	logs := captureLogs(t)
+	dir := t.TempDir()
+	e, err := templates.NewEngine(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp := templateDoesNotExistClient(t, e).Get("/raises_template_does_not_exist/notfound.html")
+	djangotest.AssertContains(t, resp, filepath.Join(dir, "notfound.html")+" (Source does not exist)",
+		djangotest.StatusCode(http.StatusInternalServerError))
+	if got := logs.messages(slog.LevelError); len(got) != 1 {
+		t.Errorf("error log = %q, want one record", got)
+	}
+}
+
+// Go: RenderFirst without names answers with the technical 500 page of
+// ErrTemplateDoesNotExist. Django's test client raises the
+// TemplateDoesNotExist of the view again.
+//
+// Ported from Django: tests/view_tests/tests/test_debug.py::DebugViewTests.test_no_template_source_loaders
+func TestNoTemplateSourceLoaders(t *testing.T) {
+	logs := captureLogs(t)
+	e := memEngine(t, nil)
+	view := func(w http.ResponseWriter, r *http.Request) error {
+		return views.RenderFirst(w, r, e, nil, map[string]any{})
+	}
+	resp := debugClient(t, urls.Path("render_no_template/", views.Handler(e, view), "render_no_template")).
+		Get("/render_no_template/")
+	djangotest.AssertContains(t, resp, "TemplateDoesNotExist at /render_no_template/",
+		djangotest.StatusCode(http.StatusInternalServerError))
+	if got := logs.messages(slog.LevelError); len(got) != 1 {
+		t.Errorf("error log = %q, want one record", got)
+	}
+}
+
+// Go: the page names the Go type of the error of the driver, where Django
+// names the class OperationalError, and ServeError writes the page of the
+// error, Django's technical_500_response.
+//
+// Ported from Django: tests/view_tests/tests/test_debug.py::DebugViewQueriesAllowedTests.test_handle_db_exception
+func TestHandleDBException(t *testing.T) {
+	captureLogs(t)
+	t.Cleanup(views.Configure(views.Config{Debug: true}))
+	db := djangotest.NewDB(t)
+	_, err := db.Exec(t.Context(), "INVALID SQL")
+	if err == nil {
+		t.Fatal("INVALID SQL ran without an error")
+	}
+	rec := httptest.NewRecorder()
+	views.ServeError(rec, httptest.NewRequest(http.MethodGet, "/", nil), nil, err)
+	djangotest.AssertEqual(t, rec.Code, http.StatusInternalServerError)
+	if want := fmt.Sprintf("%T at /", err); !strings.Contains(rec.Body.String(), want) {
+		t.Errorf("the page does not contain %q:\n%s", want, rec.Body.String())
+	}
+}
+
+// The tests of NonDjangoTemplatesDebugViewTests run with an engine without
+// templates, where Django configures the dummy TemplateStrings backend. The
+// debug pages do not use the engine of the project.
+
+// Go: as in TestDebug400, the test looks for the summary of the page.
+//
+// Ported from Django: tests/view_tests/tests/test_debug.py::NonDjangoTemplatesDebugViewTests.test_400
+func TestNonDjangoTemplates400(t *testing.T) {
+	logs := captureLogs(t)
+	resp := viewTestsClient(t, memEngine(t, nil)).Get("/raises400/")
+	djangotest.AssertContains(t, resp, `<header id="summary">`, djangotest.StatusCode(http.StatusBadRequest))
+	if got := logs.messages(slog.LevelError); len(got) != 1 {
+		t.Errorf("error log = %q, want one record", got)
+	}
+}
+
+// Go: as in TestDebug400, the test looks for the summary of the page.
+//
+// Ported from Django: tests/view_tests/tests/test_debug.py::NonDjangoTemplatesDebugViewTests.test_400_bad_request
+func TestNonDjangoTemplates400BadRequest(t *testing.T) {
+	logs := captureLogs(t)
+	resp := viewTestsClient(t, memEngine(t, nil)).Get("/raises400_bad_request/")
+	djangotest.AssertContains(t, resp, `<header id="summary">`, djangotest.StatusCode(http.StatusBadRequest))
+	want := []string{"Malformed request syntax: /raises400_bad_request/"}
+	if got := logs.messages(slog.LevelWarn); !slices.Equal(got, want) {
+		t.Errorf("warning log = %q, want %q", got, want)
+	}
+}
+
+// Ported from Django: tests/view_tests/tests/test_debug.py::NonDjangoTemplatesDebugViewTests.test_403
+func TestNonDjangoTemplates403(t *testing.T) {
+	captureLogs(t)
+	resp := viewTestsClient(t, memEngine(t, nil)).Get("/raises403/")
+	djangotest.AssertContains(t, resp, "<h1>403 Forbidden</h1>", djangotest.StatusCode(http.StatusForbidden))
+}
+
+// Ported from Django: tests/view_tests/tests/test_debug.py::NonDjangoTemplatesDebugViewTests.test_404
+func TestNonDjangoTemplates404(t *testing.T) {
+	resp := viewTestsClient(t, memEngine(t, nil)).Get("/raises404/")
+	djangotest.AssertStatus(t, resp, http.StatusNotFound)
+}
+
+// Go: the page has no source context blocks of frames, so the test looks
+// for its heading.
+//
+// Ported from Django: tests/view_tests/tests/test_debug.py::NonDjangoTemplatesDebugViewTests.test_template_not_found_error
+func TestNonDjangoTemplatesTemplateNotFoundError(t *testing.T) {
+	logs := captureLogs(t)
+	resp := templateDoesNotExistClient(t, memEngine(t, nil)).Get("/raises_template_does_not_exist/notfound.html")
+	djangotest.AssertContains(t, resp, "TemplateDoesNotExist at /raises_template_does_not_exist/notfound.html",
+		djangotest.StatusCode(http.StatusInternalServerError))
+	if got := logs.messages(slog.LevelError); len(got) != 1 {
+		t.Errorf("error log = %q, want one record", got)
+	}
+}
 
 // No Django test exists: with Config.Debug off a 400 and a 500 keep the
 // 400.html and the 500.html of the project and show nothing of the error,
