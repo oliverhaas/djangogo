@@ -2393,6 +2393,12 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   as Django's `list_display` does. The column shows the label of the related
   object, or the empty value, sorts by the relation and loads it with
   `select_related`. The model embeds `orm.RelCache`.
+- Django's date-based generic views: `views.ArchiveIndexView`,
+  `YearArchiveView`, `MonthArchiveView`, `WeekArchiveView`, `DayArchiveView`,
+  `TodayArchiveView` and `DateDetailView`. They read the year, month, week and
+  day from the path or the query string with Django's strptime formats (`%Y`,
+  `%b`, `%m`, `%d`, `%U`, `%W`, `%V` and others) and answer with Django's 404
+  texts.
 
 ### Changed
 

@@ -1375,7 +1375,7 @@ func (l dateLookup) arg(date orm.Date) any {
 	return timezone.MakeAware(date.Time(), l.zone)
 }
 
-// upToNow returns the value that a date may not exceed without AllowFuture:
+// upToNow returns the upper bound of a date without AllowFuture:
 // now for a datetime field, today for a date field.
 func (l dateLookup) upToNow() any {
 	if l.datetime {
@@ -1454,7 +1454,7 @@ func periodValue(r *http.Request, name, value string) (string, error) {
 
 // dateFromString parses the year, the month and the day with their strptime
 // formats, Django's _date_from_string. Only the year is required: the month
-// and the day may be empty with an empty format. Text that does not match is
+// and the day can be empty with an empty format. Text that does not match is
 // a 404.
 func dateFromString(year, yearFormat, month, monthFormat, day, dayFormat string) (orm.Date, error) {
 	const delim = "__"
