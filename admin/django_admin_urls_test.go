@@ -90,6 +90,17 @@ type adminTestEnv struct {
 // djangotest.Client configured for it.
 func newAdminTestEnv(t *testing.T, db *orm.DB, configure func(site *admin.AdminSite), extraRoutes ...urls.Route) *adminTestEnv {
 	t.Helper()
+	return mountAdminTestEnv(t, db, configure, func(siteRoutes []urls.Route) []urls.Route {
+		allRoutes := make([]urls.Route, 0, len(extraRoutes)+len(siteRoutes))
+		allRoutes = append(allRoutes, extraRoutes...)
+		return append(allRoutes, siteRoutes...)
+	})
+}
+
+// mountAdminTestEnv is newAdminTestEnv with the URLconf built by mount from
+// the routes of the site, for tests that include the site in their own way.
+func mountAdminTestEnv(t *testing.T, db *orm.DB, configure func(site *admin.AdminSite), mount func(siteRoutes []urls.Route) []urls.Route) *adminTestEnv {
+	t.Helper()
 	if _, err := auth.SyncPermissions(context.Background(), db); err != nil {
 		t.Fatalf("SyncPermissions: %v", err)
 	}
@@ -100,11 +111,7 @@ func newAdminTestEnv(t *testing.T, db *orm.DB, configure func(site *admin.AdminS
 	if configure != nil {
 		configure(site)
 	}
-	siteRoutes := site.Routes()
-	allRoutes := make([]urls.Route, 0, len(extraRoutes)+len(siteRoutes))
-	allRoutes = append(allRoutes, extraRoutes...)
-	allRoutes = append(allRoutes, siteRoutes...)
-	router := urls.NewRouter(allRoutes...)
+	router := urls.NewRouter(mount(site.Routes())...)
 	store := sessions.NewSignedCookieStore([]byte("admin-test-secret"))
 	var h http.Handler = router
 	h = messages.Middleware(h)

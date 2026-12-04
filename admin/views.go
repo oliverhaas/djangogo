@@ -919,10 +919,12 @@ func (s *AdminSite) renderChangeForm(
 	ctx["verbose_name"] = singular
 	ctx["verbose_name_plural"] = capFirst(plural)
 	ctx["changelist_url"] = s.changelistURL(e)
-	// The form posts back to the page; with changelist filters it posts to
-	// "?_changelist_filters=...", as Django's form_url.
+	// The form posts back to the page, or to the form_url argument of the
+	// route, Django's form_url keyword of add_view and change_view. With
+	// changelist filters it adds "?_changelist_filters=...".
 	preserved := s.preservedFilters(r, e)
-	ctx["form_url"] = s.addPreservedFilters(e, "", preserved, nil, false, "")
+	formURL, _ := urls.StringParam(r, "form_url")
+	ctx["form_url"] = s.addPreservedFilters(e, formURL, preserved, nil, false, "")
 	ctx["close_url"] = s.addPreservedFilters(e, s.changelistURL(e), preserved, nil, false, "")
 	popup := isPopup(r)
 	ctx["is_popup"] = popup

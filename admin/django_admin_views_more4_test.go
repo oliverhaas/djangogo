@@ -13,6 +13,7 @@ import (
 	"github.com/oliverhaas/djangogo/auth"
 	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/orm"
+	"github.com/oliverhaas/djangogo/urls"
 )
 
 // Book stands in for tests/admin_views/models.py::Book.
@@ -507,5 +508,44 @@ func TestDateHierarchyEmptyQueryset(t *testing.T) {
 		djangotest.AssertEqual(t, exists, false)
 		resp := env.client.Get(mustReverse(t, env.router, "admin:admin_views_answer2_changelist"))
 		djangotest.AssertStatus(t, resp, http.StatusOK)
+	})
+}
+
+// adminThreeEnv registers the basic admins on a site mounted as Django's
+// admin3: the URLs of the site under the instance namespace admin3, with the
+// extra argument form_url "pony" for every view. It logs in the superuser and
+// returns it.
+func adminThreeEnv(t *testing.T, db *orm.DB) (*adminTestEnv, *auth.User) {
+	t.Helper()
+	env := mountAdminTestEnv(t, db, func(site *admin.AdminSite) {
+		site.Name = "admin3"
+		site.Prefix = "/test_admin/admin3"
+		registerBasicAdminModels(db)(site)
+	}, func(siteRoutes []urls.Route) []urls.Route {
+		return urls.IncludeWith(urls.IncludeOptions{Kwargs: urls.Kwargs{"form_url": "pony"}}, siteRoutes...)
+	})
+	super := createTestUser(t, db, "super", "secret", true, true)
+	env.client.ForceLogin(super)
+	return env, super
+}
+
+// Ported from Django: tests/admin_views/tests.py::AdminViewFormUrlTest.test_change_form_URL_has_correct_value
+func TestChangeFormURLHasCorrectValue(t *testing.T) {
+	// change_view has form_url in response.context
+	djangotest.EachDB(t, adminViewsModels(), func(t *testing.T, db *orm.DB) {
+		env, _ := adminThreeEnv(t, db)
+		s1 := mustCreate(t, db, &Section{Name: "Test section"})
+		resp := env.client.Get(mustReverse(t, env.router, "admin3:admin_views_section_change", s1.ID))
+		djangotest.AssertEqual(t, ctxVal(t, resp, "form_url"), any("pony"))
+	})
+}
+
+// Ported from Django: tests/admin_views/tests.py::UserAdminTest.test_form_url_present_in_context
+func TestUserAdminFormURLPresentInContext(t *testing.T) {
+	djangotest.EachDB(t, adminViewsModels(), func(t *testing.T, db *orm.DB) {
+		env, u := adminThreeEnv(t, db)
+		resp := env.client.Get(mustReverse(t, env.router, "admin3:auth_user_password_change", u.ID))
+		djangotest.AssertStatus(t, resp, http.StatusOK)
+		djangotest.AssertEqual(t, ctxVal(t, resp, "form_url"), any("pony"))
 	})
 }

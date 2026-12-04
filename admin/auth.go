@@ -232,7 +232,10 @@ func (s *AdminSite) renderUserChangePassword(w http.ResponseWriter, r *http.Requ
 	ctx["original_label"] = displayLabel(e.model, user)
 	ctx["original_url"] = s.changeURL(e, pk)
 	ctx["form"] = form.Form
-	ctx["form_url"] = ""
+	// The form_url argument of the route, Django's form_url keyword of
+	// user_change_password.
+	formURL, _ := urls.StringParam(r, "form_url")
+	ctx["form_url"] = formURL
 	ctx["errors"] = 0
 	if form.IsBound() {
 		ctx["errors"] = form.Errors().Len()
