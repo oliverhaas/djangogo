@@ -145,11 +145,12 @@ func includeNames(v *pongo2.Value) []string {
 }
 
 // visibleContext copies an include context for the recorder, without the
-// internal keys and with template values unwrapped.
+// internal keys and with template values unwrapped. numberFunc is internal:
+// it serves the rewrite.
 func visibleContext(inc pongo2.Context) map[string]any {
 	out := make(map[string]any, len(inc))
 	for k, v := range inc {
-		if k == stateContextKey || k == resolverContextKey || k == "pongo2" {
+		if k == stateContextKey || k == resolverContextKey || k == "pongo2" || k == numberFunc {
 			continue
 		}
 		if pv, ok := v.(*pongo2.Value); ok {

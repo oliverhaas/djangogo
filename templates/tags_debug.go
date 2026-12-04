@@ -44,7 +44,14 @@ func (debugTagNode) Execute(ctx *pongo2.ExecutionContext, w pongo2.TemplateWrite
 		b.WriteString(pformat(local))
 	}
 	b.WriteString(pformat(render))
-	b.WriteString(pformat(map[string]any(globals)))
+	builtins := map[string]any{}
+	for k, v := range globals {
+		// numberFunc serves the rewrite, it is no builtin of Django.
+		if k != numberFunc {
+			builtins[k] = v
+		}
+	}
+	b.WriteString(pformat(builtins))
 	b.WriteString("\n\n")
 	b.WriteString(pformat(buildModules()))
 	if _, err := w.WriteString(escapeHTML(b.String())); err != nil {

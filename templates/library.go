@@ -166,16 +166,8 @@ func blockError(p *TagParser, err *pongo2.Error, end []string) *pongo2.Error {
 			p.start.Line, p.name, strings.Join(end, ", ")), p.start)
 	}
 	if tok := err.Token; tok != nil && msg == fmt.Sprintf("Tag '%s' not found (or beginning tag not provided)", tok.Val) {
-		quoted := make([]string, len(end))
-		for i, e := range end {
-			quoted[i] = "'" + e + "'"
-		}
-		expected := quoted[len(quoted)-1]
-		if len(quoted) > 1 {
-			expected = strings.Join(quoted[:len(quoted)-1], ", ") + " or " + expected
-		}
 		return p.args.Error(fmt.Sprintf("Invalid block tag on line %d: '%s', expected %s. "+
-			"Did you forget to register or load this tag?", tok.Line, tok.Val, expected), tok)
+			"Did you forget to register or load this tag?", tok.Line, tok.Val, textList(end)), tok)
 	}
 	return err
 }

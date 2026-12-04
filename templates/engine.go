@@ -96,6 +96,13 @@ func (e *Engine) SetResolver(r Resolver) { e.resolver = r }
 // {% debug %} prints the context.
 func (e *Engine) SetDebug(debug bool) { e.set.Debug = debug }
 
+// SetAutoescape switches the autoescaping of the engine's templates on (true,
+// the default) or off, Django's autoescape option of an engine. With it off
+// a template renders as if wrapped in {% autoescape off %}. Call it before
+// the first render: a compiled template keeps the setting it was compiled
+// with.
+func (e *Engine) SetAutoescape(on bool) { e.loader.autoescapeOff = !on }
+
 // AddSource appends sources to the search order, after the ones the engine
 // already has. An application adds the templates of each installed app this
 // way, so that the project's own directories, given first, override them.
@@ -139,8 +146,13 @@ func New(sources ...Source) *Engine {
 	// Django's literals. pongo2 itself knows true and false only, and reads
 	// the capitalized words as the names of variables.
 	set.Globals["True"], set.Globals["False"], set.Globals["None"] = true, false, nil
+	set.Globals[numberFunc] = numberValue
 	return &Engine{set: set, loader: loader}
 }
+
+// numberValue is the function numberFunc names. It returns its argument:
+// pongo2 reads a sign in the argument of a function, not in that of a filter.
+func numberValue(v *pongo2.Value) *pongo2.Value { return v }
 
 // NewEngine returns an Engine loading templates from the given directories (searched
 // in order). Pass zero dirs to render only from strings.
@@ -199,11 +211,12 @@ func wrapPongo(err error) error {
 
 // loadError turns pongo2's "unable to resolve template" into the
 // TemplateDoesNotExist of the template that is missing, which is name itself
-// or one it extends.
-func (e *Engine) loadError(err error) error {
+// or one it extends. src is the source of a template given as a string, nil
+// for one loaded by name.
+func (e *Engine) loadError(err error, src []byte) error {
 	var perr *pongo2.Error
 	if errors.As(err, &perr) {
-		invalidBlockTag(perr)
+		e.invalidBlockTag(perr, src)
 	}
 	if perr != nil && perr.Sender == "fromfile" && perr.Filename != "" {
 		if miss := e.loader.missing(perr.Filename); miss != nil {
@@ -219,16 +232,40 @@ func (e *Engine) loadError(err error) error {
 }
 
 // invalidBlockTag rewrites pongo2's error for a tag it does not know to the
-// message of Django's Parser.invalid_block_tag. Inside a block tag of a
-// Library the message also names the end tags, see blockError.
-func invalidBlockTag(perr *pongo2.Error) {
+// message of Django's Parser.invalid_block_tag. Inside a built-in block tag
+// the message names the tags the block tag looks for, see expectedEnds;
+// inside a block tag of a Library blockError does so. src is the source of
+// a template given as a string, nil for one loaded by name, whose source the
+// engine reads again.
+func (e *Engine) invalidBlockTag(perr *pongo2.Error, src []byte) {
 	tok := perr.Token
 	if perr.Sender != "parser" || perr.OrigError == nil || tok == nil ||
 		perr.OrigError.Error() != fmt.Sprintf("Tag '%s' not found (or beginning tag not provided)", tok.Val) {
 		return
 	}
+	if perr.Filename != "" && perr.Filename != "<string>" {
+		src = e.loader.source(perr.Filename)
+	}
+	if ends := expectedEnds(src, tok.Line, tok.Val); len(ends) > 0 {
+		perr.OrigError = fmt.Errorf("Invalid block tag on line %d: '%s', expected %s. Did you forget to register or load this tag?", //nolint:revive,staticcheck // The text is Django's message.
+			tok.Line, tok.Val, textList(ends))
+		return
+	}
 	perr.OrigError = fmt.Errorf("Invalid block tag on line %d: '%s'. Did you forget to register or load this tag?", //nolint:revive,staticcheck // The text is Django's message.
 		tok.Line, tok.Val)
+}
+
+// textList quotes words and joins them as Django's get_text_list does with
+// "or": 'a', 'b' or 'c'.
+func textList(words []string) string {
+	quoted := make([]string, len(words))
+	for i, w := range words {
+		quoted[i] = "'" + w + "'"
+	}
+	if len(quoted) == 1 {
+		return quoted[0]
+	}
+	return strings.Join(quoted[:len(quoted)-1], ", ") + " or " + quoted[len(quoted)-1]
 }
 
 // errPanic is the cause of the error a render returns when pongo2 panicked.
@@ -261,7 +298,7 @@ func (e *Engine) load(name string) (*pongo2.Template, error) {
 		return nil, err
 	}
 	if err != nil {
-		return nil, fmt.Errorf("templates: load %q: %w", displayName(name), e.loadError(err))
+		return nil, fmt.Errorf("templates: load %q: %w", displayName(name), e.loadError(err, nil))
 	}
 	return tpl, nil
 }
@@ -420,7 +457,7 @@ func (e *Engine) renderString(src string, ctx map[string]any, st *renderState) (
 		if errors.Is(err, errPanic) {
 			return "", err
 		}
-		return "", fmt.Errorf("templates: parse string: %w", e.loadError(err))
+		return "", fmt.Errorf("templates: parse string: %w", e.loadError(err, []byte(src)))
 	}
 	if st == nil {
 		st = &renderState{}

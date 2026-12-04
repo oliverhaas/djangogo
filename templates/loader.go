@@ -138,6 +138,8 @@ type sourceLoader struct {
 	// parents maps the served name of a template to the served name of its
 	// parent, see served.
 	parents map[string]string
+	// autoescapeOff is the setting of the engine, see Engine.SetAutoescape.
+	autoescapeOff bool
 }
 
 // add appends sources to the search order.
@@ -267,6 +269,21 @@ func (l *sourceLoader) missing(name string) error {
 	return nil
 }
 
+// source returns the source of the template with the served name name, nil
+// when no source has it.
+func (l *sourceLoader) source(name string) []byte {
+	s := parseServed(name)
+	base, _, _ := cutPartial(s.name)
+	if base == "" {
+		return nil
+	}
+	data, at, _, err := l.find(base, s.history)
+	if err != nil || at < 0 {
+		return nil
+	}
+	return data
+}
+
 // cutPartial splits "page.html#card" into the template name and the partial
 // name. The template name is empty for a name no template has, such as
 // "#card" or a partial name with a line break, which no tag can define.
@@ -304,7 +321,7 @@ func (l *sourceLoader) Get(name string) (io.Reader, error) {
 		return nil, &TemplateDoesNotExist{Name: base}
 	}
 	if isPartial {
-		return bytes.NewReader(partialSource(data, base, partial)), nil
+		return bytes.NewReader(partialSource(data, base, partial, !l.autoescapeOff)), nil
 	}
 	clean, _ := cleanName(base)
 	return bytes.NewReader(l.serve(name, data, base, s, origin{name: clean, source: at})), nil
@@ -320,7 +337,7 @@ func (l *sourceLoader) serve(key string, src []byte, name string, s served, self
 	depth := len(s.history)
 	next := served{history: append(slices.Clip(s.history), self), overrides: s.overrides}
 	parent := ""
-	out := rewrite(src, name, func(p string, literal bool) (string, bool) {
+	out := rewrite(src, name, !l.autoescapeOff, func(p string, literal bool) (string, bool) {
 		if to, ok := s.override(depth); ok {
 			p = to
 		} else if !literal {

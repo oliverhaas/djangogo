@@ -148,7 +148,7 @@ func (e *Engine) variant(name string, overrides []extendsOverride, src []byte) (
 		return err
 	})
 	if err != nil && !errors.Is(err, errPanic) {
-		err = fmt.Errorf("templates: parse string: %w", e.loadError(err))
+		err = fmt.Errorf("templates: parse string: %w", e.loadError(err, src))
 	}
 	return tpl, current, err
 }

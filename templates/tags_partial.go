@@ -186,11 +186,21 @@ func partialTemplateTagParser(doc *pongo2.Parser, start *pongo2.Token, args *pon
 // partialSource returns the source of the template loaded as
 // "name#partial": the source of name, without its {% extends %} tag,
 // wrapped in the tag that renders the partial. The wrapper goes on the first
-// line, so the lines in error messages stay right.
-func partialSource(src []byte, name, partial string) []byte {
-	out := []byte("{% " + partialTemplateTag + " " + quoteName(partial) + " %}")
-	out = append(out, rewrite(src, name, func(string, bool) (string, bool) { return "", true })...)
-	return append(out, "{% end"+partialTemplateTag+" %}"...)
+// line, so the lines in error messages stay right. With autoescape off an
+// {% autoescape off %} goes around the wrapper too: the wrapper renders the
+// partial outside the one rewrite puts around the source.
+func partialSource(src []byte, name, partial string, autoescape bool) []byte {
+	var out []byte
+	if !autoescape {
+		out = append(out, autoescapeOffTag...)
+	}
+	out = append(out, "{% "+partialTemplateTag+" "+quoteName(partial)+" %}"...)
+	out = append(out, rewrite(src, name, autoescape, func(string, bool) (string, bool) { return "", true })...)
+	out = append(out, "{% end"+partialTemplateTag+" %}"...)
+	if !autoescape {
+		out = append(out, endAutoescapeTag...)
+	}
+	return out
 }
 
 // quoteName returns s as a pongo2 string literal, which knows the escapes

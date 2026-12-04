@@ -105,7 +105,7 @@ func TestBasicSyntax(t *testing.T) {
 		{name: "basic-syntax09", src: "{{ var.method }}", skip: pyObject},
 		{name: "basic-syntax10", src: "{{ var.otherclass.method }}", skip: pyObject},
 		{name: "basic-syntax11", src: "{{ var.blech }}", skip: pyObject},
-		{name: "basic-syntax12", src: "{{ var.__dict__ }}", wantErr: true, skip: "Django rejects names that start with an underscore; pongo2 resolves them to nothing"},
+		{name: "basic-syntax12", src: "{{ var.__dict__ }}", wantErr: true},
 		{name: "basic-syntax13", src: "{{ va>r }}", wantErr: true, skip: "pongo2 reads va>r as a comparison, where Django reports a syntax error"},
 		{name: "basic-syntax14", src: "{{ (var.r) }}", wantErr: true},
 		{name: "basic-syntax15", src: "{{ sp%am }}", wantErr: true},

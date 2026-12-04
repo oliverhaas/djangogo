@@ -64,7 +64,6 @@ import (
 // No Go counterpart: tests/template_tests/test_engine.py::GetDefaultTests.test_single_engine_configured: see GetDefaultTests.test_no_engines_configured.
 // No Go counterpart: tests/template_tests/test_engine.py::GetDefaultTests.test_multiple_engines_configured: see GetDefaultTests.test_no_engines_configured.
 // No Go counterpart: tests/template_tests/test_engine.py::LoaderTests.test_origin: there is no Template object with an origin; TemplateDoesNotExist lists the sources tried.
-// TODO-PORT: tests/template_tests/test_engine.py::RenderToStringTest.test_autoescape_off: an Engine option to switch autoescaping off; pongo2 has a process-wide switch only.
 // No Go counterpart: tests/template_tests/test_library.py::FilterRegistrationTests.test_filter_parens: the tests check the forms of Python's @register.filter decorator; Go registers with Library.Filter only, see TestLibraryRegistration.
 // No Go counterpart: tests/template_tests/test_library.py::FilterRegistrationTests.test_filter_name_arg: see FilterRegistrationTests.test_filter_parens.
 // No Go counterpart: tests/template_tests/test_library.py::FilterRegistrationTests.test_filter_name_kwarg: see FilterRegistrationTests.test_filter_parens.
@@ -106,9 +105,8 @@ import (
 // No Go counterpart: tests/template_tests/test_parser.py::ParserTests.test_token_smart_split: the test splits a Django Token; pongo2 lexes the tags.
 // No Go counterpart: tests/template_tests/test_parser.py::ParserTests.test_repr: the test checks the Python repr of Token, Parser, FilterExpression and Lexer.
 // No Go counterpart: tests/template_tests/test_parser.py::ParserTests.test_filter_args_count: a Go filter has one signature, func(value, arg any), so there is no argument count to check.
-// TODO-PORT: tests/template_tests/test_parser.py::ParserTests.test_filter_numeric_argument_parsing: number literals with an exponent (5.2e3) or without a leading digit (.4); pongo2 reads them as names.
 // No Go counterpart: tests/template_tests/test_parser.py::ParserTests.test_filter_deferred_annotation: Python annotations have no Go counterpart.
-// TODO-PORT: tests/template_tests/test_partials.py::PartialTagsTests.test_partials_use_cached_loader_when_configured: "name#partial" reads the source of name again; sharing one read needs a source cache in the loader.
+// TODO-PORT: tests/template_tests/test_partials.py::PartialTagsTests.test_partials_use_cached_loader_when_configured: the test counts the source reads of the cached loader. pongo2 caches each compiled template by name, and the loader keeps no source, so "name#partial" reads the source of name a second time; one read needs a source cache in the loader.
 // No Go counterpart: tests/template_tests/test_partials.py::PartialTagsTests.test_template_source_warning: there is no PartialTemplate.source attribute.
 // No Go counterpart: tests/template_tests/test_partials.py::RobustPartialHandlingTests.test_template_without_extra_data_attribute: the test replaces get_template with a Python object without the extra_data attribute.
 // No Go counterpart: tests/template_tests/test_partials.py::RobustPartialHandlingTests.test_template_extract_extra_data_robust: see RobustPartialHandlingTests.test_template_without_extra_data_attribute.
@@ -150,7 +148,6 @@ import (
 // No Go counterpart: tests/template_tests/test_response.py::CacheMiddlewareTest.test_middleware_caching: the test runs a TemplateResponse view behind the cache middleware; there is no TemplateResponse.
 // No Go counterpart: tests/template_tests/tests.py::TemplateTestMixin.test_string_origin: there is no Template object with an origin.
 // No Go counterpart: tests/template_tests/tests.py::TemplateTestMixin.test_url_reverse_view_name: the test counts the frames of the Python traceback.
-// TODO-PORT: tests/template_tests/tests.py::TemplateTestMixin.test_invalid_block_suggestion: an unknown tag inside a built-in block tag ({% if %}, {% for %}, ...) names the expected end tags; only Library block tags do so far.
 // No Go counterpart: tests/template_tests/tests.py::TemplateTestMixin.test_compile_tag_extra_data: there is no Parser.extra_data.
 // No Go counterpart: tests/template_tests/tests.py::TemplateTestMixin.test_extends_generic_template: there is no Template object to pass to {% extends %}; it takes a name.
 // No Go counterpart: tests/template_tests/tests.py::TemplateTestMixin.test_node_origin: there are no Node objects with an origin.
@@ -216,6 +213,47 @@ func TestEngineBasicContext(t *testing.T) {
 	got, err := engine.Render("test_context.html", map[string]any{"obj": "test"})
 	if err != nil || got != "obj:test\n" {
 		t.Errorf("got %q, %v; want %q", got, err, "obj:test\n")
+	}
+}
+
+// Ported from Django: tests/template_tests/test_engine.py::RenderToStringTest.test_autoescape_off
+// Go: Engine(autoescape=False) is Engine.SetAutoescape(false).
+func TestEngineAutoescapeOff(t *testing.T) {
+	engine := templates.New(templates.MapSource("locmem", map[string]string{"test_context.html": "obj:{{ obj }}\n"}))
+	engine.SetAutoescape(false)
+	got, err := engine.Render("test_context.html", map[string]any{"obj": "<script>"})
+	if err != nil || got != "obj:<script>\n" {
+		t.Errorf("got %q, %v; want %q", got, err, "obj:<script>\n")
+	}
+}
+
+// TestEngineAutoescapeOffEverywhere checks that an engine with autoescaping
+// off renders a parent, an included template and a partial unescaped, and
+// that {% autoescape on %} still escapes.
+//
+// No Django test exists: the rewrite wraps each template in an autoescape
+// tag, so the cases check the templates a render reaches in other ways.
+func TestEngineAutoescapeOffEverywhere(t *testing.T) {
+	engine := templates.New(templates.MapSource("locmem", map[string]string{
+		"base.html":     "{% block content %}{% endblock %}|{{ obj }}",
+		"child.html":    `{% extends "base.html" %}{% block content %}{{ obj }}{% endblock %}`,
+		"include.html":  `[{% include "part.html" %}]`,
+		"part.html":     "{{ obj }}",
+		"partials.html": "{% partialdef p %}{{ obj }}{% endpartialdef %}",
+		"on.html":       "{% autoescape on %}{{ obj }}{% endautoescape %}",
+	}))
+	engine.SetAutoescape(false)
+	ctx := map[string]any{"obj": "<b>"}
+	for name, want := range map[string]string{
+		"child.html":      "<b>|<b>",
+		"include.html":    "[<b>]",
+		"partials.html#p": "<b>",
+		"on.html":         "&lt;b&gt;",
+	} {
+		got, err := engine.Render(name, ctx)
+		if err != nil || got != want {
+			t.Errorf("%s = %q, %v; want %q", name, got, err, want)
+		}
 	}
 }
 
@@ -304,9 +342,8 @@ func TestCorrectExceptionIndex(t *testing.T) {
 // Ported from Django: tests/template_tests/test_parser.py::ParserTests.test_variable_parsing
 // Go: _(variable) is left out, which Django's Variable reads but a template
 // cannot write: "{{ _(article.section) }}" does not parse in Django either.
-//
-// TODO-PORT: tests/template_tests/test_parser.py::ParserTests.test_filter_parsing: names that begin with an underscore are not rejected.
-// TODO-PORT: tests/template_tests/test_parser.py::ParserTests.test_variable_parsing: names that begin with an underscore are not rejected.
+// The check of FilterExpression.filters and .var is left out, and so is
+// Variable({}): a template holds text only.
 func TestVariableAndFilterParsing(t *testing.T) {
 	ctx := map[string]any{"article": map[string]any{"section": "News"}}
 	runRenderCases(t, []renderCase{
@@ -318,6 +355,82 @@ func TestVariableAndFilterParsing(t *testing.T) {
 		{name: "translated-single", src: `{{ _('Better News') }}`, ctx: ctx, want: "Better News"},
 		{name: "escaped-double", src: `{{ "Some \"Good\" News" }}`, ctx: ctx, want: `Some "Good" News`},
 		{name: "escaped-single", src: `{{ 'Some \'Bad\' News' }}`, ctx: ctx, want: "Some 'Bad' News"},
+	})
+	for src, msg := range map[string]string{
+		"{{ article._hidden|upper }}": "Variables and attributes may not begin with underscores: 'article._hidden'",
+		"{{ article._hidden }}":       "Variables and attributes may not begin with underscores: 'article._hidden'",
+		"{{ _article }}":              "Variables and attributes may not begin with underscores: '_article'",
+		"{{ 'x'|default:_article }}":  "Variables and attributes may not begin with underscores: '_article'",
+		"{{ variable+name }}":         "Invalid character ('+') in variable name: 'variable+name'",
+		"{{ variable-name }}":         "Invalid character ('-') in variable name: 'variable-name'",
+	} {
+		_, err := templates.New().RenderString(src, ctx)
+		if err == nil || !strings.Contains(err.Error(), msg) {
+			t.Errorf("%s: error = %v, want one with %q", src, err, msg)
+		}
+	}
+}
+
+// TestFilterNumericArgumentParsing renders number literals as the value of
+// a {{ }} tag and as a filter argument.
+//
+// Ported from Django: tests/template_tests/test_parser.py::ParserTests.test_filter_numeric_argument_parsing
+// Go: the values are rendered, so a float prints as Python's str() prints
+// it. A missing variable as a filter argument is nil here, not a
+// VariableDoesNotExist, so the names that are no numbers are rendered
+// without a filter only. "1e2." is left out: pongo2 reads it as a lookup
+// with nothing after the point and fails, where Django finds no variable.
+func TestFilterNumericArgumentParsing(t *testing.T) {
+	engine := templates.New()
+	for num, want := range map[string]string{
+		"5":      "5",
+		"-5":     "-5",
+		"5.2":    "5.2",
+		".4":     "0.4",
+		"5.2e3":  "5200.0",
+		"5.2E3":  "5200.0",
+		"5.2e-3": "0.0052",
+		"-1.5E4": "-15000.0",
+		"+3.0e2": "300.0",
+		".5e2":   "50.0",
+	} {
+		for _, src := range []string{"{{ " + num + " }}", "{{ 0|default:" + num + " }}"} {
+			got, err := engine.RenderString(src, nil)
+			if err != nil || got != want {
+				t.Errorf("%s = %q, %v; want %q", src, got, err, want)
+			}
+		}
+	}
+	for _, name := range []string{"abc123", "123abc", "foo", "error", "1e", "e400", "1e.2", "1e2.0", "1e2a", "1e2e3"} {
+		src := "{{ " + name + " }}"
+		got, err := engine.RenderString(src, nil)
+		if err != nil || got != "" {
+			t.Errorf("%s = %q, %v; want an empty string", src, got, err)
+		}
+	}
+	for _, name := range []string{"1e-", "1e-a", "1+1", "1-1"} {
+		for _, src := range []string{"{{ " + name + " }}", "{{ 0|default:" + name + " }}"} {
+			if got, err := engine.RenderString(src, nil); err == nil {
+				t.Errorf("%s rendered %q, want a syntax error", src, got)
+			}
+		}
+	}
+}
+
+// TestNegativeNumberWithFilters checks that a filter applies to a negative
+// number, not the minus sign to the result of the filters.
+//
+// No Django test exists: pongo2 reads "-5|add:1" as -(5|add:1), which the
+// rewrite has to undo.
+func TestNegativeNumberWithFilters(t *testing.T) {
+	runRenderCases(t, []renderCase{
+		{name: "head", src: "{{ -5|add:1 }}", want: "-4"},
+		{name: "head-float", src: "{{ -5.5 }}", want: "-5.5"},
+		{name: "argument", src: "{{ 5|add:-1 }}", want: "4"},
+		{name: "filter-tag", src: "{% filter add:-1 %}5{% endfilter %}", want: "4"},
+		{name: "with", src: "{% with n=-2|add:1 %}{{ n }}{% endwith %}", want: "-1"},
+		{name: "condition", src: "{% if -1 < 0 %}yes{% endif %}", want: "yes"},
+		{name: "quoted", src: `{{ "-1e3"|add:"" }}`, want: "-1e3"},
 	})
 }
 
@@ -438,6 +551,46 @@ func TestUnknownBlockTag(t *testing.T) {
 	want := "Invalid block tag on line 1: 'foobar'. Did you forget to register or load this tag?"
 	if err == nil || !strings.Contains(err.Error(), want) {
 		t.Errorf("error = %v, want one with %q", err, want)
+	}
+}
+
+// Ported from Django: tests/template_tests/tests.py::TemplateTestMixin.test_invalid_block_suggestion
+// Go: the message has no translation, so there is no language to switch to.
+func TestInvalidBlockSuggestion(t *testing.T) {
+	_, err := templates.New().RenderString("{% if 1 %}lala{% endblock %}{% endif %}", nil)
+	want := "Invalid block tag on line 1: 'endblock', expected 'elif', 'else' or 'endif'. " +
+		"Did you forget to register or load this tag?"
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("error = %v, want one with %q", err, want)
+	}
+}
+
+// TestInvalidBlockSuggestionEnds checks the end tags an unknown tag names
+// after {% else %} and {% empty %}, after a closed inner block, in a
+// partial and in a template loaded by name.
+//
+// No Django test exists: the end tags come from a scan of the Django
+// source, which these cases check.
+func TestInvalidBlockSuggestionEnds(t *testing.T) {
+	const tail = ". Did you forget to register or load this tag?"
+	for src, want := range map[string]string{
+		"{% if x %}{% else %}{% foo %}{% endif %}":                                    "on line 1: 'foo', expected 'endif'",
+		"{% for x in xs %}{% empty %}{% foo %}{% endfor %}":                           "on line 1: 'foo', expected 'endfor'",
+		"{% for x in xs %}{% if x %}{% endif %}{% foo %}{% endfor %}":                 "on line 1: 'foo', expected 'empty' or 'endfor'",
+		"{% partialdef p %}{% foo %}{% endpartialdef %}":                              "on line 1: 'foo', expected 'endpartialdef' or 'endpartialdef p'",
+		"{% verbatim %}{% if %}{% endverbatim %}{% with a=1 %}{% foo %}{% endwith %}": "on line 1: 'foo', expected 'endwith'",
+	} {
+		_, err := templates.New().RenderString(src, nil)
+		if err == nil || !strings.Contains(err.Error(), "Invalid block tag "+want+tail) {
+			t.Errorf("%s: error = %v, want one with %q", src, err, want)
+		}
+	}
+	engine := templates.New(templates.MapSource("locmem", map[string]string{
+		"page.html": "a\n{% block b %}{% foo %}{% endblock %}",
+	}))
+	_, err := engine.Render("page.html", nil)
+	if want := "Invalid block tag on line 2: 'foo', expected 'endblock'" + tail; err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("page.html: error = %v, want one with %q", err, want)
 	}
 }
 
