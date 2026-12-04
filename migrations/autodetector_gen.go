@@ -18,11 +18,12 @@ type fieldRename struct {
 	newField FieldState
 }
 
-// indexChange lists the indexes a kept model gains and loses.
+// indexChange lists the indexes a kept model gains, loses and renames.
 type indexChange struct {
 	key     modelKey
 	added   []Index
 	removed []Index
+	renamed []RenameIndex
 }
 
 // explicitTable returns the table of ms when it is not the default one, and
@@ -220,9 +221,13 @@ func (a *Autodetector) generateCreatedModels() {
 		ms := a.to.Models[key.label()]
 		related := relationFields(ms)
 		var plain []FieldState
+		createDeps := []opDep{{app: key.app, model: key.name, kind: depRemove}}
 		for _, f := range ms.Fields {
 			if (!f.IsRelation() || f.PrimaryKey) && !f.OrderWrt {
 				plain = append(plain, f)
+			}
+			if f.IsRelation() && f.PrimaryKey {
+				createDeps = append(createDeps, a.primaryKeyRelDeps(ms, f)...)
 			}
 		}
 		a.addOperation(key.app,
@@ -230,7 +235,7 @@ func (a *Autodetector) generateCreatedModels() {
 				Name: key.name, Table: explicitTable(ms), Fields: plain, Unmanaged: ms.Unmanaged,
 				TableComment: ms.TableComment,
 			},
-			[]opDep{{app: key.app, model: key.name, kind: depRemove}}, true)
+			createDeps, true)
 		if ms.Unmanaged {
 			continue
 		}
@@ -262,6 +267,34 @@ func (a *Autodetector) generateCreatedModels() {
 				AlterUniqueTogether{Name: key.name, UniqueTogether: cloneFieldSets(ms.UniqueTogether)}, relatedDeps, false)
 		}
 	}
+}
+
+// primaryKeyRelDeps returns what CreateModel of ms waits for when its primary
+// key f is a relation, which stays in the CreateModel: the model f refers to,
+// as in Django. A one-to-one primary key is the parent link of multi-table
+// inheritance, the counterpart of a base of Django's model state, so the
+// CreateModel also waits for the removal of the fields of the parent that ms
+// declares itself (Django's removed base fields).
+func (a *Autodetector) primaryKeyRelDeps(ms *ModelState, f FieldState) []opDep {
+	app, name := splitLabel(f.RelTo)
+	deps := []opDep{{app: app, model: name, kind: depCreate}}
+	if f.RelKind != orm.RelO2O {
+		return deps
+	}
+	oldBase, inOld := a.from.Model(app, name)
+	newBase, inNew := a.to.Model(app, name)
+	if !inOld || !inNew {
+		return deps
+	}
+	for _, old := range oldBase.Fields {
+		if _, kept := newBase.FieldByName(old.Name); kept {
+			continue
+		}
+		if _, declared := ms.FieldByName(old.Name); declared {
+			deps = append(deps, opDep{app: app, model: name, field: old.Name, kind: depRemove})
+		}
+	}
+	return deps
 }
 
 // looksRenamed reports whether newField can be oldField under a new name:
@@ -389,10 +422,38 @@ func (a *Autodetector) createAlteredIndexes() {
 				change.removed = append(change.removed, idx)
 			}
 		}
-		if len(change.added) > 0 || len(change.removed) > 0 {
+		change.findRenamed()
+		if len(change.added) > 0 || len(change.removed) > 0 || len(change.renamed) > 0 {
 			a.indexChanges = append(a.indexChanges, change)
 		}
 	}
+}
+
+// findRenamed pairs an added index with a removed index that differs only by
+// its name, as Django's create_altered_indexes does, and turns the pair into
+// a RenameIndex. Renaming keeps the index, where dropping and creating it
+// would rebuild it.
+func (c *indexChange) findRenamed() {
+	var added []Index
+	for _, newIdx := range c.added {
+		match := slices.IndexFunc(c.removed, func(old Index) bool {
+			return old.Name != newIdx.Name && sameIndex(withIndexName(old, ""), withIndexName(newIdx, ""))
+		})
+		if match < 0 {
+			added = append(added, newIdx)
+			continue
+		}
+		c.renamed = append(c.renamed, RenameIndex{Model: c.key.name, OldName: c.removed[match].Name, NewName: newIdx.Name})
+		c.removed = slices.Delete(c.removed, match, match+1)
+	}
+	c.added = added
+}
+
+// withIndexName returns a copy of idx with another name.
+func withIndexName(idx Index, name string) Index {
+	idx = cloneIndex(idx)
+	idx.Name = name
+	return idx
 }
 
 // generateRemovedIndexes generates RemoveIndex. It runs before the fields
@@ -401,6 +462,16 @@ func (a *Autodetector) generateRemovedIndexes() {
 	for _, change := range a.indexChanges {
 		for _, idx := range change.removed {
 			a.addOperation(change.key.app, RemoveIndex{Model: change.key.name, Name: idx.Name}, nil, false)
+		}
+	}
+}
+
+// generateRenamedIndexes generates RenameIndex. It runs after the fields are
+// renamed, as Django's generate_renamed_indexes.
+func (a *Autodetector) generateRenamedIndexes() {
+	for _, change := range a.indexChanges {
+		for _, op := range change.renamed {
+			a.addOperation(change.key.app, op, nil, false)
 		}
 	}
 }

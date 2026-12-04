@@ -208,13 +208,13 @@ func TestCircularDependencyMixedAddcreate(t *testing.T) {
 	assertOperationTypes(t, changes, "b", 0, "CreateModel", "CreateModel")
 }
 
-// No Go counterpart: AutodetectorTests.test_swappable,
-// test_swappable_lowercase, test_swappable_many_to_many_model_case,
-// test_swappable_changed, test_swappable_first_inheritance,
-// test_swappable_first_setting, test_circular_dependency_swappable,
-// test_circular_dependency_swappable2,
-// test_circular_dependency_swappable_self and
-// test_swappable_circular_multi_mti. A project generates its migrations from
-// its own registry, which leaves a swapped model out, so a relation names the
-// model that replaces it and depends on that model's app; there is no
-// dependency on a setting such as AUTH_USER_MODEL.
+// No Go counterpart: tests/migrations/test_autodetector.py::AutodetectorTests.test_swappable: a project generates its migrations from its own registry, which leaves a swapped model out, so a relation names the model that replaces it and depends on its app; there is no dependency on a setting such as AUTH_USER_MODEL.
+// No Go counterpart: tests/migrations/test_autodetector.py::AutodetectorTests.test_swappable_lowercase: a project generates its migrations from its own registry, which leaves a swapped model out, so a relation names the model that replaces it and depends on its app; there is no dependency on a setting such as AUTH_USER_MODEL.
+// No Go counterpart: tests/migrations/test_autodetector.py::AutodetectorTests.test_swappable_many_to_many_model_case: a project generates its migrations from its own registry, which leaves a swapped model out, so a relation names the model that replaces it and depends on its app; there is no dependency on a setting such as AUTH_USER_MODEL.
+// No Go counterpart: tests/migrations/test_autodetector.py::AutodetectorTests.test_swappable_changed: a project generates its migrations from its own registry, which leaves a swapped model out, so a relation names the model that replaces it and depends on its app; there is no dependency on a setting such as AUTH_USER_MODEL.
+// No Go counterpart: tests/migrations/test_autodetector.py::AutodetectorTests.test_swappable_first_inheritance: a project generates its migrations from its own registry, which leaves a swapped model out, so a relation names the model that replaces it and depends on its app; there is no dependency on a setting such as AUTH_USER_MODEL.
+// No Go counterpart: tests/migrations/test_autodetector.py::AutodetectorTests.test_swappable_first_setting: a project generates its migrations from its own registry, which leaves a swapped model out, so a relation names the model that replaces it and depends on its app; there is no dependency on a setting such as AUTH_USER_MODEL.
+// No Go counterpart: tests/migrations/test_autodetector.py::AutodetectorTests.test_circular_dependency_swappable: a project generates its migrations from its own registry, which leaves a swapped model out, so a relation names the model that replaces it and depends on its app; there is no dependency on a setting such as AUTH_USER_MODEL.
+// No Go counterpart: tests/migrations/test_autodetector.py::AutodetectorTests.test_circular_dependency_swappable2: a project generates its migrations from its own registry, which leaves a swapped model out, so a relation names the model that replaces it and depends on its app; there is no dependency on a setting such as AUTH_USER_MODEL.
+// No Go counterpart: tests/migrations/test_autodetector.py::AutodetectorTests.test_circular_dependency_swappable_self: a project generates its migrations from its own registry, which leaves a swapped model out, so a relation names the model that replaces it and depends on its app; there is no dependency on a setting such as AUTH_USER_MODEL.
+// No Go counterpart: tests/migrations/test_autodetector.py::AutodetectorTests.test_swappable_circular_multi_mti: a project generates its migrations from its own registry, which leaves a swapped model out, so a relation names the model that replaces it and depends on its app; there is no dependency on a setting such as AUTH_USER_MODEL.

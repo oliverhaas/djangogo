@@ -261,6 +261,7 @@ func (a *Autodetector) detectChanges(graph *Graph) error {
 	a.generateRemovedConstraints()
 	a.generateRemovedIndexes()
 	a.generateRenamedFields()
+	a.generateRenamedIndexes()
 	a.generateAlteredUniqueTogether(true)
 	a.generateRemovedFields()
 	if err := a.generateAddedFields(); err != nil {
