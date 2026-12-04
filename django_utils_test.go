@@ -166,3 +166,116 @@ package djangogo_test
 // No Go counterpart: tests/utils_tests/test_decorators.py::DecoratorFromMiddlewareTests.test_callable_process_view_middleware: a Go middleware wraps a view directly
 // No Go counterpart: tests/utils_tests/test_decorators.py::DecoratorFromMiddlewareTests.test_full_dec_normal: a Go middleware wraps a view directly
 // No Go counterpart: tests/utils_tests/test_decorators.py::DecoratorFromMiddlewareTests.test_full_dec_templateresponse: no deferred TemplateResponse rendering
+//
+// django.utils.numberformat: format() places the decimal separator and the
+// thousands groups of a locale. Localization is out of scope; the filters
+// floatformat and intcomma format numbers and have their own ported tests.
+//
+// No Go counterpart: tests/utils_tests/test_numberformat.py::TestNumberFormat.test_format_number: number localization is out of scope
+// No Go counterpart: tests/utils_tests/test_numberformat.py::TestNumberFormat.test_format_string: number localization is out of scope
+// No Go counterpart: tests/utils_tests/test_numberformat.py::TestNumberFormat.test_large_number: number localization is out of scope
+// No Go counterpart: tests/utils_tests/test_numberformat.py::TestNumberFormat.test_float_numbers: number localization is out of scope
+// No Go counterpart: tests/utils_tests/test_numberformat.py::TestNumberFormat.test_decimal_numbers: number localization is out of scope
+// No Go counterpart: tests/utils_tests/test_numberformat.py::TestNumberFormat.test_decimal_subclass: number localization is out of scope
+// No Go counterpart: tests/utils_tests/test_numberformat.py::TestNumberFormat.test_empty: number localization is out of scope
+//
+// django.utils.lorem_ipsum: the lorem tag comes from pongo2, whose generator
+// differs from Django's (fidelity/render_test.go). A port needs Django's
+// word lists and generator in templates and a lorem tag that uses them.
+//
+// TODO-PORT: tests/utils_tests/test_lorem_ipsum.py::LoremIpsumTests.test_negative_words: the lorem tag is pongo2's; Django's generator is not ported
+// TODO-PORT: tests/utils_tests/test_lorem_ipsum.py::LoremIpsumTests.test_same_or_less_common_words: the lorem tag is pongo2's; Django's generator is not ported
+// TODO-PORT: tests/utils_tests/test_lorem_ipsum.py::LoremIpsumTests.test_common_words_in_string: the lorem tag is pongo2's; Django's generator is not ported
+// TODO-PORT: tests/utils_tests/test_lorem_ipsum.py::LoremIpsumTests.test_more_words_than_common: the lorem tag is pongo2's; Django's generator is not ported
+// TODO-PORT: tests/utils_tests/test_lorem_ipsum.py::LoremIpsumTests.test_common_large_number_of_words: the lorem tag is pongo2's; Django's generator is not ported
+// TODO-PORT: tests/utils_tests/test_lorem_ipsum.py::LoremIpsumTests.test_not_common_words: the lorem tag is pongo2's; Django's generator is not ported
+// TODO-PORT: tests/utils_tests/test_lorem_ipsum.py::LoremIpsumTests.test_sentence_starts_with_capital: the lorem tag is pongo2's; Django's generator is not ported
+// TODO-PORT: tests/utils_tests/test_lorem_ipsum.py::LoremIpsumTests.test_sentence: the lorem tag is pongo2's; Django's generator is not ported
+// TODO-PORT: tests/utils_tests/test_lorem_ipsum.py::LoremIpsumTests.test_sentence_ending: the lorem tag is pongo2's; Django's generator is not ported
+// TODO-PORT: tests/utils_tests/test_lorem_ipsum.py::LoremIpsumTests.test_paragraph: the lorem tag is pongo2's; Django's generator is not ported
+// TODO-PORT: tests/utils_tests/test_lorem_ipsum.py::LoremIpsumTests.test_paragraphs_not_common: the lorem tag is pongo2's; Django's generator is not ported
+// TODO-PORT: tests/utils_tests/test_lorem_ipsum.py::LoremIpsumTests.test_paragraphs: the lorem tag is pongo2's; Django's generator is not ported
+//
+// django.utils.termcolors: the management commands print no colors, so
+// there is no DJANGO_COLORS palette to parse. A port needs colorize and
+// parse_color_setting plus the styles of BaseCommand.
+//
+// TODO-PORT: tests/utils_tests/test_termcolors.py::TermColorTests.test_empty_string: commands have no color styles yet
+// TODO-PORT: tests/utils_tests/test_termcolors.py::TermColorTests.test_simple_palette: commands have no color styles yet
+// TODO-PORT: tests/utils_tests/test_termcolors.py::TermColorTests.test_fg: commands have no color styles yet
+// TODO-PORT: tests/utils_tests/test_termcolors.py::TermColorTests.test_fg_bg: commands have no color styles yet
+// TODO-PORT: tests/utils_tests/test_termcolors.py::TermColorTests.test_fg_opts: commands have no color styles yet
+// TODO-PORT: tests/utils_tests/test_termcolors.py::TermColorTests.test_fg_bg_opts: commands have no color styles yet
+// TODO-PORT: tests/utils_tests/test_termcolors.py::TermColorTests.test_override_palette: commands have no color styles yet
+// TODO-PORT: tests/utils_tests/test_termcolors.py::TermColorTests.test_override_nocolor: commands have no color styles yet
+// TODO-PORT: tests/utils_tests/test_termcolors.py::TermColorTests.test_reverse_override: commands have no color styles yet
+// TODO-PORT: tests/utils_tests/test_termcolors.py::TermColorTests.test_multiple_roles: commands have no color styles yet
+// TODO-PORT: tests/utils_tests/test_termcolors.py::TermColorTests.test_override_with_multiple_roles: commands have no color styles yet
+// TODO-PORT: tests/utils_tests/test_termcolors.py::TermColorTests.test_empty_definition: commands have no color styles yet
+// TODO-PORT: tests/utils_tests/test_termcolors.py::TermColorTests.test_empty_options: commands have no color styles yet
+// TODO-PORT: tests/utils_tests/test_termcolors.py::TermColorTests.test_bad_palette: commands have no color styles yet
+// TODO-PORT: tests/utils_tests/test_termcolors.py::TermColorTests.test_bad_role: commands have no color styles yet
+// TODO-PORT: tests/utils_tests/test_termcolors.py::TermColorTests.test_bad_color: commands have no color styles yet
+// TODO-PORT: tests/utils_tests/test_termcolors.py::TermColorTests.test_bad_option: commands have no color styles yet
+// TODO-PORT: tests/utils_tests/test_termcolors.py::TermColorTests.test_role_case: commands have no color styles yet
+// TODO-PORT: tests/utils_tests/test_termcolors.py::TermColorTests.test_color_case: commands have no color styles yet
+// TODO-PORT: tests/utils_tests/test_termcolors.py::TermColorTests.test_opts_case: commands have no color styles yet
+// TODO-PORT: tests/utils_tests/test_termcolors.py::TermColorTests.test_colorize_empty_text: commands have no color styles yet
+// TODO-PORT: tests/utils_tests/test_termcolors.py::TermColorTests.test_colorize_reset: commands have no color styles yet
+// TODO-PORT: tests/utils_tests/test_termcolors.py::TermColorTests.test_colorize_fg_bg: commands have no color styles yet
+// TODO-PORT: tests/utils_tests/test_termcolors.py::TermColorTests.test_colorize_opts: commands have no color styles yet
+//
+// django.utils.datastructures: Python containers. Go code uses the standard
+// library types: net/url.Values for MultiValueDict and net/http.Header for
+// CaseInsensitiveMapping.
+//
+// No Go counterpart: tests/utils_tests/test_datastructures.py::OrderedSetTests.test_init_with_iterable: Python's OrderedSet; Go code keeps a slice and a map
+// No Go counterpart: tests/utils_tests/test_datastructures.py::OrderedSetTests.test_remove: Python's OrderedSet; Go code keeps a slice and a map
+// No Go counterpart: tests/utils_tests/test_datastructures.py::OrderedSetTests.test_discard: Python's OrderedSet; Go code keeps a slice and a map
+// No Go counterpart: tests/utils_tests/test_datastructures.py::OrderedSetTests.test_reversed: Python's OrderedSet; Go code keeps a slice and a map
+// No Go counterpart: tests/utils_tests/test_datastructures.py::OrderedSetTests.test_contains: Python's OrderedSet; Go code keeps a slice and a map
+// No Go counterpart: tests/utils_tests/test_datastructures.py::OrderedSetTests.test_bool: Python's OrderedSet; Go code keeps a slice and a map
+// No Go counterpart: tests/utils_tests/test_datastructures.py::OrderedSetTests.test_len: Python's OrderedSet; Go code keeps a slice and a map
+// No Go counterpart: tests/utils_tests/test_datastructures.py::OrderedSetTests.test_repr: Python's OrderedSet; Go code keeps a slice and a map
+// No Go counterpart: tests/utils_tests/test_datastructures.py::MultiValueDictTests.test_repr: request data is net/url.Values from the standard library
+// No Go counterpart: tests/utils_tests/test_datastructures.py::MultiValueDictTests.test_multivaluedict: request data is net/url.Values from the standard library
+// No Go counterpart: tests/utils_tests/test_datastructures.py::MultiValueDictTests.test_appendlist: request data is net/url.Values from the standard library
+// No Go counterpart: tests/utils_tests/test_datastructures.py::MultiValueDictTests.test_copy: request data is net/url.Values from the standard library
+// No Go counterpart: tests/utils_tests/test_datastructures.py::MultiValueDictTests.test_deepcopy: request data is net/url.Values from the standard library
+// No Go counterpart: tests/utils_tests/test_datastructures.py::MultiValueDictTests.test_pickle: request data is net/url.Values from the standard library
+// No Go counterpart: tests/utils_tests/test_datastructures.py::MultiValueDictTests.test_dict_translation: request data is net/url.Values from the standard library
+// No Go counterpart: tests/utils_tests/test_datastructures.py::MultiValueDictTests.test_getlist_doesnt_mutate: request data is net/url.Values from the standard library
+// No Go counterpart: tests/utils_tests/test_datastructures.py::MultiValueDictTests.test_internal_getlist_does_mutate: request data is net/url.Values from the standard library
+// No Go counterpart: tests/utils_tests/test_datastructures.py::MultiValueDictTests.test_getlist_default: request data is net/url.Values from the standard library
+// No Go counterpart: tests/utils_tests/test_datastructures.py::MultiValueDictTests.test_getlist_none_empty_values: request data is net/url.Values from the standard library
+// No Go counterpart: tests/utils_tests/test_datastructures.py::MultiValueDictTests.test_setitem: request data is net/url.Values from the standard library
+// No Go counterpart: tests/utils_tests/test_datastructures.py::MultiValueDictTests.test_setdefault: request data is net/url.Values from the standard library
+// No Go counterpart: tests/utils_tests/test_datastructures.py::MultiValueDictTests.test_update_too_many_args: request data is net/url.Values from the standard library
+// No Go counterpart: tests/utils_tests/test_datastructures.py::MultiValueDictTests.test_update_no_args: request data is net/url.Values from the standard library
+// No Go counterpart: tests/utils_tests/test_datastructures.py::MultiValueDictTests.test_update_dict_arg: request data is net/url.Values from the standard library
+// No Go counterpart: tests/utils_tests/test_datastructures.py::MultiValueDictTests.test_update_multivaluedict_arg: request data is net/url.Values from the standard library
+// No Go counterpart: tests/utils_tests/test_datastructures.py::MultiValueDictTests.test_update_kwargs: request data is net/url.Values from the standard library
+// No Go counterpart: tests/utils_tests/test_datastructures.py::MultiValueDictTests.test_update_with_empty_iterable: request data is net/url.Values from the standard library
+// No Go counterpart: tests/utils_tests/test_datastructures.py::MultiValueDictTests.test_update_with_iterable_of_pairs: request data is net/url.Values from the standard library
+// No Go counterpart: tests/utils_tests/test_datastructures.py::MultiValueDictTests.test_update_raises_correct_exceptions: request data is net/url.Values from the standard library
+// No Go counterpart: tests/utils_tests/test_datastructures.py::ImmutableListTests.test_sort: Python's immutable tuple subclass; Go has no such list
+// No Go counterpart: tests/utils_tests/test_datastructures.py::ImmutableListTests.test_custom_warning: Python's immutable tuple subclass; Go has no such list
+// No Go counterpart: tests/utils_tests/test_datastructures.py::DictWrapperTests.test_dictwrapper: the qn_ quoting of Python % formatting in db types; Go builds the column types in code
+// No Go counterpart: tests/utils_tests/test_datastructures.py::CaseInsensitiveMappingTests.test_create_with_invalid_values: headers are net/http.Header from the standard library
+// No Go counterpart: tests/utils_tests/test_datastructures.py::CaseInsensitiveMappingTests.test_create_with_invalid_key: headers are net/http.Header from the standard library
+// No Go counterpart: tests/utils_tests/test_datastructures.py::CaseInsensitiveMappingTests.test_list: headers are net/http.Header from the standard library
+// No Go counterpart: tests/utils_tests/test_datastructures.py::CaseInsensitiveMappingTests.test_dict: headers are net/http.Header from the standard library
+// No Go counterpart: tests/utils_tests/test_datastructures.py::CaseInsensitiveMappingTests.test_repr: headers are net/http.Header from the standard library
+// No Go counterpart: tests/utils_tests/test_datastructures.py::CaseInsensitiveMappingTests.test_str: headers are net/http.Header from the standard library
+// No Go counterpart: tests/utils_tests/test_datastructures.py::CaseInsensitiveMappingTests.test_equal: headers are net/http.Header from the standard library
+// No Go counterpart: tests/utils_tests/test_datastructures.py::CaseInsensitiveMappingTests.test_items: headers are net/http.Header from the standard library
+// No Go counterpart: tests/utils_tests/test_datastructures.py::CaseInsensitiveMappingTests.test_copy: headers are net/http.Header from the standard library
+// No Go counterpart: tests/utils_tests/test_datastructures.py::CaseInsensitiveMappingTests.test_getitem: headers are net/http.Header from the standard library
+// No Go counterpart: tests/utils_tests/test_datastructures.py::CaseInsensitiveMappingTests.test_in: headers are net/http.Header from the standard library
+// No Go counterpart: tests/utils_tests/test_datastructures.py::CaseInsensitiveMappingTests.test_del: headers are net/http.Header from the standard library
+// No Go counterpart: tests/utils_tests/test_datastructures.py::CaseInsensitiveMappingTests.test_set: headers are net/http.Header from the standard library
+// No Go counterpart: tests/utils_tests/test_datastructures.py::DeferredSubDictTests.test_basic: a Python mapping that reads a sub-dict on access; Go code reads the map
+// No Go counterpart: tests/utils_tests/test_datastructures.py::DeferredSubDictTests.test_reflects_changes_in_parent: a Python mapping that reads a sub-dict on access; Go code reads the map
+// No Go counterpart: tests/utils_tests/test_datastructures.py::DeferredSubDictTests.test_missing_deferred_key_raises_keyerror: a Python mapping that reads a sub-dict on access; Go code reads the map
+// No Go counterpart: tests/utils_tests/test_datastructures.py::DeferredSubDictTests.test_missing_child_key_raises_keyerror: a Python mapping that reads a sub-dict on access; Go code reads the map
+// No Go counterpart: tests/utils_tests/test_datastructures.py::DeferredSubDictTests.test_child_not_a_dict_raises_typeerror: a Python mapping that reads a sub-dict on access; Go code reads the map
