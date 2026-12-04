@@ -727,9 +727,9 @@ func assertPanics(t *testing.T, want string, fn func()) {
 func TestRawIDCheck(t *testing.T) {
 	djangotest.EachDB(t, modeladminCheckModels(), func(t *testing.T, db *orm.DB) {
 		// test_not_iterable is marked in django_modeladmin_checks_more_test.go.
-		// FIXME-PORT: test_valid_case_stored_generated_field
-		// and test_valid_case_virtual_generated_field check a GeneratedField,
-		// which the Go ORM does not have.
+		// test_valid_case_stored_generated_field and
+		// test_valid_case_virtual_generated_field are
+		// TestRawIDCheckGeneratedDateTimeField.
 
 		t.Run("test_missing_field", func(t *testing.T) {
 			site := checkSite(t, db, func(site *admin.AdminSite) {
@@ -929,9 +929,10 @@ func TestDateHierarchyCheck(t *testing.T) {
 func TestAutocompleteFieldsCheck(t *testing.T) {
 	djangotest.EachDB(t, modeladminCheckModels(), func(t *testing.T, db *orm.DB) {
 		// test_autocomplete_e036 is marked in django_modeladmin_checks_more_test.go.
-		// FIXME-PORT: test_autocomplete_e039_unresolved_model
-		// needs a foreign key to a model that is not installed, which the Go
-		// registry rejects.
+		// test_autocomplete_e039_unresolved_model came with Django 6.1 (#36804)
+		// and is not in 6.0.3. It also has no Go counterpart: the registry
+		// rejects a foreign key to a model that is not installed when it
+		// resolves the models, so a check never sees an unresolved one.
 
 		t.Run("test_autocomplete_e037", func(t *testing.T) {
 			site := checkSite(t, db, func(site *admin.AdminSite) {

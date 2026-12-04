@@ -226,8 +226,7 @@ func TestLogEntryChangeMessageNotJSON(t *testing.T) {
 	}
 }
 
-// FIXME-PORT: tests/admin_utils/test_logentry.py::LogEntryTests.test_logentry_change_message_localized_datetime_input
-// needs localized input formats, which the forms do not have.
+// No Go counterpart: tests/admin_utils/test_logentry.py::LogEntryTests.test_logentry_change_message_localized_datetime_input: localized input formats (USE_L10N, de date formats), and l10n is out of scope.
 
 // Ported from Django: tests/admin_utils/test_logentry.py::LogEntryTests.test_logentry_change_message_formsets
 //

@@ -532,9 +532,6 @@ func TestUserFKChangePopup(t *testing.T) {
 	})
 }
 
-// FIXME-PORT: test_user_permission_performance counts the queries of the
-// change page, which differ in the Go admin.
-//
 // Ported from Django: tests/admin_views/tests.py::UserAdminTest.test_save_add_another_button
 func TestUserAdminSaveAddAnotherButton(t *testing.T) {
 	djangotest.EachDB(t, adminViewsModels(), func(t *testing.T, db *orm.DB) {

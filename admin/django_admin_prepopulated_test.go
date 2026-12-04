@@ -176,5 +176,4 @@ func TestPrepopulatedViewOnlyChangeForm(t *testing.T) {
 	})
 }
 
-// FIXME-PORT: tests/admin_views/tests.py::PlaywrightTests.test_prepopulated_fields
-// and its siblings run the scripts in a browser.
+// No Go counterpart: tests/admin_views/tests.py::SeleniumTests.test_prepopulated_fields: a browser test of the prepopulate script, and browser tests are out of scope (also listed in django_admin_views_more2_test.go).

@@ -312,10 +312,9 @@ func TestAdminTimeWidgetAttrs(t *testing.T) {
 			`size="20"></p>`)
 }
 
+// No Go counterpart: tests/admin_widgets/tests.py::AdminSplitDateTimeWidgetTest.test_localization: the de-at translations and localized date formats, and i18n/l10n are out of scope.
+
 // Ported from Django: tests/admin_widgets/tests.py::AdminSplitDateTimeWidgetTest.test_render
-//
-// FIXME-PORT: tests/admin_widgets/tests.py::AdminSplitDateTimeWidgetTest.test_localization
-// needs localized formats and translations.
 func TestAdminSplitDateTimeWidgetRender(t *testing.T) {
 	w := admin.NewAdminSplitDateTime(nil)
 	djangotest.AssertHTMLEqual(t, w.Render("test", time.Date(2007, 12, 1, 9, 30, 0, 0, time.UTC), forms.Attrs{"id": "id_test"}),

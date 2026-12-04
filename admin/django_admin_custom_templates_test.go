@@ -9,6 +9,7 @@ import (
 
 	"github.com/oliverhaas/djangogo/admin"
 	"github.com/oliverhaas/djangogo/auth"
+	"github.com/oliverhaas/djangogo/contenttypes"
 	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/forms"
 	"github.com/oliverhaas/djangogo/orm"
@@ -83,6 +84,15 @@ var adminViewsTemplates = map[string]string{
 </table>
 </div>
 {% endif %}
+`,
+	"admin/admin_views/article/date_hierarchy.html": `{% extends "admin/date_hierarchy.html" %}
+
+{% block date_hierarchy_choices %}
+<select id="date-selector" class="override-date_hierarchy">{% for choice in choices %}
+  <option{% if choice.link %} value="{{ choice.link }}"{% endif %}>{{ choice.title }}</option>
+{% endfor %}</select>
+<button id="date-selected">Go</button>
+{% endblock %}
 `,
 	"admin/admin_views/article/pagination.html": `<p class="paginator override-pagination">
 {{ result_count }} {{ result_count_label }}
@@ -640,18 +650,40 @@ func TestOverrideChangeFormTemplateTags(t *testing.T) {
 }
 
 // Ported from Django: tests/admin_views/test_templatetags.py::AdminTemplateTagsTest.test_override_change_list_template_tags
+//
+// Go: the shared test Article has no date field, so the test declares an
+// Article of its own with the content and date fields of Django's Article.
+// The override of date_hierarchy.html fills the block date_hierarchy_choices,
+// as block names are identifiers in the Go templates.
 func TestOverrideChangeListTemplateTags(t *testing.T) {
-	djangotest.EachDB(t, adminViewsModels(), func(t *testing.T, db *orm.DB) {
+	type Article struct {
+		ID      int64
+		Title   string `orm:"max_length=100"`
+		Content string
+		Date    time.Time
+	}
+	models := []any{auth.App{}, contenttypes.App{}, admin.App{}, djangotest.App("admin_views", &Article{})}
+	djangotest.EachDB(t, models, func(t *testing.T, db *orm.DB) {
 		// admin_list template tags follow the standard search pattern
 		// admin/app_label/model/template.html.
-		// FIXME-PORT: Django also sets date_hierarchy = "date" and asserts
-		// "override-date_hierarchy"; the Go Article has no date field.
-		env := templateTagsEnv(t, db, admin.ModelAdmin{SearchFields: []string{"title"}})
-		mustCreate(t, db, &Article{Title: "Article"})
+		env := newAdminTestEnv(t, db, func(site *admin.AdminSite) {
+			site.SetTemplateSources(
+				templates.MapSource("tests", customAdminTemplates),
+				templates.FSSource("admin", admin.Templates()),
+				templates.MapSource("admin_views", adminViewsTemplates),
+			)
+			admin.Register[Article](site, admin.ModelAdmin{
+				DateHierarchy: "date",
+				SearchFields:  []string{"title", "content"},
+			})
+		})
+		env.client.ForceLogin(createTestUser(t, db, "super", "secret", true, true))
+		mustCreate(t, db, &Article{Title: "Article", Content: "<p>Middle content</p>", Date: time.Date(2008, 3, 18, 11, 54, 58, 0, time.UTC)})
 		resp := env.client.Get(mustReverse(t, env.router, "admin:admin_views_article_changelist"))
 		djangotest.AssertContains(t, resp, "override-actions")
 		djangotest.AssertContains(t, resp, "override-change_list_object_tools")
 		djangotest.AssertContains(t, resp, "override-change_list_results")
+		djangotest.AssertContains(t, resp, "override-date_hierarchy")
 		djangotest.AssertContains(t, resp, "override-pagination")
 		djangotest.AssertContains(t, resp, "override-search_form")
 	})

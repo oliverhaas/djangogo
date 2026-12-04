@@ -50,11 +50,13 @@ func navSidebarEnv(t *testing.T, db *orm.DB, sidebar bool) *adminTestEnv {
 // navSidebarTag is the opening tag of the sidebar.
 const navSidebarTag = `<nav class="sticky" id="nav-sidebar" aria-label="Sidebar">`
 
-// FIXME-PORT: test_sidebar_aria_current_page_missing_without_request_context_processor
-// needs a template engine without the request context processor, and the Go
-// admin always renders with it. test_included_app_list_template_context_fully_set
-// asserts on Django's template debug log, which the Go engine does not write.
-// PlaywrightTests run the sidebar's JavaScript in a browser.
+// The tests of test_nav_sidebar.py without a Go counterpart are listed in
+// django_admin_views_more2_test.go: an AdminSite builds its own template
+// engine with the request context processor (SetTemplateSources), so the
+// sidebar cannot render without it, which
+// test_sidebar_aria_current_page_missing_without_request_context_processor
+// needs; test_included_app_list_template_context_fully_set asserts on DTL's
+// debug log of missing variables; the SeleniumTests run in a browser.
 
 // Ported from Django: tests/admin_views/test_nav_sidebar.py::AdminSidebarTests.test_sidebar_not_on_index
 func TestSidebarNotOnIndex(t *testing.T) {
