@@ -2464,6 +2464,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   of the temporary upload files. The check `files.E001` reports a value that
   is not a directory.
 - The `add` filter adds a duration to a date or a time.
+- A `DurationField` reads PostgreSQL's interval text, such as
+  `1 day -0:00:01`. The date and time model fields read the basic ISO forms
+  `YYYYMMDD` and `HHMMSS` and a time with a UTC offset, as Django's parsers
+  do.
 
 ### Changed
 
@@ -2981,7 +2985,22 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   rows of an inline that the user can only view. The admin now skips the
   validation of those rows, as Django does.
 - The admin search kept the words after an unclosed quote together as one
-  term. It now splits the search text as Django's `smart_split` does.
+  term, and split a word at a letter such as `à` or `Å`, whose UTF-8 bytes
+  include 0xA0 or 0x85. It now splits the search text as Django's
+  `smart_split` does.
+- A negative duration of more than a day, such as -25h03m05s, was written
+  as `-1 01:03:05` by form fields and serializers, which reads back as
+  -22h56m55s. It is now written as `-2 22:56:55`, as Django writes it.
+- The IPv6 validators accepted an address longer than 39 characters, such
+  as an IPv4-mapped address with all its zeros written out. They now reject
+  it, as Django does.
+- `urlize` made a mailto link of words that Django's `EmailValidator`
+  rejects, and did not link a URL whose host starts with a non-ASCII letter,
+  such as `http://öäü.com/`.
+- `striptags` ended a tag at a `>` inside a quoted attribute value and left
+  the rest of the tag in the output. It now removes the whole tag.
+- The `date` filter with `r` formatted a date without a time as midnight
+  UTC. It now uses midnight in the default time zone, as Django does.
 - The admin rejected a changelist filter through the parent link of a
   multi-table child as a disallowed lookup. It is now allowed.
 - The admin delete confirmation did not list the rows of generic relations

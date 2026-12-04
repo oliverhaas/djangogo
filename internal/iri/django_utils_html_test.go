@@ -1,11 +1,11 @@
-package admin
+package iri
 
 import "testing"
 
 // Ported from Django: tests/utils_tests/test_html.py::TestUtilsHtml.test_smart_urlquote
 //
-// Go: smart_urlquote quotes the link of the admin's URL widget, the one place
-// that uses it.
+// Go: SmartURLQuote quotes the link of the admin's URL widget and of the
+// urlize filter.
 func TestSmartURLQuote(t *testing.T) {
 	items := []struct{ value, output string }{
 		// IDN is encoded as percent-encoded ("quoted") UTF-8 (#36013).
@@ -54,8 +54,8 @@ func TestSmartURLQuote(t *testing.T) {
 		{"http://[fd00::1]/", "http://[fd00::1]/"},
 	}
 	for _, item := range items {
-		if got := smartURLQuote(item.value); got != item.output {
-			t.Errorf("smartURLQuote(%q) = %q, want %q", item.value, got, item.output)
+		if got := SmartURLQuote(item.value); got != item.output {
+			t.Errorf("SmartURLQuote(%q) = %q, want %q", item.value, got, item.output)
 		}
 	}
 }
