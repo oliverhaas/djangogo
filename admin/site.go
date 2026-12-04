@@ -681,6 +681,12 @@ func (s *AdminSite) siteName() string {
 	return defaultSiteName
 }
 
+// String returns "AdminSite(name='<Name>')", as Django's AdminSite.__repr__
+// does. A Go site has no subclasses, so the class name is always AdminSite.
+func (s *AdminSite) String() string {
+	return fmt.Sprintf("AdminSite(name='%s')", s.siteName())
+}
+
 // siteTitle returns SiteTitle or the Django default.
 func (s *AdminSite) siteTitle() string {
 	if s.SiteTitle != "" {
