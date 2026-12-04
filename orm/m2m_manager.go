@@ -183,6 +183,12 @@ func newManyCore(db *DB, owner any, name string, wantTarget reflect.Type) manyCo
 
 	if f, ok := ownerModel.ManyToManyField(name); ok && f.Rel != nil && f.Rel.Target != nil && f.Rel.Through != nil {
 		declaring = ownerModel
+		if f.inheritedFrom != nil {
+			// A field of a parent is declared there, so the listeners of
+			// the parent's field hear the children, as Django's receivers
+			// of the shared through model do.
+			declaring = f.inheritedFrom
+		}
 		field = f
 		target = f.Rel.Target
 		sourceFK = f.Rel.SourceField

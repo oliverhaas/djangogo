@@ -370,6 +370,27 @@ func TestM2MSignalsWhenInheritance(t *testing.T) {
 	})
 }
 
+// No Django test exists: a listener of OnM2MChanged on the field of the
+// parent hears a child that inherits the field, as Django's receiver of the
+// shared through model does.
+func TestM2MSignalsParentFieldListenerHearsChild(t *testing.T) {
+	djangotest.EachDB(t, m2msModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		doors := create(t, db, &m2msPart{Name: "Doors"})
+
+		var records []m2msRecord
+		defer orm.OnM2MChanged[m2msCar]("default_parts", m2msCapture(&records))()
+		c4 := create(t, db, &m2msSportsCar{m2msCar: m2msCar{Name: "Bugatti"}, Price: 1000000})
+		if err := orm.Many[m2msPart](db, c4, "default_parts").Set(ctx, []*m2msPart{doors}); err != nil {
+			t.Fatalf("c4.default_parts.Set: %v", err)
+		}
+		djangotest.AssertEqual(t, records, []m2msRecord{
+			{instanceName: "Bugatti", action: orm.M2MPreAdd, reverse: false, modelName: "m2msPart", pks: []int64{doors.ID}},
+			{instanceName: "Bugatti", action: orm.M2MPostAdd, reverse: false, modelName: "m2msPart", pks: []int64{doors.ID}},
+		})
+	})
+}
+
 // Ported from Django: tests/m2m_signals/tests.py::ManyToManySignalsTest.test_m2m_relations_with_self_add_friends
 // Ported from Django: tests/m2m_signals/tests.py::ManyToManySignalsTest.test_m2m_relations_with_self_add_fan
 // Ported from Django: tests/m2m_signals/tests.py::ManyToManySignalsTest.test_m2m_relations_with_self_add_idols
