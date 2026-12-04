@@ -2370,6 +2370,12 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   reverse foreign key, and `Add`, `AddWith`, `Set`, `Create` of a
   many-to-many) return Django's "the current database router prevents this
   relation" error instead of linking the objects.
+- `admin.ModelAdmin.Check`, the admin's own system checks, Django's override
+  of `ModelAdmin.check`. `AdminSite.Check` reports its messages after those of
+  the built-in checks.
+- `files.ScanLines`, a `bufio.SplitFunc` that splits a file into lines with
+  their endings, as iterating over Django's `File` does: `\n`, `\r\n` and a
+  lone `\r` each end a line.
 
 ### Changed
 
@@ -2822,6 +2828,14 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - `orm.Query` on the struct of an abstract base model returns Django's
   "Manager isn't available; X is abstract" error instead of "no model
   registered".
+- `orm.(*QuerySet).RefreshFromDB` accepts the name of a generic foreign key.
+  It drops the cached object and loads no column for it, as Django's
+  `refresh_from_db(fields=[...])` does. Before, it failed with a field error.
+- The view decorators of `httpcache`, `views` and `middleware` return a
+  handler with `Unwrap() http.Handler`, as `functools.wraps` keeps the view of
+  a Django decorator. `urls.ResolverMatch.FuncPath` now names the decorated
+  view instead of the wrapper, and `csrf.Exempt` and `LoginNotRequired` marks
+  under a decorator are found.
 
 ### Fixed
 
