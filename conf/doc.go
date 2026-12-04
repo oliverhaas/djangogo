@@ -97,6 +97,24 @@
 // Get describes how a variable name is derived from a field name and which
 // field types the environment can set. Namespaces lists the registered names.
 //
+// # Overrides in tests
+//
+// Override makes a changed copy of the active settings the active ones for a
+// test and returns the function that restores them (Django's
+// override_settings):
+//
+//	restore, err := conf.Override(ctx, func(s *conf.Settings) {
+//		s.SessionCookieName = "test"
+//	})
+//	if err != nil {
+//		t.Fatal(err)
+//	}
+//	t.Cleanup(func() { _ = restore() })
+//
+// It sends SettingChanged for every setting it changes, as the override
+// starts and as it ends, so code that keeps a value derived from a setting
+// follows it.
+//
 // # Validation
 //
 // Check reports what the project cannot run with, an empty SecretKey. Validate
