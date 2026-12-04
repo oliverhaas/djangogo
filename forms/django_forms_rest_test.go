@@ -932,6 +932,8 @@ func TestFormsUtilsPrettyName(t *testing.T) {
 // No Go counterpart: tests/forms_tests/tests/test_utils.py::FormsUtilsTestCase.test_error_dict_is_dict: Python dict subclassing.
 // No Go counterpart: tests/forms_tests/tests/test_utils.py::FormsUtilsTestCase.test_get_context_must_be_implemented: an abstract Python mixin method.
 // No Go counterpart: tests/forms_tests/tests/test_utils.py::FormsUtilsTestCase.test_template_name_must_be_implemented: an abstract Python mixin method.
+// No Go counterpart: tests/forms_tests/tests/test_utils.py::FormsUtilsTestCase.test_field_mixin_as_hidden_must_be_implemented: an abstract Python mixin method; a Go interface requires the method at compile time.
+// No Go counterpart: tests/forms_tests/tests/test_utils.py::FormsUtilsTestCase.test_field_mixin_as_widget_must_be_implemented: see test_field_mixin_as_hidden_must_be_implemented.
 
 // --- tests/forms_tests/tests/test_validators.py ---
 
