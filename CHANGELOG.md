@@ -2420,6 +2420,13 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `CollectResult.PostProcessed` with ", N post-processed" in the summary.
 - `templates.SetStaticURLFunc`, `StaticURL` and `StaticURLFunc` let
   `{% static %}` resolve names through a storage.
+- Form media can hold scripts and stylesheets with tag attributes, such as
+  `integrity`: `forms.NewScript`, `NewMediaAsset` and `NewMediaAssets`, as
+  Django's `Script` and `MediaAsset`.
+- `forms.RegexField.Regex` and `SetRegex`, `forms.ErrorList.WithErrorClass`,
+  and JSON encoding of `ErrorList` and `ErrorDict`.
+- `validators.URLValidatorMaxLength` accepts URLs longer than 2048
+  characters.
 
 ### Changed
 
@@ -2899,6 +2906,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - `{% static %}` fails the render when the storage cannot resolve the name,
   for example a name that a strict manifest lacks, as Django raises
   `ValueError`.
+- Form widgets no longer escape a `forms.SafeHTML` attribute value or
+  `Textarea` value a second time.
+- The "invalid" message of `forms.DecimalField` for NaN and infinity gets the
+  value as its `value` parameter.
 
 ### Fixed
 

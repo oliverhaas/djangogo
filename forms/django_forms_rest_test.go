@@ -133,7 +133,7 @@ func TestChoiceFieldCallableMayEvaluateToDifferentValues(t *testing.T) {
 // converted to form choices.
 func TestChoiceFieldEnumeration(t *testing.T) {
 	firstNames := orm.NewEnum(orm.Member("JOHN", "J", "John"), orm.Member("PAUL", "P", "Paul"))
-	var choices []forms.Choice
+	choices := make([]forms.Choice, 0, len(firstNames.Choices()))
 	for _, c := range firstNames.Choices() {
 		choices = append(choices, forms.Choice{Value: c.Value, Label: c.Label})
 	}
