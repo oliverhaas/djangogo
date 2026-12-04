@@ -2512,6 +2512,35 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `sessions.BaseRecord` in a model and pass it to `sessions.NewModelDBStore`
   with a function that fills the extra columns, Django's
   `AbstractBaseSession`, `get_model_class` and `create_model_instance`.
+- `orm.DB.AddExecuteWrapper` wraps every statement of a database: a wrapper
+  sees the SQL and the parameters and can change, run or block the
+  statement, Django's `connection.execute_wrapper`. `DB.ExecMany` runs a
+  statement once per parameter set, Django's `executemany`.
+- `orm.TruncateName`, `orm.NamesDigest` and `orm.MaxNameLength`, Django's
+  `truncate_name` and `names_digest`. The migrations naming helpers use them.
+- On PostgreSQL, `BulkCreate` sends the rows of plain values as one array per
+  column, `INSERT ... SELECT * FROM UNNEST(...)`, with one parameter per
+  column however many rows it inserts. Columns of JSON, binary, interval,
+  inet or custom `db_type`, expressions and database defaults still use a
+  `VALUES` list.
+- `orm.DB.ConstraintChecksDisabled` turns the foreign key checks of SQLite
+  off around a function, Django's `constraint_checks_disabled`. `DB.Tx` and
+  `DB.Conn` give code that works on the connection the transaction or
+  connection of the context.
+- `orm.LabelPreparer` lets a model prepare the labels of many rows with one
+  query, and `contenttypes.GetForIDs` reads many content types at once.
+- The migration writer writes an operation type of your own package as a
+  struct literal of its exported fields, with the import of its package.
+- `Application.Autodetector` replaces the autodetector of `makemigrations`
+  and `migrate` (`migrations.ChangeDetector`), Django's `Command.autodetector`.
+- `migrate` keeps the content type of a renamed model: it puts a
+  `contenttypes.RenameContentType` after every `RenameModel` of the plan, so
+  the id and the permissions of the content type stay, as Django's
+  `inject_rename_contenttypes_operations` does.
+- A custom value type reports itself as deprecated or removed with
+  `checks.DeprecatedField` or `checks.RemovedField`: `check` then reports
+  its fields as `fields.WXXX` or `fields.EXXX`, Django's
+  `system_check_deprecated_details` and `system_check_removed_details`.
 
 ### Changed
 
@@ -3042,6 +3071,16 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - **BREAKING**: `sessions.Record` embeds `sessions.BaseRecord`. Field access
   is unchanged, but a composite literal that names the fields must be
   written as `sessions.Record{BaseRecord: sessions.BaseRecord{...}}`.
+- `migrations.WithSchemaEditor` inside an `Atomic` block of the same
+  database joins its transaction in a savepoint. On SQLite it returns
+  `ErrForeignKeyChecksEnabled` there unless `ConstraintChecksDisabled`
+  turned the checks off before the block.
+- The permission options of the user and group forms and admin pages read
+  all their content types with one query.
+- `migrations.FieldState.RelThroughFields` records the `through_fields` of a
+  many-to-many field for the optimizer and the migration writer.
+- Migration files group the imports of other modules after the standard
+  library imports.
 
 ### Fixed
 
