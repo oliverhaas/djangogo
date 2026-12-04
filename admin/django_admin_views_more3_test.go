@@ -461,7 +461,7 @@ type CondArticle struct {
 }
 
 // condArticleEnv registers CondArticle and Section and logs in a staff user
-// who may add articles, Django's adduser.
+// with the add permission for articles, Django's adduser.
 func condArticleEnv(t *testing.T, db *orm.DB) (*adminTestEnv, *auth.User) {
 	t.Helper()
 	env := newAdminTestEnv(t, db, func(site *admin.AdminSite) {

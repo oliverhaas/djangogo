@@ -58,7 +58,7 @@ type Grommet struct {
 
 // Whatsit stands in for tests/admin_views/models.py::Whatsit.
 type Whatsit struct {
-	Index int64             `orm:"pk"`
+	Index int64             `orm:"pk;type=int"`
 	Owner orm.FK[Collector] `orm:"on_delete=cascade"`
 	Name  string            `orm:"max_length=100"`
 }
@@ -501,6 +501,21 @@ func TestSortableBy(t *testing.T) {
 			})
 		})
 		env.client.ForceLogin(createTestUser(t, db, "super", "secret", true, true))
+		// The rows of AdminViewBasicTestCase.setUpTestData that the
+		// changelists show: without a row, a changelist has no header.
+		for _, a := range []*MethodArticle{
+			{Title: "Article 1", Content: "<p>Middle content</p>", Date: time.Date(2008, 3, 18, 11, 54, 58, 0, time.UTC)},
+			{Title: "Article 2", Content: "<p>Oldest content</p>", Date: time.Date(2000, 3, 18, 11, 54, 58, 0, time.UTC)},
+			{Content: "<p>Newest content</p>", Date: time.Date(2009, 3, 18, 11, 54, 58, 0, time.UTC)},
+		} {
+			mustCreate(t, db, a)
+		}
+		mustCreate(t, db, &Actor{Name: "Palin", Age: 27})
+		b1 := mustCreate(t, db, &ROBook{Name: "Book 1"})
+		chap := &ROChapter{Title: "Chapter 1", Content: "[ insert contents here ]"}
+		chap.Book.SetPK(b1.ID)
+		mustCreate(t, db, chap)
+		mustCreate(t, db, &Color{Value: "Red", Warm: true})
 
 		t.Run("test_sortable_by_columns_subset", func(t *testing.T) {
 			resp := env.client.Get(mustReverse(t, env.router, "admin6:admin_views_methodarticle_changelist"))

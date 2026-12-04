@@ -1097,7 +1097,7 @@ func TestAutocompleteSerializeResult(t *testing.T) {
 		if err != nil {
 			t.Fatalf("questions: %v", err)
 		}
-		results := []any{}
+		results := make([]any, 0, len(questions))
 		for _, q := range questions {
 			results = append(results, map[string]any{
 				"id": strconv.FormatInt(q.ID, 10), "text": q.Question, "posted": q.Posted.String(),

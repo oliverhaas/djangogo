@@ -298,7 +298,9 @@ func TestRelationSpanningFilters(t *testing.T) {
 		if err != nil {
 			t.Fatalf("promos: %v", err)
 		}
-		var chapIDs, chapTitles, bookIDs, bookNames, promoIDs, promoNames []any
+		chapIDs, chapTitles := make([]any, 0, len(chapters)), make([]any, 0, len(chapters))
+		bookIDs, bookNames := make([]any, 0, len(books)), make([]any, 0, len(books))
+		promoIDs, promoNames := make([]any, 0, len(promos)), make([]any, 0, len(promos))
 		for _, c := range chapters {
 			chapIDs = append(chapIDs, c.ID)
 			chapTitles = append(chapTitles, c.Title)

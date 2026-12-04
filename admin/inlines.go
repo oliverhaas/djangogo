@@ -679,9 +679,15 @@ func (s *AdminSite) inlineFormSets(r *http.Request, e *entry, parent, obj any, d
 		}
 		fs := ifs.formSet()
 		fs.SetContext(r.Context())
-		for _, form := range fs.Forms() {
+		for i, form := range fs.Forms() {
 			if err := s.loadSelectedChoices(r, in.entry, form); err != nil {
 				return nil, err
+			}
+			if ifs.viewOnly(i) {
+				// The submission leaves out the data of a form the user
+				// can only view, so Django's _create_formsets bypasses its
+				// validation.
+				form.SkipValidation()
 			}
 		}
 		if err := fs.Err(); err != nil {
@@ -768,11 +774,8 @@ func (ifs *inlineFormSet) guardForm(form *forms.Form, i int) {
 	if !fs.IsBound() || i < 0 {
 		return
 	}
-	var guard bool
-	if i < fs.InitialFormCount() {
-		deleted := ifs.hasDelete && fs.Data().Has(fs.AddPrefix(i)+"-"+forms.DeletionFieldName)
-		guard = !ifs.hasChange && !deleted
-	} else {
+	guard := ifs.viewOnly(i)
+	if i >= fs.InitialFormCount() {
 		guard = !ifs.hasAdd
 	}
 	if !guard {
@@ -783,6 +786,17 @@ func (ifs *inlineFormSet) guardForm(form *forms.Form, i int) {
 			fd.Base().Disabled = true
 		}
 	}
+}
+
+// viewOnly reports whether the submitted form i is an existing row that the
+// user can only view: without the change permission, unless the user
+// deletes it.
+func (ifs *inlineFormSet) viewOnly(i int) bool {
+	fs := ifs.formSet()
+	if !fs.IsBound() || ifs.hasChange || i < 0 || i >= fs.InitialFormCount() {
+		return false
+	}
+	return !ifs.hasDelete || !fs.Data().Has(fs.AddPrefix(i)+"-"+forms.DeletionFieldName)
 }
 
 // protectedDeleteError returns the error of a form marked for deletion whose

@@ -2440,6 +2440,21 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   options of a command, and the app labels for `dumpdata`, `sqlmigrate` and
   `sqlsequencereset`. A command offers values for its arguments with
   `manage.ArgumentCompleter`.
+- Admin hooks for Django's `ModelAdmin` and `AdminSite` overrides:
+  `ModelAdmin.GetSearchResults` (`get_search_results`, also used by the
+  autocomplete view), `ModelAdmin.GetSortableBy`,
+  `ModelAdmin.ActionForm` with `admin.NewActionForm` (the form is in the
+  changelist context as `action_form`), `ModelAdmin.ChangePasswordForm`,
+  `AdminSite.GetURLs`, `AdminSite.AppList`,
+  `AdminSite.SerializeAutocompleteResult`, `AdminSite.GetAction` and
+  `AdminSite.Actions`.
+- `ModelAdmin.ReadonlyFields` can name a reverse one-to-one relation, shown
+  as a link to the related row, and `ListDisplay` can name a generic
+  foreign key.
+- The admin add, change and password pages read `form_url` from the route
+  arguments, which an include passes with `urls.IncludeOptions.Kwargs`.
+- `forms.Form.SkipValidation` makes a bound form valid without validating
+  it.
 
 ### Changed
 
@@ -2935,6 +2950,16 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 
 ### Fixed
 
+- Saving an admin change page failed with "This field is required." on the
+  rows of an inline that the user can only view. The admin now skips the
+  validation of those rows, as Django does.
+- The admin search kept the words after an unclosed quote together as one
+  term. It now splits the search text as Django's `smart_split` does.
+- The admin rejected a changelist filter through the parent link of a
+  multi-table child as a disallowed lookup. It is now allowed.
+- The admin delete confirmation did not list the rows of generic relations
+  that the delete removes. `orm.CollectDelete` now follows generic
+  relations.
 - A migration with an infinite or NaN float default was written as invalid
   Go, and a NaN default made `makemigrations` detect a change on every run.
 - `CreateModel` of a model whose primary key is a relation could come before

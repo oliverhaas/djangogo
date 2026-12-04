@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"slices"
 	"strings"
@@ -331,6 +332,16 @@ func (f *Form) replaceNonFieldErrors(err *ValidationError) {
 		return
 	}
 	f.errors.add(NonFieldErrors, "", "", []*ValidationError{err})
+}
+
+// SkipValidation makes a bound form valid without validating it: it gets no
+// errors, and its cleaned data is a copy of Initial. Django's admin does this
+// for an inline form that the user can only view, whose data the submission
+// leaves out, by setting form._errors and form.cleaned_data.
+func (f *Form) SkipValidation() {
+	f.errors = newErrorDict()
+	f.cleaned = make(map[string]any, len(f.Initial))
+	maps.Copy(f.cleaned, f.Initial)
 }
 
 // CleanedData returns the validated values by field name. It is nil until the

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/oliverhaas/djangogo/admin"
@@ -804,16 +805,20 @@ func TestMediaFromActionsForm(t *testing.T) {
 		env.client.ForceLogin(createTestUser(t, db, "super", "secret", true, true))
 		resp := env.client.Get(mustReverse(t, env.router, "admin:admin_views_actsubscriber_changelist"))
 		mediaPath := "path/to/media.js"
-		actionForm, ok := ctxVal(t, resp, "action_form").(*forms.Form)
+		actionForm, ok := forms.FormOf(ctxVal(t, resp, "action_form"))
 		if !ok {
 			t.Fatalf("action_form is %T, want *forms.Form", ctxVal(t, resp, "action_form"))
 		}
 		djangotest.AssertIn(t, mediaPath, actionForm.ExtraMedia.JS())
-		media, ok := ctxVal(t, resp, "media").(forms.Media)
+		// Go: the context holds the media as forms.TemplateMedia, whose "js"
+		// entry is the rendered script tags.
+		media, ok := ctxVal(t, resp, "media").(forms.TemplateMedia)
 		if !ok {
-			t.Fatalf("media is %T, want forms.Media", ctxVal(t, resp, "media"))
+			t.Fatalf("media is %T, want forms.TemplateMedia", ctxVal(t, resp, "media"))
 		}
-		djangotest.AssertIn(t, mediaPath, media.JS())
+		if js := fmt.Sprint(media["js"]); !strings.Contains(js, mediaPath) {
+			t.Errorf("media js = %q, want it to load %s", js, mediaPath)
+		}
 		djangotest.AssertContains(t, resp, mediaPath)
 	})
 }

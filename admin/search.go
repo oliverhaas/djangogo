@@ -4,10 +4,10 @@ import (
 	"encoding/json"
 	"math"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/oliverhaas/djangogo/orm"
 )
@@ -309,52 +309,17 @@ func formatAny(v any) string {
 	}
 }
 
-// smartSplit splits text on whitespace while keeping single- and double-quoted
-// substrings intact (handling backslash escapes), porting Django's
-// django.utils.text.smart_split.
-func smartSplit(text string) []string {
-	var out []string
-	var cur strings.Builder
-	var quote byte
-	escaped := false
+// smartSplitRe is Django's smart_split_re: a run of text with quoted parts,
+// where a quote that does not close ends the quoted part, or else any run
+// without whitespace.
+var smartSplitRe = regexp.MustCompile(`(?:[^\s'"]*(?:(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')[^\s'"]*)+)|\S+`)
 
-	for i := 0; i < len(text); i++ {
-		ch := text[i]
-		if escaped {
-			cur.WriteByte(ch)
-			escaped = false
-			continue
-		}
-		if ch == '\\' && quote != 0 {
-			cur.WriteByte(ch)
-			escaped = true
-			continue
-		}
-		if quote != 0 {
-			cur.WriteByte(ch)
-			if ch == quote {
-				quote = 0
-			}
-			continue
-		}
-		if ch == '"' || ch == '\'' {
-			quote = ch
-			cur.WriteByte(ch)
-			continue
-		}
-		if unicode.IsSpace(rune(ch)) {
-			if cur.Len() > 0 {
-				out = append(out, cur.String())
-				cur.Reset()
-			}
-			continue
-		}
-		cur.WriteByte(ch)
-	}
-	if cur.Len() > 0 {
-		out = append(out, cur.String())
-	}
-	return out
+// smartSplit splits text on whitespace while keeping single- and double-quoted
+// substrings intact (handling backslash escapes), Django's
+// django.utils.text.smart_split. A quote that does not close starts a bit of
+// its own, so 'John O'Hara' splits into 'John O'Hara and '.
+func smartSplit(text string) []string {
+	return smartSplitRe.FindAllString(text, -1)
 }
 
 // unescapeStringLiteral strips outer matching quotes from s and unescapes

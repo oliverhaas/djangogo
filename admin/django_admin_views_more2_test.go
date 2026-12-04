@@ -159,6 +159,16 @@ func TestBasicAddEditPOST(t *testing.T) {
 func TestIncorrectLookupParameters(t *testing.T) {
 	djangotest.EachDB(t, moreViews2Models(), func(t *testing.T, db *orm.DB) {
 		env := moreViews2Env(t, db)
+		// The colors of AdminViewBasicTestCase.setUpTestData: with fewer
+		// than two, the color filter has no output and ignores its value.
+		for _, c := range []*Color{
+			{Value: "Red", Warm: true},
+			{Value: "Orange", Warm: true},
+			{Value: "Blue"},
+			{Value: "Green"},
+		} {
+			mustCreate(t, db, c)
+		}
 		changelistURL := mustReverse(t, env.router, "admin:admin_views_thing_changelist")
 		for _, query := range []url.Values{
 			{"notarealfield": {"5"}},
@@ -261,8 +271,9 @@ func TestAppIndexContextReordered(t *testing.T) {
 		if !ok || len(appList) == 0 {
 			t.Fatalf("app_list = %#v, want a non-empty list", ctxVal(t, resp, "app_list"))
 		}
-		var names []string
-		for _, m := range appList[0]["models"].([]map[string]any) {
+		models := appList[0]["models"].([]map[string]any)
+		names := make([]string, 0, len(models))
+		for _, m := range models {
 			names = append(names, m["name"].(string))
 		}
 		want := slices.Clone(names)
@@ -351,7 +362,7 @@ func TestShortcutViewOnlyAvailableToStaff(t *testing.T) {
 		resp = env.client.Get(shortcutURL)
 		// Can't use AssertRedirects() because the target is absolute.
 		djangotest.AssertStatus(t, resp, http.StatusFound)
-		// Domain may depend on contrib.sites tests also run
+		// The domain depends on whether the contrib.sites tests also run.
 		if !regexp.MustCompile(`http://(testserver|example.com)/dummy/foo/`).MatchString(resp.URL()) {
 			t.Errorf("redirect URL = %q, want http://(testserver|example.com)/dummy/foo/", resp.URL())
 		}
