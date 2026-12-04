@@ -3,6 +3,7 @@ package orm_test
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,12 +18,19 @@ type bkReporter struct {
 	LastName  string `orm:"max_length=30"`
 }
 
-// bkArticle is Django's backends.Article without its proxy relation.
+// bkReporterProxy is Django's backends.ReporterProxy.
+type bkReporterProxy struct{ bkReporter }
+
+// Meta makes bkReporterProxy a proxy of bkReporter.
+func (bkReporterProxy) Meta() orm.Meta { return orm.Meta{Proxy: true} }
+
+// bkArticle is Django's backends.Article.
 type bkArticle struct {
-	ID       int64
-	Headline string             `orm:"max_length=100"`
-	PubDate  time.Time          `orm:"type=date"`
-	Reporter orm.FK[bkReporter] `orm:"on_delete=cascade"`
+	ID            int64
+	Headline      string                  `orm:"max_length=100"`
+	PubDate       time.Time               `orm:"type=date"`
+	Reporter      orm.FK[bkReporter]      `orm:"on_delete=cascade"`
+	ReporterProxy orm.FK[bkReporterProxy] `orm:"null;on_delete=set_null;related_name=reporter_proxy"`
 }
 
 // bkSQLKeywordsModel is Django's backends.SQLKeywordsModel.
@@ -59,7 +67,7 @@ type bkBook struct {
 // bkModels returns the models of Django's backends test app.
 func bkModels() []any {
 	return []any{djangotest.App("backends",
-		&bkReporter{}, &bkArticle{}, &bkSQLKeywordsModel{}, &bkPost{}, &bkAuthor{}, &bkBook{},
+		&bkReporter{}, &bkReporterProxy{}, &bkArticle{}, &bkSQLKeywordsModel{}, &bkPost{}, &bkAuthor{}, &bkBook{},
 	)}
 }
 
@@ -379,9 +387,8 @@ func TestBackendsPostgreSQLSQLFlush(t *testing.T) {
 		[]string{`TRUNCATE "backends_person", "backends_tag";`})
 }
 
-// No Go counterpart: PostgreSQLOperationsTests.test_sql_flush_allow_cascade
-// and test_sql_flush_sequences_allow_cascade. SQLFlush has no allow_cascade,
-// which only Django's test framework uses.
+// No Go counterpart: tests/backends/postgresql/test_operations.py::PostgreSQLOperationsTests.test_sql_flush_allow_cascade: SQLFlush has no allow_cascade, which only Django's test framework uses.
+// No Go counterpart: tests/backends/postgresql/test_operations.py::PostgreSQLOperationsTests.test_sql_flush_sequences_allow_cascade: SQLFlush has no allow_cascade, which only Django's test framework uses.
 
 // Ported from Django: tests/backends/postgresql/test_operations.py::PostgreSQLOperationsTests.test_sql_flush_sequences
 func TestBackendsPostgreSQLSQLFlushSequences(t *testing.T) {
@@ -399,8 +406,8 @@ func TestBackendsSQLiteSQLFlush(t *testing.T) {
 	})
 }
 
-// No Go counterpart: SQLiteOperationsTests.test_sql_flush_allow_cascade and
-// test_sql_flush_sequences_allow_cascade. SQLFlush has no allow_cascade.
+// No Go counterpart: tests/backends/sqlite/test_operations.py::SQLiteOperationsTests.test_sql_flush_allow_cascade: SQLFlush has no allow_cascade, which only Django's test framework uses.
+// No Go counterpart: tests/backends/sqlite/test_operations.py::SQLiteOperationsTests.test_sql_flush_sequences_allow_cascade: SQLFlush has no allow_cascade, which only Django's test framework uses.
 
 // Ported from Django: tests/backends/sqlite/test_operations.py::SQLiteOperationsTests.test_sql_flush_sequences
 func TestBackendsSQLiteSQLFlushSequences(t *testing.T) {
@@ -411,3 +418,392 @@ func TestBackendsSQLiteSQLFlushSequences(t *testing.T) {
 		`UPDATE "sqlite_sequence" SET "seq" = 0 WHERE "name" IN ('backends_person', 'backends_tag');`,
 	})
 }
+
+// bkQueryRow runs query with args on db and scans its first row into dest.
+func bkQueryRow(t *testing.T, db *orm.DB, query string, args []any, dest ...any) {
+	t.Helper()
+	rows, err := db.QueryRows(context.Background(), query, args...)
+	if err != nil {
+		t.Fatalf("%s: %v", query, err)
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		t.Fatalf("%s: no row: %v", query, rows.Err())
+	}
+	if err := rows.Scan(dest...); err != nil {
+		t.Fatalf("%s: scan: %v", query, err)
+	}
+}
+
+// bkSchoolClass is Django's backends.SchoolClass without its manager, which
+// the ported tests do not use.
+type bkSchoolClass struct {
+	ID          int64
+	Year        int    `orm:"type=positive_int"`
+	Day         string `orm:"max_length=9;blank"`
+	LastUpdated time.Time
+}
+
+// Meta sets the table name of Django's backends.SchoolClass.
+func (bkSchoolClass) Meta() orm.Meta { return orm.Meta{Table: "backends_schoolclass"} }
+
+// bkSchoolClassModels returns the models of Django's DateQuotingTest.
+func bkSchoolClassModels() []any {
+	return []any{djangotest.App("backends", &bkSchoolClass{})}
+}
+
+// Ported from Django: tests/backends/tests.py::DateQuotingTest.test_django_date_trunc
+func TestBackendsDateQuotingDjangoDateTrunc(t *testing.T) {
+	djangotest.EachDB(t, bkSchoolClassModels(), func(t *testing.T, db *orm.DB) {
+		create(t, db, &bkSchoolClass{Year: 2009, LastUpdated: day(2010, 2, 20)})
+		years, err := orm.Query[bkSchoolClass](db).Dates(context.Background(), "last_updated", "year", "ASC")
+		if err != nil {
+			t.Fatalf("Dates: %v", err)
+		}
+		djangotest.AssertEqual(t, years, []orm.Date{orm.NewDate(2010, time.January, 1)})
+	})
+}
+
+// Ported from Django: tests/backends/tests.py::DateQuotingTest.test_django_date_extract
+func TestBackendsDateQuotingDjangoDateExtract(t *testing.T) {
+	djangotest.EachDB(t, bkSchoolClassModels(), func(t *testing.T, db *orm.DB) {
+		create(t, db, &bkSchoolClass{Year: 2009, LastUpdated: day(2010, 2, 20)})
+		djangotest.AssertEqual(t, mustCount(t, orm.Query[bkSchoolClass](db).Filter("last_updated__day", 20)), int64(1))
+	})
+}
+
+// No Go counterpart: tests/backends/tests.py::LastExecutedQueryTest.test_last_executed_query_without_previous_query: database/sql sends the SQL and its arguments apart, so Go has no last_executed_query.
+// No Go counterpart: tests/backends/tests.py::LastExecutedQueryTest.test_query_encoding: database/sql sends the SQL and its arguments apart, so Go has no last_executed_query.
+// No Go counterpart: tests/backends/tests.py::LastExecutedQueryTest.test_last_executed_query: database/sql sends the SQL and its arguments apart, so Go has no last_executed_query.
+// No Go counterpart: tests/backends/tests.py::LastExecutedQueryTest.test_last_executed_query_dict: database/sql sends the SQL and its arguments apart, so Go has no last_executed_query.
+// No Go counterpart: tests/backends/tests.py::LastExecutedQueryTest.test_last_executed_query_dict_overlap_keys: database/sql sends the SQL and its arguments apart, so Go has no last_executed_query.
+// No Go counterpart: tests/backends/tests.py::LastExecutedQueryTest.test_last_executed_query_with_duplicate_params: database/sql sends the SQL and its arguments apart, so Go has no last_executed_query.
+
+// Ported from Django: tests/backends/tests.py::LastExecutedQueryTest.test_debug_sql
+// Go: CaptureQueries stands in for connection.queries, which needs no DEBUG.
+func TestBackendsLastExecutedQueryDebugSQL(t *testing.T) {
+	djangotest.EachDB(t, bkModels(), func(t *testing.T, db *orm.DB) {
+		qc := djangotest.CaptureQueries(db)
+		mustAll(t, orm.Query[bkReporter](db).Filter("first_name", "test"))
+		qc.Stop()
+		queries := qc.Queries()
+		if len(queries) == 0 {
+			t.Fatal("no query captured")
+		}
+		reporter, ok := db.Registry().ModelOf(bkReporter{})
+		if !ok {
+			t.Fatal("bkReporter not registered")
+		}
+		sql := strings.ToLower(queries[len(queries)-1].SQL)
+		if !strings.Contains(sql, "select") || !strings.Contains(sql, reporter.Table()) {
+			t.Errorf("last query %q, want a select of %s", sql, reporter.Table())
+		}
+	})
+}
+
+// bkSquare is Django's backends.Square.
+type bkSquare struct {
+	ID     int64
+	Root   int
+	Square int `orm:"type=positive_int;db_default=9"`
+}
+
+// Meta sets the table name of Django's backends.Square.
+func (bkSquare) Meta() orm.Meta { return orm.Meta{Table: "backends_square"} }
+
+// bkSquareModels returns the models of the tests of Django's backends.Square.
+func bkSquareModels() []any {
+	return []any{djangotest.App("backends", &bkSquare{})}
+}
+
+// Ported from Django: tests/backends/tests.py::ParameterHandlingTest.test_bad_parameter_count
+// Go: database/sql has no executemany, so Exec runs the statement once. The
+// SQLite driver ignores extra arguments, so only PostgreSQL checks too many.
+func TestBackendsBadParameterCount(t *testing.T) {
+	djangotest.EachDB(t, bkSquareModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		query := `INSERT INTO "backends_square" ("root", "square") VALUES (?, ?)`
+		if db.Dialect().Name() == "postgres" {
+			if _, err := db.Exec(ctx, query, 1, 2, 3); err == nil {
+				t.Error("Exec of two parameters with three arguments succeeded")
+			}
+		}
+		if _, err := db.Exec(ctx, query, 1); err == nil {
+			t.Error("Exec of two parameters with one argument succeeded")
+		}
+	})
+}
+
+// VeryLongModelNameZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ is Django's
+// backends model of the same name. It keeps Django's model name, since the
+// columns of its join table are named after it. Go does not shorten long
+// names, so the model sets the table names that Django's truncate_name gives
+// on PostgreSQL.
+type VeryLongModelNameZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ struct {
+	PrimaryKeyIsQuiteLong int64             `orm:"pk;column=primary_key_is_quite_long_zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"`
+	CharfieldIsQuiteLong  string            `orm:"max_length=100;column=charfield_is_quite_long_zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"`
+	M2MAlsoQuiteLong      orm.M2M[bkPerson] `orm:"blank;db_table=backends_verylongmodelnamezzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzf2e9"`
+}
+
+// Meta sets the table name that Django's truncate_name gives on PostgreSQL.
+func (VeryLongModelNameZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ) Meta() orm.Meta {
+	return orm.Meta{Table: "backends_verylongmodelnamezzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzza71e"}
+}
+
+// bkLongNameModels returns the models of Django's LongNameTest.
+func bkLongNameModels() []any {
+	return []any{djangotest.App("backends", &bkPerson{}, &VeryLongModelNameZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ{})}
+}
+
+// Ported from Django: tests/backends/tests.py::LongNameTest.test_sequence_name_length_limits_create
+// Go: the model names its tables, see its doc.
+func TestBackendsSequenceNameLengthLimitsCreate(t *testing.T) {
+	djangotest.EachDB(t, bkLongNameModels(), func(t *testing.T, db *orm.DB) {
+		create(t, db, &VeryLongModelNameZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ{})
+	})
+}
+
+// Ported from Django: tests/backends/tests.py::LongNameTest.test_sequence_name_length_limits_m2m
+// Go: the model names its tables, see its doc.
+func TestBackendsSequenceNameLengthLimitsM2M(t *testing.T) {
+	djangotest.EachDB(t, bkLongNameModels(), func(t *testing.T, db *orm.DB) {
+		obj := create(t, db, &VeryLongModelNameZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ{})
+		relObj := create(t, db, &bkPerson{FirstName: "Django", LastName: "Reinhardt"})
+		if err := orm.Many[bkPerson](db, obj, "M2MAlsoQuiteLong").Add(context.Background(), relObj); err != nil {
+			t.Fatalf("Add: %v", err)
+		}
+	})
+}
+
+// Ported from Django: tests/backends/tests.py::LongNameTest.test_sequence_name_length_limits_flush
+// Go: the model names its tables, see its doc.
+func TestBackendsSequenceNameLengthLimitsFlush(t *testing.T) {
+	djangotest.EachDB(t, bkLongNameModels(), func(t *testing.T, db *orm.DB) {
+		m, ok := db.Registry().ModelOf(VeryLongModelNameZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ{})
+		if !ok {
+			t.Fatal("VeryLongModelNameZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ not registered")
+		}
+		tables := []string{m.Table()}
+		for _, f := range m.ManyToMany() {
+			tables = append(tables, f.Rel.Through.Table())
+		}
+		err := db.Atomic(context.Background(), func(ctx context.Context) error {
+			return orm.Flush(ctx, db, tables...)
+		})
+		if err != nil {
+			t.Fatalf("Flush: %v", err)
+		}
+	})
+}
+
+// No Go counterpart: tests/backends/tests.py::ConnectionCreatedSignalTest.test_signal: database/sql opens the connections of its pool without a signal.
+
+// Ported from Django: tests/backends/tests.py::EscapingChecks.test_paramless_no_escaping
+// Go: a "?" inside quotes is no parameter either.
+func TestBackendsParamlessNoEscaping(t *testing.T) {
+	djangotest.EachDB(t, nil, func(t *testing.T, db *orm.DB) {
+		var got string
+		bkQueryRow(t, db, "SELECT '%s'", nil, &got)
+		djangotest.AssertEqual(t, got, "%s")
+		bkQueryRow(t, db, "SELECT '?'", nil, &got)
+		djangotest.AssertEqual(t, got, "?")
+	})
+}
+
+// Ported from Django: tests/backends/tests.py::EscapingChecks.test_parameter_escaping
+// Go: the parameter is "?", so "%" needs no escape. The cast gives the
+// parameter a type, which PostgreSQL needs to prepare the statement.
+func TestBackendsParameterEscaping(t *testing.T) {
+	djangotest.EachDB(t, nil, func(t *testing.T, db *orm.DB) {
+		var percent, param string
+		bkQueryRow(t, db, "SELECT '%', CAST(? AS TEXT)", []any{"%d"}, &percent, &param)
+		djangotest.AssertEqual(t, [2]string{percent, param}, [2]string{"%", "%d"})
+	})
+}
+
+// No Go counterpart: tests/backends/tests.py::EscapingChecksDebug.test_paramless_no_escaping: DEBUG adds no cursor wrapper in Go, so EscapingChecks covers it.
+// No Go counterpart: tests/backends/tests.py::EscapingChecksDebug.test_parameter_escaping: DEBUG adds no cursor wrapper in Go, so EscapingChecks covers it.
+
+// No Go counterpart: tests/backends/tests.py::BackendTestCase.test_cursor_executemany: database/sql has no executemany.
+// No Go counterpart: tests/backends/tests.py::BackendTestCase.test_cursor_executemany_with_empty_params_list: database/sql has no executemany.
+// No Go counterpart: tests/backends/tests.py::BackendTestCase.test_cursor_executemany_with_iterator: database/sql has no executemany.
+// No Go counterpart: tests/backends/tests.py::BackendTestCase.test_cursor_execute_with_pyformat: database/sql has no pyformat parameters.
+// No Go counterpart: tests/backends/tests.py::BackendTestCase.test_cursor_executemany_with_pyformat: database/sql has no executemany or pyformat parameters.
+// No Go counterpart: tests/backends/tests.py::BackendTestCase.test_cursor_executemany_with_pyformat_iterator: database/sql has no executemany or pyformat parameters.
+
+// Ported from Django: tests/backends/tests.py::BackendTestCase.test_unicode_fetches
+// Go: database/sql reads the rows one by one, so Next and Scan stand in for
+// fetchone, fetchmany and fetchall.
+func TestBackendsUnicodeFetches(t *testing.T) {
+	djangotest.EachDB(t, bkFlushModels(), func(t *testing.T, db *orm.DB) {
+		for _, name := range [][2]string{{"John", "Doe"}, {"Jane", "Doe"}, {"Mary", "Agnelline"}, {"Peter", "Parker"}, {"Clark", "Kent"}} {
+			create(t, db, &bkPerson{FirstName: name[0], LastName: name[1]})
+		}
+		rows, err := db.QueryRows(context.Background(), `SELECT "first_name", "last_name" FROM "backends_person" ORDER BY "first_name"`)
+		if err != nil {
+			t.Fatalf("QueryRows: %v", err)
+		}
+		defer rows.Close()
+		var got [][2]string
+		for rows.Next() {
+			var first, last string
+			if err := rows.Scan(&first, &last); err != nil {
+				t.Fatalf("Scan: %v", err)
+			}
+			got = append(got, [2]string{first, last})
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatalf("rows: %v", err)
+		}
+		djangotest.AssertEqual(t, got, [][2]string{
+			{"Clark", "Kent"}, {"Jane", "Doe"}, {"John", "Doe"}, {"Mary", "Agnelline"}, {"Peter", "Parker"},
+		})
+	})
+}
+
+// No Go counterpart: tests/backends/tests.py::BackendTestCase.test_unicode_password: the driver takes the password from the DSN, and Go strings are UTF-8.
+// No Go counterpart: tests/backends/tests.py::BackendTestCase.test_database_operations_helper_class: Go has no connection.ops object.
+// No Go counterpart: tests/backends/tests.py::BackendTestCase.test_database_operations_init: Go has no connection.ops object.
+// No Go counterpart: tests/backends/tests.py::BackendTestCase.test_cached_db_features: Features is a struct of the dialect, not cached properties.
+
+// Ported from Django: tests/backends/tests.py::BackendTestCase.test_duplicate_table_error
+func TestBackendsDuplicateTableError(t *testing.T) {
+	djangotest.EachDB(t, bkModels(), func(t *testing.T, db *orm.DB) {
+		article, ok := db.Registry().ModelOf(bkArticle{})
+		if !ok {
+			t.Fatal("bkArticle not registered")
+		}
+		if _, err := db.Exec(context.Background(), "CREATE TABLE "+article.Table()+" (id INTEGER);"); err == nil {
+			t.Error("CREATE TABLE of an existing table succeeded")
+		}
+	})
+}
+
+// No Go counterpart: tests/backends/tests.py::BackendTestCase.test_cursor_contextmanager: Go has no cursor objects; database/sql closes its rows and statements.
+// No Go counterpart: tests/backends/tests.py::BackendTestCase.test_cursor_contextmanager_closing: Go has no cursor objects; database/sql closes its rows and statements.
+// No Go counterpart: tests/backends/tests.py::BackendTestCase.test_is_usable_after_database_disconnects: database/sql checks and replaces the connections of its pool.
+
+// Ported from Django: tests/backends/tests.py::BackendTestCase.test_queries
+// Go: CaptureQueries stands in for connection.queries. The half on
+// executemany has no counterpart, since database/sql has no executemany.
+func TestBackendsQueries(t *testing.T) {
+	djangotest.EachDB(t, nil, func(t *testing.T, db *orm.DB) {
+		qc := djangotest.CaptureQueries(db)
+		var one int
+		bkQueryRow(t, db, "SELECT 1", nil, &one)
+		qc.Stop()
+		queries := qc.Queries()
+		djangotest.AssertEqual(t, len(queries), 1)
+		if len(queries) == 1 {
+			djangotest.AssertEqual(t, queries[0].SQL, "SELECT 1")
+		}
+	})
+}
+
+// No Go counterpart: tests/backends/tests.py::BackendTestCase.test_queries_limit: Go keeps no queries log, so there is no limit to it.
+// No Go counterpart: tests/backends/tests.py::BackendTestCase.test_queries_logger: Go has no django.db.backends logger; AddQueryHook observes the statements.
+
+// Ported from Django: tests/backends/tests.py::BackendTestCase.test_queries_bare_where
+func TestBackendsQueriesBareWhere(t *testing.T) {
+	djangotest.EachDB(t, nil, func(t *testing.T, db *orm.DB) {
+		var one int
+		bkQueryRow(t, db, "SELECT 1 WHERE 1=1", nil, &one)
+		djangotest.AssertEqual(t, one, 1)
+	})
+}
+
+// No Go counterpart: tests/backends/tests.py::BackendTestCase.test_timezone_none_use_tz_false: Go has no init_connection_state; the ORM converts time zones itself.
+
+// Ported from Django: tests/backends/tests.py::FkConstraintsTests.test_integrity_checks_on_creation
+// Go: both backends enforce foreign keys, so the test needs no skip.
+func TestBackendsIntegrityChecksOnCreation(t *testing.T) {
+	djangotest.EachDB(t, bkModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		r := create(t, db, &bkReporter{FirstName: "John", LastName: "Smith"})
+		a1 := &bkArticle{Headline: "This is a test", PubDate: day(2005, 7, 27), Reporter: fkTo[bkReporter](30)}
+		djangotest.AssertErrorIs(t, orm.Query[bkArticle](db).Create(ctx, a1), orm.ErrIntegrity)
+		// The constraints of a foreign key to a proxy model hold too, Django's #17519.
+		a2 := &bkArticle{
+			Headline:      "This is another test",
+			Reporter:      fkTo[bkReporter](r.ID),
+			PubDate:       day(2012, 8, 3),
+			ReporterProxy: fkTo[bkReporterProxy](30),
+		}
+		djangotest.AssertErrorIs(t, orm.Query[bkArticle](db).Create(ctx, a2), orm.ErrIntegrity)
+	})
+}
+
+// Ported from Django: tests/backends/tests.py::FkConstraintsTests.test_integrity_checks_on_update
+// Go: both backends enforce foreign keys, so the test needs no skip.
+func TestBackendsIntegrityChecksOnUpdate(t *testing.T) {
+	djangotest.EachDB(t, bkModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		r := create(t, db, &bkReporter{FirstName: "John", LastName: "Smith"})
+		articles := orm.Query[bkArticle](db)
+		create(t, db, &bkArticle{Headline: "Test article", PubDate: day(2010, 9, 4), Reporter: fkTo[bkReporter](r.ID)})
+		a1 := mustGet(t, articles, "headline", "Test article")
+		a1.Reporter = fkTo[bkReporter](30)
+		djangotest.AssertErrorIs(t, articles.Save(ctx, &a1), orm.ErrIntegrity)
+
+		// The constraints of a foreign key to a proxy model hold too, Django's #17519.
+		rProxy := mustGet(t, orm.Query[bkReporterProxy](db), "pk", r.ID)
+		create(t, db, &bkArticle{
+			Headline:      "Another article",
+			PubDate:       day(1988, 5, 15),
+			Reporter:      fkTo[bkReporter](r.ID),
+			ReporterProxy: fkTo[bkReporterProxy](rProxy.ID),
+		})
+		a2 := mustGet(t, articles, "headline", "Another article")
+		a2.ReporterProxy = fkTo[bkReporterProxy](30)
+		djangotest.AssertErrorIs(t, articles.Save(ctx, &a2), orm.ErrIntegrity)
+	})
+}
+
+// bkSaveBadReporterInAtomic saves an article with a reporter that does not
+// exist inside Atomic and fails the test when the save reports an error.
+func bkSaveBadReporterInAtomic(t *testing.T, db *orm.DB) {
+	t.Helper()
+	r := create(t, db, &bkReporter{FirstName: "John", LastName: "Smith"})
+	err := db.Atomic(context.Background(), func(ctx context.Context) error {
+		articles := orm.Query[bkArticle](db)
+		err := articles.Create(ctx, &bkArticle{Headline: "Test article", PubDate: day(2010, 9, 4), Reporter: fkTo[bkReporter](r.ID)})
+		if err != nil {
+			return err
+		}
+		a, err := articles.Get(ctx, "headline", "Test article")
+		if err != nil {
+			return err
+		}
+		a.Reporter = fkTo[bkReporter](30)
+		if err := articles.Save(ctx, &a); err != nil {
+			t.Errorf("Save: %v, want no error", err)
+		}
+		return db.SetRollback(ctx, true)
+	})
+	if err != nil {
+		t.Fatalf("Atomic: %v", err)
+	}
+}
+
+// Ported from Django: tests/backends/tests.py::FkConstraintsTests.test_disable_constraint_checks_manually
+// Go: DB has no disable_constraint_checking. Both backends defer the checks
+// of foreign keys to the commit, so the save inside Atomic gets no error, as
+// on Django's PostgreSQL, where disabling the checks does nothing.
+func TestBackendsDisableConstraintChecksManually(t *testing.T) {
+	djangotest.EachDB(t, bkModels(), bkSaveBadReporterInAtomic)
+}
+
+// Ported from Django: tests/backends/tests.py::FkConstraintsTests.test_disable_constraint_checks_context_manager
+// Go: DB has no constraint_checks_disabled. Both backends defer the checks
+// of foreign keys to the commit, so the save inside Atomic gets no error, as
+// on Django's PostgreSQL, where disabling the checks does nothing.
+func TestBackendsDisableConstraintChecksContextManager(t *testing.T) {
+	djangotest.EachDB(t, bkModels(), bkSaveBadReporterInAtomic)
+}
+
+// No Go counterpart: tests/backends/tests.py::ThreadTests.test_default_connection_thread_local: *orm.DB is a pool for concurrent use, with no connection per thread.
+// No Go counterpart: tests/backends/tests.py::ThreadTests.test_connections_thread_local: *orm.DB is a pool for concurrent use, with no connection per thread.
+// No Go counterpart: tests/backends/tests.py::ThreadTests.test_pass_connection_between_threads: *orm.DB is a pool for concurrent use, with no connection per thread.
+// No Go counterpart: tests/backends/tests.py::ThreadTests.test_closing_non_shared_connections: *orm.DB is a pool for concurrent use, with no connection per thread.
+// No Go counterpart: tests/backends/tests.py::ThreadTests.test_thread_sharing_count: *orm.DB is a pool for concurrent use, with no connection per thread.
+// No Go counterpart: tests/backends/tests.py::MySQLPKZeroTests.test_zero_as_autoval: MySQL is out of scope.

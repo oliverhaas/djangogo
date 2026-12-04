@@ -535,6 +535,9 @@ func (c *compiler) resolveAggregate(e Expr) (sqlNode, error) {
 	if arg.aggregate() {
 		return nil, c.aggregateOfAggregate(e)
 	}
+	if err := c.checkTextDateAggregate(e.fn, arg); err != nil {
+		return nil, err
+	}
 	agg := aggNode{fn: e.fn, arg: arg, distinct: e.distinct}
 	if agg.extra, err = c.resolveAggregateArgs(e); err != nil {
 		return nil, err
@@ -554,6 +557,29 @@ func (c *compiler) resolveAggregate(e Expr) (sqlNode, error) {
 		n = agg
 	}
 	return c.aggregateDefault(e, n)
+}
+
+// errTextDateAggregate is the error of Sum, Avg, StdDev or Variance of a date,
+// a time or a datetime on SQLite.
+var errTextDateAggregate = errors.New("orm: You cannot use Sum, Avg, StdDev, and Variance aggregations on date/time fields in sqlite3 since date/time is saved as text.") //nolint:revive,staticcheck // The texts are Django's messages.
+
+// checkTextDateAggregate refuses Sum, Avg, StdDev and Variance of a date, a
+// time or a datetime on SQLite, as Django's check_expression_support does.
+// SQLite stores these values as text, so the result would have no meaning.
+func (c *compiler) checkTextDateAggregate(fn string, arg sqlNode) error {
+	if c.d.Name() != "sqlite" {
+		return nil
+	}
+	switch fn {
+	case "SUM", "AVG", "STDDEV_POP", "STDDEV_SAMP", "VAR_POP", "VAR_SAMP":
+	default:
+		return nil
+	}
+	switch arg.vtype() {
+	case typeDate, typeTime, typeTimeOfDay:
+		return errTextDateAggregate
+	}
+	return nil
 }
 
 // checkStar refuses an aggregate of "*" other than a plain Count.

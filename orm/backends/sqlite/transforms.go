@@ -230,7 +230,7 @@ func truncate(kind string, t time.Time) (time.Time, error) {
 	case "second":
 		return time.Date(y, mo, d, h, mi, sec, 0, loc), nil
 	}
-	return time.Time{}, fmt.Errorf("sqlite: unsupported lookup type %q", kind)
+	return time.Time{}, fmt.Errorf("sqlite: Unsupported lookup type: '%s'", kind) //nolint:revive,staticcheck // The texts are Django's messages.
 }
 
 // extract returns part of t, Django's _sqlite_datetime_extract: week_day
@@ -326,7 +326,7 @@ func dateTruncFunc(_ *moderncsqlite.FunctionContext, args []driver.Value) (drive
 	case "year", "quarter", "month", "week", "day":
 		t, _ = truncate(kind, t)
 	default:
-		return nil, fmt.Errorf("sqlite: unsupported lookup type %q", kind)
+		return nil, fmt.Errorf("sqlite: Unsupported lookup type: '%s'", kind) //nolint:revive,staticcheck // The texts are Django's messages.
 	}
 	return fmt.Sprintf("%04d-%02d-%02d", t.Year(), t.Month(), t.Day()), nil
 }
@@ -370,7 +370,7 @@ func timeTruncFunc(_ *moderncsqlite.FunctionContext, args []driver.Value) (drive
 	case "hour", "minute", "second":
 		t, _ = truncate(kind, t)
 	default:
-		return nil, fmt.Errorf("sqlite: unsupported lookup type %q", kind)
+		return nil, fmt.Errorf("sqlite: Unsupported lookup type: '%s'", kind) //nolint:revive,staticcheck // The texts are Django's messages.
 	}
 	return t.Format("15:04:05"), nil
 }

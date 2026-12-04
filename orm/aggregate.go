@@ -307,6 +307,9 @@ func (c *compiler) outerAggregate(e Expr, named map[string]sqlNode, innerColumn 
 		if err != nil {
 			return nil, err
 		}
+		if err := c.checkTextDateAggregate(e.fn, arg); err != nil {
+			return nil, err
+		}
 		agg.arg = innerColumn(arg)
 	}
 	extra, err := c.resolveAggregateArgs(e)

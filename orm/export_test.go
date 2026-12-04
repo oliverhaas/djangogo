@@ -19,6 +19,20 @@ func ConditionSQLForTest(db *DB, v any, cond Cond) (string, error) {
 	return conditionSQL(db, m, "test", cond)
 }
 
+// ParseSQLiteDefinitionForTest parses one column or table constraint
+// definition of a SQLite CREATE TABLE statement, such as `"ref" integer
+// UNIQUE,`. It is the step that Django's ParsingTests call directly. columns
+// holds the columns of the table. It returns the name of a table constraint,
+// and the unique and the check constraint of the definition or nil.
+func ParseSQLiteDefinitionForTest(sql string, columns []string) (name string, unique, check *ConstraintInfo) {
+	set := make(map[string]bool, len(columns))
+	for _, c := range columns {
+		set[c] = true
+	}
+	name, unique, check, _, _ = parseSQLiteDefinition(tokenizeSQLite(sql), 0, set)
+	return name, unique, check
+}
+
 // compileSelect returns the SELECT statement of the queryset.
 func (qs *QuerySet[T]) compileSelect() (string, []any, error) {
 	sql, args, _, err := qs.q.selectSQL()
