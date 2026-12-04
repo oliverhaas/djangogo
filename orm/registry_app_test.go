@@ -101,8 +101,8 @@ func TestRegisterAppGenericStruct(t *testing.T) {
 		t.Errorf("name=%q label=%q table=%q; want the struct name without type arguments", m.Name(), m.Label(), m.Table())
 	}
 	_, err = r.RegisterApp("blog", &appLabelGeneric[int]{})
-	if err == nil || err.Error() != "orm: model blog.appLabelGeneric already registered" {
-		t.Errorf("second instance: err = %v, want already registered", err)
+	if err == nil || err.Error() != "orm: Conflicting 'applabelgeneric' models in application 'blog': orm.appLabelGeneric[string] and orm.appLabelGeneric[int]" {
+		t.Errorf("second instance: err = %v, want a conflict", err)
 	}
 }
 

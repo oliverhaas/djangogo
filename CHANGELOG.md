@@ -2312,6 +2312,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - **BREAKING**: `Application.OnPostMigrate` is removed. Connect a receiver to
   `Application.PostMigrate` instead. It runs once for every installed app with
   models; check `MigrateEvent.AppConfig` to act for one app only.
+- **BREAKING**: `orm.Registry.RegisterApp` rejects a second model of an app
+  whose name differs from the first only in case, or that is a model of
+  another Go type with the same name, with Django's error "Conflicting
+  'southponies' models in application 'apps': ...". Such models shared a
+  default table and a `GetModel` label before. Rename one of them.
 - The `next` parameter that the login guards of `auth` add to the login URL
   uses the host that `AllowedHosts` validated, and escapes the path as Django
   does.

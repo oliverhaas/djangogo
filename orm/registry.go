@@ -77,8 +77,8 @@ func (r *Registry) RegisterApp(app string, model any) (*Model, error) {
 	if _, exists := r.byType[st]; exists {
 		return nil, fmt.Errorf("orm: model %s already registered", label)
 	}
-	if _, exists := r.byLabel[label]; exists {
-		return nil, fmt.Errorf("orm: model %s already registered", label)
+	if err := r.conflict(app, name, st); err != nil {
+		return nil, err
 	}
 	meta, inherited, err := r.modelMeta(name, st, model)
 	if err != nil {
@@ -344,6 +344,24 @@ func (r *Registry) RegisterApp(app string, model any) (*Model, error) {
 	r.byLabel[label] = m
 	r.byName[name] = append(r.byName[name], m)
 	return m, nil
+}
+
+// conflict returns Django's error for a model named name in app when the app
+// has a model of another Go type with the same name in any case. The model
+// name is the lowercased name that Django keys the models of an app by, and
+// that a default table name and GetModel use.
+func (r *Registry) conflict(app, name string, st reflect.Type) error {
+	for _, m := range r.models {
+		if m.app != app || !strings.EqualFold(m.name, name) {
+			continue
+		}
+		where := ""
+		if app != "" {
+			where = fmt.Sprintf(" in application '%s'", app)
+		}
+		return fmt.Errorf("orm: Conflicting '%s' models%s: %v and %v", strings.ToLower(name), where, m.goType, st)
+	}
+	return nil
 }
 
 // Models returns the registered models in registration order, without the

@@ -348,3 +348,117 @@ func TestInvalidLabel(t *testing.T) {
 	err := apps.NewRegistry().Register(invalidLabelConfig{})
 	assertImproperlyConfigured(t, err, msg)
 }
+
+// SouthPonies is the model that test_dynamic_load and test_model_clash build
+// at run time.
+type SouthPonies struct {
+	ID   int64
+	Name string `orm:"max_length=255"`
+}
+
+// TestDynamicLoad tests that a model registered in a registry of its own goes
+// into that registry and leaves the models of the main one alone.
+//
+// Ported from Django: tests/apps/tests.py::AppsTests.test_dynamic_load
+// Go: Django builds the model class at run time; here it is a struct type of
+// the test, registered in a second registry.
+func TestDynamicLoad(t *testing.T) {
+	mainModels := modelRegistry(t, newRegistry(t, plainAppsConfig{}))
+	oldModels := mainModels.AppModels("apps")
+
+	newModels := orm.NewRegistry()
+	tempModel, err := newModels.RegisterApp("apps", &SouthPonies{})
+	if err != nil {
+		t.Fatalf("RegisterApp: %v", err)
+	}
+
+	djangotest.AssertEqual(t, mainModels.AppModels("apps"), oldModels)
+	if _, err := mainModels.GetModel("apps.SouthPonies"); !errors.Is(err, orm.ErrModelNotFound) {
+		t.Errorf("GetModel on the main registry: err = %v, want ErrModelNotFound", err)
+	}
+	got, err := newModels.GetModel("apps.SouthPonies")
+	if err != nil {
+		t.Fatalf("GetModel: %v", err)
+	}
+	djangotest.AssertEqual(t, got, tempModel)
+}
+
+// TestModelClash tests two models with the same name in one app.
+//
+// Ported from Django: tests/apps/tests.py::AppsTests.test_model_clash
+// Go: registering the same type again is an error, where Django warns that a
+// module was reloaded. The models clash by their lowercased names, as in
+// Django, so a name that differs only in case clashes too.
+func TestModelClash(t *testing.T) {
+	newModels := orm.NewRegistry()
+	if _, err := newModels.RegisterApp("apps", &SouthPonies{}); err != nil {
+		t.Fatalf("RegisterApp: %v", err)
+	}
+
+	_, err := newModels.RegisterApp("apps", &SouthPonies{})
+	if err == nil || err.Error() != "orm: model apps.SouthPonies already registered" {
+		t.Errorf("same type: err = %v, want already registered", err)
+	}
+
+	// The type of another package in Django's test.
+	type SouthPonies struct{ ID int64 }
+	_, err = newModels.RegisterApp("apps", &SouthPonies{})
+	if err == nil || !strings.Contains(err.Error(), "Conflicting 'southponies' models in application 'apps':") {
+		t.Errorf("other type: err = %v, want a conflict", err)
+	}
+
+	type Southponies struct{ ID int64 }
+	_, err = newModels.RegisterApp("apps", &Southponies{})
+	if err == nil || !strings.Contains(err.Error(), "Conflicting 'southponies' models in application 'apps':") {
+		t.Errorf("name in another case: err = %v, want a conflict", err)
+	}
+
+	// Another app has a model of that name of its own.
+	if _, err := newModels.RegisterApp("other", &SouthPonies{}); err != nil {
+		t.Errorf("RegisterApp(other): %v", err)
+	}
+}
+
+// No Go counterpart: tests/apps/tests.py::AppsTests.test_singleton_main: a
+// registry is a value, and a program holds as many as it builds.
+// No Go counterpart: tests/apps/tests.py::AppsTests.test_not_an_app_config,
+// test_no_such_app_config, test_no_such_app_config_with_choices,
+// test_no_config_app, test_one_config_app, test_two_configs_app,
+// test_two_default_configs_app, test_two_configs_one_default_app and
+// test_import_exception_is_not_masked: they find the AppConfig class in the
+// module of a dotted path; an installed app here is a Go value.
+// No Go counterpart: tests/apps/tests.py::AppsTests.test_clear_cache: the
+// registry builds no caches from imported modules, so there is nothing to
+// clear.
+// No Go counterpart: tests/apps/tests.py::AppsTests.test_models_not_loaded and
+// test_get_containing_app_config_apps_not_ready: the models are registered
+// explicitly before use, not imported while the registry populates, and there
+// are no modules to map to an app.
+// No Go counterpart: tests/apps/tests.py::AppsTests.test_lazy_model_operation:
+// a relation names its target by a label that Registry.Resolve resolves once
+// all models are registered; there are no pending operations to run.
+// No Go counterpart: tests/apps/tests.py::AppConfigTests.test_path_set_explicitly,
+// test_explicit_path_overrides, test_dunder_path,
+// test_no_dunder_path_fallback_to_dunder_file,
+// test_empty_dunder_path_fallback_to_dunder_file,
+// test_multiple_dunder_path_fallback_to_dunder_file,
+// test_no_dunder_path_or_dunder_file, test_empty_dunder_path_no_dunder_file,
+// test_multiple_dunder_path_no_dunder_file and
+// test_duplicate_dunder_path_no_dunder_file, and
+// NamespacePackageAppTests.test_single_path, test_multiple_paths and
+// test_multiple_paths_explicit_path: an app has no filesystem path; its
+// templates and static files are embedded file systems.
+// No Go counterpart: tests/apps/tests.py::AppConfigTests.test_app_default_auto_field
+// and test_default_auto_field_setting: a model declares its primary key as a
+// field of its struct, whose Go type picks the auto field; nothing is
+// created automatically.
+// No Go counterpart: tests/apps/tests.py::QueryPerformingAppTests.test_query_default_database_using_model,
+// test_query_other_database_using_model,
+// test_query_default_database_using_cursor,
+// test_query_other_database_using_cursor,
+// test_query_many_default_database_using_cursor,
+// test_query_many_other_database_using_cursor,
+// test_query_default_database_using_stored_procedure and
+// test_query_other_database_using_stored_procedure: Django warns of queries in
+// AppConfig.ready because the test database is not set up yet while the apps
+// load; a Ready hook here runs after the databases are open.
