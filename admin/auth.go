@@ -178,7 +178,11 @@ func (s *AdminSite) userChangePassword(w http.ResponseWriter, r *http.Request, e
 	if !ok {
 		return
 	}
-	form := auth.NewAdminPasswordChangeForm(user)
+	newForm := auth.NewAdminPasswordChangeForm
+	if e.admin.ChangePasswordForm != nil {
+		newForm = e.admin.ChangePasswordForm
+	}
+	form := newForm(user)
 	if data != nil {
 		form = form.Bind(data)
 		form.SetContext(r.Context())

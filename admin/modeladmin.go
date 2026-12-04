@@ -8,6 +8,7 @@ import (
 	"context"
 	"net/http"
 
+	"github.com/oliverhaas/djangogo/auth"
 	"github.com/oliverhaas/djangogo/checks"
 	"github.com/oliverhaas/djangogo/forms"
 	"github.com/oliverhaas/djangogo/orm"
@@ -535,6 +536,11 @@ type ModelAdmin struct {
 	// place of the view_on_site URL, Django's callable view_on_site. An empty
 	// URL hides the link.
 	ViewOnSiteURL func(obj any) string
+	// ChangePasswordForm returns the unbound form of the page that sets the
+	// password of user, Django's UserAdmin.change_password_form. Only the
+	// admin of users (UserAdmin) has that page. Nil is
+	// auth.NewAdminPasswordChangeForm.
+	ChangePasswordForm func(user auth.BaseUser) *auth.AdminPasswordChangeForm
 
 	// AddFormTemplate is the template of the add page (Django's
 	// add_form_template). Empty, the add page uses the change form's.

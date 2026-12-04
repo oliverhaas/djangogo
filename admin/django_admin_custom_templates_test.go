@@ -310,6 +310,39 @@ func TestChangePasswordTemplate(t *testing.T) {
 	})
 }
 
+// emptyIDForLabelTextInput is a text input whose label points at no id, the
+// EmptyIdForLabelTextInput of test_change_password_template_helptext_no_id.
+type emptyIDForLabelTextInput struct{ forms.TextInput }
+
+// IDForLabel returns no id.
+func (emptyIDForLabelTextInput) IDForLabel(string) string { return "" }
+
+// Go: Django calls user_change_password of a CustomUserAdmin directly; the
+// Go test registers the user admin with ChangePasswordForm and asks for the
+// page.
+//
+// Ported from Django: tests/admin_views/tests.py::AdminCustomTemplateTests.test_change_password_template_helptext_no_id
+func TestChangePasswordTemplateHelptextNoID(t *testing.T) {
+	djangotest.EachDB(t, customTemplateModels(), func(t *testing.T, db *orm.DB) {
+		env := newAdminTestEnv(t, db, func(site *admin.AdminSite) {
+			// CustomUserAdmin
+			ma := admin.UserAdmin(db)
+			// EmptyIdForLabelHelpTextPasswordChangeForm
+			ma.ChangePasswordForm = func(user auth.BaseUser) *auth.AdminPasswordChangeForm {
+				f := auth.NewAdminPasswordChangeForm(user)
+				f.AddField("password1", forms.NewCharField(
+					forms.HelpText("Your new password"), forms.UseWidget(emptyIDForLabelTextInput{})))
+				return f
+			}
+			admin.Register[auth.User](site, ma)
+		})
+		user := createTestUser(t, db, "super", "secret", true, true)
+		env.client.ForceLogin(user)
+		resp := env.client.Get(mustReverse(t, env.router, "admin:auth_user_password_change", user.ID))
+		djangotest.AssertContains(t, resp, `<div class="help">`)
+	})
+}
+
 // Ported from Django: tests/admin_views/tests.py::AdminCustomTemplateTests.test_extended_bodyclass_template_index
 func TestExtendedBodyclassTemplateIndex(t *testing.T) {
 	djangotest.EachDB(t, customTemplateModels(), func(t *testing.T, db *orm.DB) {
