@@ -254,16 +254,19 @@ func TestFileFieldOpenReturnsSelf(t *testing.T) {
 	})
 }
 
-// Django sets MEDIA_ROOT to a pathlib.Path and saves a
-// TemporaryUploadedFile; Go settings hold strings, and the port saves an
-// uploaded file held in memory.
-//
-// FIXME-PORT: save a TemporaryUploadedFile.
+// Go: Django sets MEDIA_ROOT to a pathlib.Path; Go settings hold strings,
+// and the files of the Document stay in the storage of its field. The name
+// is checked by its prefix, as the storage is shared by the tests and the
+// unique name can get a suffix.
 //
 // Ported from Django: tests/model_fields/test_filefield.py::FileFieldTests.test_media_root_pathlib
 func TestFileFieldMediaRootPathlib(t *testing.T) {
 	djangotest.EachDB(t, ffModels(), func(t *testing.T, db *orm.DB) {
-		upload := files.NewSimpleUploadedFile("foo.txt", []byte("x"), "text/plain")
+		upload, err := files.NewTemporaryUploadedFile("foo.txt", nil, "text/plain")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = upload.Close() }()
 		document := create(t, db, &ffDocument{Myfile: orm.FileUpload(upload)})
 		storage, err := document.Myfile.Storage()
 		if err != nil {
