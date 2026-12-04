@@ -12,6 +12,7 @@ import (
 	"github.com/oliverhaas/djangogo/auth"
 	"github.com/oliverhaas/djangogo/forms"
 	"github.com/oliverhaas/djangogo/internal/naming"
+	"github.com/oliverhaas/djangogo/internal/pyjson"
 	"github.com/oliverhaas/djangogo/orm"
 	"github.com/oliverhaas/djangogo/templates"
 )
@@ -45,6 +46,10 @@ type resolvedColumn struct {
 	// method is the model method the column shows: of a name that is no
 	// field, or of a DisplayColumns entry without a Value.
 	method *modelMethod
+	// keyColumn reports a column that names the column of a foreign key,
+	// such as "site_id": it shows the raw key, as Django shows the attribute
+	// of a FieldIsAForeignKeyColumnName.
+	keyColumn bool
 }
 
 // modelMethod is a method of a model that ListDisplay and ReadonlyFields can
@@ -221,7 +226,9 @@ func resolveDisplayColumn(e *entry, name string) (resolvedColumn, bool) {
 	}
 	if col, ok := e.admin.DisplayColumns[name]; ok {
 		c := col
-		label := c.Description
+		// The changelist template applies capfirst to the header, as
+		// Django's change_list_results.html does.
+		label := capFirst(c.Description)
 		if label == "" {
 			label = prettyName(name)
 		}
@@ -245,6 +252,18 @@ func resolveDisplayColumn(e *entry, name string) (resolvedColumn, bool) {
 		return col, true
 	}
 	if f, ok := resolveModelField(e.model, name); ok {
+		// The column of a foreign key, such as "site_id", is Django's
+		// FieldIsAForeignKeyColumnName: its label is the pretty name, it
+		// shows the raw key, and it does not sort.
+		if isRelationColumnName(f, name) {
+			return resolvedColumn{
+				rawName:   name,
+				cssName:   name,
+				label:     prettyName(name),
+				field:     f,
+				keyColumn: true,
+			}, true
+		}
 		return resolvedColumn{
 			rawName:    name,
 			cssName:    f.Attr,
@@ -288,12 +307,13 @@ func resolveDisplayColumn(e *entry, name string) (resolvedColumn, bool) {
 				cur = f.Rel.Target
 			}
 		}
-		last := steps[len(steps)-1]
 		normPath := strings.Join(normParts, "__")
+		// Django's label_for_field gives a path the pretty name of the
+		// whole path, such as "Site  domain" for "site__domain".
 		return resolvedColumn{
 			rawName:    name,
 			cssName:    normPath,
-			label:      fieldLabel(last),
+			label:      prettyName(name),
 			orderField: normPath,
 			pathSteps:  steps,
 			pathModels: models,
@@ -374,6 +394,13 @@ func renderColumnCell(col resolvedColumn, obj any, m *orm.Model, emptyVal string
 		}
 		return formatDisplayValueHTML(inZone(val, loc), colEmpty, boolean), classes, nil
 	}
+	if col.keyColumn {
+		pk, ok := fkKey(reflect.ValueOf(obj).Elem().FieldByIndex(col.field.Index))
+		if !ok {
+			pk = nil
+		}
+		return formatDisplayValueHTML(pk, emptyVal, false), nil, nil
+	}
 	if col.field != nil {
 		elem := reflect.ValueOf(obj).Elem()
 		out, classes := formatFieldHTML(m, obj, col.field, elem.FieldByIndex(col.field.Index), emptyVal, avoidLink, loc)
@@ -406,10 +433,12 @@ func renderColumnCell(col resolvedColumn, obj any, m *orm.Model, emptyVal string
 
 // formatFieldHTML formats a concrete model field value as HTML matching
 // Django's display_for_field (the summary of the password of a user, choices
-// via orm.GetDisplay, boolean icons, URL links, FK labels, empty value
+// via orm.GetDisplay, boolean icons, URL links, JSON, FK labels, empty value
 // placeholder, and nowrap classes). A datetime shows in the time zone loc.
 func formatFieldHTML(m *orm.Model, obj any, f *orm.Field, fv reflect.Value, emptyVal string, avoidLink bool, loc *time.Location) (string, []string) {
-	if f.Attr == "password" && m.GoType() == reflect.TypeFor[auth.User]() {
+	// Django checks field.model == get_user_model(); a model of a user is
+	// one that implements auth.BaseUser, the custom user models among them.
+	if _, isUser := obj.(auth.BaseUser); isUser && f.Attr == "password" && fv.Kind() == reflect.String {
 		return auth.RenderPasswordAsHash(fv.String()), nil
 	}
 	var extraClasses []string
@@ -433,8 +462,8 @@ func formatFieldHTML(m *orm.Model, obj any, f *orm.Field, fv reflect.Value, empt
 		return forms.Escape(fmt.Sprint(pk)), extraClasses
 	}
 
-	// Choices field (other than BooleanField without explicit match, wait:
-	// Django checks flatchoices BEFORE BooleanField!).
+	// Django checks the choices before the boolean icon, so a boolean field
+	// with choices shows the label of its choice.
 	if f.HasChoices && len(f.FlatChoices()) > 0 {
 		_, isNil := derefValue(fv)
 		if isNil {
@@ -498,10 +527,45 @@ func formatFieldHTML(m *orm.Model, obj any, f *orm.Field, fv reflect.Value, empt
 		return forms.Escape(s), extraClasses
 	}
 
+	// Django shows JSON as json.dumps(value, ensure_ascii=False), and a
+	// value that does not encode as display_for_value does.
+	if f.Kind == orm.KindJSON && !isEmptyValue(val) {
+		if s, err := pyjson.Marshal(val, pyjson.Options{Indent: -1}); err == nil {
+			return forms.Escape(s), extraClasses
+		}
+	}
+
 	if f.Kind == orm.KindDateTime {
 		val = inZone(val, loc)
 	}
 	return formatDisplayValueHTML(val, emptyVal, false), extraClasses
+}
+
+// isRelationColumnName reports whether name is the column of the foreign key
+// or one-to-one field f, such as "site_id", rather than its name.
+func isRelationColumnName(f *orm.Field, name string) bool {
+	if f.Rel == nil || (f.Rel.Kind != orm.RelFK && f.Rel.Kind != orm.RelO2O) {
+		return false
+	}
+	return name != f.Name && name != f.Attr
+}
+
+// isEmptyValue reports whether val is one of Django's EMPTY_VALUES: None,
+// "", or an empty list, tuple or dict, whose Go counterparts are nil, "",
+// and an empty slice, array or map.
+func isEmptyValue(val any) bool {
+	if val == nil {
+		return true
+	}
+	rv := reflect.ValueOf(val)
+	switch rv.Kind() {
+	case reflect.String, reflect.Slice, reflect.Array, reflect.Map:
+		return rv.Len() == 0
+	case reflect.Pointer, reflect.Interface:
+		return rv.IsNil()
+	default:
+		return false
+	}
 }
 
 // inZone returns val in the time zone loc when it is a time.Time, as
@@ -547,6 +611,26 @@ func formatDisplayValueHTML(val any, emptyVal string, boolean bool) string {
 			return forms.Escape(emptyVal)
 		}
 		return forms.Escape(strings.TrimSpace(s))
+	}
+	// Django shows a bool as str(value), and a list or a tuple as its
+	// items joined by ", ". An empty list, tuple or dict is empty.
+	if b, ok := val.(bool); ok {
+		if b {
+			return "True"
+		}
+		return "False"
+	}
+	if rv := reflect.ValueOf(val); rv.Kind() == reflect.Slice || rv.Kind() == reflect.Array || rv.Kind() == reflect.Map {
+		if rv.Len() == 0 {
+			return forms.Escape(emptyVal)
+		}
+		if rv.Kind() != reflect.Map && rv.Type().Elem().Kind() != reflect.Uint8 {
+			items := make([]string, rv.Len())
+			for i := range rv.Len() {
+				items[i] = fmt.Sprint(rv.Index(i).Interface())
+			}
+			return forms.Escape(strings.Join(items, ", "))
+		}
 	}
 	if s, ok := templates.Localize(val); ok {
 		if s == "" {

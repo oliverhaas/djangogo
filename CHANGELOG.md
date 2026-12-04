@@ -2785,6 +2785,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - `urls.ResolverMatch.FuncPath` names the view that `AdminSite.AdminView` and
   the admin's own views wrap, such as `admin.(*AdminSite).index`, instead of
   the wrapper.
+- Changelist headers follow Django's `label_for_field`. A path such as
+  `site__domain` is headed "Site  domain" instead of the verbose name of the
+  last field. A `DisplayColumn` description starts with a capital letter. A
+  column that names the column of a foreign key, such as `site_id`, is
+  headed "Site id", shows the raw key, and does not sort.
 
 ### Fixed
 
@@ -3280,6 +3285,16 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   the related model in its choices. It now uses the referenced field, as
   Django does: `?department__code__exact=DEV`. Before, a changelist link
   with that lookup got a 400 response.
+- The admin showed the password hash of a custom user model as plain text
+  in the changelist. It now shows the summary of the hash for every model
+  that implements `auth.BaseUser`, as it did for `auth.User`.
+- The admin showed a JSON field in a changelist in Go's notation, such as
+  `map[a:b]`. It now shows the JSON text, such as `{"a": "b"}`, and an empty
+  list or object as the empty value.
+- Changelist columns of a `DisplayColumn` showed `true` and `false` for a
+  bool and Go's notation for a slice. They now show `True` and `False`, and
+  the items of a slice separated by commas, as Django does; an empty slice
+  or map shows the empty value.
 
 ### Security
 
