@@ -3,6 +3,7 @@ package orm
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 )
@@ -22,13 +23,20 @@ type QuerySet[T any] struct {
 	q *query
 }
 
-// Query starts a new QuerySet for model T resolved from db's registry.
+// Query starts a new QuerySet for model T resolved from db's registry. For
+// the struct of an abstract base model the queryset reports Django's
+// "Manager isn't available; <name> is abstract" when it runs.
 func Query[T any](db *DB) *QuerySet[T] {
 	var zero T
 	m, ok := db.Registry().ModelOf(zero)
 	q := newQuery(db, m)
 	if !ok {
-		q.err = fmt.Errorf("orm: no model registered for %T", zero)
+		t := reflect.TypeFor[T]()
+		if _, abstract := abstractMeta(t); abstract {
+			q.err = fmt.Errorf("orm: Manager isn't available; %s is abstract", structName(t)) //nolint:revive,staticcheck // The texts are Django's messages.
+		} else {
+			q.err = fmt.Errorf("orm: no model registered for %T", zero)
+		}
 	}
 	return &QuerySet[T]{q: q}
 }
