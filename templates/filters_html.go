@@ -6,8 +6,11 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/flosch/pongo2/v6"
+
+	"github.com/oliverhaas/djangogo/internal/iri"
 )
 
 // The filters of this file build HTML. Under autoescape they escape their
@@ -125,6 +128,16 @@ func trimPunctuation(word string) (lead, middle, trail string) {
 	return lead, middle, trail
 }
 
+// URLizeAssumeHTTPS is Django's URLIZE_ASSUME_HTTPS transitional setting:
+// with it the urlize and urlizetrunc filters link an address without a
+// scheme, such as "www.example.com", with https:// instead of http://.
+// Django 7.0 drops the setting and always uses https://.
+var URLizeAssumeHTTPS bool
+
+// maxURLLength is Django's MAX_URL_LENGTH: urlize does not link a longer
+// URL.
+const maxURLLength = 2048
+
 // isSimpleEmail reports whether s looks like an e-mail address.
 func isSimpleEmail(s string) bool {
 	local, domain, ok := strings.Cut(s, "@")
@@ -150,14 +163,18 @@ func urlize(in *pongo2.Value, limit int, autoescape bool) string {
 		// The address of a link is taken from the text the entities stand
 		// for.
 		addr := html.UnescapeString(middle)
-		const urlSafe = "!*'();:@&=+$,/?#[]~%"
+		short := utf8.RuneCountInString(middle) <= maxURLLength
 		href, attrs := "", ` rel="nofollow"`
 		switch {
-		case urlWithScheme.MatchString(middle):
-			href = percentEncode(addr, urlSafe)
-		case strings.HasPrefix(strings.ToLower(middle), "www.") ||
-			(!strings.HasPrefix(strings.ToLower(middle), "http") && urlBareDomain.MatchString(middle)):
-			href = percentEncode("http://"+addr, urlSafe)
+		case short && urlWithScheme.MatchString(middle):
+			href = iri.SmartURLQuote(addr)
+		case short && (strings.HasPrefix(strings.ToLower(middle), "www.") ||
+			(!strings.HasPrefix(strings.ToLower(middle), "http") && urlBareDomain.MatchString(middle))):
+			scheme := "http://"
+			if URLizeAssumeHTTPS {
+				scheme = "https://"
+			}
+			href = iri.SmartURLQuote(scheme + addr)
 		case !strings.Contains(middle, ":") && isSimpleEmail(middle):
 			local, domain, _ := strings.Cut(middle, "@")
 			href, attrs = "mailto:"+percentEncode(local, "")+"@"+percentEncode(domain, ""), ""
