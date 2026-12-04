@@ -51,6 +51,18 @@ type RecoverOptions struct {
 	// USE_X_FORWARDED_HOST does, where no AllowedHosts middleware inside
 	// Recover validated the host yet.
 	UseXForwardedHost bool
+	// Filter hides the sensitive values of the technical 500 report, the
+	// filter that Django's DEFAULT_EXCEPTION_REPORTER_FILTER setting names.
+	// Nil means the zero ExceptionReporterFilter, Django's
+	// SafeExceptionReporterFilter. TechnicalErrorPage and AdminEmailHandler
+	// use it for the requests inside Recover.
+	Filter *ExceptionReporterFilter
+	// Settings returns the settings that the technical 500 page shows in its
+	// section "Settings", by their names, with the sensitive values cleansed
+	// (see ExceptionReporterFilter.SafeSettings). It is called for each page,
+	// so the page shows the settings of the time of the error. Nil leaves the
+	// section out.
+	Settings func() map[string]any
 }
 
 // staleHeaders are the response headers that describe the body the handler
@@ -85,7 +97,7 @@ type panicReport struct {
 	// error that a view returned (TechnicalErrorPage).
 	what string
 	// typ is the Go type of the panic value, the counterpart of the exception
-	// class.
+	// class. It is empty for a report without an error.
 	typ string
 	// value is the panic value, formatted with %v.
 	value string
@@ -96,6 +108,15 @@ type panicReport struct {
 	file     string
 	line     int
 	function string
+}
+
+// title names the report in its heading: the type, or "Report" for a report
+// without an error, as Django names a report without an exception.
+func (p *panicReport) title() string {
+	if p.typ == "" {
+		return "Report"
+	}
+	return p.typ
 }
 
 // Recover is the exception handling of Django's request handler: it turns a
@@ -113,8 +134,10 @@ type panicReport struct {
 // or accepts neither, gets the page as plain text. Values whose name hints at
 // a secret (it contains API, AUTH, TOKEN, KEY, SECRET, PASS, or SIGNATURE in
 // any case) are replaced by asterisks, and so are the Cookie header and the
-// session cookie. To show the POST data of a form the page reads the body of
-// the request, up to 1 MiB.
+// session cookie; opts.Filter changes the names and the substitute. With
+// opts.Settings the page shows the settings as well, cleansed the same way.
+// To show the POST data of a form the page reads the body of the request, up
+// to 1 MiB.
 //
 // Without opts.Debug the response comes from opts.Handler500, and it is
 // Django's plain "Server Error (500)" page when that is nil or panics as well.
@@ -167,6 +190,8 @@ func (rc *recoverer) wrap(next http.Handler) http.Handler {
 					useXForwardedHost: rc.opts.UseXForwardedHost,
 					isSecure:          rc.isSecure,
 					debug:             rc.opts.Debug,
+					filter:            rc.filter(),
+					settings:          rc.opts.Settings,
 				}))
 		}
 
@@ -189,6 +214,8 @@ func (rc *recoverer) wrap(next http.Handler) http.Handler {
 				secure:            rc.isSecure(inner),
 				useXForwardedHost: rc.opts.UseXForwardedHost,
 				now:               time.Now(),
+				filter:            rc.filter(),
+				settings:          rc.opts.Settings,
 			}
 			if !rc.opts.Debug {
 				rep.sensitivePost = sensitivePostOf(inner)
@@ -213,6 +240,15 @@ func (rc *recoverer) viewName(r *http.Request) string {
 		return ""
 	}
 	return rc.opts.ViewName(r)
+}
+
+// filter returns the filter of the technical 500 report: Filter, or else
+// Django's default one.
+func (rc *recoverer) filter() ExceptionReporterFilter {
+	if rc.opts.Filter == nil {
+		return ExceptionReporterFilter{}
+	}
+	return *rc.opts.Filter
 }
 
 // isSecure reports whether r reached the site over HTTPS, for the URL of the

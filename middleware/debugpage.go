@@ -8,7 +8,6 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
-	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -23,10 +22,6 @@ const cleansedSubstitute = "********************"
 // debugBodyLimit bounds how much of a request body is kept and read for the
 // POST section of the technical 500 page.
 const debugBodyLimit = 1 << 20
-
-// hiddenNameRE is SafeExceptionReporterFilter.hidden_settings: a name it
-// matches hints at a secret, and its value is not shown.
-var hiddenNameRE = regexp.MustCompile(`(?i)API|AUTH|TOKEN|KEY|SECRET|PASS|SIGNATURE|HTTP_COOKIE`)
 
 // debugReport is everything the technical 500 page shows.
 type debugReport struct {
@@ -55,6 +50,11 @@ type debugReport struct {
 	isEmail bool
 	// sensitivePost is the mark of SensitivePostParameters, nil with Debug.
 	sensitivePost *sensitivePost
+	// filter hides the sensitive values.
+	filter ExceptionReporterFilter
+	// settings returns the settings of the section "Settings". Nil leaves the
+	// section out.
+	settings func() map[string]any
 }
 
 // debugVar is one row of a table of the page: a name and the text shown as its
@@ -196,11 +196,6 @@ func fileVars(uploads map[string][]string) []debugVar {
 	return vars
 }
 
-// isHiddenName reports whether a name hints at a secret.
-func isHiddenName(name string) bool {
-	return hiddenNameRE.MatchString(name)
-}
-
 // reprValues formats the values of one name the way the page shows them: the
 // Python repr of the value, or of the list when there is more than one.
 func reprValues(values []string) string {
@@ -215,19 +210,30 @@ func reprValues(values []string) string {
 }
 
 // cleanse returns the text shown for a value: the value itself, or the
-// substitute when hidden is set.
-func cleanse(hidden bool, value string) string {
+// substitute of the filter when hidden is set.
+func (rep *debugReport) cleanse(hidden bool, value string) string {
 	if hidden {
-		return pyRepr(cleansedSubstitute)
+		return pyRepr(rep.filter.substitute())
 	}
 	return value
 }
 
 // formVars returns the rows of GET or POST data, sorted by name.
-func formVars(values url.Values) []debugVar {
+func (rep *debugReport) formVars(values url.Values) []debugVar {
 	vars := make([]debugVar, 0, len(values))
 	for _, name := range slices.Sorted(maps.Keys(values)) {
-		vars = append(vars, debugVar{name, cleanse(isHiddenName(name), reprValues(values[name]))})
+		vars = append(vars, debugVar{name, rep.cleanse(rep.filter.hidden(name), reprValues(values[name]))})
+	}
+	return vars
+}
+
+// settingVars returns the rows of the section "Settings", sorted by name,
+// with the sensitive values cleansed.
+func (rep *debugReport) settingVars() []debugVar {
+	settings := rep.filter.SafeSettings(rep.settings())
+	vars := make([]debugVar, 0, len(settings))
+	for _, name := range slices.Sorted(maps.Keys(settings)) {
+		vars = append(vars, debugVar{name, settingRepr(settings[name])})
 	}
 	return vars
 }
@@ -237,8 +243,8 @@ func (rep *debugReport) cookieVars() []debugVar {
 	cookies := rep.request.Cookies()
 	vars := make([]debugVar, 0, len(cookies))
 	for _, cookie := range cookies {
-		hidden := cookie.Name == rep.sessionCookieName || isHiddenName(cookie.Name)
-		vars = append(vars, debugVar{cookie.Name, cleanse(hidden, pyRepr(cookie.Value))})
+		hidden := cookie.Name == rep.sessionCookieName || rep.filter.hidden(cookie.Name)
+		vars = append(vars, debugVar{cookie.Name, rep.cleanse(hidden, pyRepr(cookie.Value))})
 	}
 	return vars
 }
@@ -260,44 +266,45 @@ func (rep *debugReport) headerVars() []debugVar {
 	vars := make([]debugVar, 0, len(headers))
 	for _, name := range slices.Sorted(maps.Keys(headers)) {
 		meta := "HTTP_" + strings.ToUpper(strings.ReplaceAll(name, "-", "_"))
-		vars = append(vars, debugVar{name, cleanse(isHiddenName(meta), pyRepr(headers[name]))})
+		vars = append(vars, debugVar{name, rep.cleanse(rep.filter.hidden(meta), pyRepr(headers[name]))})
 	}
 	return vars
 }
 
 // requestURL returns the URL of the request for the page, Django's
-// _get_raw_insecure_uri: the scheme, "https" when secure is set, the host, and
-// the request target. The host is the one AllowedHosts validated, else the
+// _get_raw_insecure_uri: the scheme, "https" when rep.secure is set, the host,
+// and the request target. The host is the one AllowedHosts validated, else the
 // host as the client or the proxy sent it: the X-Forwarded-Host header with
-// useXForwardedHost, else the Host header. The values of sensitive query
+// rep.useXForwardedHost, else the Host header. The values of sensitive query
 // parameters are replaced.
-func requestURL(r *http.Request, secure, useXForwardedHost bool) string {
+func (rep *debugReport) requestURL() string {
+	r := rep.request
 	target := r.RequestURI
 	if target == "" && r.URL != nil {
 		// A request that was not read from a connection has no RequestURI.
 		target = r.URL.RequestURI()
 	}
 	if path, query, found := strings.Cut(target, "?"); found {
-		target = path + "?" + cleanseRawQuery(query)
+		target = path + "?" + rep.filter.cleanseRawQuery(query)
 	}
 	if !strings.HasPrefix(target, "/") {
 		// The target of a proxy request is a URL of its own.
 		return target
 	}
 	scheme := "http"
-	if secure {
+	if rep.secure {
 		scheme = "https"
 	}
 	host, ok := ValidatedHost(r)
 	if !ok {
-		host = rawHost(r, useXForwardedHost)
+		host = rawHost(r, rep.useXForwardedHost)
 	}
 	return scheme + "://" + host + target
 }
 
 // cleanseRawQuery replaces the values of the sensitive parameters of a raw
 // query string and leaves everything else as it was sent.
-func cleanseRawQuery(query string) string {
+func (f ExceptionReporterFilter) cleanseRawQuery(query string) string {
 	params := strings.Split(query, "&")
 	for i, param := range params {
 		key, _, _ := strings.Cut(param, "=")
@@ -305,8 +312,8 @@ func cleanseRawQuery(query string) string {
 		if err != nil {
 			name = key
 		}
-		if isHiddenName(name) {
-			params[i] = key + "=" + cleansedSubstitute
+		if f.hidden(name) {
+			params[i] = key + "=" + f.substitute()
 		}
 	}
 	return strings.Join(params, "&")
@@ -317,10 +324,10 @@ func cleanseRawQuery(query string) string {
 // HTML-escaped.
 func renderDebugPage(rep *debugReport) string {
 	r, p := rep.request, rep.panic
-	heading := escapeHTML(p.typ)
+	heading := escapeHTML(p.title())
 	var query url.Values
 	if r != nil && r.URL != nil {
-		heading = escapeHTML(p.typ + " at " + r.URL.Path)
+		heading = escapeHTML(p.title() + " at " + r.URL.Path)
 		query = r.URL.Query()
 	}
 	value := escapeHTML(p.value)
@@ -340,11 +347,14 @@ func renderDebugPage(rep *debugReport) string {
 	b.WriteString("  <table class=\"meta\">\n")
 	if r != nil {
 		writeMetaRow(&b, "Request Method:", escapeHTML(r.Method))
-		writeMetaRow(&b, "Request URL:", escapeHTML(requestURL(r, rep.secure, rep.useXForwardedHost)))
+		writeMetaRow(&b, "Request URL:", escapeHTML(rep.requestURL()))
 	}
-	writeMetaRow(&b, "Exception Type:", escapeHTML(p.typ))
-	if value != "" {
-		writeMetaRow(&b, "Exception Value:", "<pre>"+value+"</pre>")
+	// Like Django's page, a report without an error has neither row.
+	if p.typ != "" {
+		writeMetaRow(&b, "Exception Type:", escapeHTML(p.typ))
+		if value != "" {
+			writeMetaRow(&b, "Exception Value:", "<pre>"+value+"</pre>")
+		}
 	}
 	if p.function != "" {
 		writeMetaRow(&b, "Exception Location:", `<span class="fname">`+escapeHTML(p.file)+
@@ -357,14 +367,18 @@ func renderDebugPage(rep *debugReport) string {
 	writeMetaRow(&b, "Server time:", escapeHTML(rep.now.Format(time.RFC1123Z)))
 	b.WriteString("  </table>\n</header>\n\n<main id=\"info\">\n")
 
-	b.WriteString("<div id=\"traceback\">\n")
-	b.WriteString("  <h2>Traceback <span class=\"commands\">(most recent call first)</span></h2>\n")
-	b.WriteString("  <pre>" + escapeHTML(p.what+": "+p.typ+": "+p.value+"\n\n"+string(p.stack)) + "</pre>\n")
-	b.WriteString("</div>\n\n")
+	// Like the plain text page, a report without a stack trace has no
+	// traceback.
+	if len(p.stack) > 0 {
+		b.WriteString("<div id=\"traceback\">\n")
+		b.WriteString("  <h2>Traceback <span class=\"commands\">(most recent call first)</span></h2>\n")
+		b.WriteString("  <pre>" + escapeHTML(p.what+": "+p.title()+": "+p.value+"\n\n"+string(p.stack)) + "</pre>\n")
+		b.WriteString("</div>\n\n")
+	}
 
 	b.WriteString("<div id=\"requestinfo\">\n  <h2>Request information</h2>\n\n")
 	if r != nil {
-		writeVarsSection(&b, "get-info", "GET", "No GET data", formVars(query))
+		writeVarsSection(&b, "get-info", "GET", "No GET data", rep.formVars(query))
 		post, uploads := rep.formData()
 		writeVarsSection(&b, "post-info", "POST", "No POST data", rep.postVars(post))
 		writeVarsSection(&b, "files-info", "FILES", "No FILES data", fileVars(uploads))
@@ -372,6 +386,11 @@ func renderDebugPage(rep *debugReport) string {
 		writeVarsSection(&b, "meta-info", "Request headers", "No request headers", rep.headerVars())
 	} else {
 		b.WriteString("  <p>Request data not supplied</p>\n")
+	}
+	if rep.settings != nil {
+		b.WriteString("  <h3 id=\"settings-info\">Settings</h3>\n")
+		b.WriteString(strings.Replace(debugTableHead, "Variable", "Setting", 1))
+		writeVarRows(&b, rep.settingVars())
 	}
 	b.WriteString("</div>\n</main>\n\n")
 
@@ -397,6 +416,12 @@ func writeVarsSection(b *strings.Builder, id, title, empty string, vars []debugV
 		return
 	}
 	b.WriteString(debugTableHead)
+	writeVarRows(b, vars)
+}
+
+// writeVarRows writes the rows of a table of the request information or the
+// settings, and closes the table.
+func writeVarRows(b *strings.Builder, vars []debugVar) {
 	for _, v := range vars {
 		b.WriteString("      <tr><td>" + escapeHTML(v.name) + `</td><td class="code"><pre>` +
 			escapeHTML(v.value) + "</pre></td></tr>\n")

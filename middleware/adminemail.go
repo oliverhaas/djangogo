@@ -164,9 +164,9 @@ func (h *AdminEmailHandler) technicalReport(ctx context.Context, r *http.Request
 // recordReport describes a record that does not come from Recover: its
 // error, or else its message, and its request.
 func (h *AdminEmailHandler) recordReport(r *http.Request, rec slog.Record) *debugReport {
-	// Without an error Django's report has no exception: its type reads
+	// Without an error Django's report has no exception: it is named
 	// "Report" and its value is the message.
-	p := &panicReport{what: "error", typ: "Report", value: rec.Message}
+	p := &panicReport{what: "error", value: rec.Message}
 	typ := ""
 	read := func(a slog.Attr) bool {
 		switch v := a.Value.Any().(type) {
@@ -185,7 +185,7 @@ func (h *AdminEmailHandler) recordReport(r *http.Request, rec slog.Record) *debu
 		read(a)
 	}
 	rec.Attrs(read)
-	if typ != "" && p.typ != "Report" {
+	if typ != "" && p.typ != "" {
 		p.typ = typ
 	}
 

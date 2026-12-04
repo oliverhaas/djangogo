@@ -505,6 +505,7 @@ func (a *Application) defaultMiddleware() ([]func(http.Handler) http.Handler, er
 			ViewName:          a.viewName,
 			IsSecure:          a.isSecure,
 			UseXForwardedHost: s.UseXForwardedHost,
+			Settings:          s.Values,
 		}),
 		middleware.AllowedHosts(middleware.AllowedHostsOptions{
 			AllowedHosts:      s.AllowedHosts,

@@ -147,19 +147,18 @@ func TestSensitivePostParametersPanic(t *testing.T) {
 		"sausage-field", "bacon-field")
 }
 
-// No Go counterpart: tests/view_tests/tests/test_debug.py::ExceptionReporterFilterTests.test_multivalue_dict_key_error,
-// test_sensitive_method, test_sensitive_function_arguments and
-// test_sensitive_function_keyword_arguments: the reports show no frame
-// variables, so sensitive_variables has no counterpart.
-// No Go counterpart: tests/view_tests/tests/test_debug.py::ExceptionReporterFilterTests.test_async_sensitive_request,
-// test_async_sensitive_nested_request, test_async_sensitive_method,
-// test_async_sensitive_method_nested and the async tests of
-// NonHTMLResponseExceptionReporterFilter: there are no async views.
-// No Go counterpart: tests/view_tests/tests/test_debug.py::ExceptionReporterFilterTests.test_custom_exception_reporter_filter
-// and NonHTMLResponseExceptionReporterFilter.test_custom_exception_reporter_filter:
-// there is no exception reporter filter class; AdminEmailHandler.Report
-// replaces the report.
-// No Go counterpart: tests/view_tests/tests/test_debug.py::DecoratorsTests.test_sensitive_variables_not_called,
-// test_sensitive_post_parameters_not_called and
-// test_sensitive_post_parameters_http_request: the Go types reject these
-// uses at compile time.
+// No Go counterpart: tests/view_tests/tests/test_debug.py::ExceptionReporterFilterTests.test_multivalue_dict_key_error: the reports show no frame variables, so sensitive_variables has no counterpart.
+// No Go counterpart: tests/view_tests/tests/test_debug.py::ExceptionReporterFilterTests.test_sensitive_method: the reports show no frame variables, so sensitive_variables has no counterpart.
+// No Go counterpart: tests/view_tests/tests/test_debug.py::ExceptionReporterFilterTests.test_sensitive_function_arguments: the reports show no frame variables, so sensitive_variables has no counterpart.
+// No Go counterpart: tests/view_tests/tests/test_debug.py::ExceptionReporterFilterTests.test_sensitive_function_keyword_arguments: the reports show no frame variables, so sensitive_variables has no counterpart.
+// No Go counterpart: tests/view_tests/tests/test_debug.py::ExceptionReporterFilterTests.test_async_sensitive_request: there are no async views.
+// No Go counterpart: tests/view_tests/tests/test_debug.py::ExceptionReporterFilterTests.test_async_sensitive_nested_request: there are no async views.
+// No Go counterpart: tests/view_tests/tests/test_debug.py::ExceptionReporterFilterTests.test_async_sensitive_method: there are no async views.
+// No Go counterpart: tests/view_tests/tests/test_debug.py::ExceptionReporterFilterTests.test_async_sensitive_method_nested: there are no async views.
+// No Go counterpart: tests/view_tests/tests/test_debug.py::NonHTMLResponseExceptionReporterFilter.test_async_sensitive_request: there are no async views.
+// No Go counterpart: tests/view_tests/tests/test_debug.py::NonHTMLResponseExceptionReporterFilter.test_async_sensitive_request_nested: there are no async views.
+// No Go counterpart: tests/view_tests/tests/test_debug.py::ExceptionReporterFilterTests.test_custom_exception_reporter_filter: the filter is the Filter option of Recover, not an attribute of the request, and it has no is_active switch.
+// No Go counterpart: tests/view_tests/tests/test_debug.py::NonHTMLResponseExceptionReporterFilter.test_custom_exception_reporter_filter: the filter is the Filter option of Recover, not an attribute of the request, and it has no is_active switch.
+// No Go counterpart: tests/view_tests/tests/test_debug.py::DecoratorsTests.test_sensitive_variables_not_called: Go has no frame variables, so sensitive_variables has no counterpart.
+// No Go counterpart: tests/view_tests/tests/test_debug.py::DecoratorsTests.test_sensitive_post_parameters_not_called: the Go types reject SensitivePostParameters without a call at compile time.
+// No Go counterpart: tests/view_tests/tests/test_debug.py::DecoratorsTests.test_sensitive_post_parameters_http_request: the Go types reject a view without an *http.Request at compile time.

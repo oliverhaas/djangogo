@@ -400,11 +400,6 @@ func TestPlainTextDisallowedHost(t *testing.T) {
 	djangotest.AssertContains(t, resp, "http://evil.com/", djangotest.StatusCode(500))
 }
 
-// No Go counterpart: tests/view_tests/tests/test_debug.py::PlainTextReportTests.test_no_request,
-// test_no_exception, test_request_and_message, test_message_only and
-// test_template_exception. The page is written for a request and a panic or
-// an error, and a template error is an ordinary error.
-
 // No Django test exists: TechnicalErrorPage writes the page of an error with
 // its status, its type and the view, takes the session cookie name of the
 // Recover around it, and drops its own frames from the traceback.

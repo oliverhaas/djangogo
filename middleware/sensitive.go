@@ -67,11 +67,11 @@ func sensitivePostOf(r *http.Request) *sensitivePost {
 // of SensitivePostParameters names hidden
 // (SafeExceptionReporterFilter.get_post_parameters).
 func (rep *debugReport) postVars(values url.Values) []debugVar {
-	vars := formVars(values)
+	vars := rep.formVars(values)
 	if mark := rep.sensitivePost; mark != nil {
 		for i := range vars {
 			if mark.all || slices.Contains(mark.names, vars[i].name) {
-				vars[i].value = pyRepr(cleansedSubstitute)
+				vars[i].value = pyRepr(rep.filter.substitute())
 			}
 		}
 	}

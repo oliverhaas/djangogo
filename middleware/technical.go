@@ -36,11 +36,17 @@ type technicalState struct {
 	// sensitivePost is the mark of SensitivePostParameters of a view inside
 	// Recover.
 	sensitivePost *sensitivePost
+	// filter is RecoverOptions.Filter, or the default filter.
+	filter ExceptionReporterFilter
+	// settings is RecoverOptions.Settings.
+	settings func() map[string]any
 }
 
 // TechnicalError describes an error for TechnicalErrorPage.
 type TechnicalError struct {
-	// Err is the error the view returned.
+	// Err is the error the view returned. Nil gives Django's report without
+	// an exception: the page is named "Report" and has no rows for the type
+	// and the value of the error.
 	Err error
 	// Type names the kind of the error on the page, as "BadRequest", the
 	// counterpart of the exception class. Empty means the Go type of Err.
@@ -71,14 +77,11 @@ type TechnicalError struct {
 // A client that prefers text/plain to text/html gets the plain text page, as
 // does one that accepts neither.
 func TechnicalErrorPage(w http.ResponseWriter, r *http.Request, te TechnicalError) {
-	report := &panicReport{what: "error", typ: te.Type, stack: dropFrames(debug.Stack(), 2)}
+	report := &panicReport{what: "error", typ: te.Type}
 	if te.Err != nil {
 		report.value = te.Err.Error()
-	}
-	if report.typ == "" {
-		// Django's page says "Report" without an exception.
-		report.typ = "Report"
-		if te.Err != nil {
+		report.stack = dropFrames(debug.Stack(), 2)
+		if report.typ == "" {
 			report.typ = fmt.Sprintf("%T", te.Err)
 		}
 	}
@@ -100,9 +103,9 @@ func TechnicalErrorPage(w http.ResponseWriter, r *http.Request, te TechnicalErro
 }
 
 // useState fills in what Recover knows about the request r of rep: the
-// recorded body, the session cookie and the proxy settings. Without Debug, or
-// outside Recover, it also takes the mark of SensitivePostParameters. It
-// returns the state of Recover, or nil.
+// recorded body, the session cookie, the proxy settings, the filter and the
+// settings. Without Debug, or outside Recover, it also takes the mark of
+// SensitivePostParameters. It returns the state of Recover, or nil.
 func (rep *debugReport) useState(r *http.Request) *technicalState {
 	state, _ := r.Context().Value(technicalKey{}).(*technicalState)
 	if state == nil || !state.debug {
@@ -111,6 +114,7 @@ func (rep *debugReport) useState(r *http.Request) *technicalState {
 	if state != nil {
 		rep.body, rep.sessionCookieName = state.body, state.sessionCookieName
 		rep.useXForwardedHost = state.useXForwardedHost
+		rep.filter, rep.settings = state.filter, state.settings
 	}
 	return state
 }
@@ -167,11 +171,11 @@ func renderDebugText(rep *debugReport) string {
 	}
 
 	var b strings.Builder
-	b.WriteString(p.typ + at + "\n")
+	b.WriteString(p.title() + at + "\n")
 	b.WriteString(value + "\n\n")
 	if r != nil {
 		b.WriteString("Request Method: " + r.Method + "\n")
-		b.WriteString("Request URL: " + requestURL(r, rep.secure, rep.useXForwardedHost) + "\n")
+		b.WriteString("Request URL: " + rep.requestURL() + "\n")
 	}
 	b.WriteString("Go Version: " + runtime.Version() + "\n")
 	b.WriteString("Server time: " + rep.now.Format(time.RFC1123Z) + "\n")
@@ -180,12 +184,12 @@ func renderDebugText(rep *debugReport) string {
 	// has no traceback.
 	if len(p.stack) > 0 {
 		b.WriteString("\nTraceback (most recent call first):\n")
-		b.WriteString(p.what + ": " + p.typ + ": " + p.value + "\n\n")
+		b.WriteString(p.what + ": " + p.title() + ": " + p.value + "\n\n")
 		b.Write(p.stack)
 		if !bytes.HasSuffix(p.stack, []byte("\n")) {
 			b.WriteByte('\n')
 		}
-		b.WriteString("\nException Type: " + p.typ + at + "\n")
+		b.WriteString("\nException Type: " + p.title() + at + "\n")
 		if p.value != "" {
 			b.WriteString("Exception Value: " + p.value + "\n")
 		}
@@ -198,12 +202,15 @@ func renderDebugText(rep *debugReport) string {
 		b.WriteString("\nRequest data not supplied\n")
 	} else {
 		b.WriteString("\nRequest information:\n")
-		writeVarsText(&b, "GET", "No GET data", formVars(query))
+		writeVarsText(&b, "GET", "No GET data", rep.formVars(query))
 		post, uploads := rep.formData()
 		writeVarsText(&b, "POST", "No POST data", rep.postVars(post))
 		writeVarsText(&b, "FILES", "No FILES data", fileVars(uploads))
 		writeVarsText(&b, "COOKIES", "No cookie data", rep.cookieVars())
 		writeVarsText(&b, "Request headers", "No request headers", rep.headerVars())
+	}
+	if rep.settings != nil {
+		writeVarsText(&b, "Settings", "No settings", rep.settingVars())
 	}
 
 	if !rep.isEmail {
