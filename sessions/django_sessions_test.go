@@ -2,10 +2,12 @@ package sessions_test
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -396,7 +398,7 @@ func TestSessionKeyTooShortInvalid(t *testing.T) {
 // Strings of length 8 and up are accepted and stored.
 func TestSessionKeyValidStringSaved(t *testing.T) {
 	eachDBStore(t, func(t *testing.T, store *sessions.DBStore, db *orm.DB) {
-		rec := sessions.Record{SessionKey: "12345678", SessionData: "{}", ExpireDate: time.Now().Add(time.Hour)}
+		rec := sessions.Record{BaseRecord: sessions.BaseRecord{SessionKey: "12345678", SessionData: "{}", ExpireDate: time.Now().Add(time.Hour)}}
 		if err := orm.Query[sessions.Record](db).Create(context.Background(), &rec); err != nil {
 			t.Fatalf("Create: %v", err)
 		}
@@ -543,11 +545,11 @@ func TestDecodeFailure(t *testing.T) {
 		}
 	})
 	eachDBStore(t, func(t *testing.T, store *sessions.DBStore, db *orm.DB) {
-		rec := sessions.Record{
+		rec := sessions.Record{BaseRecord: sessions.BaseRecord{
 			SessionKey:  "corruptedsessionkey",
 			SessionData: "bad:encoded:value",
 			ExpireDate:  time.Now().Add(time.Hour).UTC().Truncate(time.Second),
-		}
+		}}
 		if err := orm.Query[sessions.Record](db).Create(context.Background(), &rec); err != nil {
 			t.Fatalf("Create: %v", err)
 		}
@@ -814,7 +816,68 @@ func TestCustomDatabaseSessionCustomExpiryReset(t *testing.T) {
 	})
 }
 
-// TODO-PORT: tests/sessions_tests/tests.py::CustomDatabaseSessionTests.test_extra_session_field: DBStore has no custom session model (Django's AbstractBaseSession, get_model_class and create_model_instance) to store extra columns.
+// CustomSession stands in for tests/sessions_tests/models.py::CustomSession,
+// a session model with a column for an account ID.
+type CustomSession struct {
+	sessions.BaseRecord
+	AccountID *int64 `orm:"null;index"`
+}
+
+// fillCustomSession sets the account ID of row from the user of the session,
+// the create_model_instance of tests/sessions_tests/models.py::SessionStore.
+// A value that is not a number leaves the column empty, as Django's
+// int(data.get("_auth_user_id")) does with its ValueError and TypeError.
+func fillCustomSession(data map[string]any, row *CustomSession) {
+	row.AccountID = nil
+	if id, err := strconv.ParseInt(fmt.Sprint(data["_auth_user_id"]), 10, 64); err == nil {
+		row.AccountID = &id
+	}
+}
+
+// customAccountID returns the account ID of the row of key.
+func customAccountID(t *testing.T, db *orm.DB, key string) *int64 {
+	t.Helper()
+	row, err := orm.Query[CustomSession](db).Get(context.Background(), "session_key", key)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	return row.AccountID
+}
+
+// Ported from Django: tests/sessions_tests/tests.py::CustomDatabaseSessionTests.test_extra_session_field
+//
+// Go: NewModelDBStore takes the model and the fill function that Django's
+// custom SessionStore declares with get_model_class and
+// create_model_instance.
+func TestCustomDatabaseSessionExtraSessionField(t *testing.T) {
+	models := []any{djangotest.App("sessions_tests", &CustomSession{})}
+	djangotest.EachDB(t, models, func(t *testing.T, db *orm.DB) {
+		store := sessions.NewModelDBStore[CustomSession](db, fillCustomSession)
+		s := store.New()
+		// Set the account ID to be picked up by a custom session storage
+		// and saved to a custom session model database column.
+		s.Set("_auth_user_id", 42)
+		key := save(t, store, s)
+
+		// Make sure that the customized create_model_instance() was called.
+		if got := customAccountID(t, db, key); got == nil || *got != 42 {
+			t.Fatalf("AccountID = %v, want 42", got)
+		}
+
+		// Make the session "anonymous".
+		s.Pop("_auth_user_id")
+		save(t, store, s)
+
+		// Make sure that save() on an existing session did the right job.
+		if got := customAccountID(t, db, key); got != nil {
+			t.Fatalf("AccountID = %d, want nil", *got)
+		}
+	})
+}
+
+// Go: CustomDatabaseSessionTests reruns the tests of DatabaseSessionTests
+// on the custom model. Here they run on Record, whose store shares its code
+// with the store of NewModelDBStore.
 
 // No Go counterpart: DatabaseSessionWithTimeZoneTests reruns
 // DatabaseSessionTests with USE_TZ = True. The database store keeps every
