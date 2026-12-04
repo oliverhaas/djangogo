@@ -145,8 +145,10 @@ type Meta struct {
 	// time one applies, keyed like Choices (Django's Field(default=callable)).
 	// A new object that Create or BulkCreate saves gets it for a field that
 	// holds its zero value. For a relation the function returns a primary key
-	// of the target or a pointer to an object of it. A field with a default=
-	// tag cannot have one. See ValueFunc for the context.
+	// of the target or a pointer to an object of it. A many-to-many field
+	// takes a list of primary keys, which only its form field reads, as the
+	// initial value. A field with a default= tag cannot have one. See
+	// ValueFunc for the context.
 	DefaultFunc map[string]ValueFunc
 	// DBDefault declares per-field database defaults, keyed like Choices
 	// (Django's Field(db_default=expression)): an expression that the

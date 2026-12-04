@@ -87,11 +87,18 @@ func (f *Field) GetChoices(includeBlank bool) []Choice {
 }
 
 // DisplayValue returns the human-readable choice label matching value, or the
-// unwrapped value itself when no choice matches (and nil for a nil value or nil
-// pointer). It mirrors Django's Model._get_FIELD_display.
+// unwrapped value itself when no choice matches. A nil value or nil pointer
+// gets the label of a choice of nil, ChoiceOf(nil, label), and else nil. It
+// mirrors Django's Model._get_FIELD_display, which looks None up among the
+// choices too.
 func (f *Field) DisplayValue(value any) any {
 	unwrapped, isNull := unwrapChoicePointer(value)
 	if isNull {
+		for _, ch := range f.FlatChoices() {
+			if ch.Raw == nil && ch.Value == "" {
+				return ch.Label
+			}
+		}
 		return nil
 	}
 	for _, ch := range f.FlatChoices() {
@@ -255,8 +262,10 @@ func applyMetaFieldHooks(m *Model, meta Meta, under []int) error {
 		}
 		f.Rel.limitChoicesTo = fn
 	}
+	// A many-to-many field takes a default too, which only its form field
+	// reads as the initial value, as in Django.
 	for fieldName, fn := range meta.DefaultFunc {
-		f, ok, err := metaField(m, "DefaultFunc", fieldName, under)
+		f, ok, err := metaAnyField(m, "DefaultFunc", fieldName, under)
 		if err != nil {
 			return err
 		}
@@ -412,16 +421,37 @@ func hasIndexPrefix(index, prefix []int) bool {
 	return len(index) >= len(prefix) && slices.Equal(index[:len(prefix)], prefix)
 }
 
-// metaRelationField returns the relation field, a many-to-many one included,
-// that the Meta option named option keys with name. It reports false for a
-// field outside the index sequence under, as metaField does.
-func metaRelationField(m *Model, option, name string, under []int) (*Field, bool, error) {
+// metaAnyField returns the field, a many-to-many one included, that the Meta
+// option named option keys with name. It reports false for a field outside
+// the index sequence under, as metaField does.
+func metaAnyField(m *Model, option, name string, under []int) (*Field, bool, error) {
+	f, err := lookupMetaAnyField(m, option, name)
+	if err != nil {
+		return nil, false, err
+	}
+	return metaFieldUnder(m, option, name, f, under)
+}
+
+// lookupMetaAnyField returns the field, a many-to-many one included, that the
+// Meta option named option keys with name.
+func lookupMetaAnyField(m *Model, option, name string) (*Field, error) {
 	f, found := resolveMetaField(name, m.byName, m.byAttr, m.byColumn)
 	if !found {
 		f, found = m.ManyToManyField(name)
 	}
 	if !found {
-		return nil, false, fmt.Errorf("orm: model %s: Meta.%s names unknown field %q", m.name, option, name)
+		return nil, fmt.Errorf("orm: model %s: Meta.%s names unknown field %q", m.name, option, name)
+	}
+	return f, nil
+}
+
+// metaRelationField returns the relation field, a many-to-many one included,
+// that the Meta option named option keys with name. It reports false for a
+// field outside the index sequence under, as metaField does.
+func metaRelationField(m *Model, option, name string, under []int) (*Field, bool, error) {
+	f, err := lookupMetaAnyField(m, option, name)
+	if err != nil {
+		return nil, false, err
 	}
 	if f.Rel == nil {
 		return nil, false, fmt.Errorf("orm: model %s: Meta.%s names field %q, which is not a relation", m.name, option, name)
