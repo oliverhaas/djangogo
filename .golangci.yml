@@ -18,6 +18,7 @@ linters:
       ignore-rules:
         - overriden
         - unkown
+        - acustom
   exclusions:
     rules:
       # Tests may ignore errors and bend a few rules for brevity.

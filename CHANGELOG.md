@@ -2376,6 +2376,16 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - `files.ScanLines`, a `bufio.SplitFunc` that splits a file into lines with
   their endings, as iterating over Django's `File` does: `\n`, `\r\n` and a
   lone `\r` each end a line.
+- Object permissions, Django's `has_perm(perm, obj)` and
+  `get_*_permissions(obj)`: `auth.HasObjectPerm`, `HasObjectPerms`,
+  `GetUserObjectPermissions`, `GetGroupObjectPermissions` and
+  `GetAllObjectPermissions` ask the backends that implement
+  `UserObjectPermissionsBackend`, `GroupObjectPermissionsBackend`,
+  `AllObjectPermissionsBackend` or `ObjectPermissionChecker`. The model
+  backends grant nothing on single objects, as Django's do. An active
+  superuser holds every permission.
+- `auth.ErrNoBackends`, Django's `ImproperlyConfigured` for an empty
+  `AUTHENTICATION_BACKENDS`.
 
 ### Changed
 
@@ -2836,6 +2846,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   a Django decorator. `urls.ResolverMatch.FuncPath` now names the decorated
   view instead of the wrapper, and `csrf.Exempt` and `LoginNotRequired` marks
   under a decorator are found.
+- An empty, non-nil `auth.Config.Backends` makes authentication and the
+  permission checks (`Authenticate`, the remote user login, `HasPerm`,
+  `HasModulePerms`, the `Get*Permissions` functions, `LoginRequest` and
+  `UsersWithPerm`) fail with `auth.ErrNoBackends`. Before, they found no user
+  and no permission. A nil `Backends` still means `ModelBackend`.
 
 ### Fixed
 
