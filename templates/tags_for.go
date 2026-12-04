@@ -1,6 +1,7 @@
 package templates
 
 import (
+	"fmt"
 	"reflect"
 	"slices"
 
@@ -48,7 +49,10 @@ func (n *forTagNode) Execute(ctx *pongo2.ExecutionContext, w pongo2.TemplateWrit
 		obj = pongo2.AsValue(it.TemplateIter())
 	}
 	obj.IterateOrder(func(idx, count int, key, value *pongo2.Value) bool {
-		n.assign(forCtx, key, value)
+		if err := n.assign(forCtx, key, value); err != nil {
+			forErr = forCtx.OrigError(err, nil)
+			return false
+		}
 		loop["counter"] = idx + 1
 		loop["counter0"] = idx
 		loop["revcounter"] = count - idx
@@ -72,19 +76,21 @@ func (n *forTagNode) Execute(ctx *pongo2.ExecutionContext, w pongo2.TemplateWrit
 // assign binds the loop variables for one element. With one variable it is the
 // element (the key, for a map). With several, a map gives key and value and
 // any other element, a string or a group of {% regroup %} too, is unpacked
-// like a Python tuple; variables the element has no value for are nil.
-func (n *forTagNode) assign(ctx *pongo2.ExecutionContext, key, value *pongo2.Value) {
+// like a Python tuple. An element with another number of values than there
+// are variables is an error, as in Django; a value that is not a list counts
+// as one value.
+func (n *forTagNode) assign(ctx *pongo2.ExecutionContext, key, value *pongo2.Value) error {
 	if len(n.vars) == 1 {
 		ctx.Private[n.vars[0]] = key
-		return
+		return nil
 	}
 	if value != nil {
+		if len(n.vars) != 2 {
+			return unpackError(len(n.vars), 2)
+		}
 		ctx.Private[n.vars[0]] = key
 		ctx.Private[n.vars[1]] = value
-		for _, name := range n.vars[2:] {
-			ctx.Private[name] = nil
-		}
-		return
+		return nil
 	}
 	rv := reflect.ValueOf(key.Interface())
 	if g, ok := key.Interface().(groupedResult); ok {
@@ -99,14 +105,22 @@ func (n *forTagNode) assign(ctx *pongo2.ExecutionContext, key, value *pongo2.Val
 			rv.Index(i).SetString(string(c))
 		}
 	}
-	unpack := rv.IsValid() && (rv.Kind() == reflect.Slice || rv.Kind() == reflect.Array)
-	for i, name := range n.vars {
-		if unpack && i < rv.Len() {
-			ctx.Private[name] = rv.Index(i).Interface()
-		} else {
-			ctx.Private[name] = nil
-		}
+	if !rv.IsValid() || (rv.Kind() != reflect.Slice && rv.Kind() != reflect.Array) {
+		return unpackError(len(n.vars), 1)
 	}
+	if rv.Len() != len(n.vars) {
+		return unpackError(len(n.vars), rv.Len())
+	}
+	for i, name := range n.vars {
+		ctx.Private[name] = rv.Index(i).Interface()
+	}
+	return nil
+}
+
+// unpackError is Django's error for a loop element with got values where the
+// loop has want variables.
+func unpackError(want, got int) error {
+	return fmt.Errorf("Need %d values to unpack in for loop; got %d.", want, got) //nolint:revive,staticcheck // The texts are Django's messages.
 }
 
 // dictViewFilter returns the filter behind a loop over mapping.items,

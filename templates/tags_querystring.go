@@ -78,9 +78,9 @@ type queryParams struct {
 }
 
 // parseQueryParams reads the GET parameters of a request as the tag sees
-// them through QueryDict.items(): "+" and percent escapes decode, a
-// parameter without a value is kept, and a repeated key keeps its last
-// value at the place it first appeared.
+// them through QueryDict.lists(): "+" and percent escapes decode, a
+// parameter without a value is kept, and a repeated key keeps all its
+// values at the place it first appeared.
 func parseQueryParams(raw string) queryParams {
 	var p queryParams
 	for part := range strings.SplitSeq(raw, "&") {
@@ -88,7 +88,8 @@ func parseQueryParams(raw string) queryParams {
 			continue
 		}
 		k, v, _ := strings.Cut(part, "=")
-		p.setList(unquotePlus(k), []string{unquotePlus(v)})
+		key := unquotePlus(k)
+		p.setList(key, append(p.values[key], unquotePlus(v)))
 	}
 	return p
 }
@@ -128,7 +129,8 @@ func (p *queryParams) remove(key string) {
 }
 
 // set applies one argument value to key: None removes the key, a list or a
-// map sets one value per element (a map's keys), anything else one value.
+// map sets one value per element (a map's keys) without the None elements,
+// anything else one value.
 func (p *queryParams) set(key string, value any) {
 	value = unwrapValue(value)
 	if value == nil {
@@ -138,9 +140,11 @@ func (p *queryParams) set(key string, value any) {
 	rv := reflect.ValueOf(value)
 	switch rv.Kind() {
 	case reflect.Slice, reflect.Array:
-		values := make([]string, rv.Len())
-		for i := range values {
-			values[i] = pyStr(rv.Index(i).Interface())
+		values := make([]string, 0, rv.Len())
+		for i := range rv.Len() {
+			if v := unwrapValue(rv.Index(i).Interface()); v != nil {
+				values = append(values, pyStr(v))
+			}
 		}
 		p.setList(key, values)
 	case reflect.Map:
@@ -160,8 +164,8 @@ func (p *queryParams) set(key string, value any) {
 }
 
 // update applies the entries of a positional argument, which must be a map
-// with string keys, in key order. A url.Values gives the last value of each
-// key, as Django's QueryDict.items() does.
+// with string keys, in key order. A url.Values gives all the values of each
+// key, as Django's QueryDict.lists() does.
 func (p *queryParams) update(m any) error {
 	m = unwrapValue(m)
 	rv := reflect.ValueOf(m)
@@ -177,9 +181,7 @@ func (p *queryParams) update(m any) error {
 			return errors.New(msg)
 		}
 		if isQuery {
-			if list := values[key]; len(list) > 0 {
-				p.setList(key, list[len(list)-1:])
-			}
+			p.setList(key, values[key])
 			continue
 		}
 		p.set(key, rv.MapIndex(k).Interface())

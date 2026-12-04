@@ -30,7 +30,6 @@ templates alone with `python3 fidelity/oracle/render.py`.
 | Case | Django | This engine |
 | --- | --- | --- |
 | `print_none` | `{{ n }}` prints `None` | prints nothing |
-| `lorem_words` | `{% lorem 3 w %}` prints `lorem ipsum dolor` | pongo2's tag prints `Lorem ipsum dolor` with punctuation |
 | `urlize_bracket_punctuation` | 6.0.3 drops the `.` of `(see www.example.com).`, a bug its main branch fixed | keeps it, as Django's main branch does |
 
 ## Differences without a case

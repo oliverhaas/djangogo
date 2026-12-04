@@ -59,6 +59,11 @@ type renderState struct {
 	included []Rendered
 	// depth counts the includes being rendered, one inside the other.
 	depth int
+	// include is the {% include %} tag whose template is being rendered,
+	// nil outside an include. Two include tags of the same template keep
+	// apart what the tags of the template remember, as in Django, where
+	// each include tag loads its own copy.
+	include any
 	// tagState holds what tags such as {% cycle %} remember during the
 	// render of one template, keyed by the tag, see tagState.
 	tagState map[any]any

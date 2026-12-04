@@ -172,14 +172,14 @@ func TestQuerystringTag(t *testing.T) {
 	})
 }
 
-// TestQuerystringTagAs stores the query string with "as" and keeps the last
-// value of a repeated GET parameter, as Django's QueryDict.items() does.
+// TestQuerystringTagAs stores the query string with "as" and keeps all the
+// values of a repeated GET parameter, as Django's QueryDict.lists() does.
 //
 // No Django test exists for these two.
 func TestQuerystringTagAs(t *testing.T) {
 	runQuerystringCases(t, []querystringCase{
 		{name: "as", src: `{% querystring page=2 as next %}<a href="{{ next }}">`, target: "/?q=a+b", want: `<a href="?q=a+b&amp;page=2">`},
-		{name: "repeated_key", src: "{% querystring %}", target: "/?a=1&b=2&a=3", want: "?a=3&amp;b=2"},
+		{name: "repeated_key", src: "{% querystring %}", target: "/?a=1&b=2&a=3", want: "?a=1&amp;a=3&amp;b=2"},
 		{name: "positional_after_keyword", src: "{% querystring a=1 my_dict %}", wantErr: "positional argument(s) after some keyword argument(s)"},
 	})
 }

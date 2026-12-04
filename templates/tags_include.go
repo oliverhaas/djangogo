@@ -80,7 +80,11 @@ func (n *includeTagNode) Execute(ctx *pongo2.ExecutionContext, w pongo2.Template
 		inc[pair.name] = val
 	}
 
-	if err := renderIncluded(st, name, tpl, inc, w); err != nil {
+	prevInclude := st.include
+	st.include = n
+	err = renderIncluded(st, name, tpl, inc, w)
+	st.include = prevInclude
+	if err != nil {
 		var inner *pongo2.Error
 		if errors.As(err, &inner) {
 			return inner

@@ -7,6 +7,7 @@ import (
 
 	"github.com/flosch/pongo2/v6"
 
+	"github.com/oliverhaas/djangogo/internal/iri"
 	"github.com/oliverhaas/djangogo/urls"
 )
 
@@ -48,6 +49,11 @@ func StaticURL(path string) (string, error) {
 	}
 	return fn(path)
 }
+
+// MediaBase is the URL prefix of uploaded files, Django's MEDIA_URL, which
+// {% get_media_prefix %} prints. The application sets it from
+// Settings.MediaURL; it is empty by default, as MEDIA_URL is in Django.
+var MediaBase = ""
 
 // Resolver reverses a named route to a URL path, the signature behind {% url %}.
 // It matches urls.Router.Reverse so a router can be wired in directly. The
@@ -109,6 +115,8 @@ func init() {
 // pongo2 tags that behave differently from Django's are replaced.
 func registerTags() {
 	mustRegister("static", staticTagParser)
+	mustRegister("get_static_prefix", prefixTagParser(&StaticBase))
+	mustRegister("get_media_prefix", prefixTagParser(&MediaBase))
 	mustRegister("url", urlTagParser)
 	mustRegister("csrf_token", csrfTokenTagParser)
 	mustRegister("load", loadTagParser)
@@ -121,6 +129,7 @@ func registerTags() {
 	mustReplace("widthratio", widthratioTagParser)
 	mustReplace("now", nowTagParser)
 	mustReplace("firstof", firstofTagParser)
+	mustReplace("lorem", loremTagParser)
 	mustReplace("spaceless", spacelessTagParser)
 	mustRegister("regroup", regroupTagParser)
 	mustRegister("querystring", querystringTagParser)
@@ -192,6 +201,46 @@ func Static(path string) string {
 // joinStatic joins a static URL base and a path with exactly one slash between them.
 func joinStatic(base, path string) string {
 	return strings.TrimRight(base, "/") + "/" + strings.TrimLeft(path, "/")
+}
+
+// prefixTagNode implements Django's {% get_static_prefix %} and
+// {% get_media_prefix %}: it prints the prefix, or with "as name" stores it.
+type prefixTagNode struct {
+	prefix *string
+	asVar  string
+}
+
+// Execute writes the prefix, or stores it under the "as" name.
+func (n *prefixTagNode) Execute(ctx *pongo2.ExecutionContext, w pongo2.TemplateWriter) *pongo2.Error {
+	prefix := iri.ToURI(*n.prefix)
+	if n.asVar != "" {
+		ctx.Private[n.asVar] = prefix
+		return nil
+	}
+	if _, err := w.WriteString(prefix); err != nil {
+		return ctx.OrigError(err, nil)
+	}
+	return nil
+}
+
+// prefixTagParser returns the parser of a tag that prints *prefix, read
+// when the tag renders: {% name %} or {% name as var %}.
+func prefixTagParser(prefix *string) pongo2.TagParser {
+	return func(_ *pongo2.Parser, start *pongo2.Token, args *pongo2.Parser) (pongo2.INodeTag, *pongo2.Error) {
+		node := &prefixTagNode{prefix: prefix}
+		if args.Remaining() == 0 {
+			return node, nil
+		}
+		if args.Match(pongo2.TokenKeyword, "as") == nil {
+			return nil, args.Error(fmt.Sprintf("First argument in '%s' must be 'as'", start.Val), start)
+		}
+		name := args.MatchType(pongo2.TokenIdentifier)
+		if name == nil || args.Remaining() > 0 {
+			return nil, args.Error("Expected a variable name after 'as'.", start)
+		}
+		node.asVar = name.Val
+		return node, nil
+	}
 }
 
 // staticTagParser parses {% static "css/app.css" [as name] %}. The argument

@@ -410,6 +410,9 @@ func (a *Application) templateEngine() (*templates.Engine, error) {
 	if s.StaticURL != "" && templates.StaticBase != s.StaticURL {
 		templates.StaticBase = s.StaticURL
 	}
+	if templates.MediaBase != s.MediaURL {
+		templates.MediaBase = s.MediaURL
+	}
 	return engine, nil
 }
 

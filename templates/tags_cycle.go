@@ -213,8 +213,13 @@ func (n *ifchangedTagNode) last(ctx *pongo2.ExecutionContext) *ifchangedLast {
 		return tagState(ctx, n, func() *ifchangedLast { return &ifchangedLast{} })
 	}
 	// The key cannot be written in a template, so it cannot clash with
-	// Django's names in forloop.
-	key := fmt.Sprintf("\x00ifchanged %p", n)
+	// Django's names in forloop. It names the include tag too, so that two
+	// includes of one template in a loop do not share the last value.
+	var include any
+	if st := stateFrom(ctx); st != nil {
+		include = st.include
+	}
+	key := fmt.Sprintf("\x00ifchanged %p %p", include, n)
 	last, ok := loop[key].(*ifchangedLast)
 	if !ok {
 		last = &ifchangedLast{}
