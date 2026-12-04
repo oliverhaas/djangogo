@@ -59,9 +59,37 @@ func TestDiffSettingsSettingsConfigured(t *testing.T) {
 	assertNotIn(t, out, "namespaces")
 }
 
-// No Go counterpart: DiffSettings.test_dynamic_settings_configured and
-// test_custom_default. Settings have no default settings module of their own,
-// and diffsettings has no --default.
+// No Go counterpart: tests/admin_scripts/tests.py::DiffSettings.test_custom_default: diffsettings has no --default, since settings are a Go value and there is no other settings module to compare with.
+
+// dsDynamicSettings is the namespace of TestDiffSettingsDynamicSettingsConfigured:
+// a setting that only its registered defaults give a value.
+type dsDynamicSettings struct {
+	Foo string
+}
+
+// registerDynamicNamespace registers dsDynamicSettings with Foo "bar" once
+// per process.
+var registerDynamicNamespace = sync.OnceValue(func() error {
+	return conf.Register("diffsettings_dynamic", dsDynamicSettings{Foo: "bar"})
+})
+
+// TestDiffSettingsDynamicSettingsConfigured: a custom setting that the
+// project does not set itself appears with its value.
+//
+// Go: Django's settings object computes FOO in __getattr__. Here the value
+// comes from the defaults a settings namespace is registered with; the
+// project never sets it, and the defaults of conf.Defaults lack it, so it is
+// marked "###".
+//
+// Ported from Django: tests/admin_scripts/tests.py::DiffSettings.test_dynamic_settings_configured
+func TestDiffSettingsDynamicSettingsConfigured(t *testing.T) {
+	if err := registerDynamicNamespace(); err != nil {
+		t.Fatal(err)
+	}
+	c := newCommand(t, nil, nil)
+	out := c.call("diffsettings")
+	assertIn(t, out, `DIFFSETTINGS_DYNAMIC = djangogo_test.dsDynamicSettings{Foo:"bar"}  ###`)
+}
 
 // Ported from Django: tests/admin_scripts/tests.py::DiffSettings.test_all
 func TestDiffSettingsAll(t *testing.T) {

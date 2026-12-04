@@ -434,11 +434,8 @@ func TestStartProjectCustomProjectTemplateExcludeDirectory(t *testing.T) {
 	}
 }
 
-// No Go counterpart: StartProject.test_command_does_not_import. The name
-// check looks for a directory of the standard library and imports nothing.
-
-// No Go counterpart: StartProject.test_failure_to_format_code. The command
-// formats the Go files itself and runs no formatter command.
+// No Go counterpart: tests/admin_scripts/tests.py::StartProject.test_command_does_not_import: the name check looks for a directory of the standard library and imports nothing.
+// No Go counterpart: tests/admin_scripts/tests.py::StartProject.test_failure_to_format_code: the command formats the Go files itself with go/format and runs no formatter command.
 
 // TestStartAppSetupEnviron names the app configuration after the app.
 // Settings live in a Go value, so the settings directory of the Django test

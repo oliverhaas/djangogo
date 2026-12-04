@@ -5,6 +5,7 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"os"
 
 	"github.com/oliverhaas/djangogo"
@@ -12,21 +13,23 @@ import (
 )
 
 func main() {
-	os.Exit(run())
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
 // run builds an application without apps or database and runs the command
-// the arguments name. It returns the exit code instead of calling os.Exit,
-// so that the deferred Close runs.
-func run() int {
+// args name, with stdout and stderr as the streams of the commands. It
+// returns the exit code instead of calling os.Exit, so that the deferred
+// Close runs, and it takes the streams so that the tests can read them.
+func run(args []string, stdout, stderr io.Writer) int {
 	app, err := djangogo.New(conf.Settings{
 		Debug:     true,
 		SecretKey: "djangogo-command-line",
 	})
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		_, _ = fmt.Fprintln(stderr, err)
 		return 1
 	}
 	defer func() { _ = app.Close() }()
-	return app.Run(os.Args[1:])
+	app.Out, app.Err = stdout, stderr
+	return app.Run(args)
 }
