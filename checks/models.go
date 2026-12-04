@@ -397,6 +397,7 @@ func checkField(reg *orm.Registry, m *orm.Model, f *orm.Field, dbs checkDBs) []M
 			ID("fields.E007"),
 		))
 	}
+	messages = append(messages, checkDeprecationDetails(f, obj)...)
 	output := checkColumnKind(f, obj)
 	if f.Generated != nil {
 		output = checkGenerated(m, f, obj, dbs, output)

@@ -109,6 +109,8 @@
 // field (fields.E121), a relation to a model that is not registered
 // (fields.E300), on_delete=set_null on a field that is not nullable
 // (fields.E320), model names (models.E023, E024), two fields with one column
-// (models.E007) and two models with one table (models.E028). Context.Apps
-// limits them to the models of the named apps.
+// (models.E007) and two models with one table (models.E028). A field of a
+// custom value type that implements DeprecatedField or RemovedField gets a
+// warning (fields.WXXX) or an error (fields.EXXX). Context.Apps limits them
+// to the models of the named apps.
 package checks

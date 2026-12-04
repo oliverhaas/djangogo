@@ -31,6 +31,8 @@ import (
 //
 // *T can also implement PreSaver. The forms package builds the form field
 // of the base field for a model form, and forms.FormFielder replaces it.
+// With checks.DeprecatedField or checks.RemovedField the model checks
+// report the fields of the type as deprecated or removed.
 type CustomValue interface {
 	sql.Scanner
 	driver.Valuer

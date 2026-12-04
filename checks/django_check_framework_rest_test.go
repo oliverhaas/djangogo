@@ -29,10 +29,6 @@ import (
 // No Go counterpart: tests/check_framework/test_commands.py::CommandCheckTests.test_migrate_and_makemigrations_autodetector_different: a command has no autodetector attribute that a project overrides; migrate and makemigrations share the autodetector of the migrations package.
 // No Go counterpart: tests/check_framework/test_database.py::DatabaseCheckTests.test_database_checks_called: Django's database checks exist for MySQL only (the SQL mode), and MySQL is out of scope; the test mocks the validation of the backend.
 // No Go counterpart: tests/check_framework/test_database.py::DatabaseCheckTests.test_mysql_strict_mode: MySQL is out of scope.
-// TODO-PORT: tests/check_framework/test_model_field_deprecation.py::TestDeprecatedField.test_default_details: a field type that reports itself as deprecated (fields.WXXX) or removed (fields.EXXX), Django's system_check_deprecated_details and system_check_removed_details.
-// TODO-PORT: tests/check_framework/test_model_field_deprecation.py::TestDeprecatedField.test_user_specified_details: see TestDeprecatedField.test_default_details.
-// TODO-PORT: tests/check_framework/test_model_field_deprecation.py::TestRemovedField.test_default_details: see TestDeprecatedField.test_default_details.
-// TODO-PORT: tests/check_framework/test_model_field_deprecation.py::TestRemovedField.test_user_specified_details: see TestDeprecatedField.test_default_details.
 // No Go counterpart: tests/check_framework/test_multi_db.py::TestMultiDBChecks.test_checks_called_on_the_default_database: the field checks of a database backend that the test mocks exist for MySQL and Oracle only, which are out of scope.
 // No Go counterpart: tests/check_framework/test_multi_db.py::TestMultiDBChecks.test_checks_called_on_the_other_database: see TestMultiDBChecks.test_checks_called_on_the_default_database.
 // No Go counterpart: tests/check_framework/test_security.py::CheckSessionCookieSecureTest.test_session_cookie_secure_with_installed_app: the session middleware is always installed, so the variants of the cookie checks for a project without it (W010, W011, W013, W014) do not exist, see the doc comment of package checks.
