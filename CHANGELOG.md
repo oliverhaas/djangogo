@@ -2364,6 +2364,12 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - The technical 500 page and the admin error mails show the project
   settings, with secrets cleansed, as Django's report does.
   `RecoverOptions.Settings` supplies them; the application sets it.
+- `orm.RelationRouter` and `ConnectionRouter.AllowRelation`, Django's
+  `allow_relation`. A router in `Settings.DatabaseRouters` can now forbid a
+  relation: the related managers (`Create`, `Add`, `AddSave`, `Set` of a
+  reverse foreign key, and `Add`, `AddWith`, `Set`, `Create` of a
+  many-to-many) return Django's "the current database router prevents this
+  relation" error instead of linking the objects.
 
 ### Changed
 
@@ -2813,6 +2819,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   without an exception: "No exception message supplied", no traceback, and no
   rows for the error type and value. The page and the plain text report no
   longer show a stack trace for it.
+- `orm.Query` on the struct of an abstract base model returns Django's
+  "Manager isn't available; X is abstract" error instead of "no model
+  registered".
 
 ### Fixed
 

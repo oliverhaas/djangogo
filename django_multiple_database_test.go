@@ -466,8 +466,9 @@ func TestMultiDBRemoveStaleContentTypesHonorsAllowMigrate(t *testing.T) {
 // two routers of this file stand for TestRouter and WriteRouter.
 func TestMultiDBRouterInitDefault(t *testing.T) {
 	app := newTwoDBApp(t, twoDBSettings(t, authRouter{}, otherOnlyRouter{}))
-	var names []string
-	for _, r := range app.DB.Router().Routers() {
+	routers := app.DB.Router().Routers()
+	names := make([]string, 0, len(routers))
+	for _, r := range routers {
 		names = append(names, fmt.Sprintf("%T", r))
 	}
 	djangotest.AssertEqual(t, names, []string{"djangogo_test.authRouter", "djangogo_test.otherOnlyRouter"})

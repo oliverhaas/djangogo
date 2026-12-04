@@ -1388,7 +1388,7 @@ func (mdbPanicRouter) DBForWrite(*orm.Model, orm.Hints) string { panic(errMdbRou
 func mdbAssertRouterPanics(t *testing.T, fn func()) {
 	t.Helper()
 	defer func() {
-		if r := recover(); r != errMdbRouter {
+		if r, _ := recover().(error); !errors.Is(r, errMdbRouter) {
 			t.Errorf("panic = %v, want the panic of the router", r)
 		}
 	}()

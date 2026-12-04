@@ -74,8 +74,9 @@ func erInt(n int) orm.Expr { return orm.RawSQL("CAST(? AS INTEGER)", n) }
 // qs.
 func erRevisions(t *testing.T, db *orm.DB, qs *orm.QuerySet[erRevisionableModel]) [][2]string {
 	t.Helper()
-	var got [][2]string
-	for _, r := range mustAll(t, qs) {
+	rows := mustAll(t, qs)
+	got := make([][2]string, 0, len(rows))
+	for _, r := range rows {
 		base, err := r.Base.Fetch(context.Background(), db)
 		if err != nil {
 			t.Fatalf("base of %q: %v", r.Title, err)
