@@ -291,10 +291,10 @@ func TestJSONResponsePassingArgumentsToJSONDumps(t *testing.T) {
 // No Go counterpart: tests/httpwrappers/tests.py::StreamingHttpResponseTests.test_text_attribute_error: there is no response object with a text attribute
 
 // serveHeaders answers one GET request through a real HTTP server with a
-// handler that sets the headers with set, and returns the response the
+// handler that sets the headers with set, and returns the headers the
 // client received. Unlike httptest.ResponseRecorder, the server writes the
 // headers to the wire.
-func serveHeaders(t *testing.T, set func(h http.Header)) *http.Response {
+func serveHeaders(t *testing.T, set func(h http.Header)) http.Header {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		set(w.Header())
@@ -306,7 +306,7 @@ func serveHeaders(t *testing.T, set func(h http.Header)) *http.Response {
 		t.Fatal(err)
 	}
 	_ = resp.Body.Close()
-	return resp
+	return resp.Header
 }
 
 // Go: net/http never folds a header value over several lines, which is what
@@ -319,8 +319,8 @@ func TestHTTPResponseLongLine(t *testing.T) {
 		`attachment; filename="zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz a` + "̈" + `"`,
 		`attachment; filename="EdelRot_Blu` + "̈" + `te (3)-0.JPG"`,
 	} {
-		resp := serveHeaders(t, func(h http.Header) { h.Set("Content-Disposition", value) })
-		djangotest.AssertEqual(t, resp.Header.Values("Content-Disposition"), []string{value})
+		header := serveHeaders(t, func(h http.Header) { h.Set("Content-Disposition", value) })
+		djangotest.AssertEqual(t, header.Values("Content-Disposition"), []string{value})
 	}
 }
 
@@ -329,8 +329,8 @@ func TestHTTPResponseLongLine(t *testing.T) {
 // without the line break, and that no second header was smuggled in.
 func assertNoHeaderInjection(t *testing.T, key, value string) {
 	t.Helper()
-	resp := serveHeaders(t, func(h http.Header) { h[key] = []string{value} })
-	for name, values := range resp.Header {
+	header := serveHeaders(t, func(h http.Header) { h[key] = []string{value} })
+	for name, values := range header {
 		for _, v := range values {
 			if strings.ContainsAny(name+v, "\r\n") {
 				t.Errorf("header %q: %q kept a line break", name, v)
@@ -338,7 +338,7 @@ func assertNoHeaderInjection(t *testing.T, key, value string) {
 		}
 	}
 	for _, smuggled := range []string{"Str", "Other"} {
-		if _, ok := resp.Header[smuggled]; ok {
+		if _, ok := header[smuggled]; ok {
 			t.Errorf("header %q: %q injected the header %s", key, value, smuggled)
 		}
 	}
@@ -354,8 +354,8 @@ func assertNoHeaderInjection(t *testing.T, key, value string) {
 func TestHTTPResponseNewlinesInHeaders(t *testing.T) {
 	assertNoHeaderInjection(t, "test\rstr", "test")
 	assertNoHeaderInjection(t, "test\nstr", "test")
-	resp := serveHeaders(t, func(h http.Header) { h["Test"] = []string{"a\r\nStr: b"} })
-	djangotest.AssertEqual(t, resp.Header.Get("Test"), "a  Str: b")
+	header := serveHeaders(t, func(h http.Header) { h["Test"] = []string{"a\r\nStr: b"} })
+	djangotest.AssertEqual(t, header.Get("Test"), "a  Str: b")
 }
 
 // Go: header names and values are Go strings, so the bytes pairs of Django
