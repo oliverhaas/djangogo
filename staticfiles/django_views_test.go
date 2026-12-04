@@ -17,10 +17,10 @@ import (
 //
 // The file also holds the ports of the tests of Django's StaticFilesHandler,
 // the handler that runserver wraps around a project: TestRunserver in
-// test_management.py and test_handlers.py. Not ported from those:
-// TestRunserver.test_middleware_loaded_only_once (Django's middleware loading)
-// and test_non_http_requests_passed_to_the_wrapped_application (an ASGI scope
-// that is not HTTP; every request of net/http is).
+// test_management.py and test_handlers.py. The runserver test without a
+// counterpart is listed in django_collectstatic_test.go.
+//
+// No Go counterpart: tests/staticfiles_tests/test_handlers.py::TestASGIStaticFilesHandler.test_non_http_requests_passed_to_the_wrapped_application: it passes an ASGI scope that is not HTTP; every request of net/http is HTTP.
 
 // defaultURLConf is staticfiles_tests/urls/default.py: the serve view routed
 // under STATIC_URL.

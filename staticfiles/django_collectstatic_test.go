@@ -15,17 +15,16 @@ import (
 // those of --link in django_collectstatic_links_test.go and the findstatic
 // tests in django_findstatic_test.go.
 //
-// Not ported, because they test the command line or a feature outside this
-// package: TestCollectionHelpSubcommand, TestInteractiveMessages (the
-// confirmation prompt), the post-processing and manifest storage tests,
-// TestCollectionPathLib (a pathlib.Path as STATIC_ROOT, which has no
-// counterpart where paths are strings), and the tests of storages that are
-// not directories
-// (TestCollectionNonLocalStorage,
-// TestCollectionClear.test_handle_path_notimplemented,
-// TestConfiguration.test_local_storage_detection_helper).
-// TestConfiguration.test_collectstatis_check is about a setting of the wrong
-// Python type, which cannot be written here.
+// No Go counterpart: tests/staticfiles_tests/test_management.py::TestCollectionHelpSubcommand.test_missing_settings_dont_prevent_help: it runs manage.py without settings; Collect is a function, and the command line belongs to the caller.
+// No Go counterpart: tests/staticfiles_tests/test_management.py::TestInteractiveMessages.test_warning_when_clearing_staticdir: the confirmation prompt belongs to the caller.
+// No Go counterpart: tests/staticfiles_tests/test_management.py::TestInteractiveMessages.test_warning_when_overwriting_files_in_staticdir: the confirmation prompt belongs to the caller.
+// No Go counterpart: tests/staticfiles_tests/test_management.py::TestInteractiveMessages.test_no_warning_when_staticdir_does_not_exist: the confirmation prompt belongs to the caller.
+// No Go counterpart: tests/staticfiles_tests/test_management.py::TestCollectionPathLib: it reruns TestCollection with a pathlib.Path as STATIC_ROOT; paths are strings here.
+// No Go counterpart: tests/staticfiles_tests/test_management.py::TestCollectionNonLocalStorage.test_storage_properties: Collect writes to a directory; there are no storage backends without a path.
+// No Go counterpart: tests/staticfiles_tests/test_management.py::TestCollectionClear.test_handle_path_notimplemented: Collect writes to a directory; there are no storage backends without a path.
+// No Go counterpart: tests/staticfiles_tests/test_management.py::TestConfiguration.test_local_storage_detection_helper: there is no storage class to detect; Collect always writes to a local directory.
+// No Go counterpart: tests/staticfiles_tests/test_management.py::TestConfiguration.test_collectstatis_check: it sets STATICFILES_DIRS to a string, a wrong Python type that a []Source cannot hold.
+// No Go counterpart: tests/staticfiles_tests/test_management.py::TestRunserver.test_middleware_loaded_only_once: it mocks the middleware classes of runserver's handler; staticfiles.Middleware wraps a handler that the caller builds once.
 
 // Ported from Django: tests/staticfiles_tests/test_management.py::TestCollection.test_staticfiles_dirs
 func TestCollectionStaticfilesDirs(t *testing.T) {
@@ -161,6 +160,19 @@ func TestCollectionDryRunNoFilesCreated(t *testing.T) {
 	runCollectstatic(t, newSite(t).finder(), staticfiles.CollectOptions{Root: root, DryRun: true})
 
 	entries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatalf("read STATIC_ROOT: %v", err)
+	}
+	djangotest.AssertEqual(t, len(entries), 0)
+}
+
+// Ported from Django: tests/staticfiles_tests/test_management.py::TestNoFilesCreated.test_no_files_created
+// Go: this is the run of TestCollectionDryRunManifestStaticFilesStorage, a
+// dry run with a manifest; TestCollectionNonLocalStorage has no counterpart.
+func TestCollectionDryRunManifestStaticFilesStorageNoFilesCreated(t *testing.T) {
+	r := newManifestSetup(t, nil)
+	r.collect(t, staticfiles.CollectOptions{DryRun: true})
+	entries, err := os.ReadDir(r.root)
 	if err != nil {
 		t.Fatalf("read STATIC_ROOT: %v", err)
 	}

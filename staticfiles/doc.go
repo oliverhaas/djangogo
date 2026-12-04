@@ -60,7 +60,10 @@
 // it, and a failed run keeps the previous mapping. Manifest.URL takes a file
 // path as it is and returns a percent-encoded URL, where Django decodes the
 // name and returns the URL decoded, so a file whose name holds a "%" or a
-// space resolves to a working URL.
+// space resolves to a working URL. Post-processing likewise names the hashed
+// copy of a file after its path as it is, where Django decodes the path
+// first; a reference inside a CSS or JavaScript file is a URL and is decoded
+// as in Django.
 //
 // Django reports a misconfigured STATICFILES_DIRS through its system checks.
 // Here a directory that does not exist is an empty source, a prefix may end

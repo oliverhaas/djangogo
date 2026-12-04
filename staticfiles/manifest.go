@@ -478,9 +478,9 @@ func (m *Manifest) postProcess(files []Match, p perms, report func(name, hashed 
 		pending = append(pending, f)
 		results[f.Path] = outcome{hashed, processed}
 	}
-	var unresolved []string
+	unresolved := make([]string, 0, len(pending))
 	for range m.MaxPasses {
-		unresolved = nil
+		unresolved = unresolved[:0]
 		for _, f := range pending {
 			hashed, processed, changed, err := r.process(f, true)
 			if err != nil {

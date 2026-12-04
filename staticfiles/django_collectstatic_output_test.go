@@ -37,6 +37,20 @@ func TestCollectionVerbosity2(t *testing.T) {
 	assertIn(t, out, "Copying ")
 }
 
+// Ported from Django: tests/staticfiles_tests/test_management.py::TestCollectionVerbosity.test_verbosity_1_with_post_process
+func TestCollectionVerbosity1WithPostProcess(t *testing.T) {
+	r := newManifestSetup(t, nil)
+	out := r.collect(t, staticfiles.CollectOptions{Verbosity: 1})
+	assertNotIn(t, out, "Post-processed")
+}
+
+// Ported from Django: tests/staticfiles_tests/test_management.py::TestCollectionVerbosity.test_verbosity_2_with_post_process
+func TestCollectionVerbosity2WithPostProcess(t *testing.T) {
+	r := newManifestSetup(t, nil)
+	out := r.collect(t, staticfiles.CollectOptions{Verbosity: 2})
+	assertIn(t, out, "Post-processed")
+}
+
 // clearCollectstatic is TestCollectionClear.run_collectstatic: it leaves a
 // file in STATIC_ROOT and collects with --clear.
 func clearCollectstatic(t *testing.T, finder *staticfiles.Finder, opts staticfiles.CollectOptions) string {

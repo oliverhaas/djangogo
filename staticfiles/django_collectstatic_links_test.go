@@ -128,8 +128,7 @@ func TestCollectionLinksClearBrokenSymlink(t *testing.T) {
 	}
 }
 
-// No Go counterpart: TestCollectionLinks.test_no_remote_link. The static
-// root is always a directory on disk.
+// No Go counterpart: tests/staticfiles_tests/test_management.py::TestCollectionLinks.test_no_remote_link: the static root is always a directory on disk.
 
 // TestCollectLinkReplacesBrokenLink links a file again whose link at the
 // destination points to nothing, because the modification time of a broken

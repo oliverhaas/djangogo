@@ -12,10 +12,20 @@ import (
 // kind of location; here one Finder searches an ordered list of sources, so a
 // Django finder becomes a Finder over the sources of that kind.
 //
-// Not ported, because the feature has no counterpart: TestBaseFinder (an
-// abstract base class), the get_finder tests of TestMiscFinder (finders named
-// by Python import strings and their cache), and
-// TestMiscFinder.test_location_empty (a storage finder without a location).
+// Django's TestFinders is a mixin: its test_find_first and test_find_all run
+// once for each finder class, and so they are ported once for each below.
+//
+// No Go counterpart: tests/staticfiles_tests/test_finders.py::TestFinders.test_find_all_deprecated_param: it tests the deprecated keyword argument all of find(); FindAll is a method of its own.
+// No Go counterpart: tests/staticfiles_tests/test_finders.py::TestFinders.test_find_all_conflicting_params: it passes both all and find_all to find(); FindAll is a method of its own.
+// No Go counterpart: tests/staticfiles_tests/test_finders.py::TestFinders.test_find_all_unexpected_params: it passes unknown keyword arguments to find(), which Go's compiler rejects.
+// No Go counterpart: tests/staticfiles_tests/test_finders.py::TestMiscFinder.test_get_finder: it loads a finder class from a Python import path.
+// No Go counterpart: tests/staticfiles_tests/test_finders.py::TestMiscFinder.test_get_finder_bad_classname: it loads a finder class from a Python import path.
+// No Go counterpart: tests/staticfiles_tests/test_finders.py::TestMiscFinder.test_get_finder_bad_module: it loads a finder class from a Python import path.
+// No Go counterpart: tests/staticfiles_tests/test_finders.py::TestMiscFinder.test_cache: it tests the cache of the finders loaded from import paths; a Finder is a value that the caller keeps.
+// No Go counterpart: tests/staticfiles_tests/test_finders.py::TestMiscFinder.test_searched_locations_deprecated_all: it tests the deprecated keyword argument all of find(); FindAll is a method of its own.
+// No Go counterpart: tests/staticfiles_tests/test_finders.py::TestMiscFinder.test_searched_locations_conflicting_params: it passes both all and find_all to find(); FindAll is a method of its own.
+// No Go counterpart: tests/staticfiles_tests/test_finders.py::TestMiscFinder.test_searched_locations_unexpected_params: it passes unknown keyword arguments to find(), which Go's compiler rejects.
+// No Go counterpart: tests/staticfiles_tests/test_finders.py::TestMiscFinder.test_location_empty: it builds a DefaultStorageFinder over a storage without a location; a Source always names its files.
 
 // locations returns the Location of every match, which is what Django's
 // finders return in place of a Match.
@@ -37,6 +47,7 @@ func roots(sources []staticfiles.Source) []string {
 	return searched
 }
 
+// Ported from Django: tests/staticfiles_tests/test_finders.py::TestFinders.test_find_first
 // Ported from Django: tests/staticfiles_tests/test_finders.py::TestFileSystemFinder.test_find_first
 func TestFileSystemFinderFindFirst(t *testing.T) {
 	s := newSite(t)
@@ -49,6 +60,7 @@ func TestFileSystemFinderFindFirst(t *testing.T) {
 	djangotest.AssertEqual(t, found.Path, "test/file.txt")
 }
 
+// Ported from Django: tests/staticfiles_tests/test_finders.py::TestFinders.test_find_all
 // Ported from Django: tests/staticfiles_tests/test_finders.py::TestFileSystemFinder.test_find_all
 func TestFileSystemFinderFindAll(t *testing.T) {
 	s := newSite(t)

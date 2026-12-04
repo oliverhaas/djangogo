@@ -16,10 +16,13 @@ import (
 // one configuration that destroys files (STATIC_ROOT among the sources), and
 // the other two findings are not errors here.
 //
-// Not ported: the tests of the check framework (test_check_finders,
-// test_base_finder_check_not_implemented, test_no_errors_with_test_settings),
-// test_dirs_not_tuple_or_list (a setting of the wrong Python type), and
-// StoragesCheckTests (the STORAGES setting).
+// No Go counterpart: tests/staticfiles_tests/test_checks.py::FindersCheckTests.test_base_finder_check_not_implemented: there is no finder base class whose check a subclass overrides.
+// No Go counterpart: tests/staticfiles_tests/test_checks.py::FindersCheckTests.test_check_finders: there is no system check framework that collects the checks of the finders.
+// No Go counterpart: tests/staticfiles_tests/test_checks.py::FindersCheckTests.test_no_errors_with_test_settings: there is no system check framework to run.
+// No Go counterpart: tests/staticfiles_tests/test_checks.py::FindersCheckTests.test_dirs_not_tuple_or_list: it sets STATICFILES_DIRS to a string, a wrong Python type that a []Source cannot hold.
+// No Go counterpart: tests/staticfiles_tests/test_checks.py::StoragesCheckTests.test_error_empty_storages: there is no STORAGES setting; the caller passes the static root to Collect.
+// No Go counterpart: tests/staticfiles_tests/test_checks.py::StoragesCheckTests.test_error_missing_staticfiles: there is no STORAGES setting; the caller passes the static root to Collect.
+// No Go counterpart: tests/staticfiles_tests/test_checks.py::StoragesCheckTests.test_staticfiles_no_errors: there is no STORAGES setting; the caller passes the static root to Collect.
 
 // staticRootError is the text of Django's check staticfiles.E002.
 const staticRootError = "The STATICFILES_DIRS setting should not contain the STATIC_ROOT setting."
