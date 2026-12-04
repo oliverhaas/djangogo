@@ -19,8 +19,8 @@ import (
 // A path that starts with "http://", "https://" or "/" is used as it is. Any
 // other path names a static file and gets the static URL in front
 // (templates.Static). A file that needs its own tag, such as a script with an
-// integrity attribute, is an Asset given to NewMediaAssets. The zero Media
-// holds no files.
+// integrity attribute, is an Asset given to NewMediaAssets, or a whole tag as
+// SafeHTML. The zero Media holds no files.
 type Media struct {
 	cssLists []map[string][]string
 	jsLists  [][]string
@@ -37,7 +37,9 @@ func NewMedia(css map[string][]string, js []string) Media {
 }
 
 // NewMediaAssets is NewMedia for lists that hold assets beside paths, Django's
-// Media with MediaAsset objects. Each item is a path string or an Asset; any
+// Media with MediaAsset objects. Each item is a path string, an Asset, or a
+// value with an HTML method such as a SafeHTML tag, which renders as that
+// HTML and is one file with an equal tag (Django's mark_safe strings). Any
 // other item is used as a path in its fmt.Sprint form. An asset and a path
 // with the same key are one file, and the first of them renders it.
 func NewMediaAssets(css map[string][]any, js []any) Media {
@@ -51,6 +53,9 @@ func NewMediaAssets(css map[string][]any, js []any) Media {
 				out[i], asset = v.Key(), v
 			case string:
 				out[i] = v
+			case interface{ HTML() string }:
+				out[i] = v.HTML()
+				asset = htmlAsset(out[i])
 			default:
 				out[i] = fmt.Sprint(v)
 			}
@@ -77,15 +82,31 @@ type Asset interface {
 	HTML() string
 }
 
+// htmlAsset is a whole tag in a media list, Django's mark_safe string in a
+// Media: it renders as it is, and the tag is its key so that equal tags are
+// one file, as equal strings are in Django's merge.
+type htmlAsset string
+
+// Key returns the tag.
+func (h htmlAsset) Key() string { return string(h) }
+
+// HTML returns the tag.
+func (h htmlAsset) HTML() string { return string(h) }
+
 // MediaAsset is a file with attributes on its tag, Django's MediaAsset. Its
 // tag is Template, where {path} stands for the URL of the file and
 // {attributes} for the attributes; an empty Template renders the URL alone.
-// NewScript returns the <script> asset of Django's Script.
+// NewScript returns the <script> asset of Django's Script, and NewStylesheet
+// the <link> asset of Django's Stylesheet.
 type MediaAsset struct {
 	// Template is the tag of the asset, Django's element_template.
 	Template string
-	path     string
-	attrs    Attrs
+	// Class names the kind of asset in the error of RenderWithAttrs, Django's
+	// class name: "Script" for NewScript, "Stylesheet" for NewStylesheet, and
+	// "MediaAsset" when empty.
+	Class string
+	path  string
+	attrs Attrs
 }
 
 // NewMediaAsset returns the asset of the file at path with the tag attributes
@@ -99,7 +120,21 @@ func NewMediaAsset(path string, attrs Attrs) MediaAsset {
 func NewScript(src string, attrs Attrs) MediaAsset {
 	a := NewMediaAsset(src, attrs)
 	a.Template = `<script src="{path}"{attributes}></script>`
+	a.Class = "Script"
 	return a
+}
+
+// NewStylesheet returns the asset of a stylesheet with the tag attributes
+// attrs and rel="stylesheet", Django's Stylesheet: <link href="..."
+// rel="stylesheet">. The media type goes in attrs, such as Attrs{"media":
+// "print"}.
+func NewStylesheet(href string, attrs Attrs) MediaAsset {
+	return MediaAsset{
+		Template: `<link href="{path}"{attributes}>`,
+		Class:    "Stylesheet",
+		path:     href,
+		attrs:    mergeAttrs(Attrs{"rel": "stylesheet"}, attrs),
+	}
 }
 
 // Key returns the path as given, which identifies the file.
@@ -114,12 +149,37 @@ func (a MediaAsset) Path() string { return mediaPath(a.path) }
 func (a MediaAsset) Attributes() Attrs { return maps.Clone(a.attrs) }
 
 // HTML returns the tag of the asset.
-func (a MediaAsset) HTML() string {
+func (a MediaAsset) HTML() string { return a.render(a.attrs) }
+
+// RenderWithAttrs returns the tag of the asset with attrs added to its own
+// attributes, Django's MediaAsset.render(attrs=...). A page adds the CSP nonce
+// of a response this way. An attribute that the asset sets itself is an
+// error, so that a page does not replace it without notice.
+func (a MediaAsset) RenderWithAttrs(attrs Attrs) (string, error) {
+	var conflicts []string
+	for name := range attrs {
+		if _, ok := a.attrs[name]; ok {
+			conflicts = append(conflicts, name)
+		}
+	}
+	if len(conflicts) > 0 {
+		slices.Sort(conflicts)
+		class := a.Class
+		if class == "" {
+			class = "MediaAsset"
+		}
+		return "", fmt.Errorf("%s has conflicting attributes: %s", class, strings.Join(conflicts, ", "))
+	}
+	return a.render(mergeAttrs(attrs, a.attrs)), nil
+}
+
+// render returns the tag of the asset with the attributes attrs.
+func (a MediaAsset) render(attrs Attrs) string {
 	template := a.Template
 	if template == "" {
 		template = "{path}"
 	}
-	return strings.NewReplacer("{path}", escape(a.Path()), "{attributes}", RenderAttrs(a.attrs)).Replace(template)
+	return strings.NewReplacer("{path}", escape(a.Path()), "{attributes}", RenderAttrs(attrs)).Replace(template)
 }
 
 // String returns HTML, as str() of a Django MediaAsset does.
@@ -211,40 +271,86 @@ func (m Media) JSOnly() Media {
 // RenderJS returns a <script> tag for each script; an asset renders its own
 // tag.
 func (m Media) RenderJS() []string {
+	// Without attributes to add there is no conflict.
+	out, _ := m.renderJS(nil)
+	return out
+}
+
+// renderJS returns the tags of RenderJS with attrs, Django's render_js.
+func (m Media) renderJS(attrs Attrs) ([]string, error) {
 	js := m.JS()
 	out := make([]string, len(js))
 	for i, path := range js {
-		if asset := m.assets[path]; asset != nil {
-			out[i] = asset.HTML()
-			continue
+		tag, err := renderAsset(m.assets[path], NewScript(path, nil), attrs)
+		if err != nil {
+			return nil, err
 		}
-		out[i] = fmt.Sprintf(`<script src="%s"></script>`, escape(mediaPath(path)))
+		out[i] = tag
 	}
-	return out
+	return out, nil
 }
 
 // RenderCSS returns a <link> tag for each stylesheet, the media types in
 // alphabetical order; an asset renders its own tag.
 func (m Media) RenderCSS() []string {
+	// Without attributes to add there is no conflict.
+	out, _ := m.renderCSS(nil)
+	return out
+}
+
+// renderCSS returns the tags of RenderCSS with attrs, Django's render_css.
+func (m Media) renderCSS(attrs Attrs) ([]string, error) {
 	css := m.CSS()
 	var out []string
 	for _, medium := range slices.Sorted(maps.Keys(css)) {
 		for _, path := range css[medium] {
-			if asset := m.assets[path]; asset != nil {
-				out = append(out, asset.HTML())
-				continue
+			tag, err := renderAsset(m.assets[path], NewStylesheet(path, Attrs{"media": medium}), attrs)
+			if err != nil {
+				return nil, err
 			}
-			out = append(out, fmt.Sprintf(`<link href="%s" media="%s" rel="stylesheet">`,
-				escape(mediaPath(path)), escape(medium)))
+			out = append(out, tag)
 		}
 	}
-	return out
+	return out, nil
+}
+
+// renderAsset returns the tag of a file with attrs added. A file without an
+// asset renders as plain, the Script or Stylesheet of its path, as Django's
+// Media turns a path into one. An asset that cannot take attributes, such as
+// a SafeHTML tag, renders its own tag, as Django renders __html__.
+func renderAsset(asset Asset, plain MediaAsset, attrs Attrs) (string, error) {
+	switch a := asset.(type) {
+	case nil:
+		return plain.RenderWithAttrs(attrs)
+	case interface {
+		RenderWithAttrs(attrs Attrs) (string, error)
+	}:
+		return a.RenderWithAttrs(attrs)
+	}
+	return asset.HTML(), nil
 }
 
 // Render returns the <link> tags of the stylesheets, then the <script> tags of
 // the scripts, one per line.
 func (m Media) Render() string {
 	return strings.Join(append(m.RenderCSS(), m.RenderJS()...), "\n")
+}
+
+// RenderWithAttrs is Render with attrs added to the tag of every file,
+// Django's Media.render(attrs=...): a page adds the CSP nonce of a response
+// to every <link> and <script> tag this way. An asset that renders its own
+// tag, such as a SafeHTML tag, does not take them. An attribute that an asset
+// sets itself is an error, see MediaAsset.RenderWithAttrs.
+func (m Media) RenderWithAttrs(attrs Attrs) (string, error) {
+	css, err := m.renderCSS(attrs)
+	if err != nil {
+		return "", err
+	}
+	js, err := m.renderJS(attrs)
+	if err != nil {
+		return "", err
+	}
+	return strings.Join(append(css, js...), "\n"), nil
 }
 
 // String returns Render.

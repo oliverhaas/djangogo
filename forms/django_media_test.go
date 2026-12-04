@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/forms"
 	"github.com/oliverhaas/djangogo/templates"
 )
@@ -448,9 +449,178 @@ func TestMediaAddEmpty(t *testing.T) {
 	}
 }
 
-// FIXME-PORT: the Stylesheet object, the safe-string assets and
-// render(attrs=...) of test_media.py (StylesheetTestCase and the
-// test_html_safe_string_* and test_render_*_with_attrs tests of
-// FormsMediaTestCase) are not ported. MediaAssetTestCase, ScriptTestCase and
-// FormsMediaObjectTestCase are in django_forms_rest_test.go.
-// test_add_invalid_type is a Python type error that Go's types rule out.
+// No Go counterpart: tests/forms_tests/tests/test_media.py::FormsMediaTestCase.test_add_invalid_type: a Python type error that Go's types rule out.
+
+// The tests below are on Django's main branch after 6.0.3: render(attrs=...)
+// came with the csp_nonce_attr tag (commit 5686ce4195), Stylesheet with
+// commit 8096b52510, and the safe-string assets with commit 99d56e5cf1. The
+// older tests of MediaAssetTestCase, ScriptTestCase and
+// FormsMediaObjectTestCase are in django_forms_rest_test.go. They keep
+// 6.0.3's rule that an asset is one file with a path of the same Key; on the
+// main branch (commit bc9bed573c) the attributes count too.
+
+// renderWithAttrs returns the tags of r with attrs and fails the test on an
+// error.
+func renderWithAttrs(t *testing.T, r interface {
+	RenderWithAttrs(attrs forms.Attrs) (string, error)
+}, attrs forms.Attrs,
+) string {
+	t.Helper()
+	html, err := r.RenderWithAttrs(attrs)
+	if err != nil {
+		t.Fatalf("RenderWithAttrs: %v", err)
+	}
+	return html
+}
+
+// Ported from Django: tests/forms_tests/tests/test_media.py::MediaAssetTestCase.test_render_attrs_conflict
+// Go: RenderWithAttrs returns Django's ValueError.
+func TestMediaAssetRenderAttrsConflict(t *testing.T) {
+	asset := forms.NewMediaAsset("/path/to/asset", forms.Attrs{"nonce": "static"})
+	_, err := asset.RenderWithAttrs(forms.Attrs{"nonce": "dynamic"})
+	djangotest.AssertErrorContains(t, err, "MediaAsset has conflicting attributes: nonce")
+}
+
+// Ported from Django: tests/forms_tests/tests/test_media.py::MediaAssetTestCase.test_render_attrs_multiple_conflicts
+func TestMediaAssetRenderAttrsMultipleConflicts(t *testing.T) {
+	asset := forms.NewMediaAsset("/path/to/asset", forms.Attrs{"integrity": "sha256-abc", "nonce": "static"})
+	_, err := asset.RenderWithAttrs(forms.Attrs{"integrity": "sha256-xyz", "nonce": "dynamic"})
+	djangotest.AssertErrorContains(t, err, "MediaAsset has conflicting attributes: integrity, nonce")
+}
+
+// Ported from Django: tests/forms_tests/tests/test_media.py::ScriptTestCase.test_render_with_attrs
+func TestScriptRenderWithAttrs(t *testing.T) {
+	script := forms.NewScript("/path/to/js", forms.Attrs{"integrity": "sha256-abc"})
+	assertHTMLEqual(t, renderWithAttrs(t, script, forms.Attrs{"nonce": "abc123"}),
+		`<script src="/path/to/js" integrity="sha256-abc" nonce="abc123"></script>`)
+}
+
+// Ported from Django: tests/forms_tests/tests/test_media.py::ScriptTestCase.test_render_attrs_conflict
+func TestScriptRenderAttrsConflict(t *testing.T) {
+	script := forms.NewScript("/path/to/js", forms.Attrs{"nonce": "static"})
+	_, err := script.RenderWithAttrs(forms.Attrs{"nonce": "dynamic"})
+	djangotest.AssertErrorContains(t, err, "Script has conflicting attributes: nonce")
+}
+
+// Ported from Django: tests/forms_tests/tests/test_media.py::StylesheetTestCase.test_init_with_href_kwarg
+// Go: NewStylesheet takes the href as its first argument; there are no
+// keyword arguments.
+func TestStylesheetInitWithHrefKwarg(t *testing.T) {
+	mediaStaticURL(t)
+	equal(t, forms.NewStylesheet("path/to/css", nil).Path(), "http://media.example.com/static/path/to/css")
+}
+
+// Ported from Django: tests/forms_tests/tests/test_media.py::StylesheetTestCase.test_str
+func TestStylesheetStr(t *testing.T) {
+	mediaStaticURL(t)
+	assertHTMLEqual(t, forms.NewStylesheet("path/to/css", nil).String(),
+		`<link href="http://media.example.com/static/path/to/css" rel="stylesheet">`)
+	assertHTMLEqual(t, forms.NewStylesheet("path/to/css", forms.Attrs{"media": "all"}).String(),
+		`<link href="http://media.example.com/static/path/to/css" media="all" rel="stylesheet">`)
+}
+
+// Ported from Django: tests/forms_tests/tests/test_media.py::StylesheetTestCase.test_render_with_attrs
+func TestStylesheetRenderWithAttrs(t *testing.T) {
+	asset := forms.NewStylesheet("/path/to/css", nil)
+	assertHTMLEqual(t, renderWithAttrs(t, asset, forms.Attrs{"nonce": "abc123"}),
+		`<link href="/path/to/css" nonce="abc123" rel="stylesheet">`)
+}
+
+// Ported from Django: tests/forms_tests/tests/test_media.py::StylesheetTestCase.test_render_attrs_conflict
+func TestStylesheetRenderAttrsConflict(t *testing.T) {
+	asset := forms.NewStylesheet("/path/to/css", forms.Attrs{"nonce": "static"})
+	_, err := asset.RenderWithAttrs(forms.Attrs{"nonce": "dynamic"})
+	djangotest.AssertErrorContains(t, err, "Stylesheet has conflicting attributes: nonce")
+}
+
+// Ported from Django: tests/forms_tests/tests/test_media.py::FormsMediaTestCase.test_html_safe_string_js
+// Go: SafeHTML is the counterpart of mark_safe().
+func TestMediaHTMLSafeStringJS(t *testing.T) {
+	tag := forms.SafeHTML(`<script defer src="https://example.org/asset.js"></script>`)
+	media := forms.NewMediaAssets(nil, []any{tag})
+	equal(t, media.String(), string(tag))
+}
+
+// Ported from Django: tests/forms_tests/tests/test_media.py::FormsMediaTestCase.test_html_safe_string_css
+func TestMediaHTMLSafeStringCSS(t *testing.T) {
+	tag := forms.SafeHTML(`<link href="https://example.org/asset.css" rel="stylesheet">`)
+	media := forms.NewMediaAssets(map[string][]any{"all": {tag}}, nil)
+	equal(t, media.String(), string(tag))
+}
+
+// Ported from Django: tests/forms_tests/tests/test_media.py::FormsMediaTestCase.test_html_safe_string_deduplication
+func TestMediaHTMLSafeStringDeduplication(t *testing.T) {
+	jsTag := forms.SafeHTML(`<script defer src="https://example.org/asset.js"></script>`)
+	cssTag := forms.SafeHTML(`<link href="https://example.org/asset.css" rel="stylesheet">`)
+	media := forms.NewMediaAssets(
+		map[string][]any{"all": {cssTag, cssTag, "/path/to/css1"}},
+		[]any{jsTag, jsTag, forms.NewScript("/path/to/js1", nil)},
+	)
+	assertHTMLEqual(t, media.String(), `<link href="https://example.org/asset.css" rel="stylesheet">
+<link href="/path/to/css1" media="all" rel="stylesheet">
+<script defer src="https://example.org/asset.js"></script>
+<script src="/path/to/js1"></script>`)
+}
+
+// Ported from Django: tests/forms_tests/tests/test_media.py::FormsMediaTestCase.test_html_safe_string_merging
+func TestMediaHTMLSafeStringMerging(t *testing.T) {
+	jsTag := forms.SafeHTML(`<script defer src="https://example.org/asset.js"></script>`)
+	cssTag := forms.SafeHTML(`<link href="https://example.org/asset.css" rel="stylesheet">`)
+	m1 := forms.NewMediaAssets(
+		map[string][]any{"all": {cssTag, "/path/to/css1"}},
+		[]any{"/path/to/js1", jsTag},
+	)
+	m2 := forms.NewMediaAssets(
+		map[string][]any{"all": {cssTag}},
+		[]any{jsTag, forms.NewScript("/path/to/js2", nil)},
+	)
+	assertHTMLEqual(t, m1.Add(m2).String(), `<link href="https://example.org/asset.css" rel="stylesheet">
+<link href="/path/to/css1" media="all" rel="stylesheet">
+<script src="/path/to/js1"></script>
+<script defer src="https://example.org/asset.js"></script>
+<script src="/path/to/js2"></script>`)
+}
+
+// Ported from Django: tests/forms_tests/tests/test_media.py::FormsMediaTestCase.test_render_js_with_attrs
+func TestMediaRenderJSWithAttrs(t *testing.T) {
+	media := forms.NewMediaAssets(nil, []any{forms.NewScript("/path/to/js", forms.Attrs{"integrity": "sha256-abc"})})
+	assertHTMLEqual(t, renderWithAttrs(t, media, forms.Attrs{"nonce": "abc123"}),
+		`<script src="/path/to/js" integrity="sha256-abc" nonce="abc123"></script>`)
+}
+
+// Ported from Django: tests/forms_tests/tests/test_media.py::FormsMediaTestCase.test_render_css_with_attrs
+func TestMediaRenderCSSWithAttrs(t *testing.T) {
+	media := forms.NewMediaAssets(map[string][]any{"all": {forms.NewStylesheet("/path/to/css", forms.Attrs{"media": "print"})}}, nil)
+	assertHTMLEqual(t, renderWithAttrs(t, media, forms.Attrs{"nonce": "abc123"}),
+		`<link href="/path/to/css" media="print" nonce="abc123" rel="stylesheet">`)
+}
+
+// Ported from Django: tests/forms_tests/tests/test_media.py::FormsMediaTestCase.test_render_css_string_path_with_attrs
+func TestMediaRenderCSSStringPathWithAttrs(t *testing.T) {
+	media := forms.NewMedia(map[string][]string{"all": {"/path/to/css"}}, nil)
+	assertHTMLEqual(t, renderWithAttrs(t, media, forms.Attrs{"nonce": "abc123"}),
+		`<link href="/path/to/css" media="all" nonce="abc123" rel="stylesheet">`)
+}
+
+// Ported from Django: tests/forms_tests/tests/test_media.py::FormsMediaTestCase.test_render_attrs_conflict
+func TestMediaRenderAttrsConflict(t *testing.T) {
+	cases := []struct {
+		media forms.Media
+		msg   string
+	}{
+		{
+			forms.NewMediaAssets(nil, []any{forms.NewScript("/path/to/js", forms.Attrs{"nonce": "static"})}),
+			"Script has conflicting attributes: nonce",
+		},
+		{
+			forms.NewMediaAssets(map[string][]any{"all": {forms.NewStylesheet("/path/to/css", forms.Attrs{"nonce": "static"})}}, nil),
+			"Stylesheet has conflicting attributes: nonce",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.msg, func(t *testing.T) {
+			_, err := c.media.RenderWithAttrs(forms.Attrs{"nonce": "dynamic"})
+			djangotest.AssertErrorContains(t, err, c.msg)
+		})
+	}
+}
