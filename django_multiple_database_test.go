@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -455,4 +456,19 @@ func TestMultiDBRemoveStaleContentTypesHonorsAllowMigrate(t *testing.T) {
 	}
 	djangotest.AssertEqual(t, stale(app.DB), int64(1))
 	djangotest.AssertEqual(t, stale(app.Database("other")), int64(0))
+}
+
+// Ported from Django: tests/multiple_database/tests.py::ConnectionRouterTestCase.test_router_init_default
+//
+// The application asks the routers of Settings.DatabaseRouters, in order.
+//
+// Go: router values stand for the import paths of DATABASE_ROUTERS, and
+// two routers of this file stand for TestRouter and WriteRouter.
+func TestMultiDBRouterInitDefault(t *testing.T) {
+	app := newTwoDBApp(t, twoDBSettings(t, authRouter{}, otherOnlyRouter{}))
+	var names []string
+	for _, r := range app.DB.Router().Routers() {
+		names = append(names, fmt.Sprintf("%T", r))
+	}
+	djangotest.AssertEqual(t, names, []string{"djangogo_test.authRouter", "djangogo_test.otherOnlyRouter"})
 }
