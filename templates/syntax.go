@@ -606,22 +606,42 @@ func trustLiterals(tag []byte) []byte {
 // front of an ordinary character. In Django such a backslash is part of the
 // string, which is how a date format quotes a letter ("jS \o\f F"); pongo2
 // rejects the literal. A backslash before a quote or another backslash is an
-// escape in both and stays.
+// escape in both and stays. pongo2 knows no \' escape, so a single-quoted
+// literal becomes a double-quoted one, in which \' is a plain '; a
+// backslash in front of the other quote is part of the string, as in
+// Django's unescape_string_literal.
 func keepBackslashes(lit []byte) []byte {
+	single := len(lit) >= 2 && lit[0] == '\''
 	out := make([]byte, 0, len(lit)+4)
 	for i := 0; i < len(lit); i++ {
 		c := lit[i]
+		switch {
+		case single && (i == 0 || i == len(lit)-1):
+			out = append(out, '"')
+			continue
+		case single && c == '"':
+			out = append(out, '\\', '"')
+			continue
+		}
 		out = append(out, c)
 		if c != '\\' || i+1 == len(lit) {
 			continue
 		}
-		switch next := lit[i+1]; next {
-		case '"', '\'', '\\':
+		next := lit[i+1]
+		switch {
+		case single && next == '\'':
+			out[len(out)-1] = '\''
+		case single && next == '"':
+			out = append(out, '\\', '\\', '"')
+		case !single && next == '\'':
+			out = append(out, '\\', '\'')
+		case next == '"' || next == '\\':
 			out = append(out, next)
-			i++
 		default:
 			out = append(out, '\\')
+			continue
 		}
+		i++
 	}
 	return out
 }

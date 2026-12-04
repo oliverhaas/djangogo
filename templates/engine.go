@@ -202,7 +202,10 @@ func wrapPongo(err error) error {
 // or one it extends.
 func (e *Engine) loadError(err error) error {
 	var perr *pongo2.Error
-	if errors.As(err, &perr) && perr.Sender == "fromfile" && perr.Filename != "" {
+	if errors.As(err, &perr) {
+		invalidBlockTag(perr)
+	}
+	if perr != nil && perr.Sender == "fromfile" && perr.Filename != "" {
 		if miss := e.loader.missing(perr.Filename); miss != nil {
 			return miss
 		}
@@ -213,6 +216,19 @@ func (e *Engine) loadError(err error) error {
 		return miss
 	}
 	return wrapPongo(err)
+}
+
+// invalidBlockTag rewrites pongo2's error for a tag it does not know to the
+// message of Django's Parser.invalid_block_tag. Inside a block tag of a
+// Library the message also names the end tags, see blockError.
+func invalidBlockTag(perr *pongo2.Error) {
+	tok := perr.Token
+	if perr.Sender != "parser" || perr.OrigError == nil || tok == nil ||
+		perr.OrigError.Error() != fmt.Sprintf("Tag '%s' not found (or beginning tag not provided)", tok.Val) {
+		return
+	}
+	perr.OrigError = fmt.Errorf("Invalid block tag on line %d: '%s'. Did you forget to register or load this tag?", //nolint:revive,staticcheck // The text is Django's message.
+		tok.Line, tok.Val)
 }
 
 // errPanic is the cause of the error a render returns when pongo2 panicked.
