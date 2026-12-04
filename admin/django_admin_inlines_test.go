@@ -2064,3 +2064,22 @@ func TestInlineFormSetClean(t *testing.T) {
 		djangotest.AssertEqual(t, n, int64(0))
 	})
 }
+
+// No Go counterpart: tests/admin_inlines/tests.py::SeleniumTests.test_add_stackeds,
+// tests/admin_inlines/tests.py::SeleniumTests.test_delete_stackeds,
+// tests/admin_inlines/tests.py::SeleniumTests.test_delete_invalid_stacked_inlines,
+// tests/admin_inlines/tests.py::SeleniumTests.test_delete_invalid_tabular_inlines,
+// tests/admin_inlines/tests.py::SeleniumTests.test_add_inlines,
+// tests/admin_inlines/tests.py::SeleniumTests.test_add_inline_link_absent_for_view_only_parent_model,
+// tests/admin_inlines/tests.py::SeleniumTests.test_delete_inlines,
+// tests/admin_inlines/tests.py::SeleniumTests.test_collapsed_inlines,
+// tests/admin_inlines/tests.py::SeleniumTests.test_added_stacked_inline_with_collapsed_fields,
+// tests/admin_inlines/tests.py::SeleniumTests.test_inline_formset_error_input_border,
+// tests/admin_inlines/tests.py::SeleniumTests.test_inline_formset_error,
+// tests/admin_inlines/tests.py::SeleniumTests.test_inlines_verbose_name,
+// tests/admin_inlines/tests.py::SeleniumTests.test_tabular_inline_layout,
+// tests/admin_inlines/tests.py::SeleniumTests.test_tabular_inline_delete_layout,
+// tests/admin_inlines/tests.py::SeleniumTests.test_tabular_inline_object_with_show_change_link,
+// tests/admin_inlines/tests.py::SeleniumTests.test_tabular_inline_with_filter_horizontal:
+// Selenium tests of the inline JavaScript in a browser. The Go tests run
+// no browser; the server side of the inline forms is ported above.

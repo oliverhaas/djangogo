@@ -36,7 +36,8 @@ func (o adminObject) Label() string { return o.kind + " of " + o.model.Label() }
 // (admin.E111), ListFilter
 // (admin.E113, admin.E116), ListEditable (admin.E121, admin.E122,
 // admin.E123, admin.E124, admin.E125), DateHierarchy (admin.E127,
-// admin.E128), then Actions (admin.E130).
+// admin.E128), Actions (admin.E130), then the messages of the Check hook of
+// the ModelAdmin.
 func (s *AdminSite) Check() []checks.Message {
 	var out []checks.Message
 	for _, e := range s.entries {
@@ -53,6 +54,9 @@ func (s *AdminSite) Check() []checks.Message {
 		}
 		out = append(out, checkDateHierarchy(e, obj)...)
 		out = append(out, checkActions(e, obj)...)
+		if e.admin.Check != nil {
+			out = append(out, e.admin.Check(s)...)
+		}
 	}
 	return out
 }

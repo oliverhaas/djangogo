@@ -5,6 +5,7 @@ import (
 
 	"github.com/oliverhaas/djangogo/admin"
 	"github.com/oliverhaas/djangogo/auth"
+	"github.com/oliverhaas/djangogo/checks"
 	"github.com/oliverhaas/djangogo/contenttypes"
 	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/forms"
@@ -116,15 +117,14 @@ func adminChecksModels() []any {
 // Ported from Django: tests/admin_checks/tests.py::SystemChecksTestCase.test_check_sublists_for_duplicates
 // Ported from Django: tests/admin_checks/tests.py::SystemChecksTestCase.test_check_fieldset_sublists_for_duplicates
 // Ported from Django: tests/admin_checks/tests.py::SystemChecksTestCase.test_check_multiple_duplicates_across_fieldsets
+// Ported from Django: tests/admin_checks/tests.py::SystemChecksTestCase.test_readonly_on_method
+// Ported from Django: tests/admin_checks/tests.py::SystemChecksTestCase.test_readonly_lambda
+// Ported from Django: tests/admin_checks/tests.py::SystemChecksTestCase.test_extra
+// Go: ReadonlyFields holds names, not callables. A function or a lambda in
+// Django's readonly_fields is a DisplayColumns entry whose key
+// ReadonlyFields names, as in test_readonly_on_modeladmin.
 func TestAdminChecksFieldLayout(t *testing.T) {
 	djangotest.EachDB(t, adminChecksModels(), func(t *testing.T, db *orm.DB) {
-		// FIXME-PORT: test_readonly_on_method, test_readonly_lambda and
-		// test_readonly_dynamic_attribute_on_modeladmin name a callable;
-		// the Go counterpart of each is a DisplayColumns key, as in
-		// test_readonly_on_modeladmin. test_fieldsets_fields_non_tuple,
-		// test_nonfirst_fieldset, test_exclude_values and
-		// test_readonly_fields_not_list_or_tuple check option types that Go
-		// fixes at compile time.
 		extraField := []forms.ModelFormOption{forms.WithFormField("extra_data", forms.NewCharField())}
 		const song = "admin_checks.CheckSong"
 		const book = "admin_checks.CheckBook"
@@ -155,6 +155,34 @@ func TestAdminChecksFieldLayout(t *testing.T) {
 			}},
 			{"test_readonly_method_on_model", func(site *admin.AdminSite) {
 				admin.Register[CheckSong](site, admin.ModelAdmin{ReadonlyFields: []string{"readonly_method_on_model"}})
+			}},
+			{"test_readonly_on_method", func(site *admin.AdminSite) {
+				admin.Register[CheckSong](site, admin.ModelAdmin{
+					ReadonlyFields: []string{"my_function"},
+					DisplayColumns: map[string]admin.DisplayColumn{
+						"my_function": {Value: func(any) any { return nil }},
+					},
+				})
+			}},
+			{"test_readonly_lambda", func(site *admin.AdminSite) {
+				admin.Register[CheckSong](site, admin.ModelAdmin{
+					ReadonlyFields: []string{"lambda"},
+					DisplayColumns: map[string]admin.DisplayColumn{
+						"lambda": {Value: func(any) any { return "test" }},
+					},
+				})
+			}},
+			{"test_extra", func(site *admin.AdminSite) {
+				admin.Register[CheckSong](site, admin.ModelAdmin{
+					DisplayColumns: map[string]admin.DisplayColumn{
+						"awesome_song": {Value: func(obj any) any {
+							if obj.(*CheckSong).Title == "Born to Run" {
+								return "Best Ever!"
+							}
+							return "Status unknown."
+						}},
+					},
+				})
 			}},
 			{"test_nested_fields", func(site *admin.AdminSite) {
 				admin.Register[CheckBook](site, admin.ModelAdmin{Fields: []any{"price", []string{"name", "subtitle"}}})
@@ -262,11 +290,8 @@ func TestAdminChecksFieldLayout(t *testing.T) {
 // Ported from Django: tests/admin_checks/tests.py::SystemChecksTestCase.test_inline_with_specified
 // Ported from Django: tests/admin_checks/tests.py::SystemChecksTestCase.test_inlines_property
 // Ported from Django: tests/admin_checks/tests.py::SystemChecksTestCase.test_nonexistent_field_on_inline
+// Ported from Django: tests/admin_checks/tests.py::SystemChecksTestCase.test_explicit_through_override
 func TestAdminChecksInlines(t *testing.T) {
-	// No Go counterpart: test_exclude_in_inline checks the type of exclude,
-	// which Go fixes at compile time. test_explicit_through_override needs an
-	// inline of a many-to-many through model, which the Go admin does not
-	// have.
 	twoFK := admin.TabularInline[CheckAlbum, CheckTwoAlbumFKAndAnE]
 	albumSite := func(t *testing.T, db *orm.DB, inline admin.Inline) *admin.AdminSite {
 		t.Helper()
@@ -318,6 +343,17 @@ func TestAdminChecksInlines(t *testing.T) {
 			assertInlineIsInvalid(t, site, "admin_checks.CheckCity",
 				"The value of 'readonly_fields[0]' refers to 'i_dont_exist', which is not a callable, "+
 					"an attribute of 'InlineModelAdmin', or an attribute of 'admin_checks.CheckCity'.", "admin.E035")
+		})
+
+		t.Run("test_explicit_through_override", func(t *testing.T) {
+			// Go: Django names the inline model as Book.authors.through; Go
+			// names the through model type, CheckAuthorsBooks.
+			site := checkSite(t, db, func(site *admin.AdminSite) {
+				admin.Register[CheckBook](site, admin.ModelAdmin{Inlines: []admin.Inline{
+					admin.TabularInline[CheckBook, CheckAuthorsBooks](admin.InlineModelAdmin{}),
+				}})
+			})
+			assertIsValid(t, site)
 		})
 	})
 }
@@ -408,9 +444,6 @@ func TestFieldLayoutEntryTypesCheck(t *testing.T) {
 // Ported from Django: tests/admin_checks/tests.py::SystemChecksTestCase.test_editable
 func TestAdminChecksListEditable(t *testing.T) {
 	djangotest.EachDB(t, adminChecksModels(), func(t *testing.T, db *orm.DB) {
-		// No Go counterpart: test_list_editable_not_a_list_or_tuple
-		// (admin.E120) checks an option type that Go fixes at compile time:
-		// ListEditable is a []string.
 		const song = "admin_checks.CheckSong"
 		register := func(a admin.ModelAdmin) *admin.AdminSite {
 			return checkSite(t, db, func(site *admin.AdminSite) { admin.Register[CheckSong](site, a) })
@@ -459,3 +492,120 @@ func TestAdminChecksListEditable(t *testing.T) {
 		})
 	})
 }
+
+// failingCheck is Django's MyAdmin.check of tests/admin_checks/tests.py: it
+// reports one error.
+func failingCheck(*admin.AdminSite) []checks.Message {
+	return []checks.Message{checks.Error("error!")}
+}
+
+// Ported from Django: tests/admin_checks/tests.py::SystemChecksTestCase.test_custom_adminsite
+// Ported from Django: tests/admin_checks/tests.py::SystemChecksTestCase.test_allows_checks_relying_on_other_modeladmins
+// Go: Django overrides ModelAdmin.check in a subclass; Go sets the Check
+// hook of the ModelAdmin.
+func TestAdminChecksCustomCheck(t *testing.T) {
+	djangotest.EachDB(t, adminChecksModels(), func(t *testing.T, db *orm.DB) {
+		t.Run("test_custom_adminsite", func(t *testing.T) {
+			// Go: Django runs the checks of every AdminSite instance. A Go
+			// project registers the Check of its site with the check
+			// registry, as the application does for the site it mounts.
+			site := checkSite(t, db, func(site *admin.AdminSite) {
+				admin.Register[CheckSong](site, admin.ModelAdmin{Check: failingCheck})
+			})
+			reg := checks.NewRegistry()
+			reg.Register(func(*checks.Context) []checks.Message { return site.Check() }, checks.TagAdmin)
+			djangotest.AssertEqual(t, reg.Run(nil, checks.RunOptions{}), []checks.Message{checks.Error("error!")})
+		})
+
+		t.Run("test_allows_checks_relying_on_other_modeladmins", func(t *testing.T) {
+			site := checkSite(t, db, func(site *admin.AdminSite) {
+				admin.Register[CheckBook](site, admin.ModelAdmin{Check: func(s *admin.AdminSite) []checks.Message {
+					if !admin.IsRegistered[CheckAuthor](s) {
+						return []checks.Message{checks.Error("AuthorAdmin missing!")}
+					}
+					return nil
+				}})
+				admin.Register[CheckAuthor](site, admin.ModelAdmin{})
+			})
+			assertIsValid(t, site)
+		})
+	})
+}
+
+// Ported from Django: tests/admin_checks/tests.py::SystemChecksTestCase.test_app_label_in_admin_checks
+// Ported from Django: tests/admin_checks/tests.py::SystemChecksTestCase.test_list_filter_works_on_through_field_even_when_apps_not_ready
+// Ported from Django: tests/admin_checks/tests.py::SystemChecksTestCase.test_related_field_list_display
+// Ported from Django: tests/admin_checks/tests.py::SystemChecksTestCase.test_related_field_list_display_wrong_field
+func TestAdminChecksOptions(t *testing.T) {
+	djangotest.EachDB(t, adminChecksModels(), func(t *testing.T, db *orm.DB) {
+		t.Run("test_app_label_in_admin_checks", func(t *testing.T) {
+			site := checkSite(t, db, func(site *admin.AdminSite) {
+				admin.Register[CheckAlbum](site, admin.ModelAdmin{RawIDFields: []string{"nonexistent"}})
+			})
+			assertIsInvalid(t, site, "admin_checks.CheckAlbum",
+				"The value of 'raw_id_fields[0]' refers to 'nonexistent', which is not a field of 'admin_checks.CheckAlbum'.",
+				"admin.E002")
+		})
+
+		t.Run("test_list_filter_works_on_through_field_even_when_apps_not_ready", func(t *testing.T) {
+			// Go: the model registry is frozen before any check runs, so
+			// there is no registry that is not ready. The default query name
+			// of the reverse relation is the lowercased model name, here
+			// checkauthorsbooks where Django says authorsbooks.
+			site := checkSite(t, db, func(site *admin.AdminSite) {
+				admin.Register[CheckBook](site, admin.ModelAdmin{ListFilter: []any{"checkauthorsbooks__featured"}})
+			})
+			assertIsValid(t, site)
+		})
+
+		t.Run("test_related_field_list_display", func(t *testing.T) {
+			site := checkSite(t, db, func(site *admin.AdminSite) {
+				admin.Register[CheckSong](site, admin.ModelAdmin{ListDisplay: []string{"pk", "original_release", "album__title"}})
+			})
+			assertIsValid(t, site)
+		})
+
+		t.Run("test_related_field_list_display_wrong_field", func(t *testing.T) {
+			// Go: Django names the ModelAdmin class, SongAdmin; the Go
+			// ModelAdmin has no class name, so the message says 'ModelAdmin'.
+			site := checkSite(t, db, func(site *admin.AdminSite) {
+				admin.Register[CheckSong](site, admin.ModelAdmin{ListDisplay: []string{"pk", "original_release", "album__hello"}})
+			})
+			assertIsInvalid(t, site, "admin_checks.CheckSong",
+				"The value of 'list_display[2]' refers to 'album__hello', which is not a callable or attribute of "+
+					"'ModelAdmin', or an attribute, method, or field on 'admin_checks.CheckSong'.",
+				"admin.E108")
+		})
+	})
+}
+
+// No Go counterpart: tests/admin_checks/tests.py::SystemChecksTestCase.test_apps_dependencies:
+// admin.App installs LogEntry, whose relations to the content type and user
+// models fail the model checks (fields.E300) without the contenttypes and
+// auth apps. messages is a package that the application always wires, not
+// an app.
+// No Go counterpart: tests/admin_checks/tests.py::SystemChecksTestCase.test_no_template_engines,
+// tests/admin_checks/tests.py::SystemChecksTestCase.test_several_templates_backends: multiple
+// template engines; the admin builds an engine of its own.
+// No Go counterpart: tests/admin_checks/tests.py::SystemChecksTestCase.test_context_processor_dependencies,
+// tests/admin_checks/tests.py::SystemChecksTestCase.test_context_processor_dependencies_model_backend_subclass:
+// the engine of the admin always runs the auth, messages and request
+// context processors, and the second test subclasses a Python backend.
+// No Go counterpart: tests/admin_checks/tests.py::SystemChecksTestCase.test_middleware_dependencies:
+// the application always installs the sessions, auth and messages
+// middleware.
+// No Go counterpart: tests/admin_checks/tests.py::SystemChecksTestCase.test_middleware_subclasses:
+// Python subclasses of the middleware classes.
+// No Go counterpart: tests/admin_checks/tests.py::SystemChecksTestCase.test_admin_check_ignores_import_error_in_middleware:
+// Python import of a dotted middleware path.
+// No Go counterpart: tests/admin_checks/tests.py::SystemChecksTestCase.test_list_editable_not_a_list_or_tuple
+// (admin.E120), tests/admin_checks/tests.py::SystemChecksTestCase.test_fieldsets_fields_non_tuple,
+// tests/admin_checks/tests.py::SystemChecksTestCase.test_nonfirst_fieldset (admin.E008),
+// tests/admin_checks/tests.py::SystemChecksTestCase.test_exclude_values,
+// tests/admin_checks/tests.py::SystemChecksTestCase.test_exclude_in_inline (admin.E014),
+// tests/admin_checks/tests.py::SystemChecksTestCase.test_readonly_fields_not_list_or_tuple
+// (admin.E034): Go fixes the option types at compile time. ListEditable,
+// ExcludeFields and ReadonlyFields are []string and Fieldset.Fields is an
+// []any.
+// No Go counterpart: tests/admin_checks/tests.py::SystemChecksTestCase.test_readonly_dynamic_attribute_on_modeladmin:
+// Python __getattr__ on the ModelAdmin.

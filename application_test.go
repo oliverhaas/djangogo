@@ -12,6 +12,7 @@ import (
 
 	"github.com/oliverhaas/djangogo/admin"
 	"github.com/oliverhaas/djangogo/auth"
+	"github.com/oliverhaas/djangogo/checks"
 	"github.com/oliverhaas/djangogo/conf"
 	"github.com/oliverhaas/djangogo/orm"
 	"github.com/oliverhaas/djangogo/urls"
@@ -194,6 +195,26 @@ func TestNewBuildsWiredHandler(t *testing.T) {
 	}
 	if loc := rec2.Header().Get("Location"); !strings.Contains(loc, "/admin/login/") {
 		t.Errorf("GET /admin/ Location = %q, want it to point at the admin login", loc)
+	}
+}
+
+// checkedApp is wiredApp with a ModelAdmin whose own check reports an error.
+type checkedApp struct{ wiredApp }
+
+func (checkedApp) RegisterAdmin(site *admin.AdminSite) {
+	admin.Register[wiredPost](site, admin.ModelAdmin{
+		Check: func(*admin.AdminSite) []checks.Message { return []checks.Message{checks.Error("error!")} },
+	})
+}
+
+// Ported from Django: tests/admin_checks/tests.py::SystemChecksTestCase.test_checks_are_performed
+// Go: the run is limited to the admin tag, as the other checks of a Go
+// project report on its settings and models, not on the admin.
+func TestAdminChecksArePerformed(t *testing.T) {
+	app := newWiredApp(t, conf.Settings{Database: memoryDB(t)}, checkedApp{}, auth.App{})
+	got := app.Checks.Run(&checks.Context{Settings: app.Settings, Models: app.Models}, checks.RunOptions{Tags: []string{checks.TagAdmin}})
+	if len(got) != 1 || got[0].Msg != "error!" {
+		t.Errorf("admin checks = %+v, want only the error of the ModelAdmin", got)
 	}
 }
 

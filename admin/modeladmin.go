@@ -8,6 +8,7 @@ import (
 	"context"
 	"net/http"
 
+	"github.com/oliverhaas/djangogo/checks"
 	"github.com/oliverhaas/djangogo/forms"
 	"github.com/oliverhaas/djangogo/orm"
 	"github.com/oliverhaas/djangogo/urls"
@@ -726,6 +727,13 @@ type ModelAdmin struct {
 	// CustomPermissions maps custom action permission names (used in
 	// Action.Permissions) to request permission predicates.
 	CustomPermissions map[string]func(r *http.Request) bool
+
+	// Check returns system check messages of the admin's own, Django's
+	// override of ModelAdmin.check. AdminSite.Check adds them after the
+	// messages of the built-in checks, which a Go admin cannot turn off.
+	// site is the site of the admin, so a check can ask it about the other
+	// registrations, for example with IsRegistered.
+	Check func(site *AdminSite) []checks.Message
 
 	// hooks hold the behavior of the admins of the auth models that the
 	// fields above do not express.
