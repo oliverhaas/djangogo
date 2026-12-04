@@ -84,8 +84,8 @@ func TestMainHelpCommandsOnly(t *testing.T) {
 }
 
 // TestCommandHelpFormat pins the help of a command: the one-line usage, the
-// help text, and the options sorted by name with -h first and --skip-checks
-// last.
+// help text, and the options sorted by name with -h first and the common
+// options last.
 func TestCommandHelpFormat(t *testing.T) {
 	r := newRegistry()
 	r.SystemChecks = func(manage.Command) error { return nil }
@@ -98,6 +98,8 @@ options:
   -h, --help            show this help message and exit
   --deploy              Check deployment settings.
   --tag TAG             Run only checks labeled with given tag.
+  --no-color            Don't colorize the command output.
+  --force-color         Force colorization of the command output.
   --skip-checks         Skip system checks.
 `
 
@@ -128,6 +130,8 @@ func TestCommandHelpHidesSkipChecksWithoutSystemChecks(t *testing.T) {
 options:
   -h, --help            show this help message and exit
   --set SET
+  --no-color            Don't colorize the command output.
+  --force-color         Force colorization of the command output.
 `)
 	assertEqual(t, run(r, "set_option", "--skip-checks", "--set", "foo").out, "Set foo\n")
 }
@@ -148,7 +152,6 @@ func (wrappingCommand) Flags(fs *flag.FlagSet) {
 		`If this isn't provided, the DJANGO_SETTINGS_MODULE environment variable will be used.`)
 	fs.String("pythonpath", "", `A directory to add to the Python path, e.g. "/home/djangoprojects/myproject".`)
 	fs.Bool("traceback", false, "Display a full stack trace on CommandError exceptions.")
-	fs.Bool("no-color", false, "Don't colorize the command output.")
 	fs.Bool("fake-initial", false, "Detect if tables already exist and fake-apply initial migrations if so. "+
 		"Make sure that the current database schema matches your initial migration before using this flag. "+
 		"Django will only check for an existing table name.")
@@ -175,7 +178,6 @@ options:
                         schema matches your initial migration before using
                         this flag. Django will only check for an existing
                         table name.
-  --no-color            Don't colorize the command output.
   --pythonpath PYTHONPATH
                         A directory to add to the Python path, e.g.
                         "/home/djangoprojects/myproject".
@@ -184,6 +186,8 @@ options:
                         DJANGO_SETTINGS_MODULE environment variable will be
                         used.
   --traceback           Display a full stack trace on CommandError exceptions.
+  --no-color            Don't colorize the command output.
+  --force-color         Force colorization of the command output.
 `)
 }
 
@@ -248,6 +252,8 @@ options:
   --timeout TIMEOUT
   -v, --verbosity VERBOSITY
                         Verbosity level (default: 1)
+  --no-color            Don't colorize the command output.
+  --force-color         Force colorization of the command output.
 `)
 }
 
@@ -289,20 +295,24 @@ options:
   -h, --help            show this help message and exit
   --app APP             An app to check.
   --tag label           Run the checks of a label. (default: models,urls)
+  --no-color            Don't colorize the command output.
+  --force-color         Force colorization of the command output.
 `)
 }
 
 // TestCommandHelpWithoutFlags: a command that parses its own arguments has a
-// help with its text and the help option only.
+// help with its text, the help option and the common options.
 func TestCommandHelpWithoutFlags(t *testing.T) {
 	r := newRegistry()
 	mustRegister(t, r, stubCommand{name: "runserver", help: "Start the development HTTP server"})
-	const want = `usage: manage.py runserver
+	const want = `usage: manage.py runserver [options]
 
 Start the development HTTP server
 
 options:
   -h, --help            show this help message and exit
+  --no-color            Don't colorize the command output.
+  --force-color         Force colorization of the command output.
 `
 
 	assertEqual(t, run(r, "runserver", "--help").out, want)
@@ -317,6 +327,8 @@ options:
 
 options:
   -h, --help            show this help message and exit
+  --no-color            Don't colorize the command output.
+  --force-color         Force colorization of the command output.
   --skip-checks         Skip system checks.
 `)
 }

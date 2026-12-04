@@ -103,23 +103,36 @@ func (r *Registry) usageLine(e entry, cf *commandFlags) string {
 }
 
 // listedOptions returns the options the help shows: those of the command by
-// name, then --skip-checks, as Django lists the common options last.
+// name, then the common options --no-color, --force-color and --skip-checks
+// in the order Django adds them, as Django lists the common options last.
 // --skip-checks is left out while no system checks are configured, since it
-// would do nothing.
+// would do nothing, and the options a BaseArgumentSuppressor names are left
+// out as well.
 func (r *Registry) listedOptions(cf *commandFlags) []option {
 	all := cf.options()
 	opts := make([]option, 0, len(all))
-	var common []option
+	var noColor, forceColor, skipChecks []option
 	for _, o := range all {
-		if cf.skipChecks != nil && o.name() == skipChecksFlag {
-			if r.SystemChecks != nil {
-				common = append(common, o)
+		switch {
+		case cf.noColor != nil && o.name() == noColorFlag:
+			if !cf.suppressed["--"+noColorFlag] {
+				noColor = append(noColor, o)
 			}
-			continue
+		case cf.forceColor != nil && o.name() == forceColorFlag:
+			if !cf.suppressed["--"+forceColorFlag] {
+				forceColor = append(forceColor, o)
+			}
+		case cf.skipChecks != nil && o.name() == skipChecksFlag:
+			if r.SystemChecks != nil {
+				skipChecks = append(skipChecks, o)
+			}
+		default:
+			opts = append(opts, o)
 		}
-		opts = append(opts, o)
 	}
-	return append(opts, common...)
+	opts = append(opts, noColor...)
+	opts = append(opts, forceColor...)
+	return append(opts, skipChecks...)
 }
 
 // helpNames returns the names that ask for the help of a command: h and

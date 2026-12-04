@@ -47,6 +47,10 @@ type Registry struct {
 	// check_migrations), also with --skip-checks. It gets the command named
 	// on the command line. A non-nil error stops the command.
 	MigrationChecks func(c Command) error
+	// NoColor and ForceColor are what --no-color and --force-color give when
+	// the command line gives neither, the no_color and force_color arguments
+	// of Django's BaseCommand. With both set, every command fails.
+	NoColor, ForceColor bool
 
 	commands map[string]entry
 	exempt   map[string]bool
@@ -237,9 +241,16 @@ func (r *Registry) runCommand(e entry, args []string) error {
 		return err
 	}
 
+	style, err := r.style(p.noColor, p.forceColor)
+	if err != nil {
+		return err
+	}
 	for _, c := range []Command{e.cmd, p.e.cmd} {
 		if s, ok := c.(StreamSetter); ok {
 			s.SetStreams(r.stdout(), r.stderr())
+		}
+		if s, ok := c.(StyleSetter); ok {
+			s.SetStyle(style)
 		}
 	}
 	if r.requiresChecks(e) && !p.skipChecks && r.SystemChecks != nil {
@@ -263,6 +274,9 @@ type parsedCommand struct {
 	args []string // the positional arguments of the command that runs
 	// skipChecks reports --skip-checks, an option of the command named.
 	skipChecks bool
+	// noColor and forceColor report --no-color and --force-color, options of
+	// the command named.
+	noColor, forceColor bool
 	// help reports that the help of a command was printed; nothing runs.
 	help bool
 }
@@ -290,17 +304,17 @@ func (r *Registry) parseCommand(e entry, args []string) (parsedCommand, error) {
 		}
 		args = positional
 		p.skipChecks = cf.skipChecks != nil && *cf.skipChecks
+		p.noColor = cf.noColor != nil && *cf.noColor
+		p.forceColor = cf.forceColor != nil && *cf.forceColor
 	} else {
 		// A command without Flags parses its own arguments; only the help
-		// request and the common flag are taken out.
+		// request and the common flags are taken out.
 		if len(args) > 0 && (args[0] == "--help" || args[0] == "-h") {
 			r.print(r.commandHelp(e, cf))
 			p.help = true
 			return p, nil
 		}
-		if cf.requiresChecks {
-			args, p.skipChecks = cutSkipChecks(args)
-		}
+		args, p.skipChecks, p.noColor, p.forceColor = cf.cutCommonFlags(args)
 	}
 	if !hasSubcommands {
 		p.args = args
@@ -317,7 +331,27 @@ func (r *Registry) parseCommand(e entry, args []string) (parsedCommand, error) {
 	}
 	subParsed, err := r.parseCommand(entry{name: e.name + " " + sub.Name(), cmd: sub, app: e.app, sub: true}, rest)
 	subParsed.skipChecks = p.skipChecks
+	subParsed.noColor, subParsed.forceColor = p.noColor, p.forceColor
 	return subParsed, err
+}
+
+// style returns the color style of a run, as Django's BaseCommand builds it
+// from the arguments of its constructor (NoColor and ForceColor of the
+// registry) and then from the options of execute (the command line). The
+// style has colors with --force-color, or when the output of the registry is
+// a terminal and colors are not turned off.
+func (r *Registry) style(noColor, forceColor bool) (Style, error) {
+	switch {
+	case r.NoColor && r.ForceColor:
+		return Style{}, &CommandError{Msg: "'no_color' and 'force_color' can't be used together."}
+	case noColor && forceColor:
+		return Style{}, &CommandError{Msg: "The --no-color and --force-color options can't be used together."}
+	case forceColor:
+		return ColorStyle(r.stdout(), true), nil
+	case noColor, r.NoColor:
+		return NoStyle(), nil
+	}
+	return ColorStyle(r.stdout(), r.ForceColor), nil
 }
 
 // requiresChecks reports whether a command runs the system checks.

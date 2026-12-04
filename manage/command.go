@@ -9,8 +9,9 @@ import (
 
 // Command is a management subcommand. A command gains further behavior by
 // implementing the optional interfaces Flagger, Usager, StreamSetter,
-// CheckSkipper, MigrationChecker, Requirer, ExclusiveGrouper and
-// Subcommander, which the registry discovers by type assertion.
+// StyleSetter, CheckSkipper, MigrationChecker, Requirer, ExclusiveGrouper,
+// Subcommander and BaseArgumentSuppressor, which the registry discovers by
+// type assertion.
 type Command interface {
 	Name() string
 	Help() string
@@ -22,10 +23,11 @@ type Command interface {
 // arguments (flags and positional arguments may be mixed, as with argparse;
 // "--" ends the flags), and calls Run with the positional arguments.
 //
-// The common flag --skip-checks is defined before Flags is called when the
-// command requires the system checks, so defining it again panics, as
-// defining any flag twice does. A command that does not also implement Usager
-// takes no positional arguments.
+// The common flags --no-color and --force-color, and --skip-checks when the
+// command requires the system checks, are defined before Flags is called, so
+// defining one of them again panics, as defining any flag twice does. A
+// subcommand has no common flags. A command that does not also implement
+// Usager takes no positional arguments.
 type Flagger interface{ Flags(fs *flag.FlagSet) }
 
 // OptionalValue is implemented by a flag value that the command line may give
@@ -47,6 +49,19 @@ type Usager interface{ Usage() string }
 type StreamSetter interface {
 	SetStreams(stdout, stderr io.Writer)
 }
+
+// StyleSetter is implemented by a command that styles its output; the
+// registry calls SetStyle before every Run with the style that --no-color,
+// --force-color and the terminal select (Django's self.style).
+type StyleSetter interface {
+	SetStyle(s Style)
+}
+
+// BaseArgumentSuppressor is implemented by a command whose help leaves out
+// common options (Django's suppressed_base_arguments). SuppressedBaseArguments
+// names them as the command line spells them, "--no-color" or
+// "--force-color"; the options still work. Other names are ignored.
+type BaseArgumentSuppressor interface{ SuppressedBaseArguments() []string }
 
 // CheckSkipper is implemented by a command that never runs the system checks
 // (Django's requires_system_checks = []).
@@ -144,11 +159,12 @@ func (s Subcommands) find(args []string) (Command, []string, error) {
 		" (choose from " + strings.Join(names, ", ") + ")"}
 }
 
-// Base is embedded in a command to get Stdout, Stderr and SetStreams
-// (Django's self.stdout and self.stderr). Its zero value writes to os.Stdout
-// and os.Stderr.
+// Base is embedded in a command to get Stdout, Stderr, Style and their
+// setters (Django's self.stdout, self.stderr and self.style). Its zero value
+// writes to os.Stdout and os.Stderr without colors.
 type Base struct {
 	stdout, stderr io.Writer
+	style          Style
 }
 
 // SetStreams sets the writers Stdout and Stderr return. A nil writer selects
@@ -171,4 +187,42 @@ func (b *Base) Stderr() io.Writer {
 		return os.Stderr
 	}
 	return b.stderr
+}
+
+// SetStyle sets the style Style returns.
+func (b *Base) SetStyle(s Style) { b.style = s }
+
+// Style returns the color style of the command (Django's self.style): the
+// palette of DJANGO_COLORS when the output goes to a terminal or
+// --force-color is given, no colors otherwise and with --no-color.
+func (b *Base) Style() Style { return b.style }
+
+// WriteOut writes msg to Stdout, Django's self.stdout.write(msg, style_func):
+// a newline follows unless msg ends with one, and a non-nil style styles the
+// text, the newline included.
+func (b *Base) WriteOut(msg string, style func(string) string) error {
+	return writeStyled(b.Stdout(), msg, style)
+}
+
+// WriteErr is WriteOut for Stderr. A text without a style of its own gets the
+// Error style when Stderr is a terminal, as Django's self.stderr does.
+func (b *Base) WriteErr(msg string, style func(string) string) error {
+	w := b.Stderr()
+	if style == nil && isTerminal(w) {
+		style = b.style.Error
+	}
+	return writeStyled(w, msg, style)
+}
+
+// writeStyled writes msg and the newline it lacks to w through style, Django's
+// OutputWrapper.write.
+func writeStyled(w io.Writer, msg string, style func(string) string) error {
+	if !strings.HasSuffix(msg, "\n") {
+		msg += "\n"
+	}
+	if style != nil {
+		msg = style(msg)
+	}
+	_, err := io.WriteString(w, msg)
+	return err
 }

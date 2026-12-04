@@ -12,6 +12,13 @@
 //	parser.add_argument("args", nargs="*") Usager.Usage, the synopsis of the positional arguments
 //	handle(self, *args, **options)         Command.Run(args); the options are the variables the flags are bound to
 //	self.stdout, self.stderr               Base.Stdout, Base.Stderr
+//	self.stdout.write(msg, style_func)     Base.WriteOut, Base.WriteErr
+//	self.style.ERROR(text)                 Base.Style().Error(text)
+//	BaseCommand(no_color=, force_color=)   Registry.NoColor, Registry.ForceColor
+//	suppressed_base_arguments              BaseArgumentSuppressor.SuppressedBaseArguments
+//	color.color_style, color.make_style    ColorStyle, MakeStyle, NoStyle
+//	termcolors.colorize                    Colorize
+//	termcolors.parse_color_setting         ParseColorSetting
 //	requires_system_checks = []            CheckSkipper.SkipSystemChecks
 //	requires_migrations_checks = True      MigrationChecker.RequiresMigrationsChecks, Registry.MigrationChecks
 //	add_argument(..., required=True)       Requirer.RequiredFlags
@@ -47,9 +54,15 @@
 // ("unrecognized arguments"), as for a Django command without positional
 // arguments.
 //
-// The only option common to all commands is --skip-checks; it exists for
-// every command that requires the system checks, and the help lists it while
+// The options common to all commands are --no-color, --force-color and
+// --skip-checks. A subcommand has none of them. --skip-checks exists for every
+// command that requires the system checks, and the help lists it while
 // Registry.SystemChecks is set. There is no call_command: Registry.Execute is
 // the one entry point, and it runs the system checks unless --skip-checks is
 // given.
+//
+// The style of a command has colors when the registry's Out is a terminal,
+// where Django checks the standard output of the process, or with
+// --force-color. A command that parses its own arguments gets the common
+// options taken out of its arguments before the "--" that ends them.
 package manage

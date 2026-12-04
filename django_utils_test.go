@@ -196,34 +196,10 @@ package djangogo_test
 // TODO-PORT: tests/utils_tests/test_lorem_ipsum.py::LoremIpsumTests.test_paragraphs_not_common: the lorem tag is pongo2's; Django's generator is not ported
 // TODO-PORT: tests/utils_tests/test_lorem_ipsum.py::LoremIpsumTests.test_paragraphs: the lorem tag is pongo2's; Django's generator is not ported
 //
-// django.utils.termcolors: the management commands print no colors, so
-// there is no DJANGO_COLORS palette to parse. A port needs colorize and
-// parse_color_setting plus the styles of BaseCommand.
-//
-// TODO-PORT: tests/utils_tests/test_termcolors.py::TermColorTests.test_empty_string: commands have no color styles yet
-// TODO-PORT: tests/utils_tests/test_termcolors.py::TermColorTests.test_simple_palette: commands have no color styles yet
-// TODO-PORT: tests/utils_tests/test_termcolors.py::TermColorTests.test_fg: commands have no color styles yet
-// TODO-PORT: tests/utils_tests/test_termcolors.py::TermColorTests.test_fg_bg: commands have no color styles yet
-// TODO-PORT: tests/utils_tests/test_termcolors.py::TermColorTests.test_fg_opts: commands have no color styles yet
-// TODO-PORT: tests/utils_tests/test_termcolors.py::TermColorTests.test_fg_bg_opts: commands have no color styles yet
-// TODO-PORT: tests/utils_tests/test_termcolors.py::TermColorTests.test_override_palette: commands have no color styles yet
-// TODO-PORT: tests/utils_tests/test_termcolors.py::TermColorTests.test_override_nocolor: commands have no color styles yet
-// TODO-PORT: tests/utils_tests/test_termcolors.py::TermColorTests.test_reverse_override: commands have no color styles yet
-// TODO-PORT: tests/utils_tests/test_termcolors.py::TermColorTests.test_multiple_roles: commands have no color styles yet
-// TODO-PORT: tests/utils_tests/test_termcolors.py::TermColorTests.test_override_with_multiple_roles: commands have no color styles yet
-// TODO-PORT: tests/utils_tests/test_termcolors.py::TermColorTests.test_empty_definition: commands have no color styles yet
-// TODO-PORT: tests/utils_tests/test_termcolors.py::TermColorTests.test_empty_options: commands have no color styles yet
-// TODO-PORT: tests/utils_tests/test_termcolors.py::TermColorTests.test_bad_palette: commands have no color styles yet
-// TODO-PORT: tests/utils_tests/test_termcolors.py::TermColorTests.test_bad_role: commands have no color styles yet
-// TODO-PORT: tests/utils_tests/test_termcolors.py::TermColorTests.test_bad_color: commands have no color styles yet
-// TODO-PORT: tests/utils_tests/test_termcolors.py::TermColorTests.test_bad_option: commands have no color styles yet
-// TODO-PORT: tests/utils_tests/test_termcolors.py::TermColorTests.test_role_case: commands have no color styles yet
-// TODO-PORT: tests/utils_tests/test_termcolors.py::TermColorTests.test_color_case: commands have no color styles yet
-// TODO-PORT: tests/utils_tests/test_termcolors.py::TermColorTests.test_opts_case: commands have no color styles yet
-// TODO-PORT: tests/utils_tests/test_termcolors.py::TermColorTests.test_colorize_empty_text: commands have no color styles yet
-// TODO-PORT: tests/utils_tests/test_termcolors.py::TermColorTests.test_colorize_reset: commands have no color styles yet
-// TODO-PORT: tests/utils_tests/test_termcolors.py::TermColorTests.test_colorize_fg_bg: commands have no color styles yet
-// TODO-PORT: tests/utils_tests/test_termcolors.py::TermColorTests.test_colorize_opts: commands have no color styles yet
+// django.utils.termcolors: the TermColorTests of
+// tests/utils_tests/test_termcolors.py are ported in
+// manage/django_utils_termcolors_test.go, next to Colorize and
+// ParseColorSetting.
 //
 // django.utils.datastructures: Python containers. Go code uses the standard
 // library types: net/url.Values for MultiValueDict and net/http.Header for

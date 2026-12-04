@@ -94,12 +94,12 @@ func TestRunReportsErrors(t *testing.T) {
 		{
 			"usage error",
 			&manage.UsageError{Msg: "Enter at least one label."},
-			"usage: manage.py failing\nmanage.py failing: error: Enter at least one label.\n", 2,
+			"usage: manage.py failing [options]\nmanage.py failing: error: Enter at least one label.\n", 2,
 		},
 		{
 			"usage error with the prefix",
 			&manage.UsageError{Msg: "manage.py failing: error: Enter at least one label."},
-			"usage: manage.py failing\nmanage.py failing: error: Enter at least one label.\n", 2,
+			"usage: manage.py failing [options]\nmanage.py failing: error: Enter at least one label.\n", 2,
 		},
 		{"quiet error", &checkError{code: 1, quiet: true}, "", 1},
 		{"wrapped quiet error", fmt.Errorf("check: %w", &checkError{code: 6, quiet: true}), "", 6},

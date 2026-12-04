@@ -12,12 +12,12 @@ import (
 // The tests in this file are ports of Django's tests/admin_scripts/tests.py.
 // Django runs manage.py in a subprocess; here the registry runs in process
 // with buffers for its streams (see helpers_test.go). Tests of settings
-// modules, of the color styles, of AppCommand (it resolves labels against the
-// app registry), of the commands themselves (check, runserver, startproject,
-// startapp, diffsettings, dumpdata, listurls) and of the options common to
-// all Django commands that have no counterpart (--version per command,
-// --verbosity, --settings, --pythonpath, --traceback, --no-color,
-// --force-color) are not ported.
+// modules, of AppCommand (it resolves labels against the app registry), of
+// the commands themselves (check, runserver, startproject, startapp,
+// diffsettings, dumpdata, listurls) and of the options common to all Django
+// commands that have no counterpart (--version per command, --verbosity,
+// --settings, --pythonpath, --traceback) are not ported. The color tests are
+// in django_admin_scripts_rest_test.go.
 
 // baseCommandOutput is the line base_command prints for the given labels and
 // options, the counterpart of the expected_out of _test_base_command.
@@ -130,7 +130,7 @@ func TestSpecificHelp(t *testing.T) {
 // TestHelpDefaultOptionsWithCustomArguments asserts the Go help format: the
 // usage is one line with "[options]" in place of one bracket per option, an
 // option and its one-letter alias share a line with the alias first, and of
-// the default options only -h exists.
+// the default options -h, --no-color and --force-color exist.
 //
 // Ported from Django: tests/admin_scripts/tests.py::CommandTypes.test_help_default_options_with_custom_arguments
 func TestHelpDefaultOptionsWithCustomArguments(t *testing.T) {
@@ -145,6 +145,8 @@ func TestHelpDefaultOptionsWithCustomArguments(t *testing.T) {
 	assertOutput(t, got.out, "-a, --option_a OPTION_A")
 	assertOutput(t, got.out, "-b, --option_b OPTION_B")
 	assertOutput(t, got.out, "-c, --option_c OPTION_C")
+	assertOutput(t, got.out, "--no-color")
+	assertOutput(t, got.out, "--force-color")
 }
 
 // TestCustomStdout: a command writes to the stdout it is given. Django passes
@@ -339,7 +341,7 @@ func TestLabelCommandNoLabel(t *testing.T) {
 
 	assertOutput(t, got.err, "Enter at least one label")
 	assertEqual(t, got.err,
-		"usage: manage.py label_command label [label ...]\n"+
+		"usage: manage.py label_command [options] label [label ...]\n"+
 			"manage.py label_command: error: Enter at least one label.\n")
 	assertEqual(t, got.code, 2)
 }

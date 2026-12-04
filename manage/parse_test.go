@@ -131,7 +131,7 @@ func TestPositionalArgumentsOfCommandWithoutUsage(t *testing.T) {
 		got := run(r, append([]string{"noargs_command"}, tt.args...)...)
 
 		assertNoOutput(t, got.out)
-		assertEqual(t, got.err, "usage: manage.py noargs_command\n"+
+		assertEqual(t, got.err, "usage: manage.py noargs_command [options]\n"+
 			"manage.py noargs_command: error: unrecognized arguments: "+tt.want+"\n")
 		assertEqual(t, got.code, 2)
 	}
@@ -279,7 +279,7 @@ func TestHelpRequestOfCommandWithoutFlags(t *testing.T) {
 	cmd := &rawCommand{name: "legacy"}
 	mustRegister(t, r, cmd)
 
-	assertOutput(t, run(r, "legacy", "-h", "x").out, "usage: manage.py legacy\n")
+	assertOutput(t, run(r, "legacy", "-h", "x").out, "usage: manage.py legacy [options]\n")
 	assertEqual(t, cmd.runs, 0)
 
 	assertNoOutput(t, run(r, "legacy", "x", "-h").out)

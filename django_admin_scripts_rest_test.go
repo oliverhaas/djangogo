@@ -57,7 +57,6 @@ import (
 // No Go counterpart: tests/admin_scripts/tests.py::ManageSettingsWithSettingsErrors.test_help: the main function of a project stops when its settings fail and lists no commands; there is no help of the core commands without settings.
 // No Go counterpart: tests/admin_scripts/tests.py::ManageCheck.test_nonexistent_app: an installed app is a Go value given to djangogo.New; a missing package is a compile error.
 // No Go counterpart: tests/admin_scripts/tests.py::ManageCheck.test_broken_app: the ImportError of a models module; a Go app whose models do not build is a compile error.
-// TODO-PORT: tests/admin_scripts/tests.py::ManageAlternateSettings.test_custom_command_output_color: djangogo has no --no-color option and no color styles.
 // TODO-PORT: tests/admin_scripts/tests.py::ManageTestserver.test_testserver_handle_params: djangogo has no testserver command.
 // TODO-PORT: tests/admin_scripts/tests.py::ManageTestserver.test_params_to_runserver: djangogo has no testserver command.
 
@@ -114,8 +113,8 @@ func runManage(t *testing.T, settings settingsFunc, configs []apps.Config, args 
 }
 
 // asNoargsCommand ports noargs_command.py of tests/admin_scripts: a command
-// without arguments that prints its options. It has none, since djangogo
-// has no options common to the commands without system checks.
+// without arguments that prints its options. It has none: the registry keeps
+// the common options --no-color and --force-color to itself.
 type asNoargsCommand struct{ manage.Base }
 
 func (*asNoargsCommand) Name() string           { return "noargs_command" }
@@ -293,6 +292,24 @@ func TestManageCustomCommandWithEnvironment(t *testing.T) {
 	t.Setenv("DJANGOGO_SECRET_KEY", "alternate_secret_key")
 
 	out, errOut := runManage(t, environmentSettings, defaultApps(), "noargs_command")
+
+	assertNoOutput(t, errOut)
+	assertIn(t, out, "EXECUTE: noargs_command options=[]")
+}
+
+// TestManageCustomCommandOutputColor: the color of the output of a custom
+// command can be turned off with --no-color.
+//
+// Go: the command lists no options, where Django shows ('no_color', True);
+// the registry applies the option to the style of the command. The main
+// function of a project has no --settings option, so the environment
+// completes the settings.
+//
+// Ported from Django: tests/admin_scripts/tests.py::ManageAlternateSettings.test_custom_command_output_color
+func TestManageCustomCommandOutputColor(t *testing.T) {
+	t.Setenv("DJANGOGO_SECRET_KEY", "alternate_secret_key")
+
+	out, errOut := runManage(t, environmentSettings, defaultApps(), "noargs_command", "--no-color")
 
 	assertNoOutput(t, errOut)
 	assertIn(t, out, "EXECUTE: noargs_command options=[]")
@@ -479,8 +496,8 @@ func TestManageCheckWarningDoesNotHalt(t *testing.T) {
 // TestManageRunserverHelpSuppressedOptions: the help of runserver has no
 // --verbosity and no --traceback.
 //
-// Go: Django checks that the common --settings stays; the common option of
-// djangogo is --skip-checks.
+// Go: Django checks that the common --settings stays; djangogo has no
+// --settings, so the test checks the common --skip-checks and --no-color.
 //
 // Ported from Django: tests/admin_scripts/tests.py::ManageRunserverHelpOutput.test_suppressed_options
 func TestManageRunserverHelpSuppressedOptions(t *testing.T) {
@@ -489,6 +506,7 @@ func TestManageRunserverHelpSuppressedOptions(t *testing.T) {
 	assertNotIn(t, out, "--verbosity")
 	assertNotIn(t, out, "--trackback")
 	assertIn(t, out, "--skip-checks")
+	assertIn(t, out, "--no-color")
 }
 
 // runAppCommand runs app_command with args in a project with the default

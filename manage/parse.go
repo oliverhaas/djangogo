@@ -13,6 +13,12 @@ import (
 // requires the system checks.
 const skipChecksFlag = "skip-checks"
 
+// The names of the color flags common to every command but a subcommand.
+const (
+	noColorFlag    = "no-color"
+	forceColorFlag = "force-color"
+)
+
 // commandFlags is the flag set of one command for one run or one help text.
 type commandFlags struct {
 	fs *flag.FlagSet
@@ -21,13 +27,19 @@ type commandFlags struct {
 	// skipChecks is the value of --skip-checks; nil when the command does not
 	// require the system checks.
 	skipChecks *bool
+	// noColor and forceColor are the values of --no-color and --force-color;
+	// nil for a subcommand, which has no common options.
+	noColor, forceColor *bool
+	// suppressed holds the common options the help leaves out, as the
+	// command line spells them ("--no-color").
+	suppressed map[string]bool
 	// set lists the names of the flags parse set, in the order of the
 	// command line, for the checks of required and exclusive options.
 	set []string
 }
 
-// newCommandFlags builds the flag set of a command: the common flag first,
-// then the flags the command declares, so a command finds the common one
+// newCommandFlags builds the flag set of a command: the common flags first,
+// then the flags the command declares, so a command finds the common ones
 // defined, as a Django command finds the common arguments in add_arguments.
 func (r *Registry) newCommandFlags(e entry) *commandFlags {
 	fs := flag.NewFlagSet(e.name, flag.ContinueOnError)
@@ -36,6 +48,16 @@ func (r *Registry) newCommandFlags(e entry) *commandFlags {
 	fs.Usage = func() {}
 
 	cf := &commandFlags{fs: fs, requiresChecks: r.requiresChecks(e)}
+	if s, ok := e.cmd.(BaseArgumentSuppressor); ok {
+		cf.suppressed = make(map[string]bool)
+		for _, name := range s.SuppressedBaseArguments() {
+			cf.suppressed[name] = true
+		}
+	}
+	if !e.sub {
+		cf.noColor = fs.Bool(noColorFlag, false, "Don't colorize the command output.")
+		cf.forceColor = fs.Bool(forceColorFlag, false, "Force colorization of the command output.")
+	}
 	if cf.requiresChecks {
 		cf.skipChecks = fs.Bool(skipChecksFlag, false, "Skip system checks.")
 	}
@@ -328,20 +350,29 @@ func (cf *commandFlags) argumentName(name string) string {
 	return dashed([]string{name})[0]
 }
 
-// cutSkipChecks removes --skip-checks from the arguments of a command that
-// parses its own, up to the terminator "--", and reports whether it was
-// there.
-func cutSkipChecks(args []string) (rest []string, skip bool) {
+// cutCommonFlags removes the common flags of a command that parses its own
+// arguments, up to the terminator "--", and reports which were there. Only
+// the flags cf defines are removed.
+func (cf *commandFlags) cutCommonFlags(args []string) (rest []string, skipChecks, noColor, forceColor bool) {
 	rest = make([]string, 0, len(args))
 	for i, arg := range args {
 		if arg == "--" {
-			return append(rest, args[i:]...), skip
+			return append(rest, args[i:]...), skipChecks, noColor, forceColor
 		}
-		if arg == "--"+skipChecksFlag || arg == "-"+skipChecksFlag {
-			skip = true
+		name, _, hasValue, isFlag := splitFlag(arg)
+		switch {
+		case !isFlag || hasValue:
+		case name == skipChecksFlag && cf.skipChecks != nil:
+			skipChecks = true
+			continue
+		case name == noColorFlag && cf.noColor != nil:
+			noColor = true
+			continue
+		case name == forceColorFlag && cf.forceColor != nil:
+			forceColor = true
 			continue
 		}
 		rest = append(rest, arg)
 	}
-	return rest, skip
+	return rest, skipChecks, noColor, forceColor
 }

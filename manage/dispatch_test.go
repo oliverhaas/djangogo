@@ -173,7 +173,7 @@ func TestNewRegistryDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CommandHelp: %v", err)
 	}
-	assertOutput(t, text, "usage: "+prog+" migrate\n")
+	assertOutput(t, text, "usage: "+prog+" migrate [options]\n")
 	assertOutput(t, run(r, "nosuch").err, "Type '"+prog+" help' for usage.")
 }
 

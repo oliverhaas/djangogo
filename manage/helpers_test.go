@@ -155,8 +155,9 @@ func djangoRegistry(t *testing.T) *manage.Registry {
 
 // baseCommand ports admin_scripts/management/commands/base_command.py. Django
 // prints the options common to all commands as well (force_color, no_color,
-// pythonpath, settings, traceback, verbosity); none of them exists here, so
-// the output lists the options of the command itself. The settings option is
+// pythonpath, settings, traceback, verbosity); the registry keeps --no-color
+// and --force-color to itself and the others do not exist here, so the output
+// lists the options of the command itself. The settings option is
 // declared by the command to keep the argument lists of the ArgumentOrder
 // tests.
 type baseCommand struct {

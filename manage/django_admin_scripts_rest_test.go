@@ -11,13 +11,6 @@ import (
 	"github.com/oliverhaas/djangogo/manage"
 )
 
-// TODO-PORT: tests/admin_scripts/tests.py::CommandTypes.test_color_style: djangogo has no color styles (django.core.management.color) for the output of the commands.
-// TODO-PORT: tests/admin_scripts/tests.py::CommandTypes.test_command_color: djangogo has no color styles and no OutputWrapper that styles a line.
-// TODO-PORT: tests/admin_scripts/tests.py::CommandTypes.test_command_no_color: djangogo has no --no-color option.
-// TODO-PORT: tests/admin_scripts/tests.py::CommandTypes.test_force_color_execute: djangogo has no --force-color option.
-// TODO-PORT: tests/admin_scripts/tests.py::CommandTypes.test_force_color_command_init: djangogo has no color styles and no force_color for a command.
-// TODO-PORT: tests/admin_scripts/tests.py::CommandTypes.test_no_color_force_color_mutually_exclusive_execute: djangogo has no --no-color and no --force-color option.
-// TODO-PORT: tests/admin_scripts/tests.py::CommandTypes.test_no_color_force_color_mutually_exclusive_command_init: djangogo has no color styles and no no_color or force_color for a command.
 // No Go counterpart: tests/admin_scripts/tests.py::CommandTypes.test_run_from_argv_closes_connections: the registry holds no connections; the main function of a project closes the databases with a deferred Application.Close after Run.
 
 // customLabelCommand is the LabelCommand subclass of the custom label tests.
@@ -87,9 +80,9 @@ func TestCustomLabelCommandNoneMissingArgsMessage(t *testing.T) {
 }
 
 // suppressBaseOptionsCommand ports suppress_base_options_command.py: a
-// command without system checks. djangogo has one common option,
-// --skip-checks, and a command that runs no checks does not have it, so its
-// help lists no common option at all.
+// command without system checks, so without --skip-checks, that suppresses
+// the other common options. The names that have no counterpart in djangogo
+// are kept from Django's list; the registry ignores them.
 type suppressBaseOptionsCommand struct{ manage.Base }
 
 func (*suppressBaseOptionsCommand) Name() string { return "suppress_base_options_command" }
@@ -98,6 +91,10 @@ func (*suppressBaseOptionsCommand) Help() string {
 }
 func (*suppressBaseOptionsCommand) SkipSystemChecks() bool { return true }
 func (*suppressBaseOptionsCommand) Flags(_ *flag.FlagSet)  {}
+
+func (*suppressBaseOptionsCommand) SuppressedBaseArguments() []string {
+	return []string{"-v", "--traceback", "--settings", "--pythonpath", "--no-color", "--force-color", "--version", "file"}
+}
 
 func (c *suppressBaseOptionsCommand) Run([]string) error {
 	_, err := fmt.Fprintln(c.Stdout(), "EXECUTE:SuppressBaseOptionsCommand options=[]")
@@ -117,9 +114,8 @@ func suppressRegistry(t *testing.T) *manage.Registry {
 // TestSuppressBaseOptionsCommandHelp: the help of a command without system
 // checks lists no common option.
 //
-// Go: Django suppresses the base options and a positional "file" argument
-// with suppressed_base_arguments. The only common option of djangogo is
-// --skip-checks, which a command without checks does not have.
+// Go: Django also suppresses a positional "file" argument that the command
+// adds with add_base_argument; djangogo has no such argument.
 //
 // Ported from Django: tests/admin_scripts/tests.py::CommandTypes.test_suppress_base_options_command_help
 func TestSuppressBaseOptionsCommandHelp(t *testing.T) {
@@ -148,6 +144,146 @@ func TestSuppressBaseOptionsCommandDefaults(t *testing.T) {
 
 	assertNoOutput(t, got.err)
 	assertOutput(t, got.out, "EXECUTE:SuppressBaseOptionsCommand options=[]")
+}
+
+// colorCommand is the ColorCommand of tests/admin_scripts/tests.py: it writes
+// "Hello, world!" in the Error style to both streams.
+type colorCommand struct{ manage.Base }
+
+func (*colorCommand) Name() string           { return "color_command" }
+func (*colorCommand) Help() string           { return "" }
+func (*colorCommand) SkipSystemChecks() bool { return true }
+func (*colorCommand) Flags(_ *flag.FlagSet)  {}
+
+func (c *colorCommand) Run([]string) error {
+	if err := c.WriteOut("Hello, world!", c.Style().Error); err != nil {
+		return err
+	}
+	return c.WriteErr("Hello, world!", c.Style().Error)
+}
+
+// colorRegistry returns a registry with color_command and DJANGO_COLORS
+// unset, so that a colored style has the default palette.
+func colorRegistry(t *testing.T) *manage.Registry {
+	t.Helper()
+	t.Setenv(manage.ColorsEnv, "")
+	r := newRegistry()
+	mustRegister(t, r, &colorCommand{})
+	return r
+}
+
+// coloredHello is "Hello, world!" and its newline in the Error style of the
+// default palette.
+const coloredHello = "\x1b[31;1mHello, world!\n\x1b[0m"
+
+// TestColorStyle: the style without colors returns the text as it is, the
+// dark palette and the default palette color it.
+//
+// Ported from Django: tests/admin_scripts/tests.py::CommandTypes.test_color_style
+func TestColorStyle(t *testing.T) {
+	assertEqual(t, manage.NoStyle().Error("Hello, world!"), "Hello, world!")
+	assertEqual(t, manage.MakeStyle("nocolor").Error("Hello, world!"), "Hello, world!")
+
+	// The dark palette and the default palette have colors.
+	for _, config := range []string{"dark", ""} {
+		got := manage.MakeStyle(config).Error("Hello, world!")
+		assertOutput(t, got, "Hello, world!")
+		if got == "Hello, world!" {
+			t.Errorf("MakeStyle(%q).Error did not color the text", config)
+		}
+	}
+}
+
+// TestCommandColor: a command colors its output only on a terminal.
+//
+// Go: the registry checks its own Out where Django checks sys.stdout; the
+// buffers of the test are no terminals, so the output has no colors.
+//
+// Ported from Django: tests/admin_scripts/tests.py::CommandTypes.test_command_color
+func TestCommandColor(t *testing.T) {
+	got := run(colorRegistry(t), "color_command")
+
+	assertEqual(t, got.out, "Hello, world!\n")
+	assertEqual(t, got.err, "Hello, world!\n")
+}
+
+// TestCommandNoColor: --no-color prevents colorization of the output.
+//
+// Go: Registry.NoColor stands for the no_color argument of the command.
+//
+// Ported from Django: tests/admin_scripts/tests.py::CommandTypes.test_command_no_color
+func TestCommandNoColor(t *testing.T) {
+	r := colorRegistry(t)
+	r.NoColor = true
+	got := run(r, "color_command")
+	assertEqual(t, got.out, "Hello, world!\n")
+	assertEqual(t, got.err, "Hello, world!\n")
+
+	got = run(colorRegistry(t), "color_command", "--no-color")
+	assertEqual(t, got.out, "Hello, world!\n")
+	assertEqual(t, got.err, "Hello, world!\n")
+}
+
+// TestForceColorExecute: --force-color colors the output that does not go to
+// a terminal.
+//
+// Ported from Django: tests/admin_scripts/tests.py::CommandTypes.test_force_color_execute
+func TestForceColorExecute(t *testing.T) {
+	got := run(colorRegistry(t), "color_command", "--force-color")
+
+	assertEqual(t, got.out, coloredHello)
+	assertEqual(t, got.err, coloredHello)
+}
+
+// TestForceColorCommandInit: ForceColor of the registry colors the output
+// without the option.
+//
+// Go: Registry.ForceColor stands for the force_color argument of the
+// command.
+//
+// Ported from Django: tests/admin_scripts/tests.py::CommandTypes.test_force_color_command_init
+func TestForceColorCommandInit(t *testing.T) {
+	r := colorRegistry(t)
+	r.ForceColor = true
+
+	got := run(r, "color_command")
+
+	assertEqual(t, got.out, coloredHello)
+	assertEqual(t, got.err, coloredHello)
+}
+
+// TestNoColorForceColorMutuallyExclusiveExecute: --no-color and --force-color
+// together are an error.
+//
+// Ported from Django: tests/admin_scripts/tests.py::CommandTypes.test_no_color_force_color_mutually_exclusive_execute
+func TestNoColorForceColorMutuallyExclusiveExecute(t *testing.T) {
+	err := colorRegistry(t).Execute([]string{"color_command", "--no-color", "--force-color"})
+
+	var cmdErr *manage.CommandError
+	if !errors.As(err, &cmdErr) {
+		t.Fatalf("got %v, want a *manage.CommandError", err)
+	}
+	assertEqual(t, err.Error(), "The --no-color and --force-color options can't be used together.")
+}
+
+// TestNoColorForceColorMutuallyExclusiveCommandInit: NoColor and ForceColor
+// of the registry together are an error.
+//
+// Go: Django raises the error when the command is built; the registry
+// returns it when a command runs.
+//
+// Ported from Django: tests/admin_scripts/tests.py::CommandTypes.test_no_color_force_color_mutually_exclusive_command_init
+func TestNoColorForceColorMutuallyExclusiveCommandInit(t *testing.T) {
+	r := colorRegistry(t)
+	r.NoColor, r.ForceColor = true, true
+
+	err := r.Execute([]string{"color_command"})
+
+	var cmdErr *manage.CommandError
+	if !errors.As(err, &cmdErr) {
+		t.Fatalf("got %v, want a *manage.CommandError", err)
+	}
+	assertEqual(t, err.Error(), "'no_color' and 'force_color' can't be used together.")
 }
 
 // TestProgramNameInHelp: the main help names the program as it was started.
