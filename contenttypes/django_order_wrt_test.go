@@ -18,8 +18,10 @@ type Question struct {
 }
 
 // Answer is tests/contenttypes_tests/models.py::Answer: its answers keep the
-// order of each question, which a generic foreign key holds.
+// order of each question, which a generic foreign key holds. It embeds
+// orm.RelCache, so the test_fields ports can defer its fields.
 type Answer struct {
+	orm.RelCache
 	ID          int64
 	Text        string                           `orm:"max_length=200"`
 	ContentType orm.FK[contenttypes.ContentType] `orm:"on_delete=cascade"`

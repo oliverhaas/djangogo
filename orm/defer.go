@@ -421,8 +421,10 @@ func checkInsertDeferred(m *Model, sv reflect.Value) error {
 // Without keys RefreshFromDB also drops the cached reverse relations and the
 // prefetched lists of obj's orm.RelCache. A key that names a prefetched list
 // drops that list and loads nothing, and a key that names a reverse
-// relation drops its cached object. A key that spans relations is an error.
-// The error matches ErrDoesNotExist when the row no longer exists.
+// relation drops its cached object. A key that names a private field that
+// holds an object, such as a generic foreign key, drops the object and loads
+// no column for it. A key that spans relations is an error. The error
+// matches ErrDoesNotExist when the row no longer exists.
 func (qs *QuerySet[T]) RefreshFromDB(ctx context.Context, obj *T, keys ...string) error {
 	q := qs.q
 	if q.err != nil {
@@ -460,7 +462,7 @@ func (qs *QuerySet[T]) RefreshFromDB(ctx context.Context, obj *T, keys ...string
 	deferred := deferredOf(m, v)
 	switch {
 	case len(keys) > 0:
-		q = q.onlyFields(keys)
+		q = q.onlyFields(refreshLoadKeys(m, keys))
 	case len(deferred) > 0:
 		var loaded []string
 		for _, f := range m.fields {
@@ -490,6 +492,21 @@ func (qs *QuerySet[T]) RefreshFromDB(ctx context.Context, obj *T, keys ...string
 	markLoaded(m, v, fields)
 	refreshCaches(m, v, keys)
 	return nil
+}
+
+// refreshLoadKeys returns the keys of RefreshFromDB with each name of a
+// private field of m replaced by "pk". Django's only() selects no column for
+// a private field such as a generic foreign key, so the query loads the
+// primary key, and refreshCaches then drops the cached object.
+func refreshLoadKeys(m *Model, keys []string) []string {
+	out := make([]string, len(keys))
+	for i, key := range keys {
+		if _, ok := m.PrivateField(key); ok {
+			key = "pk"
+		}
+		out[i] = key
+	}
+	return out
 }
 
 // refreshCaches drops the cached reverse relations and generic foreign key

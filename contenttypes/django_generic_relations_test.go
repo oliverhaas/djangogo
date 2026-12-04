@@ -1307,6 +1307,140 @@ func TestGenericPrefetchQuerySetFilters(t *testing.T) {
 	})
 }
 
+// No Go counterpart: tests/contenttypes_tests/test_fields.py::GenericForeignKeyTests.test_str
+// prints the field as "app_label.Model.field". An *orm.PrivateField has no
+// String method, as for tests/model_fields/tests.py::BasicFieldTests.test_field_str.
+// No Go counterpart: tests/contenttypes_tests/test_fields.py::GenericForeignKeyTests.test_get_content_type_no_arguments:
+// a Python call without arguments; Go has no get_content_type to call.
+// No Go counterpart: tests/contenttypes_tests/test_fields.py::GenericRelationTests.test_value_to_string:
+// Go fields have no value_to_string, and the serializers write no generic
+// relations.
+
+// Ported from Django: tests/contenttypes_tests/test_fields.py::GenericForeignKeyTests.test_get_object_cache_respects_deleted_objects
+func TestGFKObjectCacheRespectsDeletedObjects(t *testing.T) {
+	djangotest.EachDB(t, gfkOrderModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		question := mustCreate(t, db, &Question{Text: "Who?"})
+		post := &Post{Title: "Answer"}
+		setObject(t, db, post, "parent", question)
+		mustCreate(t, db, post)
+
+		questionPK := question.ID
+		if _, err := orm.Query[Question](db).Delete(ctx); err != nil {
+			t.Fatal(err)
+		}
+
+		got, err := orm.Query[Post](db).Get(ctx, "pk", post.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertNumQueries(t, db, 1, func() {
+			if got.ObjectID == nil || *got.ObjectID != questionPK {
+				t.Errorf("object_id = %v, want %d", got.ObjectID, questionPK)
+			}
+			if obj := getObject(t, db, &got, "parent"); obj != nil {
+				t.Errorf("parent = %#v, want nil", obj)
+			}
+			if obj := getObject(t, db, &got, "parent"); obj != nil {
+				t.Errorf("parent = %#v, want nil", obj)
+			}
+		})
+	})
+}
+
+// Ported from Django: tests/contenttypes_tests/test_fields.py::GenericForeignKeyTests.test_clear_cached_generic_relation
+// Ported from Django: tests/contenttypes_tests/test_fields.py::GenericForeignKeyTests.test_clear_cached_generic_relation_explicit_fields
+// Ported from Django: tests/contenttypes_tests/test_fields.py::GenericForeignKeyTests.test_clear_cached_generic_relation_when_deferred
+func TestGFKRefreshClearsCachedObject(t *testing.T) {
+	djangotest.EachDB(t, gfkOrderModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		refresh := func(t *testing.T, answer *Answer, keys ...string) {
+			t.Helper()
+			if err := orm.Query[Answer](db).RefreshFromDB(ctx, answer, keys...); err != nil {
+				t.Fatalf("RefreshFromDB(%v): %v", keys, err)
+			}
+		}
+
+		t.Run("test_clear_cached_generic_relation", func(t *testing.T) {
+			question := mustCreate(t, db, &Question{Text: "What is your name?"})
+			answer := createAnswer(t, db, question, "Answer")
+			oldEntity := getObject(t, db, answer, "question")
+			refresh(t, answer)
+			if newEntity := getObject(t, db, answer, "question"); newEntity == oldEntity {
+				t.Error("RefreshFromDB kept the cached question")
+			}
+		})
+
+		t.Run("test_clear_cached_generic_relation_explicit_fields", func(t *testing.T) {
+			question := mustCreate(t, db, &Question{Text: "question"})
+			answer := createAnswer(t, db, question, "answer")
+			oldQuestionObj := getObject(t, db, answer, "question")
+			// The reverse relation is not refreshed if not passed explicitly
+			// in the keys.
+			refresh(t, answer, "text")
+			if got := getObject(t, db, answer, "question"); got != oldQuestionObj {
+				t.Errorf("question = %#v after refreshing text, want the cached %#v", got, oldQuestionObj)
+			}
+			refresh(t, answer, "question")
+			got := getObject(t, db, answer, "question")
+			if got == oldQuestionObj {
+				t.Error(`RefreshFromDB("question") kept the cached question`)
+			}
+			assertSameObject(t, got, oldQuestionObj)
+		})
+
+		t.Run("test_clear_cached_generic_relation_when_deferred", func(t *testing.T) {
+			question := mustCreate(t, db, &Question{Text: "question"})
+			created := createAnswer(t, db, question, "answer")
+			// Go: the subtests share the database, so Get filters on the
+			// primary key where Django's get() has no arguments.
+			answer, err := orm.Query[Answer](db).Defer("text").Get(ctx, "pk", created.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			oldQuestionObj := getObject(t, db, &answer, "question")
+			// The reverse relation is refreshed even when the text field is
+			// deferred.
+			refresh(t, &answer)
+			if got := getObject(t, db, &answer, "question"); got == oldQuestionObj {
+				t.Error("RefreshFromDB kept the cached question of a deferred answer")
+			}
+		})
+	})
+}
+
+// Ported from Django: tests/contenttypes_tests/test_fields.py::DeferredGenericRelationTests.test_defer_not_clear_cached_private_relations
+// Ported from Django: tests/contenttypes_tests/test_fields.py::DeferredGenericRelationTests.test_only_not_clear_cached_private_relations
+// Go: Django loads a deferred field when the test reads obj.text; Go loads it
+// with RefreshFromDB.
+func TestGFKDeferredFieldKeepsCachedObject(t *testing.T) {
+	djangotest.EachDB(t, gfkOrderModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		question := mustCreate(t, db, &Question{Text: "question"})
+		answer := createAnswer(t, db, question, "answer")
+		for _, tc := range []struct {
+			test string
+			qs   *orm.QuerySet[Answer]
+		}{
+			{"test_defer_not_clear_cached_private_relations", orm.Query[Answer](db).Defer("text")},
+			{"test_only_not_clear_cached_private_relations", orm.Query[Answer](db).Only("content_type", "object_id")},
+		} {
+			t.Run(tc.test, func(t *testing.T) {
+				obj, err := tc.qs.Get(ctx, "pk", answer.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				djangotest.AssertNumQueries(t, db, 1, func() { getObject(t, db, &obj, "question") })
+				if err := orm.Query[Answer](db).RefreshFromDB(ctx, &obj, "text"); err != nil {
+					t.Fatal(err)
+				}
+				djangotest.AssertEqual(t, obj.Text, "answer")
+				djangotest.AssertNumQueries(t, db, 0, func() { getObject(t, db, &obj, "question") })
+			})
+		}
+	})
+}
+
 // Ported from Django: tests/contenttypes_tests/test_fields.py::GetPrefetchQuerySetsTests.test_duplicate_querysets
 func TestGenericPrefetchDuplicateQuerySets(t *testing.T) {
 	djangotest.EachDB(t, genericModels(), func(t *testing.T, db *orm.DB) {
