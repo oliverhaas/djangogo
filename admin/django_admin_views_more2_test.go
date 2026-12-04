@@ -512,9 +512,6 @@ func TestPwdChangeCustomTemplate(t *testing.T) {
 // TODO-PORT: tests/admin_views/tests.py::UserAdminTest.test_user_permission_performance: counts the queries of the change page, which differ in the Go admin
 // TODO-PORT: tests/admin_views/tests.py::GroupAdminTest.test_group_permission_performance: counts the queries of the change page, which differ in the Go admin
 // TODO-PORT: tests/admin_views/tests.py::UserAdminTest.test_form_url_present_in_context: UserAdmin has no user_change_password method to override with a form_url
-// TODO-PORT: tests/admin_views/tests.py::AdminDocsTest.test_tags: the admindocs tags page assertions are not ported here
-// TODO-PORT: tests/admin_views/tests.py::AdminDocsTest.test_filters: the admindocs filters page assertions are not ported here
-// TODO-PORT: tests/admin_views/tests.py::AdminDocsTest.test_index_headers: the admindocs index page assertions are not ported here
 // No Go counterpart: tests/admin_views/tests.py::AdminViewBasicTest.test_render_views_no_subtitle: assertNoLogs on DTL variable resolution; the Go engine logs no missing variables
 // No Go counterpart: tests/admin_views/tests.py::AdminViewBasicTest.test_render_delete_selected_confirmation_no_subtitle: assertNoLogs on DTL variable resolution; the Go engine logs no missing variables
 
