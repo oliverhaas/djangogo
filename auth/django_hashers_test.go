@@ -678,19 +678,70 @@ func TestHashPassScryptUpgrade(t *testing.T) {
 	}
 }
 
-// No Go counterpart: tests/auth_tests/test_hashers.py::TestUtilsHashPass.test_bytes,
-// test_invalid_password, test_unspecified_password,
-// test_password_and_salt_in_str_and_bytes and its argon2 and bcrypt variants,
-// and test_encode_password_required pass bytes, an int or None as the
-// password or the salt, which are Go strings.
+// Ported from Django: tests/auth_tests/test_hashers.py::TestUtilsHashPass.test_password_and_salt_in_str_and_bytes
+//
+// Go: passwords and salts are strings, so the bytes half of the test has no
+// counterpart. The work factors are small, as in cheapDefaults.
+func TestHashPassPasswordAndSaltInStr(t *testing.T) {
+	for _, hasher := range []auth.SaltedHasher{
+		auth.MD5Hasher{},
+		auth.PBKDF2Hasher{Iterations: 1000},
+		auth.PBKDF2SHA1Hasher{Iterations: 1000},
+		auth.ScryptHasher{WorkFactor: 1 << 4},
+	} {
+		t.Run(hasher.Algorithm(), func(t *testing.T) {
+			salt, err := hasher.Salt()
+			must(t, err)
+			encoded, err := hasher.EncodeWithSalt("password", salt)
+			must(t, err)
+			djangotest.AssertEqual(t, hasher.Verify("password", encoded), true)
+		})
+	}
+}
 
-// No Go counterpart: tests/auth_tests/test_hashers.py::TestUtilsHashPass.test_pbkdf2_harden_runtime
-// and test_bcrypt_harden_runtime count the calls of a mocked encode inside
-// harden_runtime; the Go hashers call their key function directly.
-// TestHashPassCheckPasswordCallsHardenRuntime checks that CheckPassword calls
-// HardenRuntime.
+// Ported from Django: tests/auth_tests/test_hashers.py::TestUtilsHashPass.test_password_and_salt_in_str_and_bytes_argon2
+//
+// Go: passwords and salts are strings. The work factors are small, as in
+// cheapDefaults.
+func TestHashPassPasswordAndSaltInStrArgon2(t *testing.T) {
+	var hasher auth.SaltedHasher = auth.Argon2Hasher{TimeCost: 1, MemoryCost: 64, Parallelism: 1}
+	salt, err := hasher.Salt()
+	must(t, err)
+	encoded, err := hasher.EncodeWithSalt("password", salt)
+	must(t, err)
+	djangotest.AssertEqual(t, hasher.Verify("password", encoded), true)
+}
 
-// No Go counterpart: tests/auth_tests/test_hashers.py::BasePasswordHasherTests
-// checks the NotImplementedError methods and the library loading of
-// BasePasswordHasher. Hasher is an interface, and the hashers link their
-// libraries.
+// Ported from Django: tests/auth_tests/test_hashers.py::TestUtilsHashPass.test_password_and_salt_in_str_and_bytes_bcrypt
+//
+// Go: passwords are strings, and the bcrypt hashers draw the salt in the
+// bcrypt library, so the port hashes with Encode.
+func TestHashPassPasswordAndSaltInStrBCrypt(t *testing.T) {
+	for _, hasher := range []auth.Hasher{auth.BCryptHasher{Rounds: 4}, auth.BCryptSHA256Hasher{Rounds: 4}} {
+		t.Run(hasher.Algorithm(), func(t *testing.T) {
+			encoded, err := hasher.Encode("password")
+			must(t, err)
+			djangotest.AssertEqual(t, hasher.Verify("password", encoded), true)
+		})
+	}
+}
+
+// No Go counterpart: tests/auth_tests/test_hashers.py::TestUtilsHashPass.test_bytes: passwords are Go strings, so there is no bytes password
+// No Go counterpart: tests/auth_tests/test_hashers.py::TestUtilsHashPass.test_invalid_password: MakePassword takes a string, so an int password does not compile
+// No Go counterpart: tests/auth_tests/test_hashers.py::TestUtilsHashPass.test_unspecified_password: the password is a Go string, which cannot be None
+// No Go counterpart: tests/auth_tests/test_hashers.py::TestUtilsHashPass.test_encode_password_required: the password is a Go string, which cannot be None
+// No Go counterpart: tests/auth_tests/test_hashers.py::TestUtilsHashPass.test_acheck_password: async is out of scope
+// No Go counterpart: tests/auth_tests/test_hashers.py::TestUtilsHashPass.test_acheck_password_calls_make_password_to_fake_runtime: async is out of scope
+
+// No Go counterpart: tests/auth_tests/test_hashers.py::TestUtilsHashPass.test_pbkdf2_harden_runtime: it counts the calls of a mocked encode inside harden_runtime; the Go hashers call their key function directly. TestHashPassCheckPasswordCallsHardenRuntime checks that CheckPassword calls HardenRuntime
+// No Go counterpart: tests/auth_tests/test_hashers.py::TestUtilsHashPass.test_bcrypt_harden_runtime: it counts the calls of a mocked encode inside harden_runtime; the Go hashers call bcrypt directly. TestHashPassCheckPasswordCallsHardenRuntime checks that CheckPassword calls HardenRuntime
+
+// No Go counterpart: tests/auth_tests/test_hashers.py::BasePasswordHasherTests.test_load_library_no_algorithm: the Go hashers link their libraries, so there is no library to load
+// No Go counterpart: tests/auth_tests/test_hashers.py::BasePasswordHasherTests.test_load_library_importerror: the Go hashers link their libraries, so there is no import to fail
+// No Go counterpart: tests/auth_tests/test_hashers.py::BasePasswordHasherTests.test_attributes: Hasher is an interface, so there is no base hasher with empty algorithm and library attributes
+// No Go counterpart: tests/auth_tests/test_hashers.py::BasePasswordHasherTests.test_encode: Hasher is an interface, so a hasher without Encode does not compile
+// No Go counterpart: tests/auth_tests/test_hashers.py::BasePasswordHasherTests.test_decode: Hasher is an interface without decode, so a hasher without it does not compile
+// No Go counterpart: tests/auth_tests/test_hashers.py::BasePasswordHasherTests.test_harden_runtime: Hasher is an interface, so a hasher without HardenRuntime does not compile and there is no warning to give
+// No Go counterpart: tests/auth_tests/test_hashers.py::BasePasswordHasherTests.test_must_update: Hasher is an interface, so there is no base MustUpdate that returns false
+// No Go counterpart: tests/auth_tests/test_hashers.py::BasePasswordHasherTests.test_safe_summary: Hasher is an interface, so a hasher without SafeSummary does not compile
+// No Go counterpart: tests/auth_tests/test_hashers.py::BasePasswordHasherTests.test_verify: Hasher is an interface, so a hasher without Verify does not compile

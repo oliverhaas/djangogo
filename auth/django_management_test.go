@@ -329,3 +329,14 @@ func TestGetDefaultUsernameWithDatabase(t *testing.T) {
 	must(t, err)
 	djangotest.AssertEqual(t, got, "")
 }
+
+// No Go counterpart: tests/auth_tests/test_migrations.py::ProxyModelWithDifferentAppLabelTests.test_proxy_model_permissions_contenttype: it runs auth migration 0011_update_proxy_permissions, which moves pre-Django 2.2 proxy permissions; djangogo has no auth migrations, and SyncPermissions puts proxy permissions on the proxy content type from the start (TestCreatePermissionsWithProxyContentTypeCreated)
+// No Go counterpart: tests/auth_tests/test_migrations.py::ProxyModelWithDifferentAppLabelTests.test_user_has_now_proxy_model_permissions: it runs auth migration 0011_update_proxy_permissions; djangogo has no auth migrations
+// No Go counterpart: tests/auth_tests/test_migrations.py::ProxyModelWithDifferentAppLabelTests.test_migrate_backwards: it reverses auth migration 0011_update_proxy_permissions; djangogo has no auth migrations
+// No Go counterpart: tests/auth_tests/test_migrations.py::ProxyModelWithDifferentAppLabelTests.test_user_keeps_same_permissions_after_migrating_backward: it reverses auth migration 0011_update_proxy_permissions; djangogo has no auth migrations
+// No Go counterpart: tests/auth_tests/test_migrations.py::ProxyModelWithSameAppLabelTests.test_proxy_model_permissions_contenttype: it runs auth migration 0011_update_proxy_permissions; djangogo has no auth migrations
+// No Go counterpart: tests/auth_tests/test_migrations.py::ProxyModelWithSameAppLabelTests.test_user_still_has_proxy_model_permissions: it runs auth migration 0011_update_proxy_permissions; djangogo has no auth migrations
+// No Go counterpart: tests/auth_tests/test_migrations.py::ProxyModelWithSameAppLabelTests.test_migrate_backwards: it reverses auth migration 0011_update_proxy_permissions; djangogo has no auth migrations
+// No Go counterpart: tests/auth_tests/test_migrations.py::ProxyModelWithSameAppLabelTests.test_user_keeps_same_permissions_after_migrating_backward: it reverses auth migration 0011_update_proxy_permissions; djangogo has no auth migrations
+// No Go counterpart: tests/auth_tests/test_migrations.py::ProxyModelWithSameAppLabelTests.test_migrate_with_existing_target_permission: it runs auth migration 0011_update_proxy_permissions on a conflicting permission; djangogo has no auth migrations
+// No Go counterpart: tests/auth_tests/test_migrations.py::MultiDBProxyModelAppLabelTests.test_migrate_other_database: it runs auth migration 0011_update_proxy_permissions on another database; djangogo has no auth migrations

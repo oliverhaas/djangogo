@@ -287,11 +287,40 @@ func TestPasswordChangeBadURL(t *testing.T) {
 	})
 }
 
-// No Go counterpart: test_user_change_password_passes_user_to_has_change_permission
-// mocks the has_change_permission method of UserAdmin. The Go admin passes
-// the user to HasChangePermission, which TestUserChangePasswordChecksTheUser
-// observes.
+// Ported from Django: tests/auth_tests/test_views.py::ChangelistTests.test_user_change_password_passes_user_to_has_change_permission
 //
+// Go: Django mocks UserAdmin.has_change_permission and reads its last call;
+// the port sets a HasChangePermission hook that records the objects it is
+// asked about.
+func TestUserChangePasswordPassesUserToHasChangePermission(t *testing.T) {
+	djangotest.EachDB(t, adminViewsModels(), func(t *testing.T, db *orm.DB) {
+		withoutPasswordValidators(t)
+		testclient := createTestUser(t, db, "testclient", "password", true, true)
+		var asked []any
+		env := newAdminTestEnv(t, db, func(site *admin.AdminSite) {
+			ma := admin.UserAdmin(db)
+			ma.HasChangePermission = func(_ *http.Request, obj any) bool {
+				if obj != nil {
+					asked = append(asked, obj)
+				}
+				return true
+			}
+			admin.Register[auth.User](site, ma)
+		})
+		env.client.ForceLogin(testclient)
+		env.client.Post(mustReverse(t, env.router, "admin:auth_user_password_change", testclient.ID),
+			url.Values{"password1": {"password1"}, "password2": {"password1"}})
+		if len(asked) == 0 {
+			t.Fatal("HasChangePermission was not asked about an object")
+		}
+		user, ok := asked[len(asked)-1].(*auth.User)
+		if !ok || user == nil {
+			t.Fatalf("HasChangePermission got %#v, want the *auth.User", asked[len(asked)-1])
+		}
+		djangotest.AssertEqual(t, user.ID, testclient.ID)
+	})
+}
+
 // Ported from Django: tests/auth_tests/test_views.py::ChangelistTests.test_view_user_password_is_readonly
 func TestViewUserPasswordIsReadonly(t *testing.T) {
 	djangotest.EachDB(t, adminViewsModels(), func(t *testing.T, db *orm.DB) {
@@ -655,3 +684,6 @@ func TestUUIDUserAdminPasswordChange(t *testing.T) {
 		djangotest.AssertEqual(t, row.GetChangeMessage(), "Changed password.")
 	})
 }
+
+// TODO-PORT: tests/auth_tests/test_admin_multidb.py::MultiDatabaseTests.test_add_view: the admin opens its transactions with AdminSite's own *orm.DB (views.go, list_editable.go), not with the database the router picks for writes of the model (Django's transaction.atomic(using=router.db_for_write(model))), and there is no two-database admin test environment
+// TODO-PORT: tests/auth_tests/test_admin_multidb.py::MultiDatabaseTests.test_read_only_methods_add_view: needs the router-chosen transaction of the add view (see test_add_view) and a way to observe that a GET, HEAD, OPTIONS or TRACE opens none

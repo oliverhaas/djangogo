@@ -147,3 +147,20 @@ func TestDjangoUserPassesTestDecorator(t *testing.T) {
 		djangotest.AssertEqual(t, serveGuarded(t, guard, userDeny).Code, http.StatusForbidden)
 	})
 }
+
+// No Go counterpart: tests/auth_tests/test_decorators.py::LoginRequiredTestCase.test_wrapped_sync_function_is_not_coroutine_function: async is out of scope; Go handlers have no coroutine flavor
+// No Go counterpart: tests/auth_tests/test_decorators.py::LoginRequiredTestCase.test_wrapped_async_function_is_coroutine_function: async is out of scope
+// No Go counterpart: tests/auth_tests/test_decorators.py::LoginRequiredTestCase.test_login_required_async_view: async is out of scope
+// No Go counterpart: tests/auth_tests/test_decorators.py::LoginRequiredTestCase.test_login_required_next_url_async_view: async is out of scope
+// No Go counterpart: tests/auth_tests/test_decorators.py::PermissionsRequiredDecoratorTest.test_wrapped_sync_function_is_not_coroutine_function: async is out of scope; Go handlers have no coroutine flavor
+// No Go counterpart: tests/auth_tests/test_decorators.py::PermissionsRequiredDecoratorTest.test_wrapped_async_function_is_coroutine_function: async is out of scope
+// No Go counterpart: tests/auth_tests/test_decorators.py::PermissionsRequiredDecoratorTest.test_many_permissions_pass_async_view: async is out of scope
+// No Go counterpart: tests/auth_tests/test_decorators.py::PermissionsRequiredDecoratorTest.test_many_permissions_in_set_pass_async_view: async is out of scope
+// No Go counterpart: tests/auth_tests/test_decorators.py::PermissionsRequiredDecoratorTest.test_single_permission_pass_async_view: async is out of scope
+// No Go counterpart: tests/auth_tests/test_decorators.py::PermissionsRequiredDecoratorTest.test_permissioned_denied_redirect_async_view: async is out of scope
+// No Go counterpart: tests/auth_tests/test_decorators.py::PermissionsRequiredDecoratorTest.test_permissioned_denied_exception_raised_async_view: async is out of scope
+// No Go counterpart: tests/auth_tests/test_decorators.py::UserPassesTestDecoratorTest.test_wrapped_sync_function_is_not_coroutine_function: async is out of scope; Go handlers have no coroutine flavor
+// No Go counterpart: tests/auth_tests/test_decorators.py::UserPassesTestDecoratorTest.test_wrapped_async_function_is_coroutine_function: async is out of scope
+// No Go counterpart: tests/auth_tests/test_decorators.py::UserPassesTestDecoratorTest.test_decorator_async_test_func: async is out of scope
+// No Go counterpart: tests/auth_tests/test_decorators.py::UserPassesTestDecoratorTest.test_decorator_async_view: async is out of scope
+// No Go counterpart: tests/auth_tests/test_decorators.py::UserPassesTestDecoratorTest.test_decorator_async_view_async_test_func: async is out of scope

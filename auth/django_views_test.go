@@ -151,10 +151,8 @@ func (s *viewsSite) changePassword(path, old, new1, new2 string) *djangotest.Res
 	return s.Post(path, url.Values{"old_password": {old}, "new_password1": {new1}, "new_password2": {new2}})
 }
 
-// No Go counterpart: tests/auth_tests/test_views.py::RedirectURLMixinTests
-// checks get_default_redirect_url of RedirectURLMixin, which has no Go type:
-// LoginView and LogoutView fall back to their NextPage and the settings, as
-// the LoginTest and LogoutTest ports check.
+// No Go counterpart: tests/auth_tests/test_views.py::RedirectURLMixinTests.test_get_default_redirect_url_next_page: RedirectURLMixin has no Go type; LoginView and LogoutView fall back to their NextPage, as the LoginTest and LogoutTest ports check
+// No Go counterpart: tests/auth_tests/test_views.py::RedirectURLMixinTests.test_get_default_redirect_url_no_next_page: RedirectURLMixin has no Go type; LoginView and LogoutView fall back to the settings, which have defaults, so there is always a URL
 
 // Ported from Django: tests/auth_tests/test_views.py::ChangePasswordTest.test_password_change_fails_with_invalid_old_password
 func TestDjangoPasswordChangeFailsWithInvalidOldPassword(t *testing.T) {

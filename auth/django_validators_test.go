@@ -96,6 +96,24 @@ func TestDjangoGetDefaultPasswordValidators(t *testing.T) {
 	djangotest.AssertEqual(t, minLength.MinLength, 12)
 }
 
+// Ported from Django: tests/auth_tests/test_validators.py::PasswordValidationTest.test_get_password_validators_custom
+//
+// Go: Config.PasswordValidators holds the validators themselves, not a list
+// of dotted paths, so the port configures them and reads them back.
+func TestDjangoGetPasswordValidatorsCustom(t *testing.T) {
+	usePasswordValidators(t, auth.CommonPasswordValidator{})
+	validators := auth.ConfiguredPasswordValidators()
+	djangotest.AssertEqual(t, len(validators), 1)
+	if _, ok := validators[0].(auth.CommonPasswordValidator); !ok {
+		t.Errorf("validator is a %T, want auth.CommonPasswordValidator", validators[0])
+	}
+
+	usePasswordValidators(t)
+	djangotest.AssertEqual(t, len(auth.ConfiguredPasswordValidators()), 0)
+}
+
+// No Go counterpart: tests/auth_tests/test_validators.py::PasswordValidationTest.test_get_password_validators_custom_invalid: it imports a validator from a dotted path in NAME; Config.PasswordValidators holds validator values, so there is no module to import
+
 // Ported from Django: tests/auth_tests/test_validators.py::PasswordValidationTest.test_validate_password
 func TestDjangoValidatePassword(t *testing.T) {
 	useTestValidators(t)

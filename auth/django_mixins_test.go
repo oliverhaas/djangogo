@@ -232,3 +232,6 @@ func TestDjangoPermissionsRequiredMixinPermissionDeniedExceptionRaised(t *testin
 		djangotest.AssertEqual(t, serveGuarded(t, guard, user).Code, http.StatusForbidden)
 	})
 }
+
+// No Go counterpart: tests/auth_tests/test_mixins.py::AlwaysTrueMixin.test_func: it is the UserPassesTestMixin hook of a test view, not a test; the ports pass a func to auth.UserPassesTest
+// No Go counterpart: tests/auth_tests/test_mixins.py::AlwaysFalseMixin.test_func: it is the UserPassesTestMixin hook of a test view, not a test; the ports pass a func to auth.UserPassesTest

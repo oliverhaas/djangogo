@@ -59,6 +59,5 @@ func TestDjangoLoginWithoutUser(t *testing.T) {
 	})
 }
 
-// No Go counterpart: tests/auth_tests/test_login.py::TestLogin.test_without_user_anonymous_request
-// and test_without_user_authenticated_request test the fallback to
-// request.user for a login without a user, which Django 6.1 removes.
+// No Go counterpart: tests/auth_tests/test_login.py::TestLogin.test_without_user_anonymous_request: it tests the deprecated fallback to request.user for a login without a user, which Django 6.1 removes
+// No Go counterpart: tests/auth_tests/test_login.py::TestLogin.test_without_user_authenticated_request: it tests the deprecated fallback to request.user for a login without a user, which Django 6.1 removes

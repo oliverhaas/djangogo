@@ -357,9 +357,16 @@ func TestAnonymousUserEq(t *testing.T) {
 	djangotest.AssertEqual(t, user == auth.BaseUser(&auth.User{Username: "super", Email: "super@example.com"}), false)
 }
 
-// No Go counterpart: tests/auth_tests/test_models.py::AnonymousUserTests.test_hash,
-// test_int, test_delete and test_save test Python's hash() and int() and the
-// model methods delete() and save(), which AnonymousUser does not have.
+// No Go counterpart: tests/auth_tests/test_models.py::AnonymousUserTests.test_hash: it tests Python's hash(), a Python language feature
+// No Go counterpart: tests/auth_tests/test_models.py::AnonymousUserTests.test_int: it tests Python's int(), a Python language feature; converting AnonymousUser to an int does not compile
+// No Go counterpart: tests/auth_tests/test_models.py::AnonymousUserTests.test_delete: AnonymousUser is no model and has no Delete method, so there is nothing to refuse
+// No Go counterpart: tests/auth_tests/test_models.py::AnonymousUserTests.test_save: AnonymousUser is no model and has no Save method, so there is nothing to refuse
+// No Go counterpart: tests/auth_tests/test_models.py::AnonymousUserTests.test_properties_async_versions: async is out of scope
+// No Go counterpart: tests/auth_tests/test_models.py::NaturalKeysTestCase.test_auser_natural_key: async is out of scope
+// No Go counterpart: tests/auth_tests/test_models.py::NaturalKeysTestCase.test_agroup_natural_key: async is out of scope
+// No Go counterpart: tests/auth_tests/test_models.py::UserManagerTestCase.test_acreate_super_user_raises_error_on_false_is_superuser: async is out of scope
+// No Go counterpart: tests/auth_tests/test_models.py::UserManagerTestCase.test_acreate_superuser_raises_error_on_false_is_staff: async is out of scope
+// No Go counterpart: tests/auth_tests/test_models.py::AbstractUserTestCase.test_acheck_password_upgrade: async is out of scope
 
 // Ported from Django: tests/auth_tests/test_models.py::AnonymousUserTests.test_set_password
 //

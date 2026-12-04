@@ -7,8 +7,7 @@ package auth_test
 // A subclass that overrides a field or confirm_login_allowed becomes a form
 // whose field is replaced with AddField or whose ConfirmLoginAllowed is set.
 //
-// No Go counterpart: AuthenticationFormTest.test_inactive_user_i18n, about
-// translations, which djangogo does not have.
+// No Go counterpart: tests/auth_tests/test_forms.py::AuthenticationFormTest.test_inactive_user_i18n: i18n is out of scope
 
 import (
 	"errors"

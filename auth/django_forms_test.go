@@ -6,9 +6,6 @@ package auth_test
 // SetPasswordFormTest, PasswordChangeFormTest and PasswordResetFormTest are
 // ported in django_forms_reset_test.go, AuthenticationFormTest in
 // django_forms_authentication_test.go.
-//
-// No Go counterpart: SensitiveVariablesTest, about the sensitive_variables
-// decorator of Django's debug pages.
 
 import (
 	"context"
@@ -362,8 +359,8 @@ func TestUserCreationFormHTMLAutocompleteAttributes(t *testing.T) {
 	})
 }
 
-// No Go counterpart: BaseUserCreationFormTest.test_user_creation_form_class_getitem,
-// about __class_getitem__.
+// No Go counterpart: tests/auth_tests/test_forms.py::BaseUserCreationFormTest.test_user_creation_form_class_getitem: it tests __class_getitem__, a Python language feature
+// No Go counterpart: tests/auth_tests/test_forms.py::SensitiveVariablesTest.test_passwords_marked_as_sensitive_in_admin_forms: it tests the sensitive_variables decorator; the Go technical 500 page shows no local variables of frames, so there are none to hide
 
 // customFormsTestDB runs fn for each database with the custom user models,
 // AUTH_USER_MODEL set to the model of user, the cheap hashers and no

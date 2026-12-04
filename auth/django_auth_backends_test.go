@@ -787,3 +787,201 @@ func TestUserPermissionChecker(t *testing.T) {
 		djangotest.AssertSequenceEqual(t, perms, []string{})
 	})
 }
+
+// Ported from Django: tests/auth_tests/test_auth_backends.py::BaseModelBackendTest.test_authentication_timing
+//
+// The hasher runs once whether the user exists or not (#20760).
+// Go: the counting hasher is configured before the users are created, so the
+// port needs no second set_password. Go's MD5Hasher.Verify does not go
+// through Encode, so the port counts the calls of both.
+//
+// runAuthenticationTiming runs the test for one subclass of the mixin.
+func runAuthenticationTiming(t *testing.T, c backendCase) {
+	t.Helper()
+	c.eachDB(t, func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		spy := newSpyHasher(false)
+		useHashers(t, spy)
+		user, _ := c.createUsers(t, db)
+		runs := func() int { return *spy.encodes + *spy.verifies }
+
+		*spy.encodes, *spy.verifies = 0, 0
+		_, err := auth.Authenticate(ctx, db, auth.GetUsername(user), "test")
+		must(t, err)
+		djangotest.AssertEqual(t, runs(), 1)
+
+		*spy.encodes, *spy.verifies = 0, 0
+		_, err = auth.Authenticate(ctx, db, "no_such_user", "test")
+		djangotest.AssertErrorIs(t, err, auth.ErrInvalidCredentials)
+		djangotest.AssertEqual(t, runs(), 1)
+	})
+}
+
+// Ported from Django: tests/auth_tests/test_auth_backends.py::BaseModelBackendTest.test_authentication_without_credentials
+//
+// Go: Authenticate takes both credentials, so an empty string stands for a
+// credential that Django leaves out.
+//
+// runAuthenticationWithoutCredentials runs the test for one subclass of the
+// mixin.
+func runAuthenticationWithoutCredentials(t *testing.T, c backendCase) {
+	t.Helper()
+	c.eachDB(t, func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		spy := newSpyHasher(false)
+		useHashers(t, spy)
+		user, _ := c.createUsers(t, db)
+
+		*spy.encodes, *spy.verifies = 0, 0
+		for _, credentials := range [][2]string{{"", ""}, {auth.GetUsername(user), ""}, {"", "test"}} {
+			t.Run(fmt.Sprintf("username=%q,password=%q", credentials[0], credentials[1]), func(t *testing.T) {
+				djangotest.AssertNumQueries(t, db, 0, func() {
+					_, err := auth.Authenticate(ctx, db, credentials[0], credentials[1])
+					djangotest.AssertErrorIs(t, err, auth.ErrInvalidCredentials)
+				})
+				djangotest.AssertEqual(t, *spy.encodes+*spy.verifies, 0)
+			})
+		}
+	})
+}
+
+// Ported from Django: tests/auth_tests/test_auth_backends.py::ModelBackendTest.test_authentication_timing
+func TestModelBackendAuthenticationTiming(t *testing.T) {
+	runAuthenticationTiming(t, modelBackendCase)
+}
+
+// Ported from Django: tests/auth_tests/test_auth_backends.py::ModelBackendTest.test_authentication_without_credentials
+func TestModelBackendAuthenticationWithoutCredentials(t *testing.T) {
+	runAuthenticationWithoutCredentials(t, modelBackendCase)
+}
+
+// Ported from Django: tests/auth_tests/test_auth_backends.py::ExtensionUserModelBackendTest.test_authentication_timing
+func TestExtensionUserModelBackendAuthenticationTiming(t *testing.T) {
+	runAuthenticationTiming(t, extensionUserCase)
+}
+
+// Ported from Django: tests/auth_tests/test_auth_backends.py::ExtensionUserModelBackendTest.test_authentication_without_credentials
+func TestExtensionUserModelBackendAuthenticationWithoutCredentials(t *testing.T) {
+	runAuthenticationWithoutCredentials(t, extensionUserCase)
+}
+
+// Ported from Django: tests/auth_tests/test_auth_backends.py::CustomPermissionsUserModelBackendTest.test_authentication_timing
+func TestCustomPermissionsUserModelBackendAuthenticationTiming(t *testing.T) {
+	runAuthenticationTiming(t, customPermissionsUserCase)
+}
+
+// Ported from Django: tests/auth_tests/test_auth_backends.py::CustomPermissionsUserModelBackendTest.test_authentication_without_credentials
+func TestCustomPermissionsUserModelBackendAuthenticationWithoutCredentials(t *testing.T) {
+	runAuthenticationWithoutCredentials(t, customPermissionsUserCase)
+}
+
+// Ported from Django: tests/auth_tests/test_auth_backends.py::NoBackendsTest.test_raises_exception
+//
+// An appropriate error is returned if no auth backends are provided.
+// Go: Django passes the tuple ("perm", TestObj()) as the permission; the port
+// asks for "perm". The error is ErrNoBackends, not Django's
+// ImproperlyConfigured.
+func TestNoBackendsRaisesError(t *testing.T) {
+	db := newTestDB(t)
+	user := createUser(t, db, "test", "test")
+	useBackends(t, []auth.Backend{}...)
+	_, err := auth.HasPerm(context.Background(), db, user, "perm")
+	djangotest.AssertErrorIs(t, err, auth.ErrNoBackends)
+}
+
+// simpleRowlevelBackend is
+// tests/auth_tests/test_auth_backends.py::SimpleRowlevelBackend: it grants
+// the permissions of the app "app1" to anonymous and active users.
+type simpleRowlevelBackend struct{ auth.BaseBackend }
+
+func (simpleRowlevelBackend) Name() string { return "auth_test.simpleRowlevelBackend" }
+
+func (simpleRowlevelBackend) HasModulePerms(_ context.Context, _ *orm.DB, u auth.BaseUser, appLabel string) (bool, error) {
+	return (u.IsAnonymous() || auth.IsActive(u)) && appLabel == "app1", nil
+}
+
+// Ported from Django: tests/auth_tests/test_auth_backends.py::InActiveUserBackendTest.test_has_module_perms
+func TestInactiveUserBackendHasModulePerms(t *testing.T) {
+	useBackends(t, simpleRowlevelBackend{})
+	db := newTestDB(t)
+	ctx := context.Background()
+	user := createUser(t, db, "test", "test")
+	user.IsActive = false
+	saveFlags(t, db, user)
+
+	for _, app := range []string{"app1", "app2"} {
+		ok, err := auth.HasModulePerms(ctx, db, user, app)
+		must(t, err)
+		djangotest.AssertEqual(t, ok, false)
+	}
+}
+
+// Ported from Django: tests/auth_tests/test_auth_backends.py::AnonymousUserBackendTest.test_has_module_perms
+//
+// Go: the test needs no database, as Django's SimpleTestCase, so db is nil.
+func TestAnonymousUserBackendHasModulePerms(t *testing.T) {
+	useBackends(t, simpleRowlevelBackend{})
+	ctx := context.Background()
+	user := auth.AnonymousUser{}
+
+	ok, err := auth.HasModulePerms(ctx, nil, user, "app1")
+	must(t, err)
+	djangotest.AssertEqual(t, ok, true)
+	ok, err = auth.HasModulePerms(ctx, nil, user, "app2")
+	must(t, err)
+	djangotest.AssertEqual(t, ok, false)
+}
+
+// skippedBackend is tests/auth_tests/test_auth_backends.py::SkippedBackend.
+// Its Authenticate is the one of BaseBackend, which knows no credentials.
+type skippedBackend struct{ auth.BaseBackend }
+
+func (skippedBackend) Name() string { return "auth_test.skippedBackend" }
+
+// Ported from Django: tests/auth_tests/test_auth_backends.py::AuthenticateTests.test_skips_backends_without_arguments
+//
+// A backend that doesn't accept the credentials is skipped.
+// Go: the Backend interface fixes the arguments of Authenticate, so the
+// skipped backend is one that knows no credentials.
+func TestAuthenticateSkipsBackendsWithoutArguments(t *testing.T) {
+	useBackends(t, skippedBackend{}, auth.ModelBackend{})
+	db := newTestDB(t)
+	user := createUser(t, db, "test", "test")
+	got, err := auth.Authenticate(context.Background(), db, "test", "test")
+	must(t, err)
+	djangotest.AssertEqual(t, got.(*auth.User).ID, user.ID)
+}
+
+// importedModelBackend is ModelBackend under the name of Django's
+// tests/auth_tests/backend_alias.py::ImportedModelBackend.
+type importedModelBackend struct{ auth.ModelBackend }
+
+func (importedModelBackend) Name() string { return "auth_tests.backend_alias.ImportedModelBackend" }
+
+// Ported from Django: tests/auth_tests/test_auth_backends.py::ImportedBackendTests.test_backend_path
+//
+// The backend name stored in the session is the name of the configured
+// backend (#23925).
+// Go: Django imports the backend through an alias module; the Go backend
+// names itself, and Login stores that name.
+func TestImportedBackendPath(t *testing.T) {
+	backend := importedModelBackend{}
+	useBackends(t, backend)
+	db := newTestDB(t)
+	createUser(t, db, "username", "password")
+
+	s := newSite(t, db, whoami)
+	if !s.Login("username", "password") {
+		t.Fatal("Login(username) failed")
+	}
+	got, ok := s.Session().Get(auth.BackendSessionKey)
+	if !ok {
+		t.Fatal("the session holds no backend")
+	}
+	djangotest.AssertEqual(t, got, any(backend.Name()))
+}
+
+// No Go counterpart: tests/auth_tests/test_handlers.py::ModWsgiHandlerTestCase.test_check_password: it tests django.contrib.auth.handlers.modwsgi, the Apache mod_wsgi authentication provider, which a Go server has no use for
+// No Go counterpart: tests/auth_tests/test_handlers.py::ModWsgiHandlerTestCase.test_check_password_custom_user: it tests the Apache mod_wsgi authentication provider, which a Go server has no use for
+// No Go counterpart: tests/auth_tests/test_handlers.py::ModWsgiHandlerTestCase.test_groups_for_user: it tests the Apache mod_wsgi group provider, which a Go server has no use for
+// No Go counterpart: tests/auth_tests/test_handlers.py::ModWsgiHandlerTestCase.test_check_password_fake_runtime: it tests the Apache mod_wsgi authentication provider, which a Go server has no use for

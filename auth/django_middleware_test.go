@@ -81,3 +81,7 @@ func TestNoSession(t *testing.T) {
 		t.Fatalf("request user = %v, want the anonymous user", got)
 	}
 }
+
+// No Go counterpart: tests/auth_tests/test_middleware.py::TestAuthenticationMiddleware.test_auser: async is out of scope
+// No Go counterpart: tests/auth_tests/test_middleware.py::TestAuthenticationMiddleware.test_auser_after_alogin: async is out of scope
+// No Go counterpart: tests/auth_tests/test_middleware.py::TestAuthenticationMiddleware.test_auser_after_alogout: async is out of scope

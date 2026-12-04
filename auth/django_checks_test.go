@@ -17,10 +17,12 @@ import (
 // port calls auth.CheckUserModel on a registry whose AUTH_USER_MODEL names a
 // model of the app auth_tests.
 
-// No Go counterpart: tests/auth_tests/test_checks.py::MiddlewareChecksTests
-// (auth.E013). Go has no MIDDLEWARE setting to check: Application builds the
-// default stack in Django's order, and Use adds the project middleware, such
-// as auth.LoginRequiredMiddleware, after AuthenticationMiddleware.
+// No Go counterpart: tests/auth_tests/test_checks.py::MiddlewareChecksTests.test_middleware_subclasses: Go has no MIDDLEWARE setting to check (auth.E013); Application builds the default stack in Django's order and Use adds the project middleware after AuthenticationMiddleware
+// No Go counterpart: tests/auth_tests/test_checks.py::MiddlewareChecksTests.test_invalid_middleware_skipped: Go has no MIDDLEWARE setting of dotted paths to check
+// No Go counterpart: tests/auth_tests/test_checks.py::MiddlewareChecksTests.test_check_ignores_import_error_in_middleware: Go has no MIDDLEWARE setting of dotted paths to import
+// No Go counterpart: tests/auth_tests/test_checks.py::MiddlewareChecksTests.test_correct_order_with_login_required_middleware: Go has no MIDDLEWARE setting to check (auth.E013)
+// No Go counterpart: tests/auth_tests/test_checks.py::MiddlewareChecksTests.test_incorrect_order_with_login_required_middleware: Go has no MIDDLEWARE setting to check (auth.E013); Use adds auth.LoginRequiredMiddleware after AuthenticationMiddleware
+// No Go counterpart: tests/auth_tests/test_checks.py::MiddlewareChecksTests.test_missing_authentication_with_login_required_middleware: Go has no MIDDLEWARE setting to check (auth.E013); Application installs AuthenticationMiddleware whenever it has a database
 
 // No Go counterpart: tests/auth_tests/test_checks.py::UserModelChecksTests.test_required_fields_is_list.
 // RequiredFields returns a []string, so it cannot be another type.

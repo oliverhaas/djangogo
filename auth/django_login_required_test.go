@@ -134,9 +134,7 @@ func TestLoginRequiredMiddlewareGetLoginURLFromSettings(t *testing.T) {
 	})
 }
 
-// No Go counterpart: TestLoginRequiredMiddleware.test_get_login_url_no_login_url.
-// An empty Config.LoginURL means DefaultLoginURL, so there is always a login
-// URL to redirect to.
+// No Go counterpart: tests/auth_tests/test_middleware.py::TestLoginRequiredMiddleware.test_get_login_url_no_login_url: an empty Config.LoginURL means DefaultLoginURL, so there is always a login URL to redirect to
 
 // Ported from Django: tests/auth_tests/test_middleware.py::TestLoginRequiredMiddleware.test_get_redirect_field_name_from_view_func
 func TestLoginRequiredMiddlewareGetRedirectFieldNameFromViewFunc(t *testing.T) {

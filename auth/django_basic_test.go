@@ -143,6 +143,11 @@ func TestSwappableUserNonexistentModel(t *testing.T) {
 // No Go counterpart: tests/auth_tests/test_basic.py::BasicTestCase.test_user_verbose_names_translatable.
 // Translation is not ported.
 
+// No Go counterpart: tests/auth_tests/test_basic.py::BasicTestCase.test_acreate: async is out of scope
+// No Go counterpart: tests/auth_tests/test_basic.py::BasicTestCase.test_asuperuser: async is out of scope
+// No Go counterpart: tests/auth_tests/test_basic.py::TestGetUser.test_aget_user_anonymous: async is out of scope
+// No Go counterpart: tests/auth_tests/test_basic.py::TestGetUser.test_aget_user_fallback_secret: async is out of scope
+
 // Ported from Django: tests/auth_tests/test_basic.py::TestGetUser.test_get_user_anonymous
 func TestGetUserAnonymous(t *testing.T) {
 	db := newTestDB(t)

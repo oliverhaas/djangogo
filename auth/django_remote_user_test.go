@@ -27,9 +27,19 @@ import (
 // Go middleware takes the next handler as a func argument, not as a value
 // that the middleware checks.
 
-// No Go counterpart: the async tests of tests/auth_tests/test_remote_user.py
-// (test_*_async) and CustomProcessRequestMiddlewareTest. Go has no async
-// views and no process_request to override.
+// No Go counterpart: tests/auth_tests/test_remote_user.py::RemoteUserTest.test_no_remote_user_async: async is out of scope
+// No Go counterpart: tests/auth_tests/test_remote_user.py::RemoteUserTest.test_csrf_validation_passes_after_process_request_login_async: async is out of scope
+// No Go counterpart: tests/auth_tests/test_remote_user.py::RemoteUserTest.test_unknown_user_async: async is out of scope
+// No Go counterpart: tests/auth_tests/test_remote_user.py::RemoteUserTest.test_known_user_async: async is out of scope
+// No Go counterpart: tests/auth_tests/test_remote_user.py::RemoteUserTest.test_last_login_async: async is out of scope
+// No Go counterpart: tests/auth_tests/test_remote_user.py::RemoteUserTest.test_header_disappears_async: async is out of scope
+// No Go counterpart: tests/auth_tests/test_remote_user.py::RemoteUserTest.test_user_switch_forces_new_login_async: async is out of scope
+// No Go counterpart: tests/auth_tests/test_remote_user.py::RemoteUserTest.test_inactive_user_async: async is out of scope
+// No Go counterpart: tests/auth_tests/test_remote_user.py::RemoteUserNoCreateTest.test_unknown_user_async: async is out of scope
+// No Go counterpart: tests/auth_tests/test_remote_user.py::AllowAllUsersRemoteUserBackendTest.test_inactive_user_async: async is out of scope
+// No Go counterpart: tests/auth_tests/test_remote_user.py::PersistentRemoteUserTest.test_header_disappears_async: async is out of scope
+// No Go counterpart: tests/auth_tests/test_remote_user.py::CustomProcessRequestMiddlewareTest.test_async_warns_sync_only_middleware: async is out of scope; Go middleware has no sync and async flavors and no process_request to override
+// No Go counterpart: tests/auth_tests/test_remote_user.py::CustomProcessRequestMiddlewareTest.test_async_no_warning_sync_and_async_middleware: async is out of scope; Go middleware has no sync and async flavors and no process_request to override
 
 // remoteUserCase is one of Django's test classes based on RemoteUserTest.
 type remoteUserCase struct {

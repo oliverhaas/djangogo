@@ -124,9 +124,9 @@ func TestUserWithPermInvalidPermissionType(t *testing.T) {
 	}
 }
 
-// No Go counterpart: tests/auth_tests/test_models.py::UserWithPermTestCase.test_invalid_backend_type,
-// test_nonexistent_backend and test_invalid_backend_submodule pass the
-// backend as a dotted import path; UsersWithPermOptions.Backend is a Backend.
+// No Go counterpart: tests/auth_tests/test_models.py::UserWithPermTestCase.test_invalid_backend_type: it passes the backend as a dotted import path or another value; UsersWithPermOptions.Backend is a Backend, so other types do not compile
+// No Go counterpart: tests/auth_tests/test_models.py::UserWithPermTestCase.test_nonexistent_backend: it imports the backend from a dotted path; UsersWithPermOptions.Backend is a Backend value, so there is no path to resolve
+// No Go counterpart: tests/auth_tests/test_models.py::UserWithPermTestCase.test_invalid_backend_submodule: it imports the backend from a dotted path; UsersWithPermOptions.Backend is a Backend value, so there is no module to import
 
 // Ported from Django: tests/auth_tests/test_models.py::UserWithPermTestCase.test_basic
 func TestUserWithPermBasic(t *testing.T) {
