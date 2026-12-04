@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"runtime"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"time"
 
@@ -59,6 +60,40 @@ type TechnicalError struct {
 	// Secure reports whether the request reached the site over HTTPS (see
 	// IsSecure), which makes the scheme of the URL of the request "https".
 	Secure bool
+	// Template is where in its template Err happened, the section "Error
+	// during template rendering" of the page. Nil leaves the section out.
+	// The views package fills it from templates.TemplateDebug.
+	Template *TemplateInfo
+}
+
+// TemplateInfo is where in its template an error happened, Django's
+// template_info, which the technical 500 page shows with the lines around
+// the error.
+type TemplateInfo struct {
+	// Name names the template on the page: its file path for a template
+	// read from a directory, as Django shows the name of the origin.
+	Name string
+	// Message is the message of the error.
+	Message string
+	// Line is the number of the line of the error, counted from 1.
+	Line int
+	// SourceLines are the lines around the error, each with its line break.
+	SourceLines []TemplateSourceLine
+	// Before, During and After split the line of the error: the text
+	// before the tag that failed, the tag and the text after it.
+	Before, During, After string
+	// Top is the number of the first line in SourceLines, Bottom the number
+	// after the last one, and Total the number of lines of the source plus
+	// one.
+	Top, Bottom, Total int
+}
+
+// TemplateSourceLine is a line of a template source in a TemplateInfo.
+type TemplateSourceLine struct {
+	// Number is the number of the line, counted from 1.
+	Number int
+	// Text is the line with its line break.
+	Text string
 }
 
 // TechnicalErrorPage writes the technical 500 page for an error that a view
@@ -92,6 +127,7 @@ func TechnicalErrorPage(w http.ResponseWriter, r *http.Request, te TechnicalErro
 		viewName:          te.ViewName,
 		now:               time.Now(),
 		secure:            te.Secure,
+		template:          te.Template,
 	}
 	rep.useState(r)
 	status := te.Status
@@ -179,6 +215,9 @@ func renderDebugText(rep *debugReport) string {
 	}
 	b.WriteString("Go Version: " + runtime.Version() + "\n")
 	b.WriteString("Server time: " + rep.now.Format(time.RFC1123Z) + "\n")
+	if t := rep.template; t != nil {
+		writeTemplateText(&b, t)
+	}
 
 	// Like Django's report without frames, a report without a stack trace
 	// has no traceback.
@@ -217,6 +256,26 @@ func renderDebugText(rep *debugReport) string {
 		b.WriteString(debugTextFoot)
 	}
 	return b.String()
+}
+
+// writeTemplateText writes the section "Template error" of the plain text
+// page, Django's: the line of the error shows the tag that failed between
+// blanks.
+func writeTemplateText(b *strings.Builder, t *TemplateInfo) {
+	b.WriteString("\nTemplate error:\n")
+	b.WriteString("In template " + t.Name + ", error at line " + strconv.Itoa(t.Line) + "\n")
+	b.WriteString("   " + t.Message + "\n")
+	for _, line := range t.SourceLines {
+		b.WriteString("   " + strconv.Itoa(line.Number) + " : ")
+		if line.Number == t.Line {
+			b.WriteString(t.Before + " " + t.During + " " + t.After)
+		} else {
+			b.WriteString(line.Text)
+		}
+	}
+	if !strings.HasSuffix(b.String(), "\n") {
+		b.WriteByte('\n')
+	}
 }
 
 // writeVarsText writes one section of the request information of the plain

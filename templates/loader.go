@@ -312,18 +312,23 @@ func (l *sourceLoader) missing(name string) error {
 }
 
 // source returns the source of the template with the served name name, nil
-// when no source has it.
-func (l *sourceLoader) source(name string) []byte {
+// when no source has it, and where the source has it, as a TriedSource
+// names the place: the file path for a DirSource.
+func (l *sourceLoader) source(name string) (data []byte, where string) {
 	s := parseServed(name)
 	base, _, _ := cutPartial(s.name)
 	if base == "" {
-		return nil
+		return nil, ""
 	}
 	data, at, _, err := l.find(base, s.history)
 	if err != nil || at < 0 {
-		return nil
+		return nil, ""
 	}
-	return data
+	clean, _ := cleanName(base)
+	l.mu.RLock()
+	src := l.sources[at]
+	l.mu.RUnlock()
+	return data, src.origin(clean)
 }
 
 // cutPartial splits "page.html#card" into the template name and the partial

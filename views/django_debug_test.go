@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -338,10 +339,79 @@ func TestDebug400BadRequest(t *testing.T) {
 }
 
 // No Go counterpart: tests/view_tests/tests/test_debug.py::DebugViewTests.test_non_l10ned_numeric_ids: the page has no source context blocks of frames, whose ids Django must not localize, and Go does not localize numbers.
-// No Go counterpart: tests/view_tests/tests/test_debug.py::DebugViewTests.test_template_exceptions: it reads the last frame of the Python traceback that the test client raises again; a Go view returns its error.
 // No Go counterpart: tests/view_tests/tests/test_debug.py::DebugViewTests.test_exception_reporter_from_request: there is no reporter class to set on the request; AdminEmailHandler.Report replaces the report of the mail.
 // No Go counterpart: tests/view_tests/tests/test_debug.py::DebugViewTests.test_exception_reporter_from_settings: there is no DEFAULT_EXCEPTION_REPORTER dotted path; AdminEmailHandler.Report replaces the report of the mail.
 // No Go counterpart: tests/view_tests/tests/test_debug.py::DebugViewTests.test_template_override_exception_reporter: the page is built in Go code, not from templates that a reporter subclass replaces.
+
+// Go: Django's test client raises the error of the view again, and the
+// test finds the raise of the tag in the last frame of the traceback. A Go
+// view returns its error, and a Go traceback is the stack where the page is
+// written, so the test finds the place of the error in the section "Error
+// during template rendering": the tag that failed, highlighted on its line,
+// and its message. The library of the tag is registered for every template,
+// so {% load debugtags %} is a no-op.
+//
+// Ported from Django: tests/view_tests/tests/test_debug.py::DebugViewTests.test_template_exceptions
+func TestTemplateExceptions(t *testing.T) {
+	logs := captureLogs(t)
+	lib := templates.NewLibrary()
+	lib.SimpleTag("go_boom", templates.Signature{}, func(*templates.TagContext, *templates.Args) (any, error) {
+		return nil, errors.New("boom")
+	})
+	t.Cleanup(templates.Register(lib))
+	e := memEngine(t, map[string]string{
+		"debug/template_exception.html": "{% load debugtags %}\n{% go_boom %}\n",
+	})
+	view := func(w http.ResponseWriter, r *http.Request) error {
+		return views.Render(w, r, e, "debug/template_exception.html", nil)
+	}
+	resp := debugClient(t, urls.Path("template_exception/", views.Handler(e, view), "template_exception")).
+		Get("/template_exception/")
+	serverError := djangotest.StatusCode(http.StatusInternalServerError)
+	djangotest.AssertContains(t, resp, "<h2>Error during template rendering</h2>", serverError)
+	djangotest.AssertContains(t, resp,
+		"In template <code>fs:debug/template_exception.html</code>, error at line <strong>2</strong>", serverError)
+	djangotest.AssertContains(t, resp, "<h3>boom</h3>", serverError)
+	djangotest.AssertContains(t, resp,
+		`<tr class="error"><th scope="row">2</th><td><span class="specific">{% go_boom %}</span>`, serverError)
+	if got := logs.messages(slog.LevelError); len(got) != 1 {
+		t.Errorf("error log = %q, want one record", got)
+	}
+}
+
+// Go: the report is the plain text technical 500 page of a view that
+// renders the template, where Django builds an ExceptionReporter of the
+// error that render raised. The engine reads the template from a temporary
+// directory, whose file path the report names.
+//
+// Ported from Django: tests/view_tests/tests/test_debug.py::PlainTextReportTests.test_template_exception
+func TestPlainTextTemplateException(t *testing.T) {
+	captureLogs(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "debug", "template_error.html")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("Template with error:\n{% cycle %}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e, err := templates.NewEngine(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view := func(w http.ResponseWriter, r *http.Request) error {
+		return views.Render(w, r, e, "debug/template_error.html", nil)
+	}
+	resp := debugClient(t, urls.Path("test_view/", views.Handler(e, view), "test_view")).
+		Get("/test_view/", djangotest.Header("Accept", "text/plain"))
+	want := "Template error:\n" +
+		"In template " + path + ", error at line 2\n" +
+		"   'cycle' tag requires at least two arguments\n" +
+		"   1 : Template with error:\n" +
+		"   2 :  {% cycle %} \n" +
+		"   3 : "
+	djangotest.AssertContains(t, resp, want, djangotest.StatusCode(http.StatusInternalServerError))
+}
 
 // templateDoesNotExistClient returns a debug client of the route of
 // Django's raises_template_does_not_exist view, which renders the template

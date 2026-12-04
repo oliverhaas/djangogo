@@ -105,7 +105,7 @@ func (n *cycleTagNode) Execute(ctx *pongo2.ExecutionContext, w pongo2.TemplateWr
 
 // cycleTagParser parses {% cycle v1 v2 ... [as name [silent]] %} and
 // {% cycle name %}.
-func cycleTagParser(doc *pongo2.Parser, _ *pongo2.Token, args *pongo2.Parser) (pongo2.INodeTag, *pongo2.Error) {
+func cycleTagParser(doc *pongo2.Parser, start *pongo2.Token, args *pongo2.Parser) (pongo2.INodeTag, *pongo2.Error) {
 	scope := scopeOf(doc)
 	if args.Count() == 1 {
 		name := args.Current()
@@ -127,7 +127,9 @@ func cycleTagParser(doc *pongo2.Parser, _ *pongo2.Token, args *pongo2.Parser) (p
 	}
 	node := &cycleTagNode{args: tagArgs}
 	if len(node.args) == 0 {
-		return nil, args.Error("'cycle' tag requires at least two arguments", nil)
+		// The tag has no arguments, which leave pongo2 no token to place
+		// the error at: the name of the tag places it.
+		return nil, args.Error("'cycle' tag requires at least two arguments", start)
 	}
 	asVar, err := parseAsVar(args)
 	if err != nil {

@@ -251,7 +251,7 @@ func (e *Engine) invalidBlockTag(perr *pongo2.Error, src []byte) {
 		return
 	}
 	if perr.Filename != "" && perr.Filename != "<string>" {
-		src = e.loader.source(perr.Filename)
+		src, _ = e.loader.source(perr.Filename)
 	}
 	if ends := expectedEnds(src, tok.Line, tok.Val); len(ends) > 0 {
 		perr.OrigError = fmt.Errorf("Invalid block tag on line %d: '%s', expected %s. Did you forget to register or load this tag?", //nolint:revive,staticcheck // The text is Django's message.

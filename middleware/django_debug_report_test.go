@@ -273,9 +273,46 @@ func TestUnprintableValuesHandling(t *testing.T) {
 // No Go counterpart: tests/view_tests/tests/test_debug.py::ExceptionReporterTests.test_ignore_traceback_evaluation_exceptions: Go has no lazy frame values to evaluate.
 // No Go counterpart: tests/view_tests/tests/test_debug.py::ExceptionReporterTests.test_exception_fetching_user: the page has no USER section; this package does not know about users.
 // No Go counterpart: tests/view_tests/tests/test_debug.py::ExceptionReporterTests.test_template_encoding: the page is built in Go code, not read from a template file.
-// No Go counterpart: tests/view_tests/tests/test_debug.py::PlainTextReportTests.test_template_exception: the report has no template source section; a template error is an ordinary error.
 // No Go counterpart: tests/view_tests/tests/test_debug.py::CallableSettingWrapperTests.test_repr: the page shows a function setting by its type and never calls it, without a wrapper.
 // No Go counterpart: tests/view_tests/tests/test_debug.py::ExceptionReporterFilterTests.test_callable_settings_forbidding_to_set_attributes: Python __slots__.
+
+// The port of PlainTextReportTests.test_template_exception is
+// TestPlainTextTemplateException in the views package, which fills the
+// TemplateInfo of the page from the error of a template.
+
+// No Django test exists: the section "Error during template rendering" of
+// the HTML page escapes the template source and the message, highlights the
+// tag on the line of the error, and marks a table whose last lines are left
+// out; the plain text page shows the same lines.
+func TestTemplateInfoSection(t *testing.T) {
+	info := &middleware.TemplateInfo{
+		Name:    "/srv/templates/page.html",
+		Message: "Invalid filter: '<x>'",
+		Line:    2,
+		SourceLines: []middleware.TemplateSourceLine{
+			{Number: 1, Text: "<p>\n"},
+			{Number: 2, Text: "{{ a|<x> }} & more\n"},
+		},
+		Before: "", During: "{{ a|<x> }}", After: " & more\n",
+		Top: 1, Bottom: 3, Total: 20,
+	}
+	view := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		middleware.TechnicalErrorPage(w, r, middleware.TechnicalError{Err: errors.New("render failed"), Template: info})
+	})
+	c := djangotest.NewClient(t, view)
+	assertReport(t, c.Get("/page/").Content(), []string{
+		`<div id="template">`,
+		"In template <code>/srv/templates/page.html</code>, error at line <strong>2</strong>",
+		"<h3>Invalid filter: &#x27;&lt;x&gt;&#x27;</h3>",
+		`<table class="source cut-bottom">`,
+		`<tr><th scope="row">1</th><td>&lt;p&gt;` + "\n</td></tr>",
+		`<tr class="error"><th scope="row">2</th><td><span class="specific">{{ a|&lt;x&gt; }}</span> &amp; more` + "\n</td></tr>",
+	}, []string{"cut-top"})
+	assertReport(t, c.Get("/page/", plainText).Content(), []string{
+		"\nTemplate error:\nIn template /srv/templates/page.html, error at line 2\n" +
+			"   Invalid filter: '<x>'\n   1 : <p>\n   2 :  {{ a|<x> }}  & more\n\n",
+	}, nil)
+}
 
 // sensitiveSettings is ExceptionReporterFilterTests.sensitive_settings.
 var sensitiveSettings = []string{

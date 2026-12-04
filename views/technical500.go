@@ -1,6 +1,7 @@
 package views
 
 import (
+	"cmp"
 	"errors"
 	"net/http"
 
@@ -81,5 +82,35 @@ func technicalErrorPage(w http.ResponseWriter, r *http.Request, err error, statu
 		Status:   status,
 		ViewName: viewName,
 		Secure:   CurrentConfig().isSecure(r),
+		Template: templateInfo(err),
 	})
+}
+
+// templateInfo returns where in its template err happened, for the section
+// "Error during template rendering" of the technical 500 page, nil for an
+// error that did not happen in a template.
+func templateInfo(err error) *middleware.TemplateInfo {
+	info, ok := templates.TemplateDebug(err)
+	if !ok {
+		return nil
+	}
+	// Django shows the name of the origin: the file path of a template read
+	// from a directory, "<unknown source>" for a template given as a string.
+	name := cmp.Or(info.Origin, info.Name, "<unknown source>")
+	lines := make([]middleware.TemplateSourceLine, len(info.SourceLines))
+	for i, line := range info.SourceLines {
+		lines[i] = middleware.TemplateSourceLine{Number: line.Number, Text: line.Text}
+	}
+	return &middleware.TemplateInfo{
+		Name:        name,
+		Message:     info.Message,
+		Line:        info.Line,
+		SourceLines: lines,
+		Before:      info.Before,
+		During:      info.During,
+		After:       info.After,
+		Top:         info.Top,
+		Bottom:      info.Bottom,
+		Total:       info.Total,
+	}
 }

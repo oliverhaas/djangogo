@@ -55,6 +55,9 @@ type debugReport struct {
 	// settings returns the settings of the section "Settings". Nil leaves the
 	// section out.
 	settings func() map[string]any
+	// template is where in its template the error happened. Nil leaves the
+	// section "Error during template rendering" out.
+	template *TemplateInfo
 }
 
 // debugVar is one row of a table of the page: a name and the text shown as its
@@ -366,6 +369,9 @@ func renderDebugPage(rep *debugReport) string {
 	writeMetaRow(&b, "Go Version:", escapeHTML(runtime.Version()))
 	writeMetaRow(&b, "Server time:", escapeHTML(rep.now.Format(time.RFC1123Z)))
 	b.WriteString("  </table>\n</header>\n\n<main id=\"info\">\n")
+	if rep.template != nil {
+		writeTemplateSection(&b, rep.template)
+	}
 
 	// Django's report has a traceback for an error or a message, with the
 	// frame "Traceback: None" when there is no stack, and none without both.
@@ -404,6 +410,38 @@ func renderDebugPage(rep *debugReport) string {
 		b.WriteString(debugPageFoot)
 	}
 	return b.String()
+}
+
+// writeTemplateSection writes the section "Error during template rendering",
+// Django's: the lines around the error, with the tag that failed
+// highlighted.
+func writeTemplateSection(b *strings.Builder, t *TemplateInfo) {
+	// Django marks the table "cut-top" whenever top is set, which it always
+	// is; here the class says that lines above the first one were left
+	// out.
+	class := "source"
+	if t.Top > 1 {
+		class += " cut-top"
+	}
+	if t.Bottom != t.Total {
+		class += " cut-bottom"
+	}
+	b.WriteString("<div id=\"template\">\n")
+	b.WriteString("  <h2>Error during template rendering</h2>\n")
+	b.WriteString("  <p>In template <code>" + escapeHTML(t.Name) + "</code>, error at line <strong>" +
+		strconv.Itoa(t.Line) + "</strong></p>\n")
+	b.WriteString("  <h3>" + escapeHTML(t.Message) + "</h3>\n")
+	b.WriteString("  <table class=\"" + class + "\">\n")
+	for _, line := range t.SourceLines {
+		num := strconv.Itoa(line.Number)
+		if line.Number == t.Line {
+			b.WriteString("    <tr class=\"error\"><th scope=\"row\">" + num + "</th><td>" + escapeHTML(t.Before) +
+				`<span class="specific">` + escapeHTML(t.During) + "</span>" + escapeHTML(t.After) + "</td></tr>\n")
+		} else {
+			b.WriteString("    <tr><th scope=\"row\">" + num + "</th><td>" + escapeHTML(line.Text) + "</td></tr>\n")
+		}
+	}
+	b.WriteString("  </table>\n</div>\n\n")
 }
 
 // writeMetaRow writes one row of the summary table. value is HTML.
@@ -464,16 +502,21 @@ const debugPageStyle = `  <style>
     table.req td { font-family:monospace; }
     table td.code { width:100%; }
     table td.code pre { overflow:hidden; }
+    table.source th { color: light-dark(#666, #aaa); }
+    table.source td { font-family:monospace; white-space:pre; border-bottom:1px solid light-dark(#eee, #333); }
     #summary { background: light-dark(#ffc, #2b2b2b); }
     #info { padding: 0; }
     #info > * { padding:10px 20px; }
     #explanation { background: light-dark(#eee, #1f1f1f); }
+    #template { background: light-dark(#f6f6f6, #1e1e1e); }
     #traceback { background: light-dark(#eee, #121212); }
     #traceback pre { font-family:monospace; }
     #requestinfo { background: light-dark(#f6f6f6, #1e1e1e); padding-left:120px; }
     #summary table { border:none; background:transparent; }
     #requestinfo h2, #requestinfo h3 { position:relative; margin-left:-100px; }
     #requestinfo h3 { margin-bottom:-1em; }
+    .error { background: light-dark(#ffc, #3a3a1e); }
+    .specific { color: light-dark(#cc3300, #ff7043); font-weight:bold; }
     h2 span.commands { font-size: 0.7rem; font-weight:normal; }
     pre.exception_value { font-family: sans-serif; color: light-dark(#575757, #e0e0e0); font-size: 1.5rem; margin: 10px 0 10px 0; }
     .fname { user-select: all; }

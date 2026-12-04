@@ -14,6 +14,11 @@ import (
 type DebugInfo struct {
 	// Name is the template name, "" for a template given as a string.
 	Name string
+	// Origin is where the engine read the template, as a TriedSource names
+	// it: the file path for a DirSource, "label:name" for the other
+	// sources, "" for a template given as a string. Django's debug page
+	// shows it as the name of the template.
+	Origin string
 	// Message is the message of the error.
 	Message string
 	// SourceLines are the lines around the error: at most 10 before the
@@ -74,7 +79,7 @@ func TemplateDebug(err error) (info *DebugInfo, ok bool) {
 // template. The error is a *TemplateDoesNotExist when no source has the
 // template.
 func (e *Engine) ExceptionInfo(name string, err error, start, end int) (*DebugInfo, error) {
-	src := e.loader.source(name)
+	src, where := e.loader.source(name)
 	if src == nil {
 		if miss := e.loader.missing(name); miss != nil {
 			return nil, miss
@@ -84,7 +89,9 @@ func (e *Engine) ExceptionInfo(name string, err error, start, end int) (*DebugIn
 	if err != nil {
 		msg = err.Error()
 	}
-	return exceptionInfo(src, originName(name), msg, start, end), nil
+	info := exceptionInfo(src, originName(name), msg, start, end)
+	info.Origin = where
+	return info, nil
 }
 
 // debugInfo returns where in its template the pongo2 error perr happened,
@@ -99,9 +106,9 @@ func (e *Engine) debugInfo(perr *pongo2.Error, src []byte) *DebugInfo {
 	if perr.Token != nil && perr.Token.Filename != "" {
 		filename = perr.Token.Filename
 	}
-	name := originName(filename)
+	name, where := originName(filename), ""
 	if name != "" {
-		src = e.loader.source(filename)
+		src, where = e.loader.source(filename)
 	}
 	if src == nil {
 		return nil
@@ -111,7 +118,9 @@ func (e *Engine) debugInfo(perr *pongo2.Error, src []byte) *DebugInfo {
 		msg = perr.OrigError.Error()
 	}
 	start, end := errorSpan(src, perr.Line, perr.Column, perr.Token)
-	return exceptionInfo(src, name, msg, start, end)
+	info := exceptionInfo(src, name, msg, start, end)
+	info.Origin = where
+	return info
 }
 
 // errorSpan returns the byte offsets in src of the tag on the given line,
