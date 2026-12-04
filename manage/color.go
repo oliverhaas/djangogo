@@ -3,6 +3,7 @@ package manage
 import (
 	"io"
 	"maps"
+	"net/http"
 	"os"
 	"runtime"
 	"slices"
@@ -333,6 +334,33 @@ func (s Style) HTTPNotFound(text string) string { return s.apply("HTTP_NOT_FOUND
 
 // HTTPServerError styles the log line of a server error (5xx).
 func (s Style) HTTPServerError(text string) string { return s.apply("HTTP_SERVER_ERROR", text) }
+
+// HTTPStatus styles the request log message msg by the status of the
+// response, as Django's ServerFormatter does: HTTPSuccess for 2xx, HTTPInfo
+// for 1xx, HTTPNotModified for 304, HTTPRedirect for the other 3xx,
+// HTTPNotFound for 404, HTTPBadRequest for the other 4xx and HTTPServerError
+// for the rest. Status 0, Django's record without a status code, leaves msg
+// as it is.
+func (s Style) HTTPStatus(status int, msg string) string {
+	switch {
+	case status == 0:
+		return msg
+	case 200 <= status && status < 300:
+		return s.HTTPSuccess(msg)
+	case 100 <= status && status < 200:
+		return s.HTTPInfo(msg)
+	case status == http.StatusNotModified:
+		return s.HTTPNotModified(msg)
+	case 300 <= status && status < 400:
+		return s.HTTPRedirect(msg)
+	case status == http.StatusNotFound:
+		return s.HTTPNotFound(msg)
+	case 400 <= status && status < 500:
+		return s.HTTPBadRequest(msg)
+	default:
+		return s.HTTPServerError(msg)
+	}
+}
 
 // MigrateHeading styles a heading of the migrate command.
 func (s Style) MigrateHeading(text string) string { return s.apply("MIGRATE_HEADING", text) }

@@ -71,6 +71,10 @@ type runserverCommand struct {
 
 	useIPv6, noThreading, noReload, noStatic, insecure, skipChecks bool
 
+	// style colors the request log by status; the registry sets it from
+	// --no-color, --force-color and the terminal check of its output.
+	style manage.Style
+
 	// ctx, when set, stops the server when it is done, as a signal does.
 	ctx context.Context
 	// ready, when set, is called with the address the server listens on
@@ -91,6 +95,11 @@ func (*runserverCommand) Help() string { return "Starts a lightweight web server
 
 // Usage names the positional argument.
 func (*runserverCommand) Usage() string { return "[addrport]" }
+
+// SetStyle takes the style of the command output, which colors the request
+// log by status as Django's ServerFormatter does. --no-color turns the colors
+// off, as Django's runserver does through DJANGO_COLORS=nocolor.
+func (c *runserverCommand) SetStyle(s manage.Style) { c.style = s }
 
 // SkipSystemChecks reports that the registry runs no checks before
 // runserver: the command runs them itself and shows the result, as Django's
@@ -241,7 +250,7 @@ func (c *runserverCommand) handler() http.Handler {
 	if serveStatic && strings.HasPrefix(a.Settings.StaticURL, "/") && a.Static != nil {
 		h = staticfiles.Middleware(a.Settings.StaticURL, a.Static)(h)
 	}
-	return middleware.RequestLog(middleware.RequestLogOptions{Out: a.errOut()})(h)
+	return middleware.RequestLog(middleware.RequestLogOptions{Out: a.errOut(), Style: c.style.HTTPStatus})(h)
 }
 
 // productionWarning is the line runserver prints after its banner, as

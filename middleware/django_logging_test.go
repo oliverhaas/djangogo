@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/oliverhaas/djangogo/djangotest"
+	"github.com/oliverhaas/djangogo/manage"
 	"github.com/oliverhaas/djangogo/middleware"
 )
 
@@ -153,4 +154,45 @@ func TestServerFormatterDefaultFormat(t *testing.T) {
 	if !pattern.MatchString(out.String()) {
 		t.Errorf("log line %q does not match %s", out.String(), pattern)
 	}
+}
+
+// TestServerFormatterStyles checks the style of each status class and that
+// RequestLog styles the message of a line but not its time.
+//
+// Go: Django's record without a status_code is status 0 for
+// manage.Style.HTTPStatus.
+//
+// Ported from Django: tests/logging_tests/tests.py::LogFormattersTests.test_server_formatter_styles
+func TestServerFormatterStyles(t *testing.T) {
+	colorStyle := manage.MakeStyle("")
+	const logMsg = "log message"
+	statusCodeStyles := []struct {
+		status int
+		style  func(string) string
+	}{
+		{200, colorStyle.HTTPSuccess},
+		{100, colorStyle.HTTPInfo},
+		{304, colorStyle.HTTPNotModified},
+		{300, colorStyle.HTTPRedirect},
+		{404, colorStyle.HTTPNotFound},
+		{400, colorStyle.HTTPBadRequest},
+		{500, colorStyle.HTTPServerError},
+	}
+	for _, tc := range statusCodeStyles {
+		djangotest.AssertEqual(t, colorStyle.HTTPStatus(tc.status, logMsg), tc.style(logMsg))
+	}
+	djangotest.AssertEqual(t, colorStyle.HTTPStatus(0, logMsg), logMsg)
+
+	var out bytes.Buffer
+	serverTime := time.Date(2016, time.September, 25, 10, 20, 30, 0, time.UTC)
+	handler := middleware.RequestLog(middleware.RequestLogOptions{
+		Out:   &out,
+		Now:   func() time.Time { return serverTime },
+		Style: colorStyle.HTTPStatus,
+	})(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+	djangotest.AssertEqual(t, out.String(),
+		"[25/Sep/2016 10:20:30] "+colorStyle.HTTPNotFound(`"GET / HTTP/1.1" 404 0`)+"\n")
 }

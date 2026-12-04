@@ -57,8 +57,8 @@ import (
 // No Go counterpart: tests/admin_scripts/tests.py::ManageSettingsWithSettingsErrors.test_help: the main function of a project stops when its settings fail and lists no commands; there is no help of the core commands without settings.
 // No Go counterpart: tests/admin_scripts/tests.py::ManageCheck.test_nonexistent_app: an installed app is a Go value given to djangogo.New; a missing package is a compile error.
 // No Go counterpart: tests/admin_scripts/tests.py::ManageCheck.test_broken_app: the ImportError of a models module; a Go app whose models do not build is a compile error.
-// TODO-PORT: tests/admin_scripts/tests.py::ManageTestserver.test_testserver_handle_params: djangogo has no testserver command.
-// TODO-PORT: tests/admin_scripts/tests.py::ManageTestserver.test_params_to_runserver: djangogo has no testserver command.
+// TODO-PORT: tests/admin_scripts/tests.py::ManageTestserver.test_testserver_handle_params: djangogo has no testserver command. It needs a test database for the DATABASES of a project (Django's create_test_db with the TEST name and a migrate run); djangotest creates its databases for a testing.TB only.
+// TODO-PORT: tests/admin_scripts/tests.py::ManageTestserver.test_params_to_runserver: see ManageTestserver.test_testserver_handle_params.
 
 // settingsFunc builds the settings of a project, the settings function of
 // the project template (Django's settings.py).

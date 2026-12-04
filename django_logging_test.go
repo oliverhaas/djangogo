@@ -330,10 +330,9 @@ func TestAdminEmailsRequireDebugFalse(t *testing.T) {
 // DEFAULT_LOGGING with its "django" logger and DEBUG filters, and no
 // CallbackFilter.
 //
-// TODO-PORT: tests/logging_tests/tests.py::LogFormattersTests.test_server_formatter_styles:
-// middleware.RequestLog writes plain lines. Coloring them by status needs the
-// color palette of django.core.management.color and django.utils.termcolors
-// (DJANGO_COLORS) and a terminal check in runserver, which are not ported.
+// tests/logging_tests/tests.py::LogFormattersTests.test_server_formatter_styles
+// is ported in middleware/django_logging_test.go, next to the other test of
+// the request log format.
 
 // No Django test exists: the mail of a panic names the panic, the path and
 // the request, and the mail of a 500 response the path; a request from one of

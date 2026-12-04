@@ -22,6 +22,10 @@ type RequestLogOptions struct {
 	// Now returns the time of a log line. Nil means time.Now. Tests set it to
 	// get a fixed time.
 	Now func() time.Time
+	// Style, when set, styles the message of a line, the part after the time,
+	// by the status of the response, as Django's ServerFormatter colors the
+	// log of runserver. manage.Style.HTTPStatus fits. Nil writes plain lines.
+	Style func(status int, msg string) string
 }
 
 // RequestLog writes one line for every request to opts.Out, in the format of
@@ -56,7 +60,7 @@ func RequestLog(opts RequestLogOptions) func(http.Handler) http.Handler {
 			rw := newResponseWriter(w, nil)
 			next.ServeHTTP(rw, r)
 
-			line := requestLogLine(now(), r, rw.statusCode(), rw.size)
+			line := requestLogLine(now(), r, rw.statusCode(), rw.size, opts.Style)
 			mu.Lock()
 			defer mu.Unlock()
 			// A log that cannot be written must not fail the request.
@@ -65,8 +69,11 @@ func RequestLog(opts RequestLogOptions) func(http.Handler) http.Handler {
 	}
 }
 
-// requestLogLine formats the log line of a request, with its newline.
-func requestLogLine(now time.Time, r *http.Request, status int, size int64) string {
+// requestLogLine formats the log line of a request, with its newline. style,
+// when set, styles the message after the time.
+func requestLogLine(now time.Time, r *http.Request, status int, size int64,
+	style func(status int, msg string) string,
+) string {
 	target := r.RequestURI
 	if target == "" && r.URL != nil {
 		// A request that was not read from a connection has no RequestURI.
@@ -76,7 +83,9 @@ func requestLogLine(now time.Time, r *http.Request, status int, size int64) stri
 	b := make([]byte, 0, 64+len(target))
 	b = append(b, '[')
 	b = now.AppendFormat(b, requestLogTimeLayout)
-	b = append(b, `] "`...)
+	b = append(b, "] "...)
+	msgStart := len(b)
+	b = append(b, '"')
 	b = append(b, reqlog.Escape(r.Method)...)
 	b = append(b, ' ')
 	b = append(b, reqlog.Escape(target)...)
@@ -86,6 +95,9 @@ func requestLogLine(now time.Time, r *http.Request, status int, size int64) stri
 	b = strconv.AppendInt(b, int64(status), 10)
 	b = append(b, ' ')
 	b = strconv.AppendInt(b, size, 10)
+	if style != nil {
+		b = append(b[:msgStart], style(status, string(b[msgStart:]))...)
+	}
 	b = append(b, '\n')
 	return string(b)
 }

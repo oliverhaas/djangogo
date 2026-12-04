@@ -19,6 +19,7 @@
 //	color.color_style, color.make_style    ColorStyle, MakeStyle, NoStyle
 //	termcolors.colorize                    Colorize
 //	termcolors.parse_color_setting         ParseColorSetting
+//	log.ServerFormatter (status styles)    Style.HTTPStatus
 //	requires_system_checks = []            CheckSkipper.SkipSystemChecks
 //	requires_migrations_checks = True      MigrationChecker.RequiresMigrationsChecks, Registry.MigrationChecks
 //	add_argument(..., required=True)       Requirer.RequiredFlags
