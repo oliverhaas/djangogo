@@ -2306,6 +2306,12 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   them. The auth login, password change and password reset confirm views
   and the admin's login, add user and change password pages hide all POST
   values.
+- System checks of the contenttypes app: contenttypes.E004 for a generic
+  relation whose related model has no generic foreign key on the same two
+  fields, contenttypes.E005 for a model name longer than 100 characters,
+  and fields.E001 for a generic foreign key or generic relation whose name
+  ends with an underscore. New `orm.GenericRelation.HasGenericKey` and the
+  `orm.GenericKey` interface.
 
 ### Changed
 
@@ -2317,6 +2323,12 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   another Go type with the same name, with Django's error "Conflicting
   'southponies' models in application 'apps': ...". Such models shared a
   default table and a `GetModel` label before. Rename one of them.
+- `orm.Registry.Resolve` reports a broken generic foreign key with Django's
+  messages (contenttypes.E001 to E003, and E004 for a content type field
+  that is not a foreign key to `ContentType`), all of them at once. It
+  refuses a generic relation to a swapped-out model with Django's
+  fields.E301 message, and names an unregistered related model as
+  fields.E300 does.
 - The `next` parameter that the login guards of `auth` add to the login URL
   uses the host that `AllowedHosts` validated, and escapes the path as Django
   does.

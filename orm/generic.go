@@ -41,6 +41,16 @@ type GenericRelationType interface {
 	ContentTypeID(ctx context.Context, db *DB, m *Model) (any, error)
 }
 
+// GenericKey is implemented by the type of a private field that is a generic
+// foreign key, such as contenttypes.GenericForeignKey.
+// GenericRelation.HasGenericKey looks for one on the related model.
+type GenericKey interface {
+	PrivateFieldType
+	// GenericKeyFields returns the attribute names of the content type field
+	// and of the object id field of the generic foreign key pf.
+	GenericKeyFields(pf *PrivateField) (contentType, objectID string)
+}
+
 // ObjectHolder is implemented by the type of a private field that can hold a
 // model instance, such as contenttypes.GenericForeignKey. Save and BulkCreate
 // refuse an instance whose private field holds an unsaved object, as Django
@@ -262,12 +272,22 @@ func (r *Registry) resolvePrivateFields() error {
 	return nil
 }
 
-// resolveGenericRelation links the generic relation gr of m.
+// resolveGenericRelation links the generic relation gr of m. It refuses, with
+// Django's messages, a related model that is not registered (fields.E300) and
+// one that is swapped out (fields.E301). A related model without a generic
+// foreign key on the two fields of gr works, as in Django, where the system
+// check contenttypes.E004 reports it (see HasGenericKey).
+//
+//nolint:revive,staticcheck // The texts are Django's messages.
 func (r *Registry) resolveGenericRelation(m *Model, gr *GenericRelation) error {
 	related, ok := r.byType[gr.targetType]
 	if !ok {
-		return fmt.Errorf("orm: model %s field %s references unregistered model %s",
-			m.name, gr.Name, gr.targetType)
+		return fmt.Errorf("orm: model %s field %s: Field defines a relation with model '%s', which is either not installed, or is abstract.",
+			m.name, gr.Name, gr.targetType.Name())
+	}
+	if related.swapped != "" {
+		return fmt.Errorf("orm: model %s field %s: Field defines a relation with the model '%s', which has been swapped out. "+
+			"Update the relation to point at 'settings.%s'.", m.name, gr.Name, related.Label(), related.swappable)
 	}
 	gr.Model, gr.Related = m, related
 	ct, ok := related.byAttr[gr.ctFieldName]
@@ -296,6 +316,26 @@ func (r *Registry) resolveGenericRelation(m *Model, gr *GenericRelation) error {
 		related.byGenericQuery[gr.QueryName] = gr
 	}
 	return nil
+}
+
+// HasGenericKey reports whether the related model of gr has a generic foreign
+// key on the content type field and the object id field of gr, Django's
+// GenericRelation._is_matching_generic_foreign_key. It is false before the
+// registry is resolved.
+func (gr *GenericRelation) HasGenericKey() bool {
+	if gr.Related == nil {
+		return false
+	}
+	for _, pf := range gr.Related.privateFields {
+		key, ok := reflect.Zero(pf.Type).Interface().(GenericKey)
+		if !ok {
+			continue
+		}
+		if ct, obj := key.GenericKeyFields(pf); ct == gr.ctFieldName && obj == gr.objFieldName {
+			return true
+		}
+	}
+	return false
 }
 
 // contentTypeModel returns the model whose content type the related rows of

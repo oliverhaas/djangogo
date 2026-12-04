@@ -105,27 +105,49 @@ func (GenericForeignKey) CacheObject(pf *orm.PrivateField, instance, obj any) {
 
 // GenericForeignKeyFields returns the content type field and the object id
 // field of the generic foreign key pf of m, the fields that the ct_field and
-// fk_field of Django's GenericForeignKey name.
+// fk_field of Django's GenericForeignKey name. The error has the messages of
+// Django's checks: a missing object id field (contenttypes.E001), a missing
+// content type field (contenttypes.E002), one that is not a foreign key
+// (contenttypes.E003) and one that is a foreign key to another model than
+// ContentType (contenttypes.E004).
+//
+//nolint:revive,staticcheck // The texts are Django's messages.
 func GenericForeignKeyFields(m *orm.Model, pf *orm.PrivateField) (ct, fk *orm.Field, err error) {
 	tag, err := parseGFKTag(pf.Tag)
 	if err != nil {
 		return nil, nil, err
 	}
 	ctName, fkName := tag.ctField, tag.fkField
+	const hint = " GenericForeignKeys must use a ForeignKey to 'contenttypes.ContentType' as the 'content_type' field."
+	var errs []error
 	fk, ok := m.FieldByAttr(fkName)
 	if !ok {
-		return nil, nil, fmt.Errorf("the generic foreign key object id references the nonexistent field '%s'", fkName)
+		errs = append(errs, fmt.Errorf("The GenericForeignKey object ID references the nonexistent field '%s'.", fkName))
 	}
 	ct, ok = m.FieldByAttr(ctName)
-	if !ok {
-		return nil, nil, fmt.Errorf("the generic foreign key content type references the nonexistent field '%s.%s'",
-			m.Name(), ctName)
+	switch {
+	case !ok:
+		errs = append(errs, fmt.Errorf("The GenericForeignKey content type references the nonexistent field '%s.%s'.",
+			m.Name(), ctName))
+	case ct.Rel == nil || ct.Rel.Kind != orm.RelFK && ct.Rel.Kind != orm.RelO2O:
+		errs = append(errs, fmt.Errorf("'%s.%s' is not a ForeignKey.%s", m.Name(), ctName, hint))
+	case ct.Rel.Target == nil || ct.Rel.Target.GoType() != reflect.TypeFor[ContentType]():
+		errs = append(errs, fmt.Errorf("'%s.%s' is not a ForeignKey to 'contenttypes.ContentType'.%s", m.Name(), ctName, hint))
 	}
-	if ct.Rel == nil || ct.Rel.Kind != orm.RelFK || ct.Rel.Target == nil ||
-		ct.Rel.Target.GoType() != reflect.TypeFor[ContentType]() {
-		return nil, nil, fmt.Errorf("'%s.%s' is not a foreign key to 'contenttypes.ContentType'", m.Name(), ctName)
+	if len(errs) > 0 {
+		return nil, nil, errors.Join(errs...)
 	}
 	return ct, fk, nil
+}
+
+// GenericKeyFields returns the attribute names of the content type field and
+// of the object id field that the tag of the generic foreign key pf names.
+func (GenericForeignKey) GenericKeyFields(pf *orm.PrivateField) (contentType, objectID string) {
+	tag, err := parseGFKTag(pf.Tag)
+	if err != nil {
+		return "", ""
+	}
+	return tag.ctField, tag.fkField
 }
 
 // OrderWrtFields returns the object id field and the content type field of
