@@ -16,14 +16,10 @@ import (
 
 // Durations of Django's TimesinceTests.setUp.
 const (
-	oneMicrosecond = time.Microsecond
-	oneSecond      = time.Second
-	oneMinute      = time.Minute
-	oneHour        = time.Hour
-	oneDay         = 24 * time.Hour
-	oneWeek        = 7 * oneDay
-	oneMonth       = 31 * oneDay
-	oneYear        = 366 * oneDay
+	oneDay   = 24 * time.Hour
+	oneWeek  = 7 * oneDay
+	oneMonth = 31 * oneDay
+	oneYear  = 366 * oneDay
 )
 
 // sinceT is Django's self.t.
@@ -64,14 +60,14 @@ func TestTimesinceEqualDatetimes(t *testing.T) {
 
 // Ported from Django: tests/utils_tests/test_timesince.py::TimesinceTests.test_ignore_microseconds_and_seconds
 func TestTimesinceIgnoreMicrosecondsAndSeconds(t *testing.T) {
-	checkSince(t, timesince(sinceT, sinceT.Add(oneMicrosecond)), "0_minutes")
-	checkSince(t, timesince(sinceT, sinceT.Add(oneSecond)), "0_minutes")
+	checkSince(t, timesince(sinceT, sinceT.Add(time.Microsecond)), "0_minutes")
+	checkSince(t, timesince(sinceT, sinceT.Add(time.Second)), "0_minutes")
 }
 
 // Ported from Django: tests/utils_tests/test_timesince.py::TimesinceTests.test_other_units
 func TestTimesinceOtherUnits(t *testing.T) {
-	checkSince(t, timesince(sinceT, sinceT.Add(oneMinute)), "1_minute")
-	checkSince(t, timesince(sinceT, sinceT.Add(oneHour)), "1_hour")
+	checkSince(t, timesince(sinceT, sinceT.Add(time.Minute)), "1_minute")
+	checkSince(t, timesince(sinceT, sinceT.Add(time.Hour)), "1_hour")
 	checkSince(t, timesince(sinceT, sinceT.Add(oneDay)), "1_day")
 	checkSince(t, timesince(sinceT, sinceT.Add(oneWeek)), "1_week")
 	checkSince(t, timesince(sinceT, sinceT.Add(oneMonth)), "1_month")
@@ -80,22 +76,22 @@ func TestTimesinceOtherUnits(t *testing.T) {
 
 // Ported from Django: tests/utils_tests/test_timesince.py::TimesinceTests.test_multiple_units
 func TestTimesinceMultipleUnits(t *testing.T) {
-	checkSince(t, timesince(sinceT, sinceT.Add(2*oneDay+6*oneHour)), "2_days, 6_hours")
+	checkSince(t, timesince(sinceT, sinceT.Add(2*oneDay+6*time.Hour)), "2_days, 6_hours")
 	checkSince(t, timesince(sinceT, sinceT.Add(2*oneWeek+2*oneDay)), "2_weeks, 2_days")
 }
 
 // Ported from Django: tests/utils_tests/test_timesince.py::TimesinceTests.test_display_first_unit
 func TestTimesinceDisplayFirstUnit(t *testing.T) {
-	checkSince(t, timesince(sinceT, sinceT.Add(2*oneWeek+3*oneHour+4*oneMinute)), "2_weeks")
-	checkSince(t, timesince(sinceT, sinceT.Add(4*oneDay+5*oneMinute)), "4_days")
+	checkSince(t, timesince(sinceT, sinceT.Add(2*oneWeek+3*time.Hour+4*time.Minute)), "2_weeks")
+	checkSince(t, timesince(sinceT, sinceT.Add(4*oneDay+5*time.Minute)), "4_days")
 }
 
 // Ported from Django: tests/utils_tests/test_timesince.py::TimesinceTests.test_display_second_before_first
 func TestTimesinceDisplaySecondBeforeFirst(t *testing.T) {
 	for _, d := range []time.Duration{
-		oneMicrosecond, oneSecond, oneMinute, oneHour, oneDay, oneWeek, oneMonth, oneYear,
-		2*oneDay + 6*oneHour, 2*oneWeek + 2*oneDay,
-		2*oneWeek + 3*oneHour + 4*oneMinute, 4*oneDay + 5*oneMinute,
+		time.Microsecond, time.Second, time.Minute, time.Hour, oneDay, oneWeek, oneMonth, oneYear,
+		2*oneDay + 6*time.Hour, 2*oneWeek + 2*oneDay,
+		2*oneWeek + 3*time.Hour + 4*time.Minute, 4*oneDay + 5*time.Minute,
 	} {
 		checkSince(t, timesince(sinceT, sinceT.Add(-d)), "0_minutes")
 	}
@@ -167,7 +163,7 @@ func TestTimesinceThousandYearsAgo(t *testing.T) {
 
 // Ported from Django: tests/utils_tests/test_timesince.py::TimesinceTests.test_depth
 func TestTimesinceDepth(t *testing.T) {
-	value := sinceT.Add(oneYear + oneMonth + oneWeek + oneDay + oneHour)
+	value := sinceT.Add(oneYear + oneMonth + oneWeek + oneDay + time.Hour)
 	tests := []struct {
 		value    time.Time
 		depth    int
@@ -179,10 +175,10 @@ func TestTimesinceDepth(t *testing.T) {
 		{value, 4, "1_year, 1_month, 1_week, 1_day"},
 		{value, 5, "1_year, 1_month, 1_week, 1_day, 1_hour"},
 		{value, 6, "1_year, 1_month, 1_week, 1_day, 1_hour"},
-		{sinceT.Add(oneHour), 5, "1_hour"},
-		{sinceT.Add(4 * oneMinute), 3, "4_minutes"},
-		{sinceT.Add(oneHour + oneMinute), 1, "1_hour"},
-		{sinceT.Add(oneDay + oneHour), 1, "1_day"},
+		{sinceT.Add(time.Hour), 5, "1_hour"},
+		{sinceT.Add(4 * time.Minute), 3, "4_minutes"},
+		{sinceT.Add(time.Hour + time.Minute), 1, "1_hour"},
+		{sinceT.Add(oneDay + time.Hour), 1, "1_day"},
 		{sinceT.Add(oneWeek + oneDay), 1, "1_week"},
 		{sinceT.Add(oneMonth + oneWeek), 1, "1_month"},
 		{sinceT.Add(oneYear + oneMonth), 1, "1_year"},
@@ -242,10 +238,10 @@ func TestTimesinceLessThanADayWithZoneinfo(t *testing.T) {
 		expected string
 	}{
 		{nowWithZoneinfo, "0_minutes"},
-		{nowWithZoneinfo.Add(-oneMicrosecond), "0_minutes"},
-		{nowWithZoneinfo.Add(-oneSecond), "0_minutes"},
-		{nowWithZoneinfo.Add(-oneMinute), "1_minute"},
-		{nowWithZoneinfo.Add(-oneHour), "1_hour"},
+		{nowWithZoneinfo.Add(-time.Microsecond), "0_minutes"},
+		{nowWithZoneinfo.Add(-time.Second), "0_minutes"},
+		{nowWithZoneinfo.Add(-time.Minute), "1_minute"},
+		{nowWithZoneinfo.Add(-time.Hour), "1_hour"},
 	}
 	for _, test := range tests {
 		checkSince(t, filterResult(t, filterTimesince, test.value, nil), test.expected)
@@ -261,10 +257,10 @@ func TestTimesinceLessThanADayCrossDayWithZoneinfo(t *testing.T) {
 		expected string
 	}{
 		{nowWithZoneinfo, "0_minutes"},
-		{nowWithZoneinfo.Add(-oneMicrosecond), "0_minutes"},
-		{nowWithZoneinfo.Add(-oneSecond), "0_minutes"},
-		{nowWithZoneinfo.Add(-oneMinute), "1_minute"},
-		{nowWithZoneinfo.Add(-oneHour), "1_hour"},
+		{nowWithZoneinfo.Add(-time.Microsecond), "0_minutes"},
+		{nowWithZoneinfo.Add(-time.Second), "0_minutes"},
+		{nowWithZoneinfo.Add(-time.Minute), "1_minute"},
+		{nowWithZoneinfo.Add(-time.Hour), "1_hour"},
 	}
 	for _, test := range tests {
 		checkSince(t, timesince(test.value, nowUTC), test.expected)
