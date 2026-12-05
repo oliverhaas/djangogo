@@ -314,8 +314,9 @@ func (authRouter) AllowMigrate(db, app string, _ orm.Hints) (allow, ok bool) {
 
 // Ported from Django: tests/multiple_database/tests.py::AuthTestCase.test_auth_manager
 //
-// The methods on the auth manager obey database hints. An instance does not
-// record its database, so the checks of _state.db are not ported.
+// The methods on the auth manager obey database hints. auth.User does not
+// embed orm.RelCache, so it records no database and the checks of
+// _state.db are not ported.
 func TestMultiDBAuthManager(t *testing.T) {
 	app := newMultiDBApp(t, []any{authRouter{}}, auth.App{})
 	ctx := context.Background()

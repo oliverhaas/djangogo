@@ -443,15 +443,16 @@ func (m *ManyManager[T]) Add(ctx context.Context, objs ...*T) error {
 
 // allowRelation asks the routers of the database whether each of objs can
 // be related to the owner, as Django's ManyRelatedManager asks
-// router.allow_relation with the object first.
+// router.allow_relation with the object first. Without a router opinion
+// the objects must record the database of the owner; see
+// ConnectionRouter.AllowRelation.
 func (m *ManyManager[T]) allowRelation(objs []*T) error {
 	router := m.core.db.Router()
-	if len(router.Routers()) == 0 {
-		return nil
-	}
+	owner := m.core.ownerInstance
 	for _, obj := range objs {
-		if obj != nil && !router.AllowRelation(obj, m.core.ownerInstance, nil) {
-			return fmt.Errorf("orm: Cannot add \"<%s: %s>\": the current database router prevents this relation.", m.core.targetModel.Name(), Label(m.core.targetModel, obj)) //nolint:revive,staticcheck // Django's message names the databases, which a Go instance does not record.
+		if obj != nil && !router.AllowRelation(obj, owner, nil) {
+			return fmt.Errorf("orm: Cannot add \"<%s: %s>\": instance is on database \"%s\", value is on database \"%s\"", //nolint:revive,staticcheck // Django's message
+				m.core.targetModel.Name(), Label(m.core.targetModel, obj), stateDBText(owner), stateDBText(obj))
 		}
 	}
 	return nil

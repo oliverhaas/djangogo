@@ -195,6 +195,9 @@ func (m *GenericRelatedManager[Child]) Add(ctx context.Context, objs ...*Child) 
 	if err != nil {
 		return err
 	}
+	if err := checkAddSaved(m.gr.Related, objs, m.db.Alias()); err != nil {
+		return err
+	}
 	ctID, err := m.contentTypeID(ctx)
 	if err != nil {
 		return err

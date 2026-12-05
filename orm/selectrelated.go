@@ -333,5 +333,6 @@ func (q *query) selectSQL() (string, []any, *rowPlan, error) {
 	}
 	w := newSQLWriter(q.db.Dialect())
 	stmt.render(w)
+	plan.alias = q.db.Alias()
 	return w.String(), w.args, plan, nil
 }

@@ -160,9 +160,9 @@ func (db *DB) route(m *Model, write bool, hints Hints) (*DB, error) {
 
 // forOwner returns the handle that a related manager of owner, an instance
 // of m, runs on. On a handle made by Routing it is the database that the
-// routers choose for a write of m with the hint "instance", where Django
-// finds the database the instance came from. Any other handle returns
-// itself.
+// routers choose for a write of m with the hint "instance", or without an
+// answer the database that the instance records (see State). Any other
+// handle returns itself.
 func (db *DB) forOwner(m *Model, owner any) (*DB, error) {
 	return db.route(m, true, Hints{"instance": owner})
 }

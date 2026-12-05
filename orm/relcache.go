@@ -16,6 +16,10 @@ import (
 // RelCache is skipped by the field parser and adds no database column. Copying
 // a model value copies its cache pointer, so a value returned by QuerySet.Get
 // or QuerySet.All retains its populated cache.
+//
+// RelCache is also where an instance records its state, Django's _state: the
+// database it came from or was saved to, and whether it is saved; see State.
+// Only a model that embeds RelCache has this state.
 type RelCache struct {
 	cache *relCache
 }
@@ -44,6 +48,89 @@ type relCache struct {
 	// this object through a parent link, Django's object cached on the
 	// ancestor link of a child under multi-table inheritance.
 	ancestor *relCache
+	// db is the alias of the database the instance came from or was saved
+	// to, and saved whether it is in the database (_state.db and the
+	// inverse of _state.adding).
+	db    string
+	saved bool
+}
+
+// InstanceState is the state of a model instance, Django's ModelState.
+type InstanceState struct {
+	// DB is the alias of the database the instance came from or was last
+	// saved to, "" before that (_state.db).
+	DB string
+	// Adding reports whether the instance is not saved yet: true until it
+	// is saved or when it was built in Go, false for an instance that a
+	// query returned (_state.adding).
+	Adding bool
+}
+
+// State returns the state of obj, a model instance or a pointer to one,
+// Django's obj._state. A query, Save, Create, BulkCreate and RefreshFromDB
+// record it. The state lives in RelCache: State reports false for an
+// instance of a model that does not embed it.
+func State(obj any) (InstanceState, bool) {
+	if obj == nil {
+		return InstanceState{}, false
+	}
+	rv := reflect.ValueOf(obj)
+	if rv.Kind() == reflect.Pointer && rv.IsNil() {
+		return InstanceState{}, false
+	}
+	h, ok := obj.(relCacheHolder)
+	if !ok {
+		return InstanceState{}, false
+	}
+	c := h.relCachePtr()
+	if c == nil {
+		return InstanceState{Adding: true}, true
+	}
+	return InstanceState{DB: c.db, Adding: !c.saved}, true
+}
+
+// instanceDB returns the database alias that obj records, "" for none.
+func instanceDB(obj any) string {
+	s, _ := State(obj)
+	return s.DB
+}
+
+// stateDBText returns the database alias that obj records for a message,
+// "None" for none, as Django formats a _state.db of None.
+func stateDBText(obj any) string {
+	if db := instanceDB(obj); db != "" {
+		return db
+	}
+	return "None"
+}
+
+// setSaved records on sv, a struct of model m, that it is in the database
+// with the alias db. A model without RelCache records nothing.
+func setSaved(m *Model, sv reflect.Value, db string) {
+	if c := getRelCache(m, sv, true); c != nil {
+		c.db = db
+		c.saved = true
+	}
+}
+
+// assignStateDB records on obj, an instance of model m or a pointer to one,
+// the database db when obj records none yet, as Django's assignment of a
+// related object sets the _state.db of an unsaved instance before it asks
+// the routers. A model without RelCache records nothing.
+func assignStateDB(m *Model, obj any, db string) {
+	rv := reflect.ValueOf(obj)
+	if rv.Kind() == reflect.Pointer {
+		if rv.IsNil() {
+			return
+		}
+		rv = rv.Elem()
+	}
+	if !rv.CanAddr() || db == "" {
+		return
+	}
+	if c := getRelCache(m, rv, true); c != nil && c.db == "" {
+		c.db = db
+	}
 }
 
 // relOneEntry records one cached single-object lookup: either a pointer to the
@@ -94,10 +181,9 @@ func getRelCache(m *Model, sv reflect.Value, create bool) *relCache {
 		return nil
 	}
 	if rc.cache == nil && create && fv.CanSet() {
-		c := &relCache{
-			ones:  make(map[string]relOneEntry),
-			lists: make(map[string]relListEntry),
-		}
+		// The maps are made by their first entry: an instance that a query
+		// returns allocates its cache for the state alone.
+		c := &relCache{}
 		fv.Set(reflect.ValueOf(RelCache{cache: c}))
 		return c
 	}

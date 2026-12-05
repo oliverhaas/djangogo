@@ -17,19 +17,11 @@ import (
 // databases "default" and "other". A Djan-Go-Go query runs on the handle it
 // starts from, the Go form of using() and db_manager(); a handle made by
 // DB.Routing asks the routers, as a manager without using() does. An
-// instance does not record the database it came from.
+// instance of a model that embeds orm.RelCache records the database it came
+// from, Django's _state.db.
 
 // No Go counterpart: tests/multiple_database/tests.py::QueryTestCase.test_refresh_router_instance_hint: a routed queryset asks the routers when it starts, before RefreshFromDB has an instance to pass as a hint.
-// No Go counterpart: tests/multiple_database/tests.py::QueryTestCase.test_m2m_cross_database_protection: an instance does not record its database, so there is no "instance is on database" check.
-// No Go counterpart: tests/multiple_database/tests.py::QueryTestCase.test_foreign_key_cross_database_protection: an instance does not record its database, so nothing refuses a key to an object of another database.
-// No Go counterpart: tests/multiple_database/tests.py::QueryTestCase.test_o2o_cross_database_protection: an instance does not record its database, so nothing refuses a key to an object of another database.
-// No Go counterpart: tests/multiple_database/tests.py::QueryTestCase.test_generic_key_cross_database_protection: an instance does not record its database, so nothing refuses a key to an object of another database.
-// No Go counterpart: tests/multiple_database/tests.py::QueryTestCase.test_select_related: it checks only _state.db, which a Go instance does not have.
-// No Go counterpart: tests/multiple_database/tests.py::RouterTestCase.test_invalid_set_foreign_key_assignment: an instance does not record its database, so Set has no "instance isn't saved" check for an object of another database.
-// No Go counterpart: tests/multiple_database/tests.py::RouterTestCase.test_foreign_key_cross_database_protection: it checks the _state.db that an assignment copies between instances.
-// No Go counterpart: tests/multiple_database/tests.py::RouterTestCase.test_m2m_cross_database_protection: it checks the _state.db that an assignment copies between instances.
-// No Go counterpart: tests/multiple_database/tests.py::RouterTestCase.test_o2o_cross_database_protection: it checks the _state.db that an assignment copies between instances.
-// No Go counterpart: tests/multiple_database/tests.py::RouterTestCase.test_generic_key_cross_database_protection: it checks the _state.db that an assignment copies between instances.
+// No Go counterpart: tests/multiple_database/tests.py::QueryTestCase.test_o2o_cross_database_protection: the profile is linked by the reverse manager of the user, whose error names the user, where Django's names the profile; an unsaved object does not take the database of the object it is assigned.
 // No Go counterpart: tests/multiple_database/tests.py::RouterTestCase.test_deferred_models: a deferred field keeps its zero value; nothing loads it later from the database of the instance.
 // No Go counterpart: tests/multiple_database/tests.py::PickleQuerySetTestCase.test_pickling: Go has no pickling.
 // No Go counterpart: tests/multiple_database/tests.py::SignalTests.test_database_arg_save_and_delete: a signal handler gets no database argument.
@@ -53,9 +45,13 @@ import (
 
 // mdbPerson is the Person model of tests/multiple_database.
 type mdbPerson struct {
+	orm.RelCache
 	ID   int64
 	Name string `orm:"max_length=100;unique"`
 }
+
+// String returns the name, as Django's Person.__str__ does.
+func (p mdbPerson) String() string { return p.Name }
 
 func (mdbPerson) Meta() orm.Meta {
 	return orm.Meta{Table: "multiple_database_person", Ordering: []string{"name"}}
@@ -63,6 +59,7 @@ func (mdbPerson) Meta() orm.Meta {
 
 // mdbBook is the Book model of tests/multiple_database.
 type mdbBook struct {
+	orm.RelCache
 	ID        int64
 	Title     string `orm:"max_length=100"`
 	Published orm.Date
@@ -72,6 +69,9 @@ type mdbBook struct {
 	Pages     int `orm:"default=100"`
 }
 
+// String returns the title, as Django's Book.__str__ does.
+func (b mdbBook) String() string { return b.Title }
+
 func (mdbBook) Meta() orm.Meta {
 	return orm.Meta{Table: "multiple_database_book", Ordering: []string{"title"}}
 }
@@ -79,6 +79,7 @@ func (mdbBook) Meta() orm.Meta {
 // mdbUser stands for the User model of django.contrib.auth, a model of
 // another app, in the router tests.
 type mdbUser struct {
+	orm.RelCache
 	ID       int64
 	Username string `orm:"max_length=150;unique"`
 }
@@ -87,6 +88,7 @@ func (mdbUser) Meta() orm.Meta { return orm.Meta{Table: "auth_user"} }
 
 // mdbReview is the Review model of tests/multiple_database.
 type mdbReview struct {
+	orm.RelCache
 	ID            int64
 	Source        string                           `orm:"max_length=100"`
 	ContentType   orm.FK[contenttypes.ContentType] `orm:"on_delete=cascade"`
@@ -94,12 +96,16 @@ type mdbReview struct {
 	ContentObject contenttypes.GenericForeignKey
 }
 
+// String returns the source, as Django's Review.__str__ does.
+func (r mdbReview) String() string { return r.Source }
+
 func (mdbReview) Meta() orm.Meta {
 	return orm.Meta{Table: "multiple_database_review", Ordering: []string{"source"}}
 }
 
 // mdbPet is the Pet model of tests/multiple_database.
 type mdbPet struct {
+	orm.RelCache
 	ID    int64
 	Name  string            `orm:"max_length=100"`
 	Owner orm.FK[mdbPerson] `orm:"on_delete=cascade"`
@@ -111,6 +117,7 @@ func (mdbPet) Meta() orm.Meta {
 
 // mdbUserProfile is the UserProfile model of tests/multiple_database.
 type mdbUserProfile struct {
+	orm.RelCache
 	ID     int64
 	User   orm.O2O[mdbUser] `orm:"null;on_delete=set_null"`
 	Flavor string           `orm:"max_length=100"`
@@ -206,8 +213,6 @@ func TestMultipleDatabaseOtherCreation(t *testing.T) {
 }
 
 // Ported from Django: tests/multiple_database/tests.py::QueryTestCase.test_refresh
-//
-// The instance has no _state.db to check.
 func TestMultipleDatabaseRefresh(t *testing.T) {
 	mdbEachDB(t, func(t *testing.T, db, other *orm.DB) {
 		ctx := context.Background()
@@ -228,6 +233,8 @@ func TestMultipleDatabaseRefresh(t *testing.T) {
 			t.Fatal(err)
 		}
 		djangotest.AssertEqual(t, dive.Title, "Dive into Python (on default)")
+		state, _ := orm.State(dive)
+		djangotest.AssertEqual(t, state.DB, orm.DefaultAlias)
 	})
 }
 
@@ -390,6 +397,32 @@ func TestMultipleDatabaseRaw(t *testing.T) {
 	})
 }
 
+// Ported from Django: tests/multiple_database/tests.py::QueryTestCase.test_select_related
+//
+// Database assignment is retained if an object is retrieved with
+// select_related().
+func TestMultipleDatabaseSelectRelated(t *testing.T) {
+	mdbEachDB(t, func(t *testing.T, _, other *orm.DB) {
+		// Create a book and author on the other database
+		mark := create(t, other, &mdbPerson{Name: "Mark Pilgrim"})
+		create(t, other, &mdbBook{Title: "Dive into Python", Published: orm.NewDate(2009, 5, 4), Editor: fkOf(mark)})
+
+		// Retrieve the Person using select_related()
+		book, err := orm.Query[mdbBook](other).SelectRelated("editor").Get(context.Background(), "title", "Dive into Python")
+		if err != nil {
+			t.Fatal(err)
+		}
+		editor, ok := book.Editor.Object()
+		if !ok {
+			t.Fatal("select_related did not load the editor")
+		}
+
+		// The editor instance should have a db state
+		state, _ := orm.State(editor)
+		djangotest.AssertEqual(t, state.DB, "other")
+	})
+}
+
 // Ported from Django: tests/multiple_database/tests.py::QueryTestCase.test_subquery
 //
 // A subquery on another database is an error. A queryset has no str(qs.query)
@@ -549,6 +582,50 @@ func TestMultipleDatabaseM2MReverseOperations(t *testing.T) {
 	})
 }
 
+// Ported from Django: tests/multiple_database/tests.py::QueryTestCase.test_m2m_cross_database_protection
+//
+// Operations that involve sharing M2M objects across databases raise an
+// error
+func TestMultipleDatabaseM2MCrossDatabaseProtection(t *testing.T) {
+	mdbEachDB(t, func(t *testing.T, db, other *orm.DB) {
+		ctx := context.Background()
+		// Create a book and author on the default database
+		pro := create(t, db, &mdbBook{Title: "Pro Django", Published: orm.NewDate(2008, 12, 16)})
+		marty := create(t, db, &mdbPerson{Name: "Marty Alchin"})
+		// Create a book and author on the other database
+		dive := create(t, other, &mdbBook{Title: "Dive into Python", Published: orm.NewDate(2009, 5, 4)})
+		mark := create(t, other, &mdbPerson{Name: "Mark Pilgrim"})
+
+		// Set a foreign key set with an object from a different database
+		msg := `Cannot assign "<mdbPerson: Marty Alchin>": the current database router prevents this relation.`
+		assertErrorContains(t, db.Atomic(ctx, func(ctx context.Context) error {
+			return orm.RelatedSet[mdbBook](db, marty, "edited").Set(ctx, []*mdbBook{pro, dive})
+		}), msg)
+
+		// Add to an m2m with an object from a different database
+		msg = `Cannot add "<mdbBook: Dive into Python>": instance is on database "default", value is on database "other"`
+		books := orm.Many[mdbBook](db, marty, "mdbbook_set")
+		assertErrorContains(t, db.Atomic(ctx, func(ctx context.Context) error {
+			return books.Add(ctx, dive)
+		}), msg)
+		// Set a m2m with an object from a different database
+		assertErrorContains(t, db.Atomic(ctx, func(ctx context.Context) error {
+			return books.Set(ctx, []*mdbBook{pro, dive})
+		}), msg)
+
+		// Add to a reverse m2m with an object from a different database
+		msg = `Cannot add "<mdbPerson: Marty Alchin>": instance is on database "other", value is on database "default"`
+		authors := orm.Many[mdbPerson](other, dive, "authors")
+		assertErrorContains(t, other.Atomic(ctx, func(ctx context.Context) error {
+			return authors.Add(ctx, marty)
+		}), msg)
+		// Set a reverse m2m with an object from a different database
+		assertErrorContains(t, other.Atomic(ctx, func(ctx context.Context) error {
+			return authors.Set(ctx, []*mdbPerson{mark, marty})
+		}), msg)
+	})
+}
+
 // mdbAssertCounts checks the number of people, books and author links on
 // db.
 func mdbAssertCounts(t *testing.T, db *orm.DB, people, books, links int64) {
@@ -657,6 +734,40 @@ func TestMultipleDatabaseForeignKeyReverseOperations(t *testing.T) {
 		assertFlat(t, byEdited("Dive into HTML5"), []any{})
 		assertFlat(t, byEdited("Dive into Water"), []any{"Chris Mills"})
 		assertFlat(t, byEdited("Dive into Python"), []any{})
+	})
+}
+
+// Ported from Django: tests/multiple_database/tests.py::QueryTestCase.test_foreign_key_cross_database_protection
+//
+// Operations that involve sharing FK objects across databases raise an
+// error
+//
+// Go: SetObject knows no owner, so the key to marty is refused when dive is
+// saved.
+func TestMultipleDatabaseForeignKeyCrossDatabaseProtection(t *testing.T) {
+	mdbEachDB(t, func(t *testing.T, db, other *orm.DB) {
+		ctx := context.Background()
+		// Create a book and author on the default database
+		pro := create(t, db, &mdbBook{Title: "Pro Django", Published: orm.NewDate(2008, 12, 16)})
+		marty := create(t, db, &mdbPerson{Name: "Marty Alchin"})
+		// Create a book and author on the other database
+		dive := create(t, other, &mdbBook{Title: "Dive into Python", Published: orm.NewDate(2009, 5, 4)})
+
+		// Set a foreign key with an object from a different database
+		msg := `Cannot assign "<mdbPerson: Marty Alchin>": the current database router prevents this relation.`
+		dive.Editor = fkOf(marty)
+		assertErrorContains(t, orm.Query[mdbBook](other).Save(ctx, dive), msg)
+		dive.Editor = orm.FK[mdbPerson]{}
+
+		edited := orm.RelatedSet[mdbBook](db, marty, "edited")
+		// Set a foreign key set with an object from a different database
+		assertErrorContains(t, db.Atomic(ctx, func(ctx context.Context) error {
+			return edited.Set(ctx, []*mdbBook{pro, dive})
+		}), msg)
+		// Add to a foreign key set with an object from a different database
+		assertErrorContains(t, db.Atomic(ctx, func(ctx context.Context) error {
+			return edited.Add(ctx, dive)
+		}), msg)
 	})
 }
 
@@ -887,6 +998,34 @@ func TestMultipleDatabaseGenericKeyReverseOperations(t *testing.T) {
 	})
 }
 
+// Ported from Django: tests/multiple_database/tests.py::QueryTestCase.test_generic_key_cross_database_protection
+//
+// Operations that involve sharing generic key objects across databases
+// raise an error.
+//
+// Go: a ContentType does not record its database, so nothing refuses the
+// assignment of dive to review1. An unsaved review does not take the
+// database of the object it is set to. Those parts are not ported.
+func TestMultipleDatabaseGenericKeyCrossDatabaseProtection(t *testing.T) {
+	mdbEachDB(t, func(t *testing.T, db, other *orm.DB) {
+		ctx := context.Background()
+		// Create a book and author on the default database
+		pro := create(t, db, &mdbBook{Title: "Pro Django", Published: orm.NewDate(2008, 12, 16)})
+		review1 := mdbReviewOf(t, db, "Python Monthly", pro)
+		// Create a book and author on the other database
+		dive := create(t, other, &mdbBook{Title: "Dive into Python", Published: orm.NewDate(2009, 5, 4)})
+		mdbReviewOf(t, other, "Python Weekly", dive)
+
+		// Add to a generic foreign key set with an object from a different
+		// database
+		msg := "<mdbReview: Python Monthly> instance isn't saved. Use AddSave or save the object first."
+		err := other.Atomic(ctx, func(ctx context.Context) error {
+			return orm.GenericSet[mdbReview](other, dive, "reviews").Add(ctx, review1)
+		})
+		assertErrorContains(t, err, msg)
+	})
+}
+
 // Ported from Django: tests/multiple_database/tests.py::QueryTestCase.test_generic_key_deletion
 //
 // Cascaded deletions of Generic Key relations issue queries on the right
@@ -986,10 +1125,31 @@ func TestMultipleDatabaseAtomicPerDatabase(t *testing.T) {
 
 // mdbTestRouter vaguely behaves like primary/replica, but the databases
 // aren't assumed to propagate changes (Django's TestRouter).
+//
+// Go: AllowRelation also allows an object that records no state, an
+// instance of a model without orm.RelCache such as a ContentType, which
+// Django loads with a _state.db.
 type mdbTestRouter struct{}
 
-func (mdbTestRouter) DBForRead(*orm.Model, orm.Hints) string  { return "other" }
+func (mdbTestRouter) DBForRead(_ *orm.Model, hints orm.Hints) string {
+	if instance := hints["instance"]; instance != nil {
+		if s, _ := orm.State(instance); s.DB != "" {
+			return s.DB
+		}
+	}
+	return "other"
+}
+
 func (mdbTestRouter) DBForWrite(*orm.Model, orm.Hints) string { return orm.DefaultAlias }
+
+func (mdbTestRouter) AllowRelation(obj1, obj2 any, _ orm.Hints) (allow, ok bool) {
+	known := func(obj any) bool {
+		s, ok := orm.State(obj)
+		return !ok || s.DB == orm.DefaultAlias || s.DB == "other"
+	}
+	return known(obj1) && known(obj2), true
+}
+
 func (mdbTestRouter) AllowMigrate(string, string, orm.Hints) (allow, ok bool) {
 	return true, true
 }
@@ -1194,32 +1354,31 @@ func TestMultipleDatabaseRouterMigrateSelection(t *testing.T) {
 // Ported from Django: tests/multiple_database/tests.py::RouterTestCase.test_partial_router
 //
 // A router can choose to implement a subset of methods.
-//
-// Go: the book is not saved, as AllowRelation needs no database.
 func TestMultipleDatabaseRouterPartialRouter(t *testing.T) {
-	reg := djangotest.NewRegistry(t, mdbApps()...)
-	user, _ := reg.ModelOf(&mdbUser{})
-	book, _ := reg.ModelOf(&mdbBook{})
-	dive := &mdbBook{Title: "Dive into Python", Published: orm.NewDate(2009, 5, 4)}
+	mdbEachDB(t, func(t *testing.T, db, other *orm.DB) {
+		dive := create(t, other, &mdbBook{Title: "Dive into Python", Published: orm.NewDate(2009, 5, 4)})
+		user, _ := db.Registry().ModelOf(&mdbUser{})
+		book, _ := db.Registry().ModelOf(&mdbBook{})
 
-	// First check the baseline behavior.
-	r := mdbRouter(t, mdbTestRouter{})
-	djangotest.AssertEqual(t, r.DBForRead(user, nil), "other")
-	djangotest.AssertEqual(t, r.DBForRead(book, nil), "other")
-	djangotest.AssertEqual(t, r.DBForWrite(user, nil), orm.DefaultAlias)
-	djangotest.AssertEqual(t, r.DBForWrite(book, nil), orm.DefaultAlias)
-	djangotest.AssertEqual(t, r.AllowRelation(dive, dive, nil), true)
-	djangotest.AssertEqual(t, r.AllowMigrateModel(orm.DefaultAlias, user), true)
-	djangotest.AssertEqual(t, r.AllowMigrateModel(orm.DefaultAlias, book), true)
+		// First check the baseline behavior.
+		r := mdbRouter(t, mdbTestRouter{})
+		djangotest.AssertEqual(t, r.DBForRead(user, nil), "other")
+		djangotest.AssertEqual(t, r.DBForRead(book, nil), "other")
+		djangotest.AssertEqual(t, r.DBForWrite(user, nil), orm.DefaultAlias)
+		djangotest.AssertEqual(t, r.DBForWrite(book, nil), orm.DefaultAlias)
+		djangotest.AssertEqual(t, r.AllowRelation(dive, dive, nil), true)
+		djangotest.AssertEqual(t, r.AllowMigrateModel(orm.DefaultAlias, user), true)
+		djangotest.AssertEqual(t, r.AllowMigrateModel(orm.DefaultAlias, book), true)
 
-	r = mdbRouter(t, mdbWriteRouter{}, mdbAuthRouter{}, mdbTestRouter{})
-	djangotest.AssertEqual(t, r.DBForRead(user, nil), orm.DefaultAlias)
-	djangotest.AssertEqual(t, r.DBForRead(book, nil), "other")
-	djangotest.AssertEqual(t, r.DBForWrite(user, nil), "writer")
-	djangotest.AssertEqual(t, r.DBForWrite(book, nil), "writer")
-	djangotest.AssertEqual(t, r.AllowRelation(dive, dive, nil), true)
-	djangotest.AssertEqual(t, r.AllowMigrateModel(orm.DefaultAlias, user), false)
-	djangotest.AssertEqual(t, r.AllowMigrateModel(orm.DefaultAlias, book), true)
+		r = mdbRouter(t, mdbWriteRouter{}, mdbAuthRouter{}, mdbTestRouter{})
+		djangotest.AssertEqual(t, r.DBForRead(user, nil), orm.DefaultAlias)
+		djangotest.AssertEqual(t, r.DBForRead(book, nil), "other")
+		djangotest.AssertEqual(t, r.DBForWrite(user, nil), "writer")
+		djangotest.AssertEqual(t, r.DBForWrite(book, nil), "writer")
+		djangotest.AssertEqual(t, r.AllowRelation(dive, dive, nil), true)
+		djangotest.AssertEqual(t, r.AllowMigrateModel(orm.DefaultAlias, user), false)
+		djangotest.AssertEqual(t, r.AllowMigrateModel(orm.DefaultAlias, book), true)
+	})
 }
 
 // No Django test exists: AllowRelation takes the answer of the first
@@ -1227,15 +1386,15 @@ func TestMultipleDatabaseRouterPartialRouter(t *testing.T) {
 func TestMultipleDatabaseRouterAllowRelation(t *testing.T) {
 	dive := &mdbBook{Title: "Dive into Python"}
 	djangotest.AssertEqual(t, mdbRouter(t, mdbNoRelationRouter{}).AllowRelation(dive, dive, nil), false)
-	djangotest.AssertEqual(t, mdbRouter(t, mdbTestRouter{}, mdbNoRelationRouter{}).AllowRelation(dive, dive, nil), false)
+	djangotest.AssertEqual(t, mdbRouter(t, mdbWriteRouter{}, mdbNoRelationRouter{}).AllowRelation(dive, dive, nil), false)
 	var none *orm.ConnectionRouter
 	djangotest.AssertEqual(t, none.AllowRelation(dive, dive, nil), true)
 }
 
 // Ported from Django: tests/multiple_database/tests.py::RouterTestCase.test_database_routing
 //
-// An instance does not record the database it came from, so the editor is
-// read with the handle of its database. The related manager of the authors
+// Go: FK.Fetch knows no owner, so the editor is read with the handle of its
+// database. The related manager of the authors
 // runs on the database for a write of Book, where Django uses the database
 // of pro; TestRouter makes both "default".
 func TestMultipleDatabaseRouterDatabaseRouting(t *testing.T) {
@@ -1338,6 +1497,371 @@ func mdbAssertCount(t *testing.T, db *orm.DB, want int64) {
 	if n != want {
 		t.Errorf("%d books counted on %s, want %d", n, orm.Query[mdbBook](db).DB().Alias(), want)
 	}
+}
+
+// mdbStateDBs checks the database that each of objs records.
+func mdbStateDBs(t *testing.T, want string, objs ...any) {
+	t.Helper()
+	for _, obj := range objs {
+		s, _ := orm.State(obj)
+		if s.DB != want {
+			t.Errorf("%v is on database %q, want %q", obj, s.DB, want)
+		}
+	}
+}
+
+// Ported from Django: tests/multiple_database/tests.py::RouterTestCase.test_invalid_set_foreign_key_assignment
+//
+// Go: the message names AddSave, Go's bulk=False.
+func TestMultipleDatabaseRouterInvalidSetForeignKeyAssignment(t *testing.T) {
+	mdbEachDB(t, func(t *testing.T, db, other *orm.DB) {
+		routing := mdbRouting(t, db, other, mdbTestRouter{})
+		marty := create(t, routing.Using(orm.DefaultAlias), &mdbPerson{Name: "Marty Alchin"})
+		dive := create(t, routing.Using("other"), &mdbBook{Title: "Dive into Python", Published: orm.NewDate(2009, 5, 4)})
+		// Set a foreign key set with an object from a different database
+		msg := "<mdbBook: Dive into Python> instance isn't saved. Use AddSave or save the object first."
+		err := orm.RelatedSet[mdbBook](routing, marty, "edited").Set(context.Background(), []*mdbBook{dive})
+		assertErrorContains(t, err, msg)
+	})
+}
+
+// Ported from Django: tests/multiple_database/tests.py::RouterTestCase.test_foreign_key_cross_database_protection
+//
+// Foreign keys can cross databases if they two databases have a common
+// source
+//
+// Go: an unsaved object does not take the database of the object that a key
+// is set to, so the assertions on html5 and water are not ported.
+func TestMultipleDatabaseRouterForeignKeyCrossDatabaseProtection(t *testing.T) {
+	mdbEachDB(t, func(t *testing.T, db, other *orm.DB) {
+		ctx := context.Background()
+		routing := mdbRouting(t, db, other, mdbTestRouter{})
+		def, oth := routing.Using(orm.DefaultAlias), routing.Using("other")
+		// Create a book and author on the default database
+		pro := create(t, def, &mdbBook{Title: "Pro Django", Published: orm.NewDate(2008, 12, 16)})
+		marty := create(t, def, &mdbPerson{Name: "Marty Alchin"})
+		// Create a book and author on the other database
+		dive := create(t, oth, &mdbBook{Title: "Dive into Python", Published: orm.NewDate(2009, 5, 4)})
+		mark := create(t, oth, &mdbPerson{Name: "Mark Pilgrim"})
+
+		// Set a foreign key with an object from a different database
+		dive.Editor = fkOf(marty)
+		// Database assignments of original objects haven't changed...
+		mdbStateDBs(t, orm.DefaultAlias, marty, pro)
+		mdbStateDBs(t, "other", dive, mark)
+		// ... but they will when the affected object is saved.
+		if err := orm.Query[mdbBook](routing).Save(ctx, dive); err != nil {
+			t.Fatal(err)
+		}
+		mdbStateDBs(t, orm.DefaultAlias, dive)
+
+		// moveBack deletes the copy of dive that the source database now
+		// has and reads the original from other again: this isn't a real
+		// primary/replica database.
+		moveBack := func() *mdbBook {
+			t.Helper()
+			if _, err := orm.Query[mdbBook](def).Filter("title", "Dive into Python").Delete(ctx); err != nil {
+				t.Fatal(err)
+			}
+			got, err := orm.Query[mdbBook](oth).Get(ctx, "title", "Dive into Python")
+			if err != nil {
+				t.Fatal(err)
+			}
+			mdbStateDBs(t, "other", &got)
+			return &got
+		}
+		dive = moveBack()
+
+		edited := orm.RelatedSet[mdbBook](routing, marty, "edited")
+		// Set a foreign key set with an object from a different database
+		if err := edited.Set(ctx, []*mdbBook{pro, dive}, orm.Bulk(false)); err != nil {
+			t.Fatal(err)
+		}
+		// Assignment implies a save, so database assignments of original
+		// objects have changed...
+		mdbStateDBs(t, orm.DefaultAlias, marty, pro, dive)
+		mdbStateDBs(t, "other", mark)
+		dive = moveBack()
+
+		// Add to a foreign key set with an object from a different database
+		if err := edited.AddSave(ctx, dive); err != nil {
+			t.Fatal(err)
+		}
+		// Add implies a save, so database assignments of original objects
+		// have changed...
+		mdbStateDBs(t, orm.DefaultAlias, marty, pro, dive)
+		mdbStateDBs(t, "other", mark)
+		dive = moveBack()
+
+		chris := &mdbPerson{Name: "Chris Mills"}
+		// initially, no db assigned
+		mdbStateDBs(t, "", chris)
+		if err := orm.Query[mdbPerson](routing).Save(ctx, chris); err != nil {
+			t.Fatal(err)
+		}
+		dive.Editor = fkOf(chris)
+		mdbStateDBs(t, "other", dive, mark)
+		mdbStateDBs(t, orm.DefaultAlias, chris)
+
+		// For the remainder of this test, create a copy of 'mark' in the
+		// 'default' database to prevent integrity errors on backends that
+		// don't defer constraints checks until the end of the transaction
+		if err := orm.Query[mdbPerson](def).Save(ctx, mark); err != nil {
+			t.Fatal(err)
+		}
+		// This moved 'mark' in the 'default' database, move it back in 'other'
+		if err := orm.Query[mdbPerson](oth).Save(ctx, mark); err != nil {
+			t.Fatal(err)
+		}
+		mdbStateDBs(t, "other", mark)
+
+		// If you create an object through a FK relation, it will be
+		// written to the write database, even if the original object
+		// was on the read database
+		markEdited := orm.RelatedSet[mdbBook](routing, mark, "edited")
+		cheesecake := &mdbBook{Title: "Dive into Cheesecake", Published: orm.NewDate(2010, 3, 15)}
+		if err := markEdited.Create(ctx, cheesecake); err != nil {
+			t.Fatal(err)
+		}
+		mdbStateDBs(t, orm.DefaultAlias, cheesecake)
+
+		// Same goes for get_or_create, regardless of whether getting or
+		// creating
+		for _, title := range []string{"Dive into Cheesecake", "Dive into Puddles"} {
+			got, _, err := markEdited.GetOrCreate(ctx, nil, "title", title, "published", orm.NewDate(2010, 3, 15))
+			if err != nil {
+				t.Fatal(err)
+			}
+			mdbStateDBs(t, orm.DefaultAlias, &got)
+		}
+	})
+}
+
+// Ported from Django: tests/multiple_database/tests.py::RouterTestCase.test_m2m_cross_database_protection
+//
+// M2M relations can cross databases if the database share a source.
+func TestMultipleDatabaseRouterM2MCrossDatabaseProtection(t *testing.T) {
+	mdbEachDB(t, func(t *testing.T, db, other *orm.DB) {
+		ctx := context.Background()
+		routing := mdbRouting(t, db, other, mdbTestRouter{})
+		def, oth := routing.Using(orm.DefaultAlias), routing.Using("other")
+		book, _ := db.Registry().ModelOf(&mdbBook{})
+		authors, _ := book.ManyToManyField("authors")
+		links := func(db *orm.DB) int64 {
+			t.Helper()
+			n, err := orm.QueryModel(db, authors.Rel.Through).Count(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return n
+		}
+		clearLinks := func() {
+			t.Helper()
+			if _, err := def.SQL().ExecContext(ctx, "DELETE FROM "+authors.Rel.Through.Table()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		saveAll := func(db *orm.DB, objs ...any) {
+			t.Helper()
+			for _, obj := range objs {
+				var err error
+				switch o := obj.(type) {
+				case *mdbBook:
+					err = orm.Query[mdbBook](db).Save(ctx, o)
+				case *mdbPerson:
+					err = orm.Query[mdbPerson](db).Save(ctx, o)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		// Create a book and author on the other database
+		pro := create(t, oth, &mdbBook{ID: 1, Title: "Pro Django", Published: orm.NewDate(2008, 12, 16)})
+		marty := create(t, oth, &mdbPerson{ID: 1, Name: "Marty Alchin"})
+		// Create a book and author on the default database
+		dive := create(t, def, &mdbBook{ID: 2, Title: "Dive into Python", Published: orm.NewDate(2009, 5, 4)})
+		mark := create(t, def, &mdbPerson{ID: 2, Name: "Mark Pilgrim"})
+		// Now save back onto the usual database.
+		// This simulates primary/replica - the objects exist on both database,
+		// but the _state.db is as it is for all other tests.
+		saveAll(def, pro, marty)
+		saveAll(oth, dive, mark)
+		// We have 2 of both types of object on both databases
+		mdbAssertCounts(t, def, 2, 2, 0)
+		mdbAssertCounts(t, oth, 2, 2, 0)
+
+		assertState := func(wantDefault, wantOther int64) {
+			t.Helper()
+			// Database assignments don't change
+			mdbStateDBs(t, orm.DefaultAlias, marty, pro)
+			mdbStateDBs(t, "other", dive, mark)
+			// All m2m relations should be saved on the default database
+			djangotest.AssertEqual(t, links(def), wantDefault)
+			djangotest.AssertEqual(t, links(oth), wantOther)
+		}
+
+		// Set a m2m set with an object from a different database
+		if err := orm.Many[mdbBook](routing, marty, "mdbbook_set").Set(ctx, []*mdbBook{pro, dive}); err != nil {
+			t.Fatal(err)
+		}
+		assertState(2, 0)
+		// Reset relations
+		clearLinks()
+
+		// Add to an m2m with an object from a different database
+		if err := orm.Many[mdbBook](routing, marty, "mdbbook_set").Add(ctx, dive); err != nil {
+			t.Fatal(err)
+		}
+		assertState(1, 0)
+		// Reset relations
+		clearLinks()
+
+		diveAuthors := orm.Many[mdbPerson](routing, dive, "authors")
+		// Set a reverse m2m with an object from a different database
+		if err := diveAuthors.Set(ctx, []*mdbPerson{mark, marty}); err != nil {
+			t.Fatal(err)
+		}
+		assertState(2, 0)
+		// Reset relations
+		clearLinks()
+		djangotest.AssertEqual(t, links(def), int64(0))
+		djangotest.AssertEqual(t, links(oth), int64(0))
+
+		// Add to a reverse m2m with an object from a different database
+		if err := diveAuthors.Add(ctx, marty); err != nil {
+			t.Fatal(err)
+		}
+		assertState(1, 0)
+
+		// If you create an object through a M2M relation, it will be
+		// written to the write database, even if the original object
+		// was on the read database
+		alice := &mdbPerson{ID: 3, Name: "Alice"}
+		if err := diveAuthors.Create(ctx, alice); err != nil {
+			t.Fatal(err)
+		}
+		mdbStateDBs(t, orm.DefaultAlias, alice)
+
+		// Same goes for get_or_create, regardless of whether getting or
+		// creating
+		got, _, err := diveAuthors.GetOrCreate(ctx, nil, "name", "Alice")
+		if err != nil {
+			t.Fatal(err)
+		}
+		mdbStateDBs(t, orm.DefaultAlias, &got)
+		got, _, err = diveAuthors.GetOrCreate(ctx, orm.Defaults{"id": int64(4)}, "name", "Bob")
+		if err != nil {
+			t.Fatal(err)
+		}
+		mdbStateDBs(t, orm.DefaultAlias, &got)
+	})
+}
+
+// Ported from Django: tests/multiple_database/tests.py::RouterTestCase.test_o2o_cross_database_protection
+//
+// Operations that involve sharing FK objects across databases raise an
+// error
+//
+// Go: bob.userprofile = alice_profile is the forward key of the profile set
+// to bob, which saves nothing, as Django's assignment.
+func TestMultipleDatabaseRouterO2OCrossDatabaseProtection(t *testing.T) {
+	mdbEachDB(t, func(t *testing.T, db, other *orm.DB) {
+		ctx := context.Background()
+		routing := mdbRouting(t, db, other, mdbTestRouter{})
+		// Create a user and profile on the default database
+		alice := create(t, routing.Using(orm.DefaultAlias), &mdbUser{Username: "alice"})
+		// Create a user and profile on the other database
+		bob := create(t, routing.Using("other"), &mdbUser{Username: "bob"})
+
+		// Set a one-to-one relation with an object from a different database
+		aliceProfile := create(t, routing, &mdbUserProfile{User: o2oOf(alice), Flavor: "chocolate"})
+		aliceProfile.User = o2oOf(bob)
+
+		// Database assignments of original objects haven't changed...
+		mdbStateDBs(t, orm.DefaultAlias, alice, aliceProfile)
+		mdbStateDBs(t, "other", bob)
+		// ... but they will when the affected object is saved.
+		if err := orm.Query[mdbUser](routing).Save(ctx, bob); err != nil {
+			t.Fatal(err)
+		}
+		mdbStateDBs(t, orm.DefaultAlias, bob)
+	})
+}
+
+// Ported from Django: tests/multiple_database/tests.py::RouterTestCase.test_generic_key_cross_database_protection
+//
+// Generic Key operations can span databases if they share a source.
+//
+// Go: an unsaved review does not take the database of the object it is set
+// to, so the assertions on review3 are not ported.
+func TestMultipleDatabaseRouterGenericKeyCrossDatabaseProtection(t *testing.T) {
+	mdbEachDB(t, func(t *testing.T, db, other *orm.DB) {
+		ctx := context.Background()
+		routing := mdbRouting(t, db, other, mdbTestRouter{})
+		def, oth := routing.Using(orm.DefaultAlias), routing.Using("other")
+		saveDive := func(dive *mdbBook) {
+			t.Helper()
+			if err := orm.Query[mdbBook](routing).Save(ctx, dive); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// moveBack deletes the copy of dive that the source database has
+		// and reads the original from other again: this isn't a real
+		// primary/replica database.
+		moveBack := func() *mdbBook {
+			t.Helper()
+			if _, err := orm.Query[mdbBook](def).Filter("title", "Dive into Python").Delete(ctx); err != nil {
+				t.Fatal(err)
+			}
+			got, err := orm.Query[mdbBook](oth).Get(ctx, "title", "Dive into Python")
+			if err != nil {
+				t.Fatal(err)
+			}
+			return &got
+		}
+		// Create a book and author on the default database
+		pro := create(t, def, &mdbBook{Title: "Pro Django", Published: orm.NewDate(2008, 12, 16)})
+		review1 := mdbReviewOf(t, def, "Python Monthly", pro)
+		// Create a book and author on the other database
+		dive := create(t, oth, &mdbBook{Title: "Dive into Python", Published: orm.NewDate(2009, 5, 4)})
+		review2 := mdbReviewOf(t, oth, "Python Weekly", dive)
+
+		// Set a generic foreign key with an object from a different database
+		if err := contenttypes.SetObject(ctx, def, review1, "content_object", dive); err != nil {
+			t.Fatal(err)
+		}
+		// Database assignments of original objects haven't changed...
+		mdbStateDBs(t, orm.DefaultAlias, pro, review1)
+		mdbStateDBs(t, "other", dive, review2)
+		// ... but they will when the affected object is saved.
+		saveDive(dive)
+		mdbStateDBs(t, orm.DefaultAlias, review1, dive)
+		dive = moveBack()
+		mdbStateDBs(t, "other", dive)
+
+		// Add to a generic foreign key set with an object from a different
+		// database
+		if err := orm.GenericSet[mdbReview](routing, dive, "reviews").Add(ctx, review1); err != nil {
+			t.Fatal(err)
+		}
+		// Database assignments of original objects haven't changed...
+		mdbStateDBs(t, orm.DefaultAlias, pro, review1)
+		mdbStateDBs(t, "other", dive, review2)
+		// ... but they will when the affected object is saved.
+		saveDive(dive)
+		mdbStateDBs(t, orm.DefaultAlias, dive)
+		dive = moveBack()
+
+		// If you create an object through a M2M relation, it will be
+		// written to the write database, even if the original object
+		// was on the read database
+		nyt := &mdbReview{Source: "New York Times"}
+		if err := orm.GenericSet[mdbReview](routing, dive, "reviews").Create(ctx, nyt); err != nil {
+			t.Fatal(err)
+		}
+		mdbStateDBs(t, orm.DefaultAlias, nyt)
+	})
 }
 
 // No Django test exists: a router that names a database the handle does
@@ -1627,8 +2151,8 @@ func TestMultipleDatabaseRelationAssignmentReverseOneToOne(t *testing.T) {
 }
 
 // No Django test exists: a many-to-many manager asks the routers with the
-// added object first and refuses the relation, naming the object, before it
-// writes a link.
+// added object first and refuses the relation, naming the object and the
+// databases, before it writes a link.
 func TestMultipleDatabaseRelationAssignmentM2M(t *testing.T) {
 	mdbEachDB(t, func(t *testing.T, db, other *orm.DB) {
 		ctx := context.Background()
@@ -1636,10 +2160,9 @@ func TestMultipleDatabaseRelationAssignmentM2M(t *testing.T) {
 		marty := create(t, db, &mdbPerson{Name: "Marty Alchin"})
 		routing := mdbRouting(t, db, other, mdbNoRelationRouter{})
 		authors := orm.Many[mdbPerson](routing, book, "authors")
-		err := authors.Add(ctx, marty)
-		assertErrorContains(t, err, `Cannot add "<mdbPerson: `)
-		assertErrorContains(t, err, mdbRouterPreventsMsg)
-		assertErrorContains(t, authors.Set(ctx, []*mdbPerson{marty}), mdbRouterPreventsMsg)
+		msg := `Cannot add "<mdbPerson: Marty Alchin>": instance is on database "default", value is on database "default"`
+		assertErrorContains(t, authors.Add(ctx, marty), msg)
+		assertErrorContains(t, authors.Set(ctx, []*mdbPerson{marty}), msg)
 		mdbAssertCounts(t, db, 1, 1, 0)
 	})
 }

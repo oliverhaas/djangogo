@@ -221,6 +221,35 @@ func TestBasicSavePrimaryWithDefault(t *testing.T) {
 	})
 }
 
+// basPrimaryKeyWithDefaultState is basPrimaryKeyWithDefault with
+// orm.RelCache, so that it records whether it is saved.
+type basPrimaryKeyWithDefaultState struct {
+	orm.RelCache
+	UUID orm.UUID `orm:"pk;default=uuid4"`
+}
+
+// No Django test exists: Save of a new object whose key has a default skips
+// the UPDATE attempt also when the key is set, as Django's save checks
+// _state.adding, and Save of a saved object runs the UPDATE.
+func TestBasicSaveSetPrimaryWithDefault(t *testing.T) {
+	models := []any{djangotest.App("basic", &basPrimaryKeyWithDefaultState{})}
+	djangotest.EachDB(t, models, func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		obj := &basPrimaryKeyWithDefaultState{UUID: orm.NewUUID()}
+		djangotest.AssertNumQueries(t, db, 1, func() {
+			if err := orm.Query[basPrimaryKeyWithDefaultState](db).Save(ctx, obj); err != nil {
+				t.Fatalf("Save: %v", err)
+			}
+		})
+		djangotest.AssertNumQueries(t, db, 1, func() {
+			if err := orm.Query[basPrimaryKeyWithDefaultState](db).Save(ctx, obj); err != nil {
+				t.Fatalf("Save: %v", err)
+			}
+		})
+		djangotest.AssertEqual(t, mustCount(t, orm.Query[basPrimaryKeyWithDefaultState](db)), int64(1))
+	})
+}
+
 // Ported from Django: tests/basic/tests.py::ModelInstanceCreationTests.test_save_primary_with_default_force_update
 func TestBasicSavePrimaryWithDefaultForceUpdate(t *testing.T) {
 	models := []any{djangotest.App("basic", &basPrimaryKeyWithDefault{})}

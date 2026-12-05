@@ -68,6 +68,7 @@ func SaveRaw(ctx context.Context, db *DB, obj any) error {
 		}
 	}
 	setDeferred(m, v, nil)
+	setSaved(m, v, db.Alias())
 	return fireModelSignal(context.WithValue(ctx, createdKey{}, !updated), m.goType, postSave, []reflect.Value{v})
 }
 

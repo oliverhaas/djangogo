@@ -2651,6 +2651,14 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `views.ProcessTemplateResponse` (`process_template_response`) can change
   its templates and context before it renders. The generic views answer
   with one.
+- `orm.State`, Django's `_state`: an object of a model that embeds
+  `orm.RelCache` records the database it came from or was saved to, and
+  whether it is saved. Relations across databases are now refused as in
+  Django: related managers reject an object of another database ("instance
+  isn't saved", "instance is on database ..."), and `Save` rejects a key set
+  to an object that the routers do not allow. Routers read the database of
+  the instance hint, and `Save` of a new object whose key has a default
+  inserts without trying an UPDATE first.
 
 ### Changed
 

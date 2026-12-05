@@ -259,7 +259,10 @@ func (r *relPlan) loaded() []*Field {
 // model's own fields, the fields of each select_related target, the
 // annotations, and any hidden ordering columns.
 type rowPlan struct {
-	dialect             Dialect
+	dialect Dialect
+	// alias is the alias of the database of the rows, which each object
+	// records as its state.
+	alias               string
 	model               *Model
 	prefetchParentField *Field
 	// fields are the fields of the model to load, nil for all of them, and
@@ -322,6 +325,7 @@ func (p *rowPlan) scanWithParent(rows *sql.Rows) (reflect.Value, any, []any, err
 	if p.deferred != nil {
 		setDeferred(p.model, elem, p.deferred)
 	}
+	setSaved(p.model, elem, p.alias)
 	for i, t := range p.annotTypes {
 		v, err := convertValue(annots[i], t)
 		if err != nil {
@@ -397,6 +401,7 @@ func (p *rowPlan) attach(elem reflect.Value, holders [][]any) error {
 		if r.deferred != nil {
 			setDeferred(target, obj.Elem(), r.deferred)
 		}
+		setSaved(target, obj.Elem(), p.alias)
 		if r.filtered != nil {
 			// The owner holds the object under the name of the filtered
 			// relation.

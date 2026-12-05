@@ -578,15 +578,19 @@ func (m *RelatedManager[Child]) owner() any {
 
 // allowRelation asks the routers of the database whether each of objs can
 // hold the owner, as Django's assignment of the foreign key of an object
-// asks router.allow_relation with the owner first.
+// asks router.allow_relation with the owner first. As that assignment, it
+// first gives an unsaved object and an unsaved owner the database of a
+// write next to the other.
 func (m *RelatedManager[Child]) allowRelation(objs []*Child) error {
 	router := m.db.Router()
-	if len(router.Routers()) == 0 {
-		return nil
-	}
 	owner := m.owner()
 	for _, obj := range objs {
-		if obj != nil && !router.AllowRelation(owner, obj, nil) {
+		if obj == nil {
+			continue
+		}
+		assignStateDB(m.rev.Source, obj, router.DBForWrite(m.rev.Source, Hints{"instance": owner}))
+		assignStateDB(m.ownerModel, owner, router.DBForWrite(m.ownerModel, Hints{"instance": obj}))
+		if !router.AllowRelation(owner, obj, nil) {
 			return fmt.Errorf("orm: Cannot assign \"<%s: %s>\": the current database router prevents this relation.", m.ownerModel.Name(), Label(m.ownerModel, owner)) //nolint:revive,staticcheck // The texts are Django's messages.
 		}
 	}
@@ -653,8 +657,9 @@ func (m *RelatedManager[Child]) ownerArgs(args []any) []any {
 
 // Add associates saved Child objects with the owner in a single UPDATE, like
 // Django's RelatedManager.add(bulk=True). Passing an unsaved object (zero
-// primary key) returns an error; use AddSave or save the object first. So
-// does an object that the routers do not allow to hold the owner.
+// primary key, or one that records that it is not saved or is in another
+// database, see State) returns an error; use AddSave or save the object
+// first. So does an object that the routers do not allow to hold the owner.
 func (m *RelatedManager[Child]) Add(ctx context.Context, objs ...*Child) error {
 	if err := m.writeErr(); err != nil {
 		return err
@@ -667,6 +672,9 @@ func (m *RelatedManager[Child]) Add(ctx context.Context, objs ...*Child) error {
 	}
 	pks, err := collectSavedPKs(m.rev.Source, objs)
 	if err != nil {
+		return err
+	}
+	if err := checkAddSaved(m.rev.Source, objs, m.db.Alias()); err != nil {
 		return err
 	}
 	base := &QuerySet[Child]{q: managerQuery(m.db, m.rev.Source, m.rev.Source.BaseManager())}
@@ -911,12 +919,27 @@ func collectSavedPKs[Child any](model *Model, objs []*Child) ([]any, error) {
 			return nil, err
 		}
 		if zero {
-			return nil, fmt.Errorf(
-				"orm: %s instance isn't saved: use AddSave or save the object first",
-				model.Name(),
-			)
+			return nil, unsavedAddError(model, obj)
 		}
 		pks[i] = pk
 	}
 	return pks, nil
+}
+
+// unsavedAddError is Django's error of add(bulk=True) for obj, an instance of
+// model that is not saved; AddSave is Go's bulk=False.
+func unsavedAddError(model *Model, obj any) error {
+	return fmt.Errorf("orm: <%s: %s> instance isn't saved. Use AddSave or save the object first.", model.Name(), Label(model, obj)) //nolint:revive,staticcheck // Django's message
+}
+
+// checkAddSaved returns the error of add(bulk=True) for the first of objs
+// that records that it is not saved or that it is in another database than
+// db, as Django's add checks _state.adding and _state.db.
+func checkAddSaved[Child any](model *Model, objs []*Child, db string) error {
+	for _, obj := range objs {
+		if s, ok := State(obj); ok && (s.Adding || s.DB != db) {
+			return unsavedAddError(model, obj)
+		}
+	}
+	return nil
 }

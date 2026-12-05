@@ -1065,7 +1065,7 @@ func (c *deleteCollector) fetchReflectByColumn(ctx context.Context, m *Model, co
 	}
 	d := c.db.dialect
 	bs := c.batchSize()
-	plan := &rowPlan{model: m, ncols: len(m.fields)}
+	plan := &rowPlan{alias: c.db.Alias(), model: m, ncols: len(m.fields)}
 	var out []reflect.Value
 	for start := 0; start < len(values); start += bs {
 		chunk := values[start:min(start+bs, len(values))]

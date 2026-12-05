@@ -207,10 +207,11 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
   (`*int64`) for a nullable column: a plain field reads NULL as its zero value.
   A declared `default=` replaces an explicit Go zero value, where Django keeps
   the explicit value. A Go field name that ends in digits snake-cases without an
-  underscore (`Parent1` becomes `parent1`). An object does not record
-  whether it came from the database: `Save` of an object with a non-zero
-  primary key runs an UPDATE first, also when the key has a default, where
-  Django inserts a new instance whose key has a default without the UPDATE.
+  underscore (`Parent1` becomes `parent1`). Only a model that embeds
+  `orm.RelCache` records the state of an object (`orm.State`, Django's
+  `_state`). `Save` of an object of another model with a non-zero primary key
+  runs an UPDATE first, also when the key has a default, where Django inserts
+  a new instance whose key has a default without the UPDATE.
   `Create` or `orm.ForceInsert()` skips the UPDATE. A custom field type
   (`orm.CustomValue`, Django's field subclass) uses the column of the base
   field that its `type=` tag names, or the type of the tag `db_type=`. One
@@ -261,8 +262,10 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
   `Application.Database` returns handles that do not, the Go form of
   `using()`. A related manager asks the routers once, for a write of the
   model of its instance, where Django asks them per query and falls back
-  to the database of the instance. An instance does not record the
-  database it came from, so nothing refuses a relation across databases.
+  to the database of the instance. Without routers, a relation between
+  objects of two databases is refused when both record their database
+  (`orm.RelCache`). A key set with `SetObject` is checked when the object is
+  saved, where Django checks the assignment.
 - **Querying:** the SQL of a constraint or an index reads a datetime in UTC
   in the date and time transforms (`__year`, `__date`, `__hour` and the
   others), `Extract` and `Trunc`, where Django uses the current time zone.

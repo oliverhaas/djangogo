@@ -608,9 +608,20 @@ func TestFilterWithParentFK(t *testing.T) {
 	})
 }
 
-// No Go counterpart: tests/model_inheritance_regress/tests.py::ModelInheritanceTest.test_ptr_accessor_assigns_state
-// reads the _state of the parent that place_ptr returns. The parent of a Go
-// child is its embedded struct, which has no state of its own.
+// Ported from Django: tests/model_inheritance_regress/tests.py::ModelInheritanceTest.test_ptr_accessor_assigns_state
+//
+// Go: place_ptr is the embedded Place, which holds the state of the child.
+func TestPtrAccessorAssignsState(t *testing.T) {
+	djangotest.EachDB(t, regressModels(), func(t *testing.T, db *orm.DB) {
+		r := mustCreate(t, db, &Restaurant{})
+		state, ok := orm.State(&r.Place)
+		if !ok {
+			t.Fatal("Place records no state")
+		}
+		djangotest.AssertEqual(t, state.Adding, false)
+		djangotest.AssertEqual(t, state.DB, orm.DefaultAlias)
+	})
+}
 
 // Ported from Django: tests/model_inheritance_regress/tests.py::ModelInheritanceTest.test_related_filtering_query_efficiency_ticket_15844
 func TestRelatedFilteringQueryEfficiencyTicket15844(t *testing.T) {

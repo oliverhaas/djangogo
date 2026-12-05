@@ -17,6 +17,7 @@ import (
 // Restaurant is a plain model; in Django it inherits the abstract Place.
 
 type bcCountry struct {
+	orm.RelCache
 	ID           int64
 	Name         string `orm:"max_length=255"`
 	IsoTwoLetter string `orm:"max_length=2"`
@@ -66,6 +67,7 @@ type bcRestaurant struct {
 type bcPizzeria struct{ bcRestaurant }
 
 type bcState struct {
+	orm.RelCache
 	TwoLetterCode string `orm:"pk;max_length=2"`
 }
 
@@ -555,11 +557,46 @@ func TestBulkCreateInvalidBatchSize(t *testing.T) {
 // Go: SQLite and PostgreSQL accept 0 as an automatic primary key
 // (allows_auto_pk_0), so Django runs the test on MySQL only.
 
-// No Go counterpart: tests/bulk_create/tests.py::BulkCreateTests.test_set_state
-// No Go counterpart: tests/bulk_create/tests.py::BulkCreateTests.test_set_state_with_pk_specified
-//
-// Go: an object carries no _state, so there is no adding flag or database
-// alias that BulkCreate and Save could set.
+// Ported from Django: tests/bulk_create/tests.py::BulkCreateTests.test_set_state
+func TestBulkCreateSetState(t *testing.T) {
+	djangotest.EachDB(t, bcModels(), func(t *testing.T, db *orm.DB) {
+		countryNL := &bcCountry{Name: "Netherlands", IsoTwoLetter: "NL"}
+		countryBE := &bcCountry{Name: "Belgium", IsoTwoLetter: "BE"}
+		bcCreate(t, db, []*bcCountry{countryNL})
+		if err := orm.Query[bcCountry](db).Save(context.Background(), countryBE); err != nil {
+			t.Fatal(err)
+		}
+		// Objects save via bulk_create() and save() should have equal state.
+		bcAssertSameState(t, countryNL, countryBE)
+	})
+}
+
+// Ported from Django: tests/bulk_create/tests.py::BulkCreateTests.test_set_state_with_pk_specified
+func TestBulkCreateSetStateWithPKSpecified(t *testing.T) {
+	djangotest.EachDB(t, bcModels(), func(t *testing.T, db *orm.DB) {
+		stateCA := &bcState{TwoLetterCode: "CA"}
+		stateNY := &bcState{TwoLetterCode: "NY"}
+		bcCreate(t, db, []*bcState{stateCA})
+		if err := orm.Query[bcState](db).Save(context.Background(), stateNY); err != nil {
+			t.Fatal(err)
+		}
+		// Objects save via bulk_create() and save() should have equal state.
+		bcAssertSameState(t, stateCA, stateNY)
+	})
+}
+
+// bcAssertSameState checks that a and b record the same state, and that
+// they record one.
+func bcAssertSameState(t *testing.T, a, b any) {
+	t.Helper()
+	sa, ok := orm.State(a)
+	if !ok {
+		t.Fatalf("%T records no state", a)
+	}
+	sb, _ := orm.State(b)
+	djangotest.AssertEqual(t, sa.Adding, sb.Adding)
+	djangotest.AssertEqual(t, sa.DB, sb.DB)
+}
 
 // No Go counterpart: tests/bulk_create/tests.py::BulkCreateTests.test_ignore_conflicts_value_error
 // No Go counterpart: tests/bulk_create/tests.py::BulkCreateTests.test_update_conflicts_unsupported

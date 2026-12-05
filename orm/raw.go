@@ -332,6 +332,7 @@ func (r *RawQuerySet[T]) fetch(ctx context.Context, each func(row reflect.Value,
 				return fmt.Errorf("orm: raw query %s: column %s: %w", m.Name(), columns[i], err)
 			}
 		}
+		setSaved(m, elem, r.db.Alias())
 		each(elem, extra)
 	}
 	if err := rows.Err(); err != nil {

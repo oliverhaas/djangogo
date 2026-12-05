@@ -74,7 +74,8 @@ func (r *ConnectionRouter) Routers() []any {
 }
 
 // DBForRead returns the alias of the database to read rows of m from: the
-// first alias a ReadRouter picks, or DefaultAlias.
+// first alias a ReadRouter picks, or the database that the instance of the
+// hint "instance" records (see State), or DefaultAlias.
 func (r *ConnectionRouter) DBForRead(m *Model, hints Hints) string {
 	for _, router := range r.Routers() {
 		if rr, ok := router.(ReadRouter); ok {
@@ -83,11 +84,21 @@ func (r *ConnectionRouter) DBForRead(m *Model, hints Hints) string {
 			}
 		}
 	}
+	return hintDB(hints)
+}
+
+// hintDB returns the database that the instance of the hint "instance"
+// records, or DefaultAlias, the fallback of Django's routers.
+func hintDB(hints Hints) string {
+	if db := instanceDB(hints["instance"]); db != "" {
+		return db
+	}
 	return DefaultAlias
 }
 
 // DBForWrite returns the alias of the database to write rows of m to: the
-// first alias a WriteRouter picks, or DefaultAlias.
+// first alias a WriteRouter picks, or the database that the instance of the
+// hint "instance" records (see State), or DefaultAlias.
 func (r *ConnectionRouter) DBForWrite(m *Model, hints Hints) string {
 	for _, router := range r.Routers() {
 		if wr, ok := router.(WriteRouter); ok {
@@ -96,13 +107,14 @@ func (r *ConnectionRouter) DBForWrite(m *Model, hints Hints) string {
 			}
 		}
 	}
-	return DefaultAlias
+	return hintDB(hints)
 }
 
 // AllowRelation reports whether obj1 and obj2 can be related: the answer of
-// the first RelationRouter with an opinion, or true. Django falls back to
-// whether both objects came from the same database. A Go instance does not
-// record the database it came from, so the fallback allows the relation.
+// the first RelationRouter with an opinion, or whether both objects record
+// the same database (see State), as in Django. An object that records no
+// database, such as an instance of a model without RelCache, can be
+// related to any other.
 func (r *ConnectionRouter) AllowRelation(obj1, obj2 any, hints Hints) bool {
 	for _, router := range r.Routers() {
 		if rr, ok := router.(RelationRouter); ok {
@@ -111,7 +123,8 @@ func (r *ConnectionRouter) AllowRelation(obj1, obj2 any, hints Hints) bool {
 			}
 		}
 	}
-	return true
+	db1, db2 := instanceDB(obj1), instanceDB(obj2)
+	return db1 == "" || db2 == "" || db1 == db2
 }
 
 // AllowMigrate reports whether a migration operation of app runs on the

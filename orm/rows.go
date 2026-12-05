@@ -155,7 +155,7 @@ func labeledRows(ctx context.Context, q *query, key *Field, where Cond, keys []a
 	}
 	defer func() { _ = rows.Close() }()
 
-	plan := &rowPlan{model: m, ncols: len(m.fields)}
+	plan := &rowPlan{alias: db.Alias(), model: m, ncols: len(m.fields)}
 	var objs []reflect.Value
 	for rows.Next() {
 		elem, _, err := plan.scan(rows)
@@ -222,7 +222,7 @@ func GetByPK(ctx context.Context, db *DB, m *Model, pk any) (any, error) {
 		}
 		return nil, fmt.Errorf("%s: %w", m.Name(), ErrDoesNotExist)
 	}
-	plan := &rowPlan{model: m, ncols: len(m.fields)}
+	plan := &rowPlan{alias: db.Alias(), model: m, ncols: len(m.fields)}
 	elem, _, err := plan.scan(rows)
 	if err != nil {
 		return nil, fmt.Errorf("orm: get %s: %w", m.Name(), err)

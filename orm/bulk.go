@@ -215,7 +215,7 @@ func (qs *QuerySet[T]) BulkCreate(ctx context.Context, objs []*T, opts ...BulkOp
 			return fmt.Errorf("orm: bulk create %s: object %d is nil", m.Name(), i)
 		}
 		v := reflect.ValueOf(obj).Elem()
-		if err := syncLoadedRelations(db.Registry(), m, v, "bulk_create"); err != nil {
+		if err := syncLoadedRelations(db, m, v, "bulk_create"); err != nil {
 			return err
 		}
 		if err := checkInsertDeferred(m, v); err != nil {
@@ -280,9 +280,17 @@ func (qs *QuerySet[T]) BulkCreate(ctx context.Context, objs []*T, opts ...BulkOp
 	// One statement is atomic by itself. Inside a transaction a failure marks
 	// it for rollback, as with Django's atomic(savepoint=False).
 	if db.txState(ctx) == nil && len(batches) == 1 && m.ConcreteModel().orderField == nil {
-		return run(ctx)
+		err = run(ctx)
+	} else {
+		err = db.Atomic(ctx, run, WithoutSavepoint())
 	}
-	return db.Atomic(ctx, run, WithoutSavepoint())
+	if err != nil {
+		return err
+	}
+	for _, v := range rows {
+		setSaved(m, v, db.Alias())
+	}
+	return nil
 }
 
 // batchRows returns the number of rows per INSERT for rows of ncols columns:

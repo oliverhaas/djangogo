@@ -491,6 +491,9 @@ func (qs *QuerySet[T]) RefreshFromDB(ctx context.Context, obj *T, keys ...string
 	}
 	markLoaded(m, v, fields)
 	refreshCaches(m, v, keys)
+	if s, ok := State(&fresh); ok {
+		setSaved(m, v, s.DB)
+	}
 	return nil
 }
 

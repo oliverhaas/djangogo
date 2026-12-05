@@ -22,6 +22,9 @@ type TaggedItem struct {
 	ContentObject contenttypes.GenericForeignKey
 }
 
+// String returns the tag, as Django's TaggedItem.__str__ does.
+func (t TaggedItem) String() string { return t.Tag }
+
 // Meta orders the tags as Django's TaggedItem.Meta does.
 func (TaggedItem) Meta() orm.Meta {
 	return orm.Meta{Ordering: []string{"tag", "content_type__model"}}
@@ -563,7 +566,7 @@ func TestGenericAddRejectsUnsavedObjects(t *testing.T) {
 		d := genericSetUp(t, db)
 		t1 := newTag(t, db, d.quartz, "shiny")
 		err := tagsOf(db, d.bacon).Add(context.Background(), t1)
-		if err == nil || !strings.Contains(err.Error(), "TaggedItem instance isn't saved: use AddSave or save the object first") {
+		if err == nil || !strings.Contains(err.Error(), "<TaggedItem: shiny> instance isn't saved. Use AddSave or save the object first.") {
 			t.Fatalf("Add of an unsaved tag: %v", err)
 		}
 	})

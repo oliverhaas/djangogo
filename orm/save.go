@@ -138,7 +138,7 @@ func insertNew(ctx context.Context, db *DB, m *Model, v reflect.Value, x saveExt
 // runs PostSave and AfterSave with Created set.
 func insertFrom(ctx context.Context, db *DB, m *Model, v reflect.Value, from int, update bool, x saveExtras) error {
 	m.syncParentKeys(v)
-	if err := syncLoadedRelations(db.Registry(), m, v, "save"); err != nil {
+	if err := syncLoadedRelations(db, m, v, "save"); err != nil {
 		return err
 	}
 	if err := checkInsertDeferred(m, v); err != nil {
@@ -167,6 +167,7 @@ func insertFrom(ctx context.Context, db *DB, m *Model, v reflect.Value, from int
 	}
 	// The row holds every field of v now.
 	setDeferred(m, v, nil)
+	setSaved(m, v, db.Alias())
 	return runAfterSave(ctx, v, true)
 }
 
@@ -380,7 +381,7 @@ func saveObject(ctx context.Context, db *DB, m *Model, v reflect.Value, opts []S
 		return fmt.Errorf("orm: save %s: cannot force both insert and updating in model saving", m.Name())
 	}
 	pk := m.PrimaryKey()
-	if err := syncLoadedRelations(db.Registry(), m, v, "save"); err != nil {
+	if err := syncLoadedRelations(db, m, v, "save"); err != nil {
 		return err
 	}
 	if cfg.updateFieldsSet && len(cfg.updateFields) == 0 {
@@ -392,6 +393,13 @@ func saveObject(ctx context.Context, db *DB, m *Model, v reflect.Value, opts []S
 			return fmt.Errorf("orm: save %s: cannot force an update in save() with no primary key", m.Name())
 		}
 		cfg.forceInsert = true
+	}
+	// An instance that records that it is not saved skips the UPDATE when
+	// its key has a default, as Django's _save_table does.
+	if pk != nil && !cfg.forceUpdate && len(cfg.updateFields) == 0 && (pk.HasDefault || pk.DBDefault != nil) {
+		if s, ok := State(v.Addr().Interface()); ok && s.Adding {
+			cfg.forceInsert = true
+		}
 	}
 	exprs, err := assignedNodes(db, m, cfg.assigned, cfg.updateFields)
 	if err != nil {
@@ -474,6 +482,7 @@ func saveObject(ctx context.Context, db *DB, m *Model, v reflect.Value, opts []S
 		return insertFrom(ctx, db, m, v, i, false, saveExtras{exprs: exprs})
 	}
 	markLoaded(m, v, fields)
+	setSaved(m, v, db.Alias())
 	return runAfterSave(ctx, v, false)
 }
 
@@ -1129,8 +1138,46 @@ func (db *DB) rowExists(ctx context.Context, m *Model, part tablePart, v reflect
 // unsaved-related-object error. A relation with to_field= checks its loaded
 // object whatever its key, and takes the value of that field of the object. A private field that holds an unsaved object
 // is rejected too. operation names the operation in the error, e.g. "save".
-func syncLoadedRelations(reg *Registry, m *Model, v reflect.Value, operation string) error {
-	return syncRelationsOf(reg, m, v, operation, nil)
+func syncLoadedRelations(db *DB, m *Model, v reflect.Value, operation string) error {
+	if err := checkRelationDatabases(db, m, v); err != nil {
+		return err
+	}
+	return syncRelationsOf(db.Registry(), m, v, operation, nil)
+}
+
+// checkRelationDatabases asks the routers of db whether each object that a
+// forward relation of v holds can be related to v, the check of Django's
+// assignment of a related object. Without a router opinion the objects
+// must record the same database, unless one of them records none. Go
+// assigns a related object with SetObject, which knows no owner, so the
+// check runs when the owner is saved.
+func checkRelationDatabases(db *DB, m *Model, v reflect.Value) error {
+	owner := v.Addr().Interface()
+	if _, ok := State(owner); !ok && len(db.Router().Routers()) == 0 {
+		return nil
+	}
+	for _, f := range m.fields {
+		if f.Rel == nil || f.Rel.Target == nil {
+			continue
+		}
+		holder, ok := v.FieldByIndex(f.Index).Interface().(interface{ loadedObject() (any, bool) })
+		if !ok {
+			continue
+		}
+		obj, loaded := holder.loadedObject()
+		if !loaded || obj == nil || reflect.ValueOf(obj).IsNil() {
+			continue
+		}
+		// As Django's assignment, an unsaved owner takes the database of
+		// its write, here the one of this save, and an unsaved object the
+		// database of a write next to the owner.
+		assignStateDB(m, owner, db.Alias())
+		assignStateDB(f.Rel.Target, obj, db.Router().DBForWrite(f.Rel.Target, Hints{"instance": owner}))
+		if !db.Router().AllowRelation(obj, owner, nil) {
+			return fmt.Errorf("orm: Cannot assign \"<%s: %s>\": the current database router prevents this relation.", f.Rel.Target.Name(), Label(f.Rel.Target, obj)) //nolint:revive,staticcheck // Django's message
+		}
+	}
+	return nil
 }
 
 // syncRelationsOf checks the relation fields of v that only accepts as
