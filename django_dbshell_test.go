@@ -23,6 +23,21 @@ import (
 // Django's None environment is a nil map. test_mysql.py and test_oracle.py are
 // not ported, there are no such backends.
 
+// No Go counterpart: tests/dbshell/test_mysql.py::MySqlDbshellCommandTestCase.test_fails_with_keyerror_on_incomplete_config: MySQL is out of scope; djangogo has no MySQL backend.
+// No Go counterpart: tests/dbshell/test_mysql.py::MySqlDbshellCommandTestCase.test_basic_params_specified_in_settings: MySQL is out of scope; djangogo has no MySQL backend.
+// No Go counterpart: tests/dbshell/test_mysql.py::MySqlDbshellCommandTestCase.test_options_override_settings_proper_values: MySQL is out of scope; djangogo has no MySQL backend.
+// No Go counterpart: tests/dbshell/test_mysql.py::MySqlDbshellCommandTestCase.test_options_non_deprecated_keys_preferred: MySQL is out of scope; djangogo has no MySQL backend.
+// No Go counterpart: tests/dbshell/test_mysql.py::MySqlDbshellCommandTestCase.test_options_charset: MySQL is out of scope; djangogo has no MySQL backend.
+// No Go counterpart: tests/dbshell/test_mysql.py::MySqlDbshellCommandTestCase.test_can_connect_using_sockets: MySQL is out of scope; djangogo has no MySQL backend.
+// No Go counterpart: tests/dbshell/test_mysql.py::MySqlDbshellCommandTestCase.test_ssl_certificate_is_added: MySQL is out of scope; djangogo has no MySQL backend.
+// No Go counterpart: tests/dbshell/test_mysql.py::MySqlDbshellCommandTestCase.test_parameters: MySQL is out of scope; djangogo has no MySQL backend.
+// No Go counterpart: tests/dbshell/test_mysql.py::MySqlDbshellCommandTestCase.test_crash_password_does_not_leak: MySQL is out of scope; djangogo has no MySQL backend.
+// No Go counterpart: tests/dbshell/test_mysql.py::MySqlDbshellCommandTestCase.test_sigint_handler: MySQL is out of scope; djangogo has no MySQL backend.
+
+// No Go counterpart: tests/dbshell/test_oracle.py::OracleDbshellTests.test_without_rlwrap: Oracle is out of scope; djangogo has no Oracle backend.
+// No Go counterpart: tests/dbshell/test_oracle.py::OracleDbshellTests.test_with_rlwrap: Oracle is out of scope; djangogo has no Oracle backend.
+// No Go counterpart: tests/dbshell/test_oracle.py::OracleDbshellTests.test_parameters: Oracle is out of scope; djangogo has no Oracle backend.
+
 // pgDB returns a PostgreSQL database with the DSN dsn.
 func pgDB(dsn string) conf.Database {
 	return conf.Database{Driver: "postgres", DSN: dsn}

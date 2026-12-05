@@ -26,6 +26,12 @@ import (
 	"github.com/oliverhaas/djangogo/urls"
 )
 
+// No Go counterpart: tests/builtin_server/tests.py::WSGIFileWrapperTests.test_file_wrapper_uses_sendfile: the test drives wsgiref's ServerHandler and its wsgi.file_wrapper/sendfile; djangogo serves with net/http, whose ResponseWriter uses sendfile through io.ReaderFrom by itself, and FileResponse is tested in http.
+// No Go counterpart: tests/builtin_server/tests.py::WSGIFileWrapperTests.test_file_wrapper_no_sendfile: the test drives wsgiref's ServerHandler and its wsgi.file_wrapper/sendfile; djangogo serves with net/http, whose ResponseWriter uses sendfile through io.ReaderFrom by itself, and FileResponse is tested in http.
+// No Go counterpart: tests/builtin_server/tests.py::WSGIFileWrapperTests.test_file_response_closing: the test drives wsgiref's ServerHandler and its wsgi.file_wrapper/sendfile; djangogo serves with net/http, whose ResponseWriter uses sendfile through io.ReaderFrom by itself, and FileResponse is tested in http.
+// No Go counterpart: tests/builtin_server/tests.py::WSGIFileWrapperTests.test_file_response_call_request_finished: the test drives wsgiref's ServerHandler and its wsgi.file_wrapper/sendfile; djangogo serves with net/http, whose ResponseWriter uses sendfile through io.ReaderFrom by itself, and FileResponse is tested in http.
+// No Go counterpart: tests/builtin_server/tests.py::ServerHandlerChunksProperly.test_chunked_data: the test drives wsgiref's ServerHandler and its wsgi.file_wrapper/sendfile; djangogo serves with net/http, whose ResponseWriter uses sendfile through io.ReaderFrom by itself, and FileResponse is tested in http.
+
 // The tests in this file are ports of Django's tests/servers. Django starts
 // a LiveServerTestCase, a server thread for the test class, with the views of
 // tests/servers/views.py. djangotest has no live server, so the ports run
