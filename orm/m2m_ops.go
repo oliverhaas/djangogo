@@ -162,7 +162,7 @@ func (c *manyCore) addDirection(
 	}
 
 	if sendSignals {
-		if err := fireM2MChanged(ctx, c.declaringModel, c.field, M2MChangedEvent{
+		if err := fireM2MChanged(ctx, c.db, c.declaringModel, c.field, M2MChangedEvent{
 			Sender:   c.through,
 			Instance: c.ownerInstance,
 			Action:   M2MPreAdd,
@@ -185,7 +185,7 @@ func (c *manyCore) addDirection(
 	}
 
 	if sendSignals {
-		if err := fireM2MChanged(ctx, c.declaringModel, c.field, M2MChangedEvent{
+		if err := fireM2MChanged(ctx, c.db, c.declaringModel, c.field, M2MChangedEvent{
 			Sender:   c.through,
 			Instance: c.ownerInstance,
 			Action:   M2MPostAdd,
@@ -461,7 +461,7 @@ func (c *manyCore) removePKs(ctx context.Context, raw []any) error {
 		return err
 	}
 	err = c.db.Atomic(ctx, func(txCtx context.Context) error {
-		if err := fireM2MChanged(txCtx, c.declaringModel, c.field, M2MChangedEvent{
+		if err := fireM2MChanged(txCtx, c.db, c.declaringModel, c.field, M2MChangedEvent{
 			Sender:   c.through,
 			Instance: c.ownerInstance,
 			Action:   M2MPreRemove,
@@ -484,7 +484,7 @@ func (c *manyCore) removePKs(ctx context.Context, raw []any) error {
 				return err
 			}
 		}
-		return fireM2MChanged(txCtx, c.declaringModel, c.field, M2MChangedEvent{
+		return fireM2MChanged(txCtx, c.db, c.declaringModel, c.field, M2MChangedEvent{
 			Sender:   c.through,
 			Instance: c.ownerInstance,
 			Action:   M2MPostRemove,
@@ -584,7 +584,7 @@ func (c *manyCore) clear(ctx context.Context) error {
 		return err
 	}
 	err = c.db.Atomic(ctx, func(txCtx context.Context) error {
-		if err := fireM2MChanged(txCtx, c.declaringModel, c.field, M2MChangedEvent{
+		if err := fireM2MChanged(txCtx, c.db, c.declaringModel, c.field, M2MChangedEvent{
 			Sender:   c.through,
 			Instance: c.ownerInstance,
 			Action:   M2MPreClear,
@@ -604,7 +604,7 @@ func (c *manyCore) clear(ctx context.Context) error {
 					return err
 				}
 			}
-			return fireM2MChanged(txCtx, c.declaringModel, c.field, M2MChangedEvent{
+			return fireM2MChanged(txCtx, c.db, c.declaringModel, c.field, M2MChangedEvent{
 				Sender:   c.through,
 				Instance: c.ownerInstance,
 				Action:   M2MPostClear,
@@ -638,7 +638,7 @@ func (c *manyCore) clear(ctx context.Context) error {
 		if _, err := c.db.conn(txCtx).ExecContext(txCtx, w.String(), w.args...); err != nil {
 			return fmt.Errorf("orm: M2M clear %s: %w", c.through.Table(), err)
 		}
-		return fireM2MChanged(txCtx, c.declaringModel, c.field, M2MChangedEvent{
+		return fireM2MChanged(txCtx, c.db, c.declaringModel, c.field, M2MChangedEvent{
 			Sender:   c.through,
 			Instance: c.ownerInstance,
 			Action:   M2MPostClear,

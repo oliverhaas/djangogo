@@ -23,8 +23,6 @@ import (
 // No Go counterpart: tests/multiple_database/tests.py::QueryTestCase.test_o2o_cross_database_protection: the profile is linked by the reverse manager of the user, whose error names the user, where Django's names the profile; an unsaved object does not take the database of the object it is assigned.
 // No Go counterpart: tests/multiple_database/tests.py::RouterTestCase.test_deferred_models: a deferred field keeps its zero value; nothing loads it later from the database of the instance.
 // No Go counterpart: tests/multiple_database/tests.py::PickleQuerySetTestCase.test_pickling: Go has no pickling.
-// No Go counterpart: tests/multiple_database/tests.py::SignalTests.test_database_arg_save_and_delete: a signal handler gets no database argument.
-// No Go counterpart: tests/multiple_database/tests.py::SignalTests.test_database_arg_m2m: a signal handler gets no database argument.
 
 // mdbPerson is the Person model of tests/multiple_database.
 type mdbPerson struct {
@@ -2440,5 +2438,132 @@ func TestMultipleDatabaseRouteForWriteReverseM2MUpdate(t *testing.T) {
 		mdbAssertRouteForWrite(t, db, other, mdbModel[mdbBook](t, db), auth, func(ctx context.Context, routing *orm.DB) {
 			_, _ = orm.Many[mdbBook](routing, auth, "mdbbook_set").QuerySet().Update(ctx, "title", "Different")
 		})
+	})
+}
+
+// mdbWriteToOtherRouter sends all writes to the database "other" (Django's
+// WriteToOtherRouter).
+type mdbWriteToOtherRouter struct{}
+
+func (mdbWriteToOtherRouter) DBForWrite(*orm.Model, orm.Hints) string { return "other" }
+
+// mdbDatabaseReceiver returns a handler that records the database of the
+// signal in database (Django's DatabaseReceiver).
+func mdbDatabaseReceiver[T any](database *string) func(context.Context, *T) error {
+	return func(ctx context.Context, _ *T) error {
+		*database = orm.Using(ctx)
+		return nil
+	}
+}
+
+// Ported from Django: tests/multiple_database/tests.py::SignalTests.test_database_arg_save_and_delete
+//
+// The pre/post_save signal contains the correct database.
+func TestMultipleDatabaseSignalDatabaseArgSaveAndDelete(t *testing.T) {
+	mdbEachDB(t, func(t *testing.T, db, other *orm.DB) {
+		ctx := context.Background()
+		// Make some signal receivers
+		var preSave, postSave, preDelete, postDelete string
+		defer orm.OnPreSave(mdbDatabaseReceiver[mdbPerson](&preSave))()
+		defer orm.OnPostSave(mdbDatabaseReceiver[mdbPerson](&postSave))()
+		defer orm.OnPreDelete(mdbDatabaseReceiver[mdbPerson](&preDelete))()
+		defer orm.OnPostDelete(mdbDatabaseReceiver[mdbPerson](&postDelete))()
+		p := create(t, db, &mdbPerson{Name: "Darth Vader"})
+		// Save and test receivers got calls
+		if err := orm.Query[mdbPerson](db).Save(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, preSave, orm.DefaultAlias)
+		djangotest.AssertEqual(t, postSave, orm.DefaultAlias)
+		// Delete, and test
+		if _, err := orm.Query[mdbPerson](db).Filter("pk", p.ID).Delete(ctx, orm.WithOrigin(p)); err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, preDelete, orm.DefaultAlias)
+		djangotest.AssertEqual(t, postDelete, orm.DefaultAlias)
+		// Save again to a different database
+		if err := orm.Query[mdbPerson](other).Save(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, preSave, "other")
+		djangotest.AssertEqual(t, postSave, "other")
+		// Delete, and test
+		if _, err := orm.Query[mdbPerson](other).Filter("pk", p.ID).Delete(ctx, orm.WithOrigin(p)); err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, preDelete, "other")
+		djangotest.AssertEqual(t, postDelete, "other")
+	})
+}
+
+// Ported from Django: tests/multiple_database/tests.py::SignalTests.test_database_arg_m2m
+//
+// The m2m_changed signal has a correct database arg.
+func TestMultipleDatabaseSignalDatabaseArgM2M(t *testing.T) {
+	mdbEachDB(t, func(t *testing.T, db, other *orm.DB) {
+		ctx := context.Background()
+		// Make a receiver
+		var database, event string
+		defer orm.OnM2MChanged[mdbBook]("authors", func(ctx context.Context, ev orm.M2MChangedEvent) error {
+			database, event = orm.Using(ctx), ev.Using
+			return nil
+		})()
+		assertDatabase := func(want string) {
+			t.Helper()
+			djangotest.AssertEqual(t, database, want)
+			djangotest.AssertEqual(t, event, want)
+		}
+		// Go: override_router is a handle that routes with
+		// WriteToOtherRouter.
+		routed := mdbRouting(t, db, other, mdbWriteToOtherRouter{})
+
+		// Create the models that will be used for the tests
+		b := create(t, db, &mdbBook{Title: "Pro Django", Published: orm.NewDate(2008, 12, 16)})
+		p := create(t, db, &mdbPerson{Name: "Marty Alchin"})
+
+		// Create a copy of the models on the 'other' database to prevent
+		// integrity errors on backends that don't defer constraints checks
+		create(t, other, &mdbBook{ID: b.ID, Title: b.Title, Published: b.Published})
+		create(t, other, &mdbPerson{ID: p.ID, Name: p.Name})
+
+		// Test addition
+		if err := orm.Many[mdbPerson](db, b, "authors").Add(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+		assertDatabase(orm.DefaultAlias)
+		if err := orm.Many[mdbPerson](routed, b, "authors").Add(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+		assertDatabase("other")
+
+		// Test removal
+		if err := orm.Many[mdbPerson](db, b, "authors").Remove(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+		assertDatabase(orm.DefaultAlias)
+		if err := orm.Many[mdbPerson](routed, b, "authors").Remove(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+		assertDatabase("other")
+
+		// Test addition in reverse
+		if err := orm.Many[mdbBook](db, p, "mdbbook_set").Add(ctx, b); err != nil {
+			t.Fatal(err)
+		}
+		assertDatabase(orm.DefaultAlias)
+		if err := orm.Many[mdbBook](routed, p, "mdbbook_set").Add(ctx, b); err != nil {
+			t.Fatal(err)
+		}
+		assertDatabase("other")
+
+		// Test clearing
+		if err := orm.Many[mdbPerson](db, b, "authors").Clear(ctx); err != nil {
+			t.Fatal(err)
+		}
+		assertDatabase(orm.DefaultAlias)
+		if err := orm.Many[mdbPerson](routed, b, "authors").Clear(ctx); err != nil {
+			t.Fatal(err)
+		}
+		assertDatabase("other")
 	})
 }

@@ -130,6 +130,24 @@ func OnPostDelete[T any](fn func(ctx context.Context, obj *T) error) (cancel fun
 	return onSignal(postDelete, fn)
 }
 
+// usingKey is the context key under which a save, a delete or a change of a
+// many-to-many relation reports the alias of its database.
+type usingKey struct{}
+
+// Using returns, inside the handlers of a save, a delete or a change of a
+// many-to-many relation, the alias of the database that the operation writes
+// to, like the using argument of Django's model signals. It is also set in
+// the BeforeSave and AfterSave of a model, and is "" outside these.
+func Using(ctx context.Context) string {
+	using, _ := ctx.Value(usingKey{}).(string)
+	return using
+}
+
+// withUsing returns ctx with the alias of db for Using.
+func withUsing(ctx context.Context, db *DB) context.Context {
+	return context.WithValue(ctx, usingKey{}, db.Alias())
+}
+
 // fireSaveSignal runs every handler of kind registered for the type of the
 // struct v, in registration order, and returns the first handler error.
 func fireSaveSignal(ctx context.Context, kind signalKind, v reflect.Value) error {

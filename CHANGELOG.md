@@ -2774,6 +2774,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `TemporaryFileUploadHandler` or your own), a handler can return
   `StopUpload`, `ErrSkipFile` or `ErrStopFutureHandlers`, and the temporary
   files of a request are removed after the response.
+- A signal handler could not tell which database a save, a delete or a
+  change of a many-to-many relation wrote to. `orm.Using(ctx)` returns the
+  alias in these handlers, Django's `using` argument, and
+  `M2MChangedEvent.Using` holds it too.
 
 ### Changed
 

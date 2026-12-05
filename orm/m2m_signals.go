@@ -46,6 +46,9 @@ type M2MChangedEvent struct {
 	// nil for M2MPreClear and M2MPostClear, and a non-nil empty slice when an
 	// Add call inserts no new rows.
 	PKSet []any
+	// Using is the alias of the database whose rows are changing, Django's
+	// using argument. Using(ctx) returns it too.
+	Using string
 }
 
 // m2mFieldKey identifies a declared M2M field by declaring struct type and
@@ -252,7 +255,9 @@ func (r *m2mSignalRegistry) snapshot(declaring *Model, field *Field, through *Mo
 
 // fireM2MChanged dispatches ev to every matching m2m_changed listener in
 // registration order, returning the first handler error.
-func fireM2MChanged(ctx context.Context, declaring *Model, field *Field, ev M2MChangedEvent) error {
+func fireM2MChanged(ctx context.Context, db *DB, declaring *Model, field *Field, ev M2MChangedEvent) error {
+	ev.Using = db.Alias()
+	ctx = withUsing(ctx, db)
 	for _, entry := range m2mSignals.snapshot(declaring, field, ev.Sender) {
 		if err := entry.fn(ctx, ev); err != nil {
 			return err

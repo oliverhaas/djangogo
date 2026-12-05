@@ -109,6 +109,7 @@ func (qs *QuerySet[T]) Create(ctx context.Context, obj *T, opts ...SaveOption) e
 
 // createObject is Create of the struct v, an instance of m.
 func createObject(ctx context.Context, db *DB, m *Model, v reflect.Value) error {
+	ctx = withUsing(ctx, db)
 	if err := runBeforeSave(ctx, v); err != nil {
 		return err
 	}
@@ -370,6 +371,7 @@ func (qs *QuerySet[T]) Save(ctx context.Context, obj *T, opts ...SaveOption) err
 
 // saveObject is Save of the struct v, an instance of m.
 func saveObject(ctx context.Context, db *DB, m *Model, v reflect.Value, opts []SaveOption) error {
+	ctx = withUsing(ctx, db)
 	cfg := &saveConfig{}
 	for _, opt := range opts {
 		opt(cfg)

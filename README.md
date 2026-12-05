@@ -267,7 +267,9 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
   reads on the database of the instance. Without routers, a relation between
   objects of two databases is refused when both record their database
   (`orm.RelCache`). A key set with `SetObject` is checked when the object is
-  saved, where Django checks the assignment.
+  saved, where Django checks the assignment. A save, delete or
+  many-to-many handler reads the alias of the database with
+  `orm.Using(ctx)`, Django's `using` argument.
   `Database.TimeZone` (Django's `TIME_ZONE` of a database) makes SQLite
   store a datetime as its wall time in that zone, without an offset, and
   sets the session `TimeZone` on PostgreSQL. SQL run with `DB.Exec` or

@@ -43,7 +43,7 @@ func SaveRaw(ctx context.Context, db *DB, obj any) error {
 		return err
 	}
 	v := rv.Elem()
-	ctx = context.WithValue(ctx, rawKey{}, true)
+	ctx = context.WithValue(withUsing(ctx, db), rawKey{}, true)
 	if err := fireModelSignal(ctx, m.goType, preSave, []reflect.Value{v}); err != nil {
 		return err
 	}

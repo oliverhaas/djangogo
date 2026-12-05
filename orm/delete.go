@@ -879,7 +879,7 @@ func (c *deleteCollector) execute(ctx context.Context, counts map[string]int64) 
 		loaded[m] = vals
 	}
 
-	sigCtx := context.WithValue(ctx, deleteOriginKey{}, c.origin)
+	sigCtx := context.WithValue(withUsing(ctx, c.db), deleteOriginKey{}, c.origin)
 	for _, m := range sorted {
 		if !signals.has(m.goType, preDelete) {
 			continue
