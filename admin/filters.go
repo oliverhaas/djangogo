@@ -264,6 +264,9 @@ func (s *AdminSite) buildFilters(
 	var specs []filterSpec
 	mayHaveDuplicates := false
 	hasActiveFilters := false
+	// separators holds the ListSeparator of a FieldFilter by the name of
+	// its __in parameter.
+	separators := map[string]string{}
 
 	for _, item := range listFilter {
 		before := len(lookupParams)
@@ -294,6 +297,9 @@ func (s *AdminSite) buildFilters(
 			fieldPath = normalizeFieldPath(e.model, v.Field)
 			spec, err = s.newFieldFilterSpec(ctx, r, e, fieldPath, v.Kind, v.Title, lookupParams, baseSpec)
 			template = v.Template
+			if v.ListSeparator != "" {
+				separators[fieldPath+"__in"] = v.ListSeparator
+			}
 		default:
 			continue
 		}
@@ -353,7 +359,7 @@ func (s *AdminSite) buildFilters(
 		if info.SpawnsDuplicates {
 			mayHaveDuplicates = true
 		}
-		c, err := buildRemainingParamCond(key, vals, info)
+		c, err := buildRemainingParamCond(key, vals, info, separators[key])
 		if err != nil {
 			return nil, err
 		}
@@ -368,11 +374,11 @@ func (s *AdminSite) buildFilters(
 
 // buildRemainingParamCond builds an OR-combined orm.Cond for one remaining
 // query parameter key and its value list.
-func buildRemainingParamCond(key string, vals []string, info orm.LookupPathInfo) (orm.Cond, error) {
+func buildRemainingParamCond(key string, vals []string, info orm.LookupPathInfo, sep string) (orm.Cond, error) {
 	var combined orm.Cond
 	has := false
 	for _, raw := range vals {
-		val, err := prepareLookupValue(key, raw, info)
+		val, err := prepareLookupValue(key, raw, info, sep)
 		if err != nil {
 			return orm.Cond{}, err
 		}
@@ -388,13 +394,17 @@ func buildRemainingParamCond(key string, vals []string, info orm.LookupPathInfo)
 }
 
 // prepareLookupValue converts raw into the Go value expected by key under info,
-// returning errIncorrectLookup when conversion fails.
-func prepareLookupValue(key, raw string, info orm.LookupPathInfo) (any, error) {
+// returning errIncorrectLookup when conversion fails. sep separates the values
+// of an __in lookup, "," when empty.
+func prepareLookupValue(key, raw string, info orm.LookupPathInfo, sep string) (any, error) {
 	if strings.HasSuffix(key, "__isnull") {
 		return parseIsNullParam(raw), nil
 	}
 	if strings.HasSuffix(key, "__in") {
-		parts := strings.Split(raw, ",")
+		if sep == "" {
+			sep = ","
+		}
+		parts := strings.Split(raw, sep)
 		out := make([]any, 0, len(parts))
 		for _, p := range parts {
 			v, ok := parseFieldValue(info.Field, p, false)

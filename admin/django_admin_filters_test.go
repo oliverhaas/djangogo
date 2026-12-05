@@ -963,9 +963,31 @@ func TestFacetsDisallowed(t *testing.T) {
 // No Go counterpart: tests/admin_filters/tests.py::FacetsMixinTests.test_get_facet_counts
 // checks the NotImplementedError of an abstract Python method.
 //
-// No Go counterpart: tests/admin_filters/tests.py::ListFiltersTests.test_lookup_using_custom_divider:
-// a FieldFilter is one of the built-in filter kinds; there is no
-// FieldListFilter subclass with its own list_separator.
+// Ported from Django: tests/admin_filters/tests.py::ListFiltersTests.test_lookup_using_custom_divider
+//
+// Filter __in lookups with a custom divider. Go: the ListSeparator of a
+// FieldFilter stands for the list_separator of a FieldListFilter subclass.
+func TestLookupUsingCustomDivider(t *testing.T) {
+	djangotest.EachDB(t, adminFilterModels(), func(t *testing.T, db *orm.DB) {
+		f := setupAdminFiltersFixture(t, db)
+		jane := &AFEmployee{Name: "Jane,Green"}
+		jane.Department.SetKey(f.design.Code)
+		afCreate(t, db, jane)
+		env, empURL := afChangelist[AFEmployee](t, db, f, "afemployee", admin.ModelAdmin{
+			ListDisplay: []string{"name", "department"},
+			ListFilter:  []any{admin.FieldFilter{Field: "name", ListSeparator: "|"}},
+		})
+
+		// test for lookup with custom divider
+		resp := env.client.Get(empURL, djangotest.Query(url.Values{"name__in": {jane.Name + "|" + f.jack.Name}}))
+		// Go: AFEmployee orders by name, so Jack comes before Jane.
+		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]any{f.jack.ID, jane.ID}))
+
+		// test for lookup with comma in the lookup string
+		resp = env.client.Get(empURL, djangotest.Query(url.Values{"name": {jane.Name}}))
+		djangotest.AssertEqual(t, ctxVal(t, resp, "result_pks"), any([]any{jane.ID}))
+	})
+}
 
 // afSave saves obj and fails the test on error.
 func afSave[T any](t *testing.T, db *orm.DB, obj *T) {

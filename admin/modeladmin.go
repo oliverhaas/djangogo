@@ -116,6 +116,10 @@ type FieldFilter struct {
 	// renders with title, choices (each with selected, query_string and
 	// display) and spec, which holds both.
 	Template string
+	// ListSeparator separates the values of the parameter Field + "__in"
+	// of the changelist, "," when empty, Django's
+	// FieldListFilter.list_separator. Set it when a value can hold a comma.
+	ListSeparator string
 }
 
 // RelatedOnlyFilter constructs a FieldFilter using RelatedOnlyFieldListFilter.

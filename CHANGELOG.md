@@ -2792,6 +2792,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `forms.WithFormField`, showed its pretty name and no help text on the
   change and view-only pages. It now shows the label and the help text of the
   form field, as the editable form does.
+- A changelist could not filter `__in` values that hold a comma.
+  `admin.FieldFilter.ListSeparator` sets the separator of the `<field>__in`
+  parameter, Django's `FieldListFilter.list_separator`.
 
 ### Changed
 
