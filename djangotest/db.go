@@ -54,6 +54,25 @@ type Alias string
 // it among the models.
 type Routers []any
 
+// ThroughSetting binds a struct type to the auto-created through model of a
+// many-to-many field, as orm.Registry.RegisterThrough does. Pass it to NewDB,
+// NewPostgresDB, EachDB or NewRegistry next to the models; it applies after
+// every model is registered.
+type ThroughSetting struct {
+	// Row is a pointer to the struct type of the rows of the join table.
+	Row any
+	// Owner is a pointer to the model that declares the field, and Field
+	// the Go name or attribute name of the field.
+	Owner any
+	Field string
+}
+
+// Through returns the ThroughSetting that binds the type of row to the
+// through model of the many-to-many field named field of owner.
+func Through(row, owner any, field string) ThroughSetting {
+	return ThroughSetting{Row: row, Owner: owner, Field: field}
+}
+
 // dbOptions returns the options of the database that models describe: its
 // Alias and its Routers.
 func dbOptions(t testing.TB, models []any) []orm.DBOption {
@@ -105,7 +124,8 @@ type modelApp interface {
 // element is either a pointer to a model struct, registered without an app
 // label, or an app (anything with Name and Models methods, such as the result
 // of App or auth.App{}), whose models are registered under its name, or a
-// SwapSetting, or an Alias or Routers, which NewRegistry skips.
+// SwapSetting, or a ThroughSetting, which NewRegistry applies after the
+// models are registered, or an Alias or Routers, which NewRegistry skips.
 func NewRegistry(t testing.TB, models ...any) *orm.Registry {
 	t.Helper()
 	reg := orm.NewRegistry()
@@ -118,7 +138,7 @@ func NewRegistry(t testing.TB, models ...any) *orm.Registry {
 	}
 	for _, entry := range models {
 		switch entry.(type) {
-		case SwapSetting, Alias, Routers:
+		case SwapSetting, ThroughSetting, Alias, Routers:
 			continue
 		}
 		if app, ok := entry.(modelApp); ok {
@@ -131,6 +151,13 @@ func NewRegistry(t testing.TB, models ...any) *orm.Registry {
 		}
 		if _, err := reg.Register(entry); err != nil {
 			t.Fatalf("djangotest: register %T: %v", entry, err)
+		}
+	}
+	for _, entry := range models {
+		if th, ok := entry.(ThroughSetting); ok {
+			if err := reg.RegisterThrough(th.Row, th.Owner, th.Field); err != nil {
+				t.Fatalf("djangotest: register the through type %T: %v", th.Row, err)
+			}
 		}
 	}
 	if err := reg.Resolve(); err != nil {

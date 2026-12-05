@@ -169,7 +169,7 @@ func (r *Registry) resolveM2MRelations() error {
 			r.autoThroughModels = append(r.autoThroughModels, through)
 		}
 	}
-	return nil
+	return r.bindThroughs()
 }
 
 // lookupThroughModel resolves a through= name against r, preferring the
@@ -309,9 +309,10 @@ func fkKindForPK(pk *Field) Kind {
 }
 
 // synthesizeThroughModel constructs the synthetic auto-created intermediate
-// *Model for an M2M field, matching Django's naming for table, columns, and
-// unique_together constraints. The join table is managed unless both models
-// are unmanaged, as in Django's create_many_to_many_intermediary_model.
+// *Model for an M2M field, matching Django's naming for table, columns,
+// related names, verbose names and unique_together constraints. The join
+// table is managed unless both models are unmanaged, as in Django's
+// create_many_to_many_intermediary_model.
 func synthesizeThroughModel(src *Model, f *Field, target *Model) (through *Model, srcField, dstField *Field) {
 	table := f.Rel.DBTable
 	if table == "" {
@@ -336,23 +337,30 @@ func synthesizeThroughModel(src *Model, f *Field, target *Model) (through *Model
 	srcPK := targetRootKey(src.PrimaryKey())
 	dstPK := targetRootKey(target.PrimaryKey())
 
+	// The foreign keys are editable and hidden from their targets by the
+	// related name "<through>+", as in Django; an inline formset of a bound
+	// through type takes its prefix from that name.
+	throughName := src.name + "_" + f.Attr
 	idField := &Field{
 		Name:       "ID",
 		Attr:       "id",
 		Column:     "id",
 		Kind:       KindAuto,
 		PrimaryKey: true,
+		Editable:   true,
 	}
 	srcCol := srcAttr + "_id"
 	srcField = &Field{
-		Name:   srcFieldName,
-		Attr:   srcAttr,
-		Column: srcCol,
+		Name:     srcFieldName,
+		Attr:     srcAttr,
+		Column:   srcCol,
+		Editable: true,
 		Rel: &Relation{
 			Kind:           RelFK,
 			Column:         srcCol,
 			OnDelete:       OnDeleteCascade,
 			NoDBConstraint: f.Rel.NoDBConstraint,
+			RelatedName:    throughName + "+",
 			targetType:     src.goType,
 			Target:         src,
 		},
@@ -360,14 +368,16 @@ func synthesizeThroughModel(src *Model, f *Field, target *Model) (through *Model
 	applyFKTargetKind(srcField, srcPK)
 	dstCol := dstAttr + "_id"
 	dstField = &Field{
-		Name:   dstFieldName,
-		Attr:   dstAttr,
-		Column: dstCol,
+		Name:     dstFieldName,
+		Attr:     dstAttr,
+		Column:   dstCol,
+		Editable: true,
 		Rel: &Relation{
 			Kind:           RelFK,
 			Column:         dstCol,
 			OnDelete:       OnDeleteCascade,
 			NoDBConstraint: f.Rel.NoDBConstraint,
+			RelatedName:    throughName + "+",
 			targetType:     target.goType,
 			Target:         target,
 		},
@@ -379,7 +389,6 @@ func synthesizeThroughModel(src *Model, f *Field, target *Model) (through *Model
 	byAttr := map[string]*Field{idField.Attr: idField, srcField.Attr: srcField, dstField.Attr: dstField}
 	byColumn := map[string]*Field{idField.Column: idField, srcField.Column: srcField, dstField.Column: dstField}
 
-	throughName := src.name + "_" + f.Attr
 	through = &Model{
 		app:            src.app,
 		name:           throughName,
@@ -392,9 +401,11 @@ func synthesizeThroughModel(src *Model, f *Field, target *Model) (through *Model
 		autoCreated:    true,
 		unmanaged:      src.unmanaged && target.unmanaged,
 		uniqueTogether: [][]string{{srcField.Name, dstField.Name}},
-		verboseName:    src.name + "-" + target.name + " relationship",
+		// Django names the relationship by the lowercase model names, the
+		// attribute names of the foreign keys.
+		verboseName:       srcAttr + "-" + dstAttr + " relationship",
+		verboseNamePlural: srcAttr + "-" + dstAttr + " relationships",
 	}
-	through.verboseNamePlural = through.verboseName + "s"
 	for _, f := range fields {
 		f.owner = through
 	}

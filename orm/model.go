@@ -512,7 +512,8 @@ func (m *Model) Columns() []string {
 }
 
 // GoType returns the reflect.Type of the underlying Go struct (not a pointer).
-// It is nil for synthetic auto-created M2M through models.
+// For an auto-created M2M through model it is the type that
+// Registry.RegisterThrough bound, or nil.
 func (m *Model) GoType() reflect.Type { return m.goType }
 
 // AutoCreated reports whether m is a synthetic intermediate model generated

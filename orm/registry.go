@@ -17,8 +17,11 @@ type Registry struct {
 	byName            map[string][]*Model // keyed by the bare Go type name
 	// swaps holds the values of the settings that Meta.Swappable names, as
 	// Swap gives them.
-	swaps  map[string]string
-	frozen bool
+	swaps map[string]string
+	// throughBindings are the types that RegisterThrough bound to
+	// auto-created through models, which Resolve binds again.
+	throughBindings []throughBinding
+	frozen          bool
 }
 
 // NewRegistry returns an empty, unfrozen Registry.
@@ -440,6 +443,7 @@ func (r *Registry) Models() []*Model {
 // models are registered and before Freeze. It returns an error if a relation
 // references a model that was never registered. Resolve is idempotent.
 func (r *Registry) Resolve() error {
+	r.unbindThroughs()
 	for _, m := range r.models {
 		for _, f := range m.fields {
 			if f.Rel == nil {
@@ -614,7 +618,8 @@ func (r *Registry) AppModels(app string) []*Model {
 	return out
 }
 
-// ModelOf returns the Model for the concrete type of v.
+// ModelOf returns the Model for the concrete type of v: a registered model,
+// or the through model that RegisterThrough bound the type to.
 // If v is a pointer its element type is used.
 // It returns false if no model has been registered for that type.
 func (r *Registry) ModelOf(v any) (*Model, bool) {
