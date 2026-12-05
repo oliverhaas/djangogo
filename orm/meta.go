@@ -64,6 +64,16 @@ type Meta struct {
 	// Meta.db_table_comment). A database with Features.Comments, such as
 	// PostgreSQL, stores it with COMMENT ON TABLE; SQLite has no comments.
 	TableComment string
+	// RequiredDBFeatures are the features that a database needs for the
+	// table of the model (Django's Meta.required_db_features). A database
+	// that lacks one of them gets no table from migrate, migrations or the
+	// creation of the test tables, and the checks do not warn about the
+	// options of the model that need these features.
+	RequiredDBFeatures []Feature
+	// RequiredDBVendor names the only backend that gets the table of the
+	// model, "sqlite" or "postgres" (Django's Meta.required_db_vendor). The
+	// checks of generated fields skip the databases of other backends.
+	RequiredDBVendor string
 	// Ordering sets the default QuerySet ordering (Django's Meta.ordering).
 	Ordering []string
 	// OrderingExprs sets a default ordering with expressions, in the form

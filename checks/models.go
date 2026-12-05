@@ -190,8 +190,10 @@ func checkModel(reg *orm.Registry, m *orm.Model, dbs checkDBs) []Message {
 // checkTableComment reports a table comment (Meta.TableComment) once for
 // each SQLite database of dbs that holds the table of m, as Django's
 // Model._check_db_table_comment does (models.W046): SQLite has no comments.
+// A model whose Meta.RequiredDBFeatures names orm.FeatureComments gets no
+// table on SQLite, so it gets no warning.
 func checkTableComment(m *orm.Model, dbs checkDBs) []Message {
-	if m.TableComment() == "" {
+	if m.TableComment() == "" || m.RequiresDBFeature(orm.FeatureComments) {
 		return nil
 	}
 	var messages []Message
@@ -309,7 +311,8 @@ const maxIndexNameLength = 30
 // underscore or a digit (models.E033) or is longer than 30 characters
 // (models.E034), and, for each SQLite database of dbs that holds the table of
 // m, an index with non-key columns, which SQLite ignores (models.W040), as
-// Django's Index.check does.
+// Django's Index.check does. A model that requires
+// orm.FeatureCoveringIndexes gets no models.W040.
 //
 // Django checks the indexes only with databases, once for each; the names
 // are wrong on every database, so their checks run once, always. The
@@ -334,7 +337,7 @@ func checkIndexes(m *orm.Model, dbs checkDBs) []Message {
 				ID("models.E034"),
 			))
 		}
-		if len(idx.Include) == 0 {
+		if len(idx.Include) == 0 || m.RequiresDBFeature(orm.FeatureCoveringIndexes) {
 			continue
 		}
 		for _, alias := range dbs.sqlite {
@@ -437,10 +440,14 @@ func checkColumnKind(f *orm.Field, obj Option) []Message {
 // migrate to (fields.E221), then the errors of output, the checks of its
 // kind, joined into one error (fields.E223) and its warnings joined into one
 // warning (fields.W224), without their hints. Both backends have stored
-// generated columns, so neither reports fields.E220 or fields.E222.
+// generated columns, so neither reports fields.E220 or fields.E222. A model
+// that requires orm.FeatureVirtualGeneratedColumns, or whose
+// Meta.RequiredDBVendor names another backend, gets no fields.E221.
 func checkGenerated(m *orm.Model, f *orm.Field, obj Option, dbs checkDBs, output []Message) []Message {
 	var messages []Message
-	if !f.DBPersist {
+	vendor := m.RequiredDBVendor()
+	if !f.DBPersist && !m.RequiresDBFeature(orm.FeatureVirtualGeneratedColumns) &&
+		(vendor == "" || vendor == conf.DriverPostgres) {
 		for _, alias := range dbs.postgres {
 			if dbs.router.AllowMigrateModel(alias, m) {
 				messages = append(messages, Error(
@@ -481,9 +488,10 @@ func checkGenerated(m *orm.Model, f *orm.Field, obj Option, dbs checkDBs, output
 
 // checkDBComment reports a column comment (the tag db_comment=) once for
 // each SQLite database of dbs that holds the table of m, as Django's
-// Field._check_db_comment does (fields.W163): SQLite has no comments.
+// Field._check_db_comment does (fields.W163): SQLite has no comments. A
+// model that requires orm.FeatureComments gets no warning.
 func checkDBComment(m *orm.Model, f *orm.Field, obj Option, dbs checkDBs) []Message {
-	if f.DBComment == "" {
+	if f.DBComment == "" || m.RequiresDBFeature(orm.FeatureComments) {
 		return nil
 	}
 	var messages []Message
@@ -1115,7 +1123,8 @@ func checkConstraints(m *orm.Model, dbs checkDBs) []Message {
 }
 
 // sqliteUniqueWarnings reports the options of uc, a unique constraint of m,
-// that SQLite cannot create.
+// that SQLite cannot create, unless the Meta.RequiredDBFeatures of m names
+// the feature of the option: SQLite then gets no table of m.
 func sqliteUniqueWarnings(m *orm.Model, uc orm.UniqueConstraint) []Message {
 	var messages []Message
 	warn := func(text, id string) {
@@ -1126,13 +1135,13 @@ func sqliteUniqueWarnings(m *orm.Model, uc orm.UniqueConstraint) []Message {
 			ID(id),
 		))
 	}
-	if uc.Deferrable != 0 {
+	if uc.Deferrable != 0 && !m.RequiresDBFeature(orm.FeatureDeferrableUniqueConstraints) {
 		warn("SQLite does not support deferrable unique constraints.", "models.W038")
 	}
-	if len(uc.Include) > 0 {
+	if len(uc.Include) > 0 && !m.RequiresDBFeature(orm.FeatureCoveringIndexes) {
 		warn("SQLite does not support unique constraints with non-key columns.", "models.W039")
 	}
-	if uc.NullsNotDistinct {
+	if uc.NullsNotDistinct && !m.RequiresDBFeature(orm.FeatureNullsDistinctUniqueConstraints) {
 		warn("SQLite does not support unique constraints with nulls distinct.", "models.W047")
 	}
 	return messages

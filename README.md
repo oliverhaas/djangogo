@@ -221,8 +221,10 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
   messages, `limit_choices_to`, `constraints`, managers, proxy models,
   unmanaged models (`Unmanaged`, Django's `managed=False`), table comments
   (`TableComment`, Django's `db_table_comment`), `SelectOnSave`
-  (Django's `select_on_save`), abstract base
-  models and multi-table inheritance. A field takes a column comment with
+  (Django's `select_on_save`), `RequiredDBFeatures` and
+  `RequiredDBVendor` (Django's `required_db_features` and
+  `required_db_vendor`, with the feature names of Django in `orm.Feature`),
+  abstract base models and multi-table inheritance. A field takes a column comment with
   the tag `db_comment=`; PostgreSQL stores both comments, SQLite neither,
   and a changed comment alone does not rebuild a SQLite table. A char or
   text field takes a collation with the tag `db_collation=` (Django's

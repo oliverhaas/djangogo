@@ -98,6 +98,78 @@ type Features struct {
 	// differ only in case for the same table, as SQLite does (Django's
 	// ignores_table_name_case).
 	IgnoresTableNameCase bool
+	// VirtualGeneratedColumns reports that a generated column can be
+	// computed on read instead of stored (a GeneratedField without
+	// DBPersist), as on SQLite (Django's supports_virtual_generated_columns).
+	VirtualGeneratedColumns bool
+}
+
+// Feature names a feature of a database by its name in Django's
+// connection.features, for Meta.RequiredDBFeatures.
+type Feature string
+
+// The features that Meta.RequiredDBFeatures can name.
+const (
+	FeatureComments                       Feature = "supports_comments"
+	FeatureCoveringIndexes                Feature = "supports_covering_indexes"
+	FeatureDeferrableUniqueConstraints    Feature = "supports_deferrable_unique_constraints"
+	FeatureNullsDistinctUniqueConstraints Feature = "supports_nulls_distinct_unique_constraints"
+	FeatureVirtualGeneratedColumns        Feature = "supports_virtual_generated_columns"
+	FeatureSelectForUpdate                Feature = "has_select_for_update"
+	FeatureDistinctOnFields               Feature = "can_distinct_on_fields"
+	// Both backends have the features below.
+	FeaturePartialIndexes         Feature = "supports_partial_indexes"
+	FeatureExpressionIndexes      Feature = "supports_expression_indexes"
+	FeatureTableCheckConstraints  Feature = "supports_table_check_constraints"
+	FeatureJSONField              Feature = "supports_json_field"
+	FeatureCollationOnCharField   Feature = "supports_collation_on_charfield"
+	FeatureCollationOnTextField   Feature = "supports_collation_on_textfield"
+	FeatureExpressionDefaults     Feature = "supports_expression_defaults"
+	FeatureStoredGeneratedColumns Feature = "supports_stored_generated_columns"
+)
+
+// Supports reports whether f has feature, as getattr(connection.features,
+// feature, False) does in Django. A feature that this package does not name
+// is not supported.
+func (f Features) Supports(feature Feature) bool {
+	switch feature {
+	case FeatureComments:
+		return f.Comments
+	case FeatureCoveringIndexes:
+		return f.CoveringIndexes
+	case FeatureDeferrableUniqueConstraints:
+		return f.DeferrableUniqueConstraints
+	case FeatureNullsDistinctUniqueConstraints:
+		return f.UniqueNullsNotDistinct
+	case FeatureVirtualGeneratedColumns:
+		return f.VirtualGeneratedColumns
+	case FeatureSelectForUpdate:
+		return f.SelectForUpdate
+	case FeatureDistinctOnFields:
+		return f.DistinctOnFields
+	case FeaturePartialIndexes, FeatureExpressionIndexes, FeatureTableCheckConstraints, FeatureJSONField,
+		FeatureCollationOnCharField, FeatureCollationOnTextField, FeatureExpressionDefaults,
+		FeatureStoredGeneratedColumns:
+		return true
+	}
+	return false
+}
+
+// SupportsModel reports whether the database of d can hold the table of a
+// model with the options vendor (Meta.RequiredDBVendor) and features
+// (Meta.RequiredDBFeatures), the database part of Django's
+// Options.can_migrate.
+func SupportsModel(d Dialect, vendor string, features []Feature) bool {
+	if vendor != "" {
+		return vendor == d.Name()
+	}
+	f := dialectFeatures(d)
+	for _, feature := range features {
+		if !f.Supports(feature) {
+			return false
+		}
+	}
+	return true
 }
 
 // FeatureDialect is an optional capability of a Dialect: it reports the

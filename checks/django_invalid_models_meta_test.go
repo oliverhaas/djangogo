@@ -20,7 +20,7 @@ import (
 // port of such a test registers the model and checks the error.
 //
 // Go has no composite primary keys and no ForeignObject (models.E048 and
-// models.E049), and no Meta.required_db_features.
+// models.E049).
 
 // registerError registers models in order in a registry of their own and
 // returns the first error.
@@ -310,11 +310,71 @@ func TestIndexesIndexWithCondition(t *testing.T) {
 	}
 }
 
-// No Go counterpart: tests/invalid_models_tests/test_models.py::IndexesTests.test_index_with_condition_required_db_features
-// No Go counterpart: tests/invalid_models_tests/test_models.py::IndexesTests.test_index_with_include_required_db_features
-// No Go counterpart: tests/invalid_models_tests/test_models.py::IndexesTests.test_func_index_required_db_features
+// ixConditionRequired is the Model of
+// IndexesTests.test_index_with_condition_required_db_features.
+type ixConditionRequired struct {
+	ID  int64
+	Age int64
+}
+
+// Meta declares a partial index and requires partial indexes.
+func (ixConditionRequired) Meta() orm.Meta {
+	return orm.Meta{
+		RequiredDBFeatures: []orm.Feature{orm.FeaturePartialIndexes},
+		Indexes: []orm.Index{
+			{Fields: []string{"age"}, Name: "index_age_gte_10", Condition: orm.Q("age__gte", 10)},
+		},
+	}
+}
+
+// Ported from Django: tests/invalid_models_tests/test_models.py::IndexesTests.test_index_with_condition_required_db_features
+func TestIndexesIndexWithConditionRequiredDBFeatures(t *testing.T) {
+	assertNoDatabaseMessages(t, modelRegistry(t, invalidModelsApp, &ixConditionRequired{}))
+}
+
+// ixIncludeRequired is the Model of
+// IndexesTests.test_index_with_include_required_db_features.
+type ixIncludeRequired struct {
+	ID  int64
+	Age int64
+}
+
+// Meta declares a covering index and requires covering indexes.
+func (ixIncludeRequired) Meta() orm.Meta {
+	return orm.Meta{
+		RequiredDBFeatures: []orm.Feature{orm.FeatureCoveringIndexes},
+		Indexes: []orm.Index{
+			{Fields: []string{"age"}, Name: "index_age_include_id", Include: []string{"id"}},
+		},
+	}
+}
+
+// Ported from Django: tests/invalid_models_tests/test_models.py::IndexesTests.test_index_with_include_required_db_features
 //
-// Go: Meta has no required_db_features.
+// Go: SQLite, which has no covering indexes, gets no models.W040 either.
+func TestIndexesIndexWithIncludeRequiredDBFeatures(t *testing.T) {
+	assertNoDatabaseMessages(t, modelRegistry(t, invalidModelsApp, &ixIncludeRequired{}))
+}
+
+// ixFuncRequired is the Model of
+// IndexesTests.test_func_index_required_db_features.
+type ixFuncRequired struct {
+	ID   int64
+	Name string `orm:"max_length=10"`
+}
+
+// Meta declares an index on an expression and requires expression indexes.
+func (ixFuncRequired) Meta() orm.Meta {
+	return orm.Meta{
+		Indexes:            []orm.Index{{Expressions: []orm.Expr{orm.Lower("name")}, Name: "index_lower_name"}},
+		RequiredDBFeatures: []orm.Feature{orm.FeatureExpressionIndexes},
+	}
+}
+
+// Ported from Django: tests/invalid_models_tests/test_models.py::IndexesTests.test_func_index_required_db_features
+func TestIndexesFuncIndexRequiredDBFeatures(t *testing.T) {
+	assertNoDatabaseMessages(t, modelRegistry(t, invalidModelsApp, &ixFuncRequired{}))
+}
 
 // ixInclude is the Model of IndexesTests.test_index_with_include.
 type ixInclude struct {

@@ -56,3 +56,68 @@ func TestCreateTablesMutualForeignKeys(t *testing.T) {
 		}
 	})
 }
+
+// rdfTag is the target of the many-to-many field of rdfCommented.
+type rdfTag struct {
+	ID int64
+}
+
+// rdfCommented is a model for a database with comments only.
+type rdfCommented struct {
+	ID   int64
+	Tags orm.M2M[rdfTag]
+}
+
+// Meta requires comments.
+func (rdfCommented) Meta() orm.Meta {
+	return orm.Meta{RequiredDBFeatures: []orm.Feature{orm.FeatureComments}}
+}
+
+// rdfSQLite is a model for SQLite only.
+type rdfSQLite struct {
+	ID int64
+}
+
+// Meta names SQLite as the only backend.
+func (rdfSQLite) Meta() orm.Meta { return orm.Meta{RequiredDBVendor: "sqlite"} }
+
+// No Django test exists: CreateTables creates no table for a model that the
+// database does not fit (Meta.RequiredDBFeatures and Meta.RequiredDBVendor),
+// and no join table for its many-to-many field, as Django's test database
+// and migrate skip a model whose Options.can_migrate is false.
+func TestCreateTablesRequiredDBFeatures(t *testing.T) {
+	djangotest.EachDB(t, []any{&rdfTag{}, &rdfCommented{}, &rdfSQLite{}}, func(t *testing.T, db *orm.DB) {
+		reg := db.Registry()
+		commented, _ := reg.ModelOf(&rdfCommented{})
+		onSQLite, _ := reg.ModelOf(&rdfSQLite{})
+		tags, _ := commented.ManyToManyField("Tags")
+		postgres := db.Dialect().Name() == "postgres"
+		djangotest.AssertEqual(t, commented.CanMigrate(db.Dialect()), postgres)
+		djangotest.AssertEqual(t, onSQLite.CanMigrate(db.Dialect()), !postgres)
+		djangotest.AssertEqual(t, commented.RequiredDBFeatures(), []orm.Feature{orm.FeatureComments})
+		djangotest.AssertEqual(t, onSQLite.RequiredDBVendor(), "sqlite")
+		assertTable := djangotest.AssertTableNotExists
+		if postgres {
+			assertTable = djangotest.AssertTableExists
+		}
+		assertTable(t, db, commented.Table())
+		assertTable(t, db, tags.Rel.Through.Table())
+		assertSQLite := djangotest.AssertTableExists
+		if postgres {
+			assertSQLite = djangotest.AssertTableNotExists
+		}
+		assertSQLite(t, db, onSQLite.Table())
+		tag, _ := reg.ModelOf(&rdfTag{})
+		djangotest.AssertTableExists(t, db, tag.Table())
+	})
+}
+
+// No Django test exists: Features.Supports answers for the feature names of
+// Django's connection.features, and is false for a name it does not know.
+func TestFeaturesSupports(t *testing.T) {
+	f := orm.Features{Comments: true}
+	djangotest.AssertEqual(t, f.Supports(orm.FeatureComments), true)
+	djangotest.AssertEqual(t, f.Supports(orm.FeatureCoveringIndexes), false)
+	djangotest.AssertEqual(t, f.Supports(orm.FeaturePartialIndexes), true)
+	djangotest.AssertEqual(t, f.Supports("supports_unknown"), false)
+}

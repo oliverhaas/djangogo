@@ -25,7 +25,9 @@ func (db *DB) CreateTable(ctx context.Context, m *Model) error {
 // its foreign keys, which are added once every table exists, as Django's
 // schema editor does with its deferred SQL. Tables that exist already are an
 // error. A model that Registry.Swap swapped out gets no table, and neither
-// does an unmanaged model (Meta.Unmanaged), as Django's migrate creates none.
+// does an unmanaged model (Meta.Unmanaged) or one that the database does not
+// fit (Meta.RequiredDBVendor and Meta.RequiredDBFeatures), as Django's
+// migrate creates none.
 // A model outside models that one of them refers to has its table already.
 func (db *DB) CreateTables(ctx context.Context, models ...*Model) error {
 	order := creationOrder(models)
@@ -35,7 +37,7 @@ func (db *DB) CreateTables(ctx context.Context, models ...*Model) error {
 	}
 	var later []deferredFK
 	for _, m := range order {
-		if m.swapped != "" || m.unmanaged {
+		if m.swapped != "" || m.unmanaged || !SupportsModel(db.dialect, m.requiredDBVendor, m.requiredDBFeatures) {
 			continue
 		}
 		if err := db.createTable(ctx, m, pending, &later); err != nil {

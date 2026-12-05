@@ -23,6 +23,8 @@ type Model struct {
 	autoCreated           bool
 	unmanaged             bool
 	tableComment          string
+	requiredDBFeatures    []Feature
+	requiredDBVendor      string
 	m2mFields             []*Field
 	byM2MName             map[string]*Field
 	byM2MAttr             map[string]*Field
@@ -402,6 +404,32 @@ func (m *Model) Managed() bool { return !m.unmanaged }
 // TableComment returns the comment of the table of m (Meta.TableComment,
 // Django's Options.db_table_comment), or "".
 func (m *Model) TableComment() string { return m.tableComment }
+
+// RequiredDBFeatures returns the features that a database needs for the
+// table of m (Meta.RequiredDBFeatures, Django's
+// Options.required_db_features).
+func (m *Model) RequiredDBFeatures() []Feature { return slices.Clone(m.requiredDBFeatures) }
+
+// RequiresDBFeature reports whether Meta.RequiredDBFeatures of m names
+// feature.
+func (m *Model) RequiresDBFeature(feature Feature) bool {
+	return slices.Contains(m.requiredDBFeatures, feature)
+}
+
+// RequiredDBVendor returns the only backend that gets the table of m
+// (Meta.RequiredDBVendor, Django's Options.required_db_vendor), or "".
+func (m *Model) RequiredDBVendor() string { return m.requiredDBVendor }
+
+// CanMigrate reports whether a database of the dialect d gets the table of
+// m, Django's Options.can_migrate: m is neither a proxy, swapped out nor
+// unmanaged, and the database has its RequiredDBVendor and
+// RequiredDBFeatures.
+func (m *Model) CanMigrate(d Dialect) bool {
+	if m.Proxy() || m.swapped != "" || m.unmanaged {
+		return false
+	}
+	return SupportsModel(d, m.requiredDBVendor, m.requiredDBFeatures)
+}
 
 // Proxy reports whether m is a proxy model, Django's Options.proxy.
 func (m *Model) Proxy() bool { return m.proxyFor != nil }

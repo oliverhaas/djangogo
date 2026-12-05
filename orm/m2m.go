@@ -390,17 +390,21 @@ func synthesizeThroughModel(src *Model, f *Field, target *Model) (through *Model
 	byColumn := map[string]*Field{idField.Column: idField, srcField.Column: srcField, dstField.Column: dstField}
 
 	through = &Model{
-		app:            src.app,
-		name:           throughName,
-		table:          table,
-		fields:         fields,
-		pk:             idField,
-		byName:         byName,
-		byAttr:         byAttr,
-		byColumn:       byColumn,
-		autoCreated:    true,
-		unmanaged:      src.unmanaged && target.unmanaged,
-		uniqueTogether: [][]string{{srcField.Name, dstField.Name}},
+		app:         src.app,
+		name:        throughName,
+		table:       table,
+		fields:      fields,
+		pk:          idField,
+		byName:      byName,
+		byAttr:      byAttr,
+		byColumn:    byColumn,
+		autoCreated: true,
+		unmanaged:   src.unmanaged && target.unmanaged,
+		// Django's migrations create the join table with the table of src,
+		// so a database that src does not fit gets neither.
+		requiredDBFeatures: src.requiredDBFeatures,
+		requiredDBVendor:   src.requiredDBVendor,
+		uniqueTogether:     [][]string{{srcField.Name, dstField.Name}},
 		// Django names the relationship by the lowercase model names, the
 		// attribute names of the foreign keys.
 		verboseName:       srcAttr + "-" + dstAttr + " relationship",

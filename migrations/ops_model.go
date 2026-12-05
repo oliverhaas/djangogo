@@ -33,6 +33,11 @@ type CreateModel struct {
 	// Meta.OrderWithRespectTo names, or "". Fields then hold the field of
 	// type orm.OrderWrt.
 	OrderWithRespectTo string
+	// RequiredDBFeatures and RequiredDBVendor are the options of the model
+	// (Meta.RequiredDBFeatures and Meta.RequiredDBVendor): a database
+	// without the features, or of another backend, gets no table.
+	RequiredDBFeatures []orm.Feature
+	RequiredDBVendor   string
 }
 
 // StateForwards adds the model to the state.
@@ -60,6 +65,7 @@ func (o CreateModel) StateForwards(app string, state *ProjectState) error {
 		App: app, Name: o.Name, Table: table, Fields: o.Fields, Indexes: o.Indexes,
 		UniqueTogether: o.UniqueTogether, Constraints: o.Constraints, Unmanaged: o.Unmanaged,
 		TableComment: o.TableComment, OrderWithRespectTo: o.OrderWithRespectTo,
+		RequiredDBFeatures: o.RequiredDBFeatures, RequiredDBVendor: o.RequiredDBVendor,
 	}
 	state.AddModel(ms.clone())
 	return nil

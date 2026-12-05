@@ -19,16 +19,8 @@ import (
 // Both backends create check constraints, partial unique constraints and
 // unique constraints on expressions, so models.W027, models.W036 and
 // models.W044 never fire. SQLite creates no deferrable unique constraint
-// (models.W038) and no unique constraint with Include (models.W039).
-
-// No Go counterpart: tests/invalid_models_tests/test_models.py::ConstraintsTests.test_check_constraints_required_db_features
-// No Go counterpart: tests/invalid_models_tests/test_models.py::ConstraintsTests.test_unique_constraint_with_condition_required_db_features
-// No Go counterpart: tests/invalid_models_tests/test_models.py::ConstraintsTests.test_deferrable_unique_constraint_required_db_features
-// No Go counterpart: tests/invalid_models_tests/test_models.py::ConstraintsTests.test_unique_constraint_with_include_required_db_features
-// No Go counterpart: tests/invalid_models_tests/test_models.py::ConstraintsTests.test_func_unique_constraint_required_db_features
-// No Go counterpart: tests/invalid_models_tests/test_models.py::ConstraintsTests.test_unique_constraint_nulls_distinct_required_db_features
-//
-// Go: djangogo has no Meta.required_db_features.
+// (models.W038) and no unique constraint with Include (models.W039); a model
+// whose Meta.RequiredDBFeatures names the feature gets no warning.
 
 // No Go counterpart: tests/invalid_models_tests/test_models.py::ConstraintsTests.test_check_constraint_pointing_to_composite_primary_key
 // No Go counterpart: tests/invalid_models_tests/test_models.py::ConstraintsTests.test_unique_constraint_pointing_to_composite_primary_key
@@ -777,4 +769,149 @@ func (ucFuncFK) Meta() orm.Meta {
 // Go: the attribute of the Go field Foo1 is foo1.
 func TestConstraintsFuncUniqueConstraintPointingToFK(t *testing.T) {
 	assertNoDatabaseMessages(t, modelRegistry(t, invalidModelsApp, &ucCharFoo{}, &ucFuncFK{}))
+}
+
+// ckAdultRequired is the Model of
+// ConstraintsTests.test_check_constraints_required_db_features.
+type ckAdultRequired struct {
+	ID  int64
+	Age int64
+}
+
+// Meta declares a check constraint and requires check constraints.
+func (ckAdultRequired) Meta() orm.Meta {
+	return orm.Meta{
+		RequiredDBFeatures: []orm.Feature{orm.FeatureTableCheckConstraints},
+		Constraints: []orm.Constraint{
+			orm.CheckConstraint{Condition: orm.Q("age__gte", 18), Name: "is_adult"},
+		},
+	}
+}
+
+// Ported from Django: tests/invalid_models_tests/test_models.py::ConstraintsTests.test_check_constraints_required_db_features
+func TestConstraintsCheckConstraintsRequiredDBFeatures(t *testing.T) {
+	assertNoDatabaseMessages(t, modelRegistry(t, invalidModelsApp, &ckAdultRequired{}))
+}
+
+// ucConditionRequired is the Model of
+// ConstraintsTests.test_unique_constraint_with_condition_required_db_features.
+type ucConditionRequired struct {
+	ID  int64
+	Age int64
+}
+
+// Meta declares a partial unique constraint and requires partial indexes.
+func (ucConditionRequired) Meta() orm.Meta {
+	return orm.Meta{
+		RequiredDBFeatures: []orm.Feature{orm.FeaturePartialIndexes},
+		Constraints: []orm.Constraint{
+			orm.UniqueConstraint{Fields: []string{"age"}, Name: "unique_age_gte_100", Condition: orm.Q("age__gte", 100)},
+		},
+	}
+}
+
+// Ported from Django: tests/invalid_models_tests/test_models.py::ConstraintsTests.test_unique_constraint_with_condition_required_db_features
+func TestConstraintsUniqueConstraintWithConditionRequiredDBFeatures(t *testing.T) {
+	assertNoDatabaseMessages(t, modelRegistry(t, invalidModelsApp, &ucConditionRequired{}))
+}
+
+// ucDeferrableRequired is the Model of
+// ConstraintsTests.test_deferrable_unique_constraint_required_db_features.
+type ucDeferrableRequired struct {
+	ID  int64
+	Age int64
+}
+
+// Meta declares a deferrable unique constraint and requires such
+// constraints.
+func (ucDeferrableRequired) Meta() orm.Meta {
+	return orm.Meta{
+		RequiredDBFeatures: []orm.Feature{orm.FeatureDeferrableUniqueConstraints},
+		Constraints: []orm.Constraint{
+			orm.UniqueConstraint{Fields: []string{"age"}, Name: "unique_age_deferrable", Deferrable: orm.DeferrableImmediate},
+		},
+	}
+}
+
+// Ported from Django: tests/invalid_models_tests/test_models.py::ConstraintsTests.test_deferrable_unique_constraint_required_db_features
+//
+// Go: SQLite, which has no deferrable unique constraints, gets no
+// models.W038 either.
+func TestConstraintsDeferrableUniqueConstraintRequiredDBFeatures(t *testing.T) {
+	assertNoDatabaseMessages(t, modelRegistry(t, invalidModelsApp, &ucDeferrableRequired{}))
+}
+
+// ucIncludeRequired is the Model of
+// ConstraintsTests.test_unique_constraint_with_include_required_db_features.
+type ucIncludeRequired struct {
+	ID  int64
+	Age int64
+}
+
+// Meta declares a unique constraint with non-key columns and requires
+// covering indexes.
+func (ucIncludeRequired) Meta() orm.Meta {
+	return orm.Meta{
+		RequiredDBFeatures: []orm.Feature{orm.FeatureCoveringIndexes},
+		Constraints: []orm.Constraint{
+			orm.UniqueConstraint{Fields: []string{"age"}, Name: "unique_age_include_id", Include: []string{"id"}},
+		},
+	}
+}
+
+// Ported from Django: tests/invalid_models_tests/test_models.py::ConstraintsTests.test_unique_constraint_with_include_required_db_features
+//
+// Go: SQLite, which has no covering indexes, gets no models.W039 either.
+func TestConstraintsUniqueConstraintWithIncludeRequiredDBFeatures(t *testing.T) {
+	assertNoDatabaseMessages(t, modelRegistry(t, invalidModelsApp, &ucIncludeRequired{}))
+}
+
+// ucFuncRequired is the Model of
+// ConstraintsTests.test_func_unique_constraint_required_db_features.
+type ucFuncRequired struct {
+	ID   int64
+	Name string `orm:"max_length=10"`
+}
+
+// Meta declares a unique constraint on an expression and requires
+// expression indexes.
+func (ucFuncRequired) Meta() orm.Meta {
+	return orm.Meta{
+		Constraints: []orm.Constraint{
+			orm.UniqueConstraint{Expressions: []orm.Expr{orm.Lower("name")}, Name: "lower_name_unq"},
+		},
+		RequiredDBFeatures: []orm.Feature{orm.FeatureExpressionIndexes},
+	}
+}
+
+// Ported from Django: tests/invalid_models_tests/test_models.py::ConstraintsTests.test_func_unique_constraint_required_db_features
+func TestConstraintsFuncUniqueConstraintRequiredDBFeatures(t *testing.T) {
+	assertNoDatabaseMessages(t, modelRegistry(t, invalidModelsApp, &ucFuncRequired{}))
+}
+
+// ucNullsRequired is the Model of
+// ConstraintsTests.test_unique_constraint_nulls_distinct_required_db_features.
+type ucNullsRequired struct {
+	ID   int64
+	Name string `orm:"max_length=10"`
+}
+
+// Meta declares a unique constraint that treats nulls as equal and
+// requires such constraints.
+func (ucNullsRequired) Meta() orm.Meta {
+	return orm.Meta{
+		Constraints: []orm.Constraint{
+			orm.UniqueConstraint{Fields: []string{"name"}, Name: "name_uq_distinct_null", NullsNotDistinct: true},
+		},
+		RequiredDBFeatures: []orm.Feature{orm.FeatureNullsDistinctUniqueConstraints},
+	}
+}
+
+// Ported from Django: tests/invalid_models_tests/test_models.py::ConstraintsTests.test_unique_constraint_nulls_distinct_required_db_features
+//
+// Go: Django sets nulls_distinct=True, the default, which a Go constraint
+// does not record; the port sets NullsNotDistinct, which SQLite warns about
+// without the required feature (models.W047).
+func TestConstraintsUniqueConstraintNullsDistinctRequiredDBFeatures(t *testing.T) {
+	assertNoDatabaseMessages(t, modelRegistry(t, invalidModelsApp, &ucNullsRequired{}))
 }

@@ -2606,6 +2606,16 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   measures the image size, the startup time, the memory, the throughput
   and the latencies of seven endpoints of each. The README lists the
   results of one run.
+- A model for one kind of database, such as one with a table comment or a
+  deferrable unique constraint that SQLite cannot create, can now say so:
+  `orm.Meta.RequiredDBFeatures` and `orm.Meta.RequiredDBVendor` are
+  Django's `required_db_features` and `required_db_vendor`. A database
+  without the features, or of another backend, gets no table of the model
+  and no join table of its many-to-many fields from `migrate`, migrations
+  and `DB.CreateTables`, and the system checks no longer warn about the
+  options that need these features. `orm.Feature` names the features by
+  their names in Django, `Features.Supports` answers for a database, and
+  `Model.CanMigrate` is Django's `Options.can_migrate`.
 
 ### Changed
 

@@ -96,10 +96,12 @@ func (e *SchemaEditor) allowModel(state *ProjectState, app, name string) bool {
 }
 
 // allowMigrateModel reports whether an operation changes the table of ms:
-// the model is managed and the database routers let it. The hint "model"
-// holds ms, where Django passes the historical model.
+// the model is managed, the database fits its RequiredDBVendor and
+// RequiredDBFeatures, and the database routers let it, as Django's
+// Operation.allow_migrate_model checks Options.can_migrate first. The hint
+// "model" holds ms, where Django passes the historical model.
 func (e *SchemaEditor) allowMigrateModel(ms *ModelState) bool {
-	if ms.Unmanaged {
+	if ms.Unmanaged || !orm.SupportsModel(e.dialect, ms.RequiredDBVendor, ms.RequiredDBFeatures) {
 		return false
 	}
 	return e.allowMigrate(ms.App, orm.Hints{"model_name": lowerName(ms.Name), "model": ms})

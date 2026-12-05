@@ -470,8 +470,9 @@ func (c *migrateCommand) syncApps(ctx context.Context, db *orm.DB, labels []stri
 	return db.Atomic(ctx, func(ctx context.Context) error {
 		var create []*orm.Model
 		for _, m := range models {
-			// A proxy, an unmanaged and a swapped out model get no table.
-			if m.Proxy() || !m.Managed() || m.Swapped() != "" {
+			// A proxy, an unmanaged and a swapped out model get no table,
+			// and neither does a model that the database does not fit.
+			if !m.CanMigrate(db.Dialect()) {
 				continue
 			}
 			if c.verbosity >= 3 {

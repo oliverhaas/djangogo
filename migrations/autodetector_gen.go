@@ -233,7 +233,8 @@ func (a *Autodetector) generateCreatedModels() {
 		a.addOperation(key.app,
 			CreateModel{
 				Name: key.name, Table: explicitTable(ms), Fields: plain, Unmanaged: ms.Unmanaged,
-				TableComment: ms.TableComment,
+				TableComment: ms.TableComment, RequiredDBFeatures: ms.RequiredDBFeatures,
+				RequiredDBVendor: ms.RequiredDBVendor,
 			},
 			createDeps, true)
 		if ms.Unmanaged {

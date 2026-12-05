@@ -106,10 +106,39 @@ func TestCharFieldDBCollation(t *testing.T) {
 	assertMessages(t, modelMessages(modelRegistry(t, invalidModelsApp, &Model{})))
 }
 
-// No Go counterpart: tests/invalid_models_tests/test_ordinary_fields.py::CharFieldTests.test_db_collation_required_db_features
-// No Go counterpart: tests/invalid_models_tests/test_ordinary_fields.py::TextFieldTests.test_db_collation_required_db_features
-//
-// Go: Meta has no required_db_features.
+// collationCharRequired is the Model of
+// CharFieldTests.test_db_collation_required_db_features.
+type collationCharRequired struct {
+	ID    int64
+	Field string `orm:"max_length=100;db_collation=anything"`
+}
+
+// Meta requires collations on char fields.
+func (collationCharRequired) Meta() orm.Meta {
+	return orm.Meta{RequiredDBFeatures: []orm.Feature{orm.FeatureCollationOnCharField}}
+}
+
+// Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::CharFieldTests.test_db_collation_required_db_features
+func TestCharFieldDBCollationRequiredDBFeatures(t *testing.T) {
+	assertNoDatabaseMessages(t, modelRegistry(t, invalidModelsApp, &collationCharRequired{}))
+}
+
+// collationTextRequired is the Model of
+// TextFieldTests.test_db_collation_required_db_features.
+type collationTextRequired struct {
+	ID    int64
+	Field string `orm:"type=text;db_collation=anything"`
+}
+
+// Meta requires collations on text fields.
+func (collationTextRequired) Meta() orm.Meta {
+	return orm.Meta{RequiredDBFeatures: []orm.Feature{orm.FeatureCollationOnTextField}}
+}
+
+// Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::TextFieldTests.test_db_collation_required_db_features
+func TestTextFieldDBCollationRequiredDBFeatures(t *testing.T) {
+	assertNoDatabaseMessages(t, modelRegistry(t, invalidModelsApp, &collationTextRequired{}))
+}
 
 // No Django test exists: a db_collation tag is refused where Django's
 // fields take no db_collation argument, which raises a TypeError there: on
@@ -533,11 +562,6 @@ func TestJSONFieldValidDefault(t *testing.T) {
 	assertMessages(t, modelMessages(reg))
 }
 
-// No Go counterpart: tests/invalid_models_tests/test_ordinary_fields.py::InvalidDBDefaultTests.test_db_default_required_db_features
-// No Go counterpart: tests/invalid_models_tests/test_ordinary_fields.py::InvalidDBDefaultTests.test_db_default_expression_required_db_features
-//
-// Go: Meta has no required_db_features.
-
 // gfStored is the Model of GeneratedFieldTests.test_not_supported and
 // test_not_supported_stored: Field is the stored copy of Name.
 type gfStored struct {
@@ -593,10 +617,69 @@ func TestGeneratedFieldNotSupportedVirtual(t *testing.T) {
 	))
 }
 
-// No Go counterpart: tests/invalid_models_tests/test_ordinary_fields.py::GeneratedFieldTests.test_not_supported_stored_required_db_features
-// No Go counterpart: tests/invalid_models_tests/test_ordinary_fields.py::GeneratedFieldTests.test_not_supported_virtual_required_db_features
+// gfStoredRequired is the Model of
+// GeneratedFieldTests.test_not_supported_stored_required_db_features.
+type gfStoredRequired struct {
+	ID    int64
+	Name  int32
+	Field int32 `orm:"generated=stored"`
+}
+
+// Meta gives Field its expression and requires stored generated columns.
+func (gfStoredRequired) Meta() orm.Meta {
+	return orm.Meta{
+		Generated:          map[string]orm.Expr{"Field": orm.F("name")},
+		RequiredDBFeatures: []orm.Feature{orm.FeatureStoredGeneratedColumns},
+	}
+}
+
+// Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::GeneratedFieldTests.test_not_supported_stored_required_db_features
+func TestGeneratedFieldNotSupportedStoredRequiredDBFeatures(t *testing.T) {
+	assertNoDatabaseMessages(t, modelRegistry(t, invalidModelsApp, &gfStoredRequired{}))
+}
+
+// gfVirtualRequired is the Model of
+// GeneratedFieldTests.test_not_supported_virtual_required_db_features.
+type gfVirtualRequired struct {
+	ID    int64
+	Name  int32
+	Field int32 `orm:"generated=virtual"`
+}
+
+// Meta gives Field its expression and requires virtual generated columns.
+func (gfVirtualRequired) Meta() orm.Meta {
+	return orm.Meta{
+		Generated:          map[string]orm.Expr{"Field": orm.F("name")},
+		RequiredDBFeatures: []orm.Feature{orm.FeatureVirtualGeneratedColumns},
+	}
+}
+
+// Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::GeneratedFieldTests.test_not_supported_virtual_required_db_features
 //
-// Go: Meta has no required_db_features.
+// Go: PostgreSQL, which has no virtual generated columns, gets no
+// fields.E221 either.
+func TestGeneratedFieldNotSupportedVirtualRequiredDBFeatures(t *testing.T) {
+	assertNoDatabaseMessages(t, modelRegistry(t, invalidModelsApp, &gfVirtualRequired{}))
+}
+
+// gfVirtualSQLite is a model with a virtual generated field for SQLite
+// only.
+type gfVirtualSQLite struct {
+	ID    int64
+	Name  int32
+	Field int32 `orm:"generated=virtual"`
+}
+
+// Meta gives Field its expression and names SQLite as the only backend.
+func (gfVirtualSQLite) Meta() orm.Meta {
+	return orm.Meta{Generated: map[string]orm.Expr{"Field": orm.F("name")}, RequiredDBVendor: conf.DriverSQLite}
+}
+
+// No Django test exists: GeneratedField._check_persistence skips a database
+// of another backend than Meta.required_db_vendor.
+func TestGeneratedFieldVirtualRequiredDBVendor(t *testing.T) {
+	assertNoDatabaseMessages(t, modelRegistry(t, invalidModelsApp, &gfVirtualSQLite{}))
+}
 
 // gfBadDecimal is the Model of GeneratedFieldTests.test_output_field_check_error.
 type gfBadDecimal struct {

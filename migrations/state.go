@@ -259,6 +259,11 @@ type ModelState struct {
 	// Meta.OrderWithRespectTo names, Django's order_with_respect_to option,
 	// or "" for none. The model then has a field of type orm.OrderWrt.
 	OrderWithRespectTo string
+	// RequiredDBFeatures and RequiredDBVendor are Meta.RequiredDBFeatures
+	// and Meta.RequiredDBVendor: a database without the features, or of
+	// another backend, gets no table of the model.
+	RequiredDBFeatures []orm.Feature
+	RequiredDBVendor   string
 }
 
 // Label returns "app.Name".
@@ -356,6 +361,7 @@ func (m *ModelState) clone() *ModelState {
 	out.Indexes = cloneIndexes(m.Indexes)
 	out.UniqueTogether = cloneFieldSets(m.UniqueTogether)
 	out.Constraints = slices.Clone(m.Constraints)
+	out.RequiredDBFeatures = slices.Clone(m.RequiredDBFeatures)
 	return &out
 }
 
@@ -587,6 +593,8 @@ func StateFromRegistry(r *orm.Registry) *ProjectState {
 			Unmanaged:          !m.Managed(),
 			TableComment:       m.TableComment(),
 			OrderWithRespectTo: orderWrt,
+			RequiredDBFeatures: m.RequiredDBFeatures(),
+			RequiredDBVendor:   m.RequiredDBVendor(),
 		})
 	}
 	return ps

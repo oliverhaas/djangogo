@@ -78,8 +78,22 @@ func TestCheckJSONField(t *testing.T) {
 	}
 }
 
-// No Go counterpart: tests/invalid_models_tests/test_models.py::JSONFieldTests.test_check_jsonfield_required_db_features
-// sets Meta.required_db_features, which Go does not have.
+// jsonRequired is the Model of
+// JSONFieldTests.test_check_jsonfield_required_db_features.
+type jsonRequired struct {
+	ID    int64
+	Field json.RawMessage
+}
+
+// Meta requires JSON fields.
+func (jsonRequired) Meta() orm.Meta {
+	return orm.Meta{RequiredDBFeatures: []orm.Feature{orm.FeatureJSONField}}
+}
+
+// Ported from Django: tests/invalid_models_tests/test_models.py::JSONFieldTests.test_check_jsonfield_required_db_features
+func TestCheckJSONFieldRequiredDBFeatures(t *testing.T) {
+	assertNoDatabaseMessages(t, modelRegistry(t, invalidModelsApp, &jsonRequired{}))
+}
 
 // No Go counterpart: tests/invalid_models_tests/test_custom_fields.py::CustomFieldTest.test_none_column
 // declares a field whose db_type() is None, a field without a column. A Go

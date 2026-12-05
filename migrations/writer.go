@@ -297,6 +297,20 @@ func (w *writer) operation(op Operation) (string, error) {
 		if o.OrderWithRespectTo != "" {
 			fmt.Fprintf(&b, "OrderWithRespectTo: %q,\n", o.OrderWithRespectTo)
 		}
+		if len(o.RequiredDBFeatures) > 0 {
+			w.usesORM = true
+			b.WriteString("RequiredDBFeatures: []orm.Feature{")
+			for i, f := range o.RequiredDBFeatures {
+				if i > 0 {
+					b.WriteString(", ")
+				}
+				fmt.Fprintf(&b, "%q", string(f))
+			}
+			b.WriteString("},\n")
+		}
+		if o.RequiredDBVendor != "" {
+			fmt.Fprintf(&b, "RequiredDBVendor: %q,\n", o.RequiredDBVendor)
+		}
 		b.WriteString("}")
 	case DeleteModel:
 		fmt.Fprintf(&b, "migrations.DeleteModel{Name: %q}", o.Name)

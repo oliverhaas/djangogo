@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/oliverhaas/djangogo/checks"
+	"github.com/oliverhaas/djangogo/conf"
 	"github.com/oliverhaas/djangogo/orm"
 )
 
@@ -671,8 +672,44 @@ func TestReferencingToSwappedModel(t *testing.T) {
 
 // The InvalidDBDefaultTests below set the database default of a valid model
 // in its metadata, which is what Meta.DBDefault sets. Both backends support
-// expression defaults, so no port expects fields.E011, and Django's tests of
-// required_db_features have no counterpart.
+// expression defaults, so no port expects fields.E011.
+
+// dbDefaultRequired is the Model of
+// InvalidDBDefaultTests.test_db_default_required_db_features and
+// test_db_default_expression_required_db_features.
+type dbDefaultRequired struct {
+	ID    int64
+	Field float64
+}
+
+// Meta requires expression defaults.
+func (dbDefaultRequired) Meta() orm.Meta {
+	return orm.Meta{RequiredDBFeatures: []orm.Feature{orm.FeatureExpressionDefaults}}
+}
+
+// Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::InvalidDBDefaultTests.test_db_default_required_db_features
+func TestInvalidDBDefaultDBDefaultRequiredDBFeatures(t *testing.T) {
+	reg := modelRegistry(t, invalidModelsApp, &dbDefaultRequired{})
+	field(t, reg, &dbDefaultRequired{}, "Field").DBDefault = new(orm.Pi())
+
+	assertNoDatabaseMessages(t, reg)
+}
+
+// Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::InvalidDBDefaultTests.test_db_default_expression_required_db_features
+//
+// Go: both backends support expression defaults, so both report fields.E012.
+func TestInvalidDBDefaultDBDefaultExpressionRequiredDBFeatures(t *testing.T) {
+	reg := modelRegistry(t, invalidModelsApp, &dbDefaultRequired{})
+	field(t, reg, &dbDefaultRequired{}, "Field").DBDefault = new(orm.F("field_name"))
+
+	for _, driver := range []string{conf.DriverSQLite, conf.DriverPostgres} {
+		assertMessages(t, databaseMessages(reg, driver), checks.Error(
+			`orm.F("field_name") cannot be used in db_default.`,
+			checks.Obj("invalid_models_tests.dbDefaultRequired.field"),
+			checks.ID("fields.E012"),
+		))
+	}
+}
 
 // Ported from Django: tests/invalid_models_tests/test_ordinary_fields.py::InvalidDBDefaultTests.test_db_default
 func TestInvalidDBDefaultDBDefault(t *testing.T) {
