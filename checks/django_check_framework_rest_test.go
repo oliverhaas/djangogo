@@ -56,7 +56,7 @@ import (
 // No Go counterpart: tests/check_framework/test_security.py::CSRFFailureViewTest.test_failure_view_valid_deferred_annotations: Python annotations have no Go counterpart.
 // No Go counterpart: tests/check_framework/test_security.py::CheckSecureCSPTests.test_secure_csp_allowed_values: SECURE_CSP and SECURE_CSP_REPORT_ONLY are maps, so the check of their type (E026) does not exist.
 // No Go counterpart: tests/check_framework/test_security.py::CheckSecureCSPTests.test_secure_csp_invalid_values: see CheckSecureCSPTests.test_secure_csp_allowed_values.
-// No Go counterpart: tests/check_framework/test_templates.py::CheckTemplatesTests.test_errors_aggregated: there is one template engine, not a TEMPLATES list of backends.
+// No Go counterpart: tests/check_framework/test_templates.py::CheckTemplatesTests.test_errors_aggregated: an engine has no system checks of its own (Django's BaseEngine.check), since every engine runs the Django template language.
 // No Go counterpart: tests/check_framework/test_templates.py::CheckTemplateStringIfInvalidTest.test_string_if_invalid_not_string: there is no string_if_invalid option; a missing variable renders as the empty string.
 // No Go counterpart: tests/check_framework/test_templates.py::CheckTemplateStringIfInvalidTest.test_string_if_invalid_first_is_string: see CheckTemplateStringIfInvalidTest.test_string_if_invalid_not_string.
 // No Go counterpart: tests/check_framework/test_templates.py::CheckTemplateStringIfInvalidTest.test_string_if_invalid_both_are_strings: see CheckTemplateStringIfInvalidTest.test_string_if_invalid_not_string.

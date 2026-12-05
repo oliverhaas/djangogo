@@ -235,17 +235,48 @@ func TestTemplateBackendDirsPathlib(t *testing.T) {
 	djangotest.AssertEqual(t, mustRender(t, engine, "hello.html", map[string]any{"name": "Joe"}), "Hello Joe!\n")
 }
 
-// Ported from Django: tests/template_backends/test_utils.py::TemplateUtilsTests.test_backend_import_error
-func TestTemplateBackendImportError(t *testing.T) {
-	t.Skip("an Application has one template engine and no TEMPLATES setting to import a backend from")
-}
+// No Go counterpart: tests/template_backends/test_utils.py::TemplateUtilsTests.test_backend_import_error: every engine runs the Django template language, so the settings name no BACKEND to import.
+// No Go counterpart: tests/template_backends/test_utils.py::TemplateUtilsTests.test_backend_improperly_configured: an engine has no loaders option to clash with APP_DIRS; its sources are the directories and the app trees.
 
-// Ported from Django: tests/template_backends/test_utils.py::TemplateUtilsTests.test_backend_improperly_configured
-func TestTemplateBackendImproperlyConfigured(t *testing.T) {
-	t.Skip("an Application has one template engine and no TEMPLATES setting")
-}
-
+// Go: an empty name is "django", Django's NAME of the DjangoTemplates
+// backend.
+//
 // Ported from Django: tests/template_backends/test_utils.py::TemplateUtilsTests.test_backend_names_must_be_unique
 func TestTemplateBackendNamesMustBeUnique(t *testing.T) {
-	t.Skip("an Application has one template engine, so it has no aliases")
+	es := templates.NewEngines()
+	if err := es.Add("", templates.New()); err != nil {
+		t.Fatal(err)
+	}
+	err := es.Add("", templates.New())
+	if err == nil || !strings.Contains(err.Error(), "Template engine aliases aren't unique, duplicates: django. Set "+
+		"a unique Name for each engine") {
+		t.Errorf("Add = %v, want the duplicate alias error", err)
+	}
+}
+
+// Go: Django reads the file_charset option of the engine; here the engine
+// itself is compared.
+//
+// Ported from Django: tests/template_tests/test_engine.py::GetDefaultTests.test_no_engines_configured
+// Ported from Django: tests/template_tests/test_engine.py::GetDefaultTests.test_single_engine_configured
+// Ported from Django: tests/template_tests/test_engine.py::GetDefaultTests.test_multiple_engines_configured
+func TestEnginesDefault(t *testing.T) {
+	es := templates.NewEngines()
+	if _, err := es.Default(); err == nil || err.Error() != "No DjangoTemplates backend is configured." {
+		t.Errorf("Default of no engines = %v", err)
+	}
+	first, other := templates.New(), templates.New()
+	if err := es.Add("default", first); err != nil {
+		t.Fatal(err)
+	}
+	if e, err := es.Default(); err != nil || e != first {
+		t.Errorf("Default of one engine = %p, %v, want %p", e, err, first)
+	}
+	if err := es.Add("other", other); err != nil {
+		t.Fatal(err)
+	}
+	if e, err := es.Default(); err != nil || e != first {
+		t.Errorf("Default of two engines = %p, %v, want %p", e, err, first)
+	}
+	djangotest.AssertEqual(t, es.Names(), []string{"default", "other"})
 }

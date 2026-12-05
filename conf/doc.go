@@ -57,8 +57,8 @@
 // unset, from DATABASE_URL (see ParseDatabaseURL); another alias that the code
 // declares in Databases is read from prefix+"DATABASE_URL_"+ALIAS.
 // AuthPasswordValidators, DatabaseRouters, AbsoluteURLOverrides,
-// DisallowedUserAgents, Ignorable404URLs, SecureCSP, SecureCSPReportOnly and
-// Tasks are set in code only.
+// DisallowedUserAgents, ExtraTemplates, Ignorable404URLs, SecureCSP,
+// SecureCSPReportOnly, Tasks and Templates.Name are set in code only.
 //
 // A malformed variable is an error that names the variable. ApplyEnv reports
 // all of them at once and leaves their fields unchanged.

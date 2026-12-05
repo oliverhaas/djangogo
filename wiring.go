@@ -506,13 +506,12 @@ func sameSite(value string) http.SameSite {
 	return http.SameSiteDefaultMode
 }
 
-// contextProcessors returns the context processors of
-// TEMPLATES_CONTEXT_PROCESSORS, named by Django's dotted path or its last
-// segment, after the CSRF processor that Django always runs. Without the
-// setting they are those of a new Django project: request, auth when the
-// auth app is installed, and messages.
-func (a *Application) contextProcessors() ([]templates.ContextProcessor, error) {
-	names := a.Settings.Templates.ContextProcessors
+// contextProcessors returns the context processors of names, the
+// ContextProcessors of an engine's settings, named by Django's dotted path or
+// its last segment, after the CSRF processor that Django always runs. Nil
+// names select those of a new Django project: request, auth when the auth
+// app is installed, and messages.
+func (a *Application) contextProcessors(names []string) ([]templates.ContextProcessor, error) {
 	if names == nil {
 		names = []string{"request"}
 		if a.Apps.IsInstalled(auth.App{}.Name()) {

@@ -104,8 +104,14 @@ type Settings struct {
 	// orm.Registry.OverrideAbsoluteURLs.
 	AbsoluteURLOverrides map[string]func(obj any) string
 
-	// Templates configures the template engine (the first entry of TEMPLATES).
+	// Templates configures the default template engine (the first entry of
+	// TEMPLATES).
 	Templates Templates
+	// ExtraTemplates configures more template engines, searched after the
+	// default one (the other entries of TEMPLATES). Unlike Templates, an
+	// entry gets no defaults: AppDirs is false, Django's default of APP_DIRS.
+	// Every Name must be unique.
+	ExtraTemplates []Templates
 
 	// TimeZone is the IANA name of the default time zone (TIME_ZONE, default "UTC").
 	TimeZone string `env:"TIME_ZONE"`
@@ -478,8 +484,12 @@ type Database struct {
 	TransactionMode string
 }
 
-// Templates configures the template engine (an entry of Django's TEMPLATES).
+// Templates configures a template engine (an entry of Django's TEMPLATES).
+// Every engine runs the Django template language.
 type Templates struct {
+	// Name is the name of the engine (NAME). Empty is "django", the name
+	// Django gives the DjangoTemplates backend.
+	Name string
 	// Dirs lists directories searched for templates before the apps' own (DIRS).
 	Dirs []string `env:"TEMPLATES_DIRS"`
 	// AppDirs makes the engine search the templates of the installed apps

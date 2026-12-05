@@ -235,3 +235,55 @@ func TestFullDecTemplateResponse(t *testing.T) {
 //
 // No Go counterpart: tests/template_tests/test_response.py::SimpleTemplateResponseTest.test_iteration_unrendered: see SimpleTemplateResponseTest.test_content_access_unrendered.
 // No Go counterpart: tests/template_tests/test_response.py::SimpleTemplateResponseTest.test_iteration_rendered: see SimpleTemplateResponseTest.test_content_access_rendered.
+
+// usingEngines are the engines of Django's test_using tests: "django" first,
+// then "jinja2", each with its own template name. Go has no Jinja2 backend,
+// so the engine named jinja2 runs the Django template language too.
+func usingEngines(t *testing.T, name string) *templates.Engines {
+	t.Helper()
+	es := templates.NewEngines()
+	for _, e := range []struct{ name, content string }{{"django", "DTL\n"}, {"jinja2", "Jinja2\n"}} {
+		src := templates.MapSource(e.name, map[string]string{name: e.content})
+		if err := es.Add(e.name, templates.New(src)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return es
+}
+
+// usingEngine returns the engine named using, Django's using argument, or
+// without a name the first engine that has the template, as Django searches
+// every engine without using.
+func usingEngine(t *testing.T, es *templates.Engines, using, name string) *templates.Engine {
+	t.Helper()
+	var e *templates.Engine
+	var err error
+	if using == "" {
+		e, _, err = es.FindTemplate(name)
+	} else {
+		e, err = es.Get(using)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+// Ported from Django: tests/template_tests/test_response.py::SimpleTemplateResponseTest.test_using
+func TestSimpleTemplateResponseUsing(t *testing.T) {
+	es := usingEngines(t, "template_tests/using.html")
+	for using, want := range map[string]string{"": "DTL\n", "django": "DTL\n", "jinja2": "Jinja2\n"} {
+		response := views.NewSimpleTemplateResponse(usingEngine(t, es, using, "template_tests/using.html"), "template_tests/using.html", nil)
+		djangotest.AssertEqual(t, trContent(t, trRender(t, response)), want)
+	}
+}
+
+// Ported from Django: tests/template_tests/test_response.py::TemplateResponseTest.test_using
+func TestTemplateResponseUsing(t *testing.T) {
+	es := usingEngines(t, "template_tests/using.html")
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	for using, want := range map[string]string{"": "DTL\n", "django": "DTL\n", "jinja2": "Jinja2\n"} {
+		response := views.NewTemplateResponse(r, usingEngine(t, es, using, "template_tests/using.html"), "template_tests/using.html", nil)
+		djangotest.AssertEqual(t, trContent(t, trRender(t, response)), want)
+	}
+}

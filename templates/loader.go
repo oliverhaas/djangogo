@@ -41,6 +41,13 @@ type TemplateDoesNotExist struct {
 	Name string
 	// Tried lists the candidates in the order they were searched.
 	Tried []TriedSource
+	// Engine names the engine that reported the error in a lookup of
+	// Engines, Django's backend.name. It is empty for a lookup of one Engine.
+	Engine string
+	// Chain holds the error of every engine in a lookup of Engines that
+	// found no template, in search order, Django's chain. Tried then joins
+	// their candidates.
+	Chain []*TemplateDoesNotExist
 }
 
 // Error returns the name and the candidates tried.

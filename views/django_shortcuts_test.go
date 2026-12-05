@@ -74,9 +74,36 @@ func TestRenderWithStatus(t *testing.T) {
 	djangotest.AssertEqual(t, resp.Content(), "FOO.BAR../render/status/\n")
 }
 
-// No Go counterpart: tests/shortcuts/tests.py::RenderTests.test_render_with_using:
-// it picks one of two template engines, DTL and Jinja2, by name. Multiple
-// template engines are out of scope.
+// Go: the view takes the engine named using from the engines, or the
+// first engine that has the template without one, as Django's render does.
+//
+// Ported from Django: tests/shortcuts/tests.py::RenderTests.test_render_with_using
+func TestRenderWithUsing(t *testing.T) {
+	const name = "shortcuts/using.html"
+	es := usingEngines(t, name)
+	def, err := es.Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/render/using/{$}", views.Handler(def, func(w http.ResponseWriter, r *http.Request) error {
+		var e *templates.Engine
+		var err error
+		if using := r.URL.Query().Get("using"); using != "" {
+			e, err = es.Get(using)
+		} else {
+			e, _, err = es.FindTemplate(name)
+		}
+		if err != nil {
+			return err
+		}
+		return views.Render(w, r, e, name, nil)
+	}))
+	client := djangotest.NewClient(t, mux)
+	djangotest.AssertEqual(t, client.Get("/render/using/").Content(), "DTL\n")
+	djangotest.AssertEqual(t, client.Get("/render/using/?using=django").Content(), "DTL\n")
+	djangotest.AssertEqual(t, client.Get("/render/using/?using=jinja2").Content(), "Jinja2\n")
+}
 
 // Ported from Django: tests/shortcuts/tests.py::RedirectTests.test_redirect_response_status_code
 func TestRedirectResponseStatusCode(t *testing.T) {

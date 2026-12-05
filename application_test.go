@@ -3,6 +3,7 @@ package djangogo
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,7 +15,9 @@ import (
 	"github.com/oliverhaas/djangogo/auth"
 	"github.com/oliverhaas/djangogo/checks"
 	"github.com/oliverhaas/djangogo/conf"
+	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/orm"
+	"github.com/oliverhaas/djangogo/templates"
 	"github.com/oliverhaas/djangogo/urls"
 )
 
@@ -270,6 +273,55 @@ func TestAdminTemplateOverrideFromProjectDirs(t *testing.T) {
 	// The rest of the page still comes from the admin's templates.
 	if !strings.Contains(body, `id="login-form"`) {
 		t.Errorf("the login page lost the admin's login form:\n%s", body)
+	}
+}
+
+// No Django test exists: Settings.ExtraTemplates adds named engines after
+// the default one, each over its own directories and without the app
+// templates unless AppDirs is set, as Django builds an engine per entry of
+// TEMPLATES. Two engines of one name are improperly configured.
+func TestExtraTemplateEngines(t *testing.T) {
+	project, emails := t.TempDir(), t.TempDir()
+	for path, content := range map[string]string{
+		filepath.Join(project, "page.html"):   "project page",
+		filepath.Join(project, "only.html"):   "only in the project",
+		filepath.Join(emails, "page.html"):    "email page",
+		filepath.Join(emails, "welcome.html"): "welcome {{ name }}",
+	} {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	app := newWiredApp(t, conf.Settings{
+		Database:       memoryDB(t),
+		Templates:      conf.Templates{Dirs: []string{project}},
+		ExtraTemplates: []conf.Templates{{Name: "emails", Dirs: []string{emails}}},
+	}, wiredApp{})
+	djangotest.AssertEqual(t, app.TemplateEngines.Names(), []string{"django", "emails"})
+	if def, err := app.TemplateEngines.Default(); err != nil || def != app.Templates {
+		t.Errorf("Default = %p, %v, want Application.Templates %p", def, err, app.Templates)
+	}
+	email, err := app.TemplateEngines.Get("emails")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := email.Render("page.html", nil); err != nil || got != "email page" {
+		t.Errorf("emails page.html = %q, %v", got, err)
+	}
+	if _, err := email.Render("only.html", nil); !errors.Is(err, templates.ErrTemplateDoesNotExist) {
+		t.Errorf("emails only.html: err = %v, want TemplateDoesNotExist", err)
+	}
+	if e, name, err := app.TemplateEngines.FindTemplate("welcome.html"); err != nil || e != email || name != "welcome.html" {
+		t.Errorf("FindTemplate(welcome.html) = %p, %q, %v, want the emails engine", e, name, err)
+	}
+
+	_, err = newWiredAppErr(t, conf.Settings{
+		Database:       memoryDB(t),
+		ExtraTemplates: []conf.Templates{{Name: "django"}},
+	}, wiredApp{})
+	var improper *conf.ImproperlyConfigured
+	if !errors.As(err, &improper) || !strings.Contains(err.Error(), "Template engine aliases aren't unique, duplicates: django.") {
+		t.Errorf("New with two engines named django: err = %v, want ImproperlyConfigured", err)
 	}
 }
 

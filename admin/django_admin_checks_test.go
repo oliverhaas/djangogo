@@ -585,8 +585,9 @@ func TestAdminChecksOptions(t *testing.T) {
 // auth apps. messages is a package that the application always wires, not
 // an app.
 // No Go counterpart: tests/admin_checks/tests.py::SystemChecksTestCase.test_no_template_engines,
-// tests/admin_checks/tests.py::SystemChecksTestCase.test_several_templates_backends: multiple
-// template engines; the admin builds an engine of its own.
+// tests/admin_checks/tests.py::SystemChecksTestCase.test_several_templates_backends: the admin
+// renders with an engine of its own and Settings.Templates always configures an engine, so
+// there is no check that the settings configure one (admin.E403).
 // No Go counterpart: tests/admin_checks/tests.py::SystemChecksTestCase.test_context_processor_dependencies,
 // tests/admin_checks/tests.py::SystemChecksTestCase.test_context_processor_dependencies_model_backend_subclass:
 // the engine of the admin always runs the auth, messages and request

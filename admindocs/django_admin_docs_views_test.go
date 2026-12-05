@@ -492,8 +492,8 @@ func TestNoSitesFramework(t *testing.T) {
 
 // No Go counterpart: tests/admin_docs/test_views.py::AdminDocViewTests.test_missing_docutils: the reST subset is built in, so the page that asks for docutils does not exist.
 // No Go counterpart: tests/admin_docs/test_views.py::AdminDocViewTests.test_callable_urlconf: the URLconf is a urls.Router value, not a ROOT_URLCONF setting that can be a lazy callable.
-// No Go counterpart: tests/admin_docs/test_views.py::AdminDocViewWithMultipleEngines.test_templatefilter_index: multiple template engines are out of scope; the site has one engine. The class also reruns the tests of AdminDocViewTests.
-// No Go counterpart: tests/admin_docs/test_views.py::AdminDocViewWithMultipleEngines.test_templatetag_index: multiple template engines are out of scope; the site has one engine.
+// No Go counterpart: tests/admin_docs/test_views.py::AdminDocViewWithMultipleEngines.test_templatefilter_index: the pages read the engine of the admin site, which the engines of Settings.ExtraTemplates do not change. The class also reruns the tests of AdminDocViewTests.
+// No Go counterpart: tests/admin_docs/test_views.py::AdminDocViewWithMultipleEngines.test_templatetag_index: see AdminDocViewWithMultipleEngines.test_templatefilter_index.
 
 // Ported from Django: tests/admin_docs/test_views.py::AdminDocViewDefaultEngineOnly.test_template_detail_path_traversal
 func TestTemplateDetailPathTraversal(t *testing.T) {

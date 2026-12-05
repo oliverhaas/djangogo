@@ -147,13 +147,111 @@ func TestSelectTemplate(t *testing.T) {
 	}
 }
 
-// No Go counterpart: tests/template_loader/tests.py::TemplateLoaderTests.test_get_template_using_engine,
-// tests/template_loader/tests.py::TemplateLoaderTests.test_select_template_using_engine,
-// tests/template_loader/tests.py::TemplateLoaderTests.test_render_to_string_using_engine,
-// tests/template_loader/tests.py::TemplateLoaderTests.test_render_to_string_with_list_using_engine:
-// the argument using picks one of several template engines. A project has
-// one Engine, whose sources take the place of Django's engines.
+// loaderEngines is the setup of Django's TemplateLoaderTests with its two
+// engines: "dummy" first, then "django". Go has no TemplateStrings backend,
+// so the first engine runs the Django template language too.
+func loaderEngines(t *testing.T) *templates.Engines {
+	t.Helper()
+	es := templates.NewEngines()
+	dummy := templates.New(templates.MapSource("template_strings", map[string]string{
+		"template_loader/hello.html": "Hello! (template strings)\n",
+	}))
+	django := templates.New(templates.MapSource("templates", map[string]string{
+		"template_loader/hello.html":   "Hello! (Django templates)\n",
+		"template_loader/goodbye.html": "Goodbye! (Django templates)\n",
+	}))
+	if err := es.Add("dummy", dummy); err != nil {
+		t.Fatal(err)
+	}
+	if err := es.Add("", django); err != nil {
+		t.Fatal(err)
+	}
+	return es
+}
+
+// renderUsing renders the first of names that the engine named using has,
+// Django's render_to_string(names, using=using). An empty using searches
+// every engine, as Django does without using.
+func renderUsing(t *testing.T, es *templates.Engines, using string, names ...string) string {
+	t.Helper()
+	var e *templates.Engine
+	name := names[0]
+	var err error
+	if using == "" {
+		e, name, err = es.FindTemplate(names...)
+	} else if e, err = es.Get(using); err == nil {
+		name, err = e.SelectTemplate(names...)
+	}
+	if err != nil {
+		t.Fatalf("find %v using %q: %v", names, using, err)
+	}
+	return mustRender(t, e, name, nil)
+}
+
+// TestEnginesGetTemplate checks the lookup of a template over several
+// engines: the first engine that has the name wins, and using picks one.
 //
+// Ported from Django: tests/template_loader/tests.py::TemplateLoaderTests.test_get_template_using_engine
+// Ported from Django: tests/template_loader/tests.py::TemplateLoaderTests.test_select_template_using_engine
+// Ported from Django: tests/template_loader/tests.py::TemplateLoaderTests.test_render_to_string_using_engine
+// Ported from Django: tests/template_loader/tests.py::TemplateLoaderTests.test_render_to_string_with_list_using_engine
+func TestEnginesGetTemplate(t *testing.T) {
+	es := loaderEngines(t)
+	tests := []struct {
+		using string
+		names []string
+		want  string
+	}{
+		{"", []string{"template_loader/hello.html"}, "Hello! (template strings)\n"},
+		{"", []string{"template_loader/goodbye.html"}, "Goodbye! (Django templates)\n"},
+		{"django", []string{"template_loader/hello.html"}, "Hello! (Django templates)\n"},
+		{"", []string{"template_loader/unknown.html", "template_loader/hello.html"}, "Hello! (template strings)\n"},
+		{"", []string{"template_loader/unknown.html", "template_loader/goodbye.html"}, "Goodbye! (Django templates)\n"},
+		// Every engine is asked for the first name before the second name.
+		{"", []string{"template_loader/goodbye.html", "template_loader/hello.html"}, "Goodbye! (Django templates)\n"},
+		{"django", []string{"template_loader/unknown.html", "template_loader/hello.html"}, "Hello! (Django templates)\n"},
+	}
+	for _, tt := range tests {
+		if got := renderUsing(t, es, tt.using, tt.names...); got != tt.want {
+			t.Errorf("render %v using %q = %q, want %q", tt.names, tt.using, got, tt.want)
+		}
+	}
+}
+
+// TestEnginesGetTemplateNotFound checks the chain of the error: one error
+// per engine and name, the last one from the engine "django".
+//
+// No Django test exists: the multi-engine half of
+// tests/template_loader/tests.py::TemplateLoaderTests.test_get_template_not_found
+// and test_select_template_not_found, whose single-engine half
+// TestGetTemplateNotFound and TestSelectTemplateNotFound port.
+func TestEnginesGetTemplateNotFound(t *testing.T) {
+	es := loaderEngines(t)
+	_, _, err := es.FindTemplate("template_loader/unknown.html")
+	miss := wantMissing(t, err)
+	if len(miss.Chain) != 2 {
+		t.Fatalf("Chain = %v, want one error per engine", miss.Chain)
+	}
+	last := miss.Chain[len(miss.Chain)-1]
+	if last.Engine != "django" || last.Name != "template_loader/unknown.html" {
+		t.Errorf("Chain[-1] = %+v", last)
+	}
+	if got, want := last.Tried[0].Origin, "templates:template_loader/unknown.html"; got != want {
+		t.Errorf("Chain[-1].Tried[0].Origin = %q, want %q", got, want)
+	}
+	_, _, err = es.FindTemplate("template_loader/unknown.html", "template_loader/missing.html")
+	miss = wantMissing(t, err)
+	if got, want := miss.Name, "template_loader/unknown.html, template_loader/missing.html"; got != want {
+		t.Errorf("Name = %q, want %q", got, want)
+	}
+	if len(miss.Chain) != 4 || miss.Chain[3].Name != "template_loader/missing.html" || len(miss.Tried) != 4 {
+		t.Errorf("Chain = %v, Tried = %v, want four of each", miss.Chain, miss.Tried)
+	}
+	if _, err := es.Get("jinja2"); err == nil {
+		t.Error("Get(jinja2) found an engine")
+	}
+}
+
 // No Go counterpart: tests/template_loader/tests.py::TemplateLoaderTests.test_select_template_string:
 // a string in place of a list of names. SelectTemplate takes names ...string,
 // so one string is a list of one name, not a sequence of characters as in

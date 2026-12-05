@@ -2674,6 +2674,18 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `from_queryset`: it reads the row on the database that the routers choose
   with the hint `instance`, and without a router answer on the database of
   the object.
+- Several template engines, Django's list of `TEMPLATES` entries:
+  `conf.Settings.ExtraTemplates` adds engines after the default one, for
+  example an engine for emails over directories of its own, and
+  `conf.Templates.Name` names an engine (empty is "django"). Each engine has
+  its own directories, app templates and context processors; a name used
+  twice stops the application with `ImproperlyConfigured`.
+  `Application.TemplateEngines` and `apps.Context.Engines` hold the engines
+  as `templates.Engines`: `Get` picks one by name, Django's `using`
+  argument; `FindTemplate` searches every engine, as Django's `get_template`
+  and `select_template` do without `using`; `Default` is
+  `Engine.get_default()`. The `TemplateDoesNotExist` of a search over several
+  engines has a `Chain` with the error of each engine.
 
 ### Changed
 

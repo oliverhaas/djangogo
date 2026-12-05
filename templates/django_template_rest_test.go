@@ -60,9 +60,6 @@ import (
 // No Go counterpart: tests/template_tests/test_custom.py::TemplateTagLoadingTests.test_load_annotated_function: Python annotations have no Go counterpart.
 // No Go counterpart: tests/template_tests/test_engine.py::EngineTest.test_repr_empty: the test checks the Python repr of an Engine.
 // No Go counterpart: tests/template_tests/test_engine.py::EngineTest.test_repr: the test checks the Python repr of an Engine.
-// No Go counterpart: tests/template_tests/test_engine.py::GetDefaultTests.test_no_engines_configured: there is no TEMPLATES setting with several engines; an application has one Engine.
-// No Go counterpart: tests/template_tests/test_engine.py::GetDefaultTests.test_single_engine_configured: see GetDefaultTests.test_no_engines_configured.
-// No Go counterpart: tests/template_tests/test_engine.py::GetDefaultTests.test_multiple_engines_configured: see GetDefaultTests.test_no_engines_configured.
 // No Go counterpart: tests/template_tests/test_engine.py::LoaderTests.test_origin: there is no Template object with an origin; TemplateDoesNotExist lists the sources tried.
 // No Go counterpart: tests/template_tests/test_library.py::FilterRegistrationTests.test_filter_parens: the tests check the forms of Python's @register.filter decorator; Go registers with Library.Filter only, see TestLibraryRegistration.
 // No Go counterpart: tests/template_tests/test_library.py::FilterRegistrationTests.test_filter_name_arg: see FilterRegistrationTests.test_filter_parens.
@@ -121,11 +118,9 @@ import (
 // No Go counterpart: tests/template_tests/test_partials.py::FindPartialSourceTests.test_find_partial_source_supports_nested_partials_and_mixed_end_tags_2: see FindPartialSourceTests.test_find_partial_source_success.
 // No Go counterpart: tests/template_tests/test_partials.py::FindPartialSourceTests.test_partial_source_uses_offsets_in_debug: see FindPartialSourceTests.test_find_partial_source_success.
 // No Go counterpart: tests/template_tests/test_partials.py::FindPartialSourceTests.test_partial_template_embedded_in_named_verbatim: see FindPartialSourceTests.test_find_partial_source_success.
-// No Go counterpart: tests/template_tests/test_response.py::SimpleTemplateResponseTest.test_using: there is one template engine.
 // No Go counterpart: tests/template_tests/test_response.py::SimpleTemplateResponseTest.test_pickling: pickling is out of scope.
 // No Go counterpart: tests/template_tests/test_response.py::SimpleTemplateResponseTest.test_repickling: pickling is out of scope.
 // No Go counterpart: tests/template_tests/test_response.py::SimpleTemplateResponseTest.test_pickling_cookie: pickling is out of scope.
-// No Go counterpart: tests/template_tests/test_response.py::TemplateResponseTest.test_using: there is one template engine.
 // No Go counterpart: tests/template_tests/test_response.py::TemplateResponseTest.test_pickling: pickling is out of scope.
 // No Go counterpart: tests/template_tests/test_response.py::TemplateResponseTest.test_repickling: pickling is out of scope.
 // No Go counterpart: tests/template_tests/test_response.py::CustomURLConfTest.test_custom_urlconf: there is no per-request urlconf; Engine.SetResolver sets the routes of an engine.

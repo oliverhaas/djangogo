@@ -1176,7 +1176,7 @@ func TestFormsetReprDoNotTriggerValidation(t *testing.T) {
 }
 
 // The Jinja2 variants of the formset test cases have no Go counterpart: Go
-// has one template engine.
+// has no Jinja2 backend.
 
 // asTagFormSet is the bound formset of Django's FormsetAsTagTests.
 func asTagFormSet() *forms.FormSet {

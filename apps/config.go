@@ -99,8 +99,12 @@ type Context struct {
 	Models *orm.Registry
 	// DB is the default database; nil when no database is configured.
 	DB *orm.DB
-	// Templates is the project's template engine.
+	// Templates is the project's default template engine, the first of
+	// Engines.
 	Templates *templates.Engine
+	// Engines holds every template engine of the project by name: the
+	// default one and those of Settings.ExtraTemplates.
+	Engines *templates.Engines
 }
 
 // Label returns the label of an app config: Labeler.Label when the config

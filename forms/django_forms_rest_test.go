@@ -1079,8 +1079,9 @@ func TestFormsUtilsErrorListCopy(t *testing.T) {
 }
 
 // Ported from Django: tests/forms_tests/tests/test_utils.py::FormsUtilsTestCase.test_error_list_copy_attributes
-// Go: the renderer half has no counterpart (one template engine); the copy
-// keeps the error class.
+// Go: the renderer half has no counterpart: an ErrorList takes its renderer
+// from its form, so a list of its own has none to copy. The copy keeps the
+// error class.
 func TestFormsUtilsErrorListCopyAttributes(t *testing.T) {
 	e := forms.NewErrorList("x").WithErrorClass("woopsies")
 	eCopy := e

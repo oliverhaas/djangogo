@@ -61,10 +61,14 @@ type Application struct {
 	// response a warning, any other response info. Nil writes the lines to
 	// Err.
 	ServerLog *slog.Logger
-	// Templates is the project's template engine: the directories of
-	// Settings.Templates.Dirs first, then, with Settings.Templates.AppDirs,
+	// Templates is the project's default template engine: the directories
+	// of Settings.Templates.Dirs first, then, with Settings.Templates.AppDirs,
 	// the template trees of the apps in INSTALLED_APPS order.
 	Templates *templates.Engine
+	// TemplateEngines holds every template engine of the project by name,
+	// Django's django.template.engines: Templates first, then one engine per
+	// entry of Settings.ExtraTemplates, built the same way.
+	TemplateEngines *templates.Engines
 	// CSRFFailureView answers a request that the CSRF middleware rejected,
 	// with the reason of the rejection (Django's CSRF_FAILURE_VIEW). nil
 	// means views.CSRFFailurePage, which renders the 403_csrf.html of the
@@ -492,15 +496,19 @@ func configurePool(sqlDB *sql.DB, db conf.Database) {
 // on them: the template engine handed to the wire pass, the system checks,
 // the static file finder and the root handler.
 func (a *Application) start() error {
-	engine, err := a.templateEngine()
+	engines, err := a.templateEngines()
 	if err != nil {
 		return err
 	}
-	a.Templates = engine
-	// The forms render with the project's engine, as under Django's
+	engine, err := engines.Default()
+	if err != nil {
+		return err
+	}
+	a.Templates, a.TemplateEngines = engine, engines
+	// The forms render with the project's default engine, as under Django's
 	// TemplatesSetting form renderer.
 	forms.Configure(forms.Config{Renderer: forms.TemplateRenderer{Engine: engine}})
-	ctx := &apps.Context{Settings: a.Settings, Models: a.Models, DB: a.DB, Templates: engine}
+	ctx := &apps.Context{Settings: a.Settings, Models: a.Models, DB: a.DB, Templates: engine, Engines: engines}
 	if err := a.Apps.Wire(ctx); err != nil {
 		return err
 	}
@@ -515,14 +523,30 @@ func (a *Application) start() error {
 	return a.buildHandler()
 }
 
-// templateEngine builds the project's template engine over the template
-// directories of the settings and the template trees of the apps, searched
-// in this order as Django's DIRS and APP_DIRS are, with the models of the
-// project, the context processors of the settings and template caching off
-// under Debug. The router sets its resolver once it is built.
-func (a *Application) templateEngine() (*templates.Engine, error) {
+// templateEngines builds the engine of Settings.Templates and one of each
+// entry of Settings.ExtraTemplates, in this order. Two engines of the same
+// name are improperly configured.
+func (a *Application) templateEngines() (*templates.Engines, error) {
+	engines := templates.NewEngines()
+	for _, t := range append([]conf.Templates{a.Settings.Templates}, a.Settings.ExtraTemplates...) {
+		engine, err := a.templateEngine(t)
+		if err != nil {
+			return nil, err
+		}
+		if err := engines.Add(t.Name, engine); err != nil {
+			return nil, &conf.ImproperlyConfigured{Msg: err.Error()}
+		}
+	}
+	return engines, nil
+}
+
+// templateEngine builds the template engine of t over its template
+// directories and the template trees of the apps, searched in this order as
+// Django's DIRS and APP_DIRS are, with the models of the project, the
+// context processors of t and template caching off under Debug. The router
+// sets its resolver once it is built.
+func (a *Application) templateEngine(t conf.Templates) (*templates.Engine, error) {
 	s := a.Settings
-	t := s.Templates
 	sources := make([]templates.Source, 0, len(t.Dirs))
 	for _, dir := range t.Dirs {
 		sources = append(sources, templates.DirSource(dir))
@@ -535,7 +559,7 @@ func (a *Application) templateEngine() (*templates.Engine, error) {
 	engine := templates.New(sources...)
 	engine.SetModels(a.Models)
 	engine.SetDebug(s.Debug)
-	processors, err := a.contextProcessors()
+	processors, err := a.contextProcessors(t.ContextProcessors)
 	if err != nil {
 		return nil, err
 	}
@@ -747,7 +771,9 @@ func (a *Application) router() (http.Handler, error) {
 	} else {
 		router.NotFoundHandler = http.HandlerFunc(a.notFound)
 	}
-	a.Templates.SetResolver(router.Reverse)
+	for _, e := range a.TemplateEngines.All() {
+		e.SetResolver(router.Reverse)
+	}
 	// The engines the admin and the auth views build for themselves use the
 	// global resolver.
 	templates.SetURLResolver(router.Reverse)
