@@ -98,7 +98,8 @@ values. This run (`results/20261205T122254Z.json`) used an AMD Ryzen 9 5950X
 with the default cores and settings: 2 cores for the server, 2 for
 PostgreSQL, 4 for oha, 20 seconds for each run, 64 connections for the
 saturated runs and 50 requests per second for the light runs. No request
-failed.
+failed. The run used Django 6.0.3; `requirements.txt` now pins the latest
+6.0 release, which has the security fixes since.
 
 ### Container
 
