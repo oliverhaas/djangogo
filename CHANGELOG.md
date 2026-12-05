@@ -2588,8 +2588,18 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   database with `conf.Database.TestName`, Django's `TEST NAME`.
 - `orm.DB.Reconnect` moves a handle to another `*sql.DB`. The copies that
   `Routing` makes, and the apps that keep the handle, move with it.
+- `orm.Registry.RegisterThrough` binds a Go struct type to the auto-created
+  through model of a many-to-many field, Django's `Model.field.through`.
+  `Query` then reads, creates and deletes the rows of the join table, and an
+  admin inline edits them. Such an inline needs the permissions of the
+  target model, as in Django. `djangotest.Through` adds the binding to a
+  test registry.
 
 ### Changed
+
+- The verbose names of auto-created through models use the lowercase model
+  names, as Django's do: "author-book relationship(s)", not
+  "Author-Book relationship(s)".
 
 - `Model.Parents` lists the ancestors in the order of Django's
   `Options.all_parents`: the parents first, then the ancestors of each. For
