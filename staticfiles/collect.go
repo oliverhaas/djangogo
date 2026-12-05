@@ -9,6 +9,8 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+
+	"github.com/oliverhaas/djangogo/files"
 )
 
 // CollectOptions configures Collect (Django's collectstatic).
@@ -52,6 +54,14 @@ type CollectOptions struct {
 	// DirMode is the mode of the directories that the run creates
 	// (FILE_UPLOAD_DIRECTORY_PERMISSIONS). Zero means 0o777 less the umask.
 	DirMode fs.FileMode
+	// Storage receives the files in place of the directory Root, as
+	// Django's staticfiles storage can be a remote backend such as S3. Each
+	// file is saved under its path. Clear deletes the files of the storage.
+	// A file of the storage whose ModifiedTime is not older than its source
+	// stays; when ModifiedTime fails, the file is saved again. The run
+	// cannot link (Link gives ErrRemoteLink) or post-process (Manifest must
+	// be nil), and FileMode and DirMode do not apply. Nil means Root.
+	Storage files.Storage
 }
 
 // CollectResult counts what Collect did. The paths are relative to the static
@@ -100,10 +110,15 @@ var (
 	ErrStaticRootInSources error = configError(
 		"The STATICFILES_DIRS setting should not contain the STATIC_ROOT setting.",
 	)
+	// ErrRemoteLink is returned by Collect for Link with
+	// CollectOptions.Storage, which has no files to link from. Its text is
+	// Django's CommandError message.
+	ErrRemoteLink error = configError("Can't symlink to a remote destination.")
 )
 
-// Collect copies or links every static file into opts.Root (Django's
-// collectstatic), then post-processes them when opts.Manifest is set. Of the
+// Collect copies or links every static file into opts.Root, or saves it in
+// opts.Storage (Django's collectstatic), then post-processes them when
+// opts.Manifest is set. Of the
 // files that several sources hold under one path, the file of the first source is copied and the others are counted as
 // skipped. A destination file that is not older than its source is left alone
 // and counted as unmodified; a source without modification times, such as an
@@ -113,26 +128,9 @@ var (
 // a command prints CollectResult.Summary after a blank line when the verbosity
 // is 1 or more. On an error the result holds what was done up to it.
 func Collect(finder *Finder, opts CollectOptions) (CollectResult, error) {
-	if opts.Root == "" {
-		return CollectResult{}, ErrStaticRootNotSet
-	}
-	root, err := filepath.Abs(opts.Root)
+	root, err := opts.destination(finder)
 	if err != nil {
-		return CollectResult{}, fmt.Errorf("staticfiles: static root %s: %w", opts.Root, err)
-	}
-	for _, src := range finder.sources {
-		if src.Root == "" {
-			continue
-		}
-		if dir, err := filepath.Abs(src.Root); err == nil && dir == root {
-			return CollectResult{}, ErrStaticRootInSources
-		}
-	}
-	if opts.Manifest != nil {
-		if dir, err := filepath.Abs(opts.Manifest.Root); err != nil || dir != root {
-			return CollectResult{}, fmt.Errorf("staticfiles: the manifest root %q is not the static root %q",
-				opts.Manifest.Root, opts.Root)
-		}
+		return CollectResult{}, err
 	}
 	c := &collector{root: root, opts: opts, found: map[string]bool{}}
 	c.result.link = opts.Link
@@ -148,6 +146,42 @@ func Collect(finder *Finder, opts CollectOptions) (CollectResult, error) {
 		return c.result, nil
 	}
 	return c.result, c.postProcess()
+}
+
+// destination checks the destination of a run and returns the absolute path
+// of Root, or "" for a Storage.
+func (o CollectOptions) destination(finder *Finder) (string, error) {
+	if o.Storage != nil {
+		if o.Link {
+			return "", ErrRemoteLink
+		}
+		if o.Manifest != nil {
+			return "", errors.New("staticfiles: a manifest post-processes the static root, not a storage")
+		}
+		return "", nil
+	}
+	if o.Root == "" {
+		return "", ErrStaticRootNotSet
+	}
+	root, err := filepath.Abs(o.Root)
+	if err != nil {
+		return "", fmt.Errorf("staticfiles: static root %s: %w", o.Root, err)
+	}
+	for _, src := range finder.sources {
+		if src.Root == "" {
+			continue
+		}
+		if dir, err := filepath.Abs(src.Root); err == nil && dir == root {
+			return "", ErrStaticRootInSources
+		}
+	}
+	if o.Manifest != nil {
+		if dir, err := filepath.Abs(o.Manifest.Root); err != nil || dir != root {
+			return "", fmt.Errorf("staticfiles: the manifest root %q is not the static root %q",
+				o.Manifest.Root, o.Root)
+		}
+	}
+	return root, nil
 }
 
 // postProcess runs the post-processing of the manifest over the collected
@@ -188,7 +222,7 @@ func (o CollectOptions) patterns() []string {
 
 // collector holds the state of one Collect run.
 type collector struct {
-	// root is the absolute path of the static root.
+	// root is the absolute path of the static root, empty for a Storage.
 	root string
 	opts CollectOptions
 	// found holds the destination paths that a source has already provided.
@@ -213,6 +247,9 @@ func (c *collector) log(level int, format string, args ...any) {
 // those of its subdirectories. The directories stay. A symbolic link is
 // removed and never followed, so that clearing cannot reach outside the root.
 func (c *collector) clearDir(rel string) error {
+	if c.opts.Storage != nil {
+		return c.clearStorage(rel)
+	}
 	dir := filepath.Join(c.root, filepath.FromSlash(rel))
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -246,6 +283,42 @@ func (c *collector) clearDir(rel string) error {
 	return nil
 }
 
+// clearStorage deletes the files below a directory of CollectOptions.Storage,
+// given relative to its root (Django's clear_dir): the files of a directory,
+// then those of its subdirectories.
+func (c *collector) clearStorage(rel string) error {
+	storage := c.opts.Storage
+	ok, err := storage.Exists(rel)
+	if err != nil {
+		return fmt.Errorf("staticfiles: clear %q: %w", rel, err)
+	}
+	if !ok {
+		return nil
+	}
+	dirs, names, err := storage.ListDir(rel)
+	if err != nil {
+		return fmt.Errorf("staticfiles: clear %q: %w", rel, err)
+	}
+	for _, name := range names {
+		name = path.Join(rel, name)
+		c.result.Deleted = append(c.result.Deleted, name)
+		if c.opts.DryRun {
+			c.log(2, "Pretending to delete '%s'", name)
+			continue
+		}
+		c.log(2, "Deleting '%s'", name)
+		if err := storage.Delete(name); err != nil {
+			return fmt.Errorf("staticfiles: clear: %w", err)
+		}
+	}
+	for _, dir := range dirs {
+		if err := c.clearStorage(path.Join(rel, dir)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // collect handles one file of a source (Django's copy_file and the loop
 // around it in collect).
 func (c *collector) collect(m Match) error {
@@ -258,6 +331,9 @@ func (c *collector) collect(m Match) error {
 	}
 	c.found[m.Path] = true
 	c.files = append(c.files, m)
+	if c.opts.Storage != nil {
+		return c.save(m)
+	}
 	dest, err := c.destination(m)
 	if err != nil {
 		return err
@@ -353,6 +429,69 @@ func (c *collector) removeStale(m Match, dest string, link bool) (bool, error) {
 	}
 	c.log(2, "Deleting '%s'", name)
 	if err := os.Remove(dest); err != nil {
+		return false, fmt.Errorf("staticfiles: collect %s: %w", m.Location, err)
+	}
+	return true, nil
+}
+
+// save stores the file of a match in CollectOptions.Storage under its path
+// (Django's copy_file with a remote storage).
+func (c *collector) save(m Match) error {
+	stale, err := c.removeStored(m)
+	if err != nil || !stale {
+		return err
+	}
+	if c.opts.DryRun {
+		c.log(1, "Pretending to copy '%s'", m.Location)
+	} else {
+		c.log(2, "Copying '%s'", m.Location)
+		src, err := m.open()
+		if err != nil {
+			return fmt.Errorf("staticfiles: copy %s: %w", m.Location, err)
+		}
+		_, err = c.opts.Storage.Save(m.Path, src, 0)
+		_ = src.Close()
+		if err != nil {
+			return fmt.Errorf("staticfiles: copy %s: %w", m.Location, err)
+		}
+	}
+	c.result.Copied = append(c.result.Copied, m.Path)
+	return nil
+}
+
+// removeStored is Django's delete_file for CollectOptions.Storage: it
+// reports whether the file of a match has to be saved, and deletes the file
+// of the storage under its path first. A file of the storage that is not
+// older than the source stays and counts as unmodified, in whole seconds as
+// in Django. A storage whose ModifiedTime fails, as Django's storage without
+// get_modified_time, gets the file again.
+func (c *collector) removeStored(m Match) (bool, error) {
+	storage := c.opts.Storage
+	exists, err := storage.Exists(m.Path)
+	if err != nil {
+		return false, fmt.Errorf("staticfiles: collect %s: %w", m.Location, err)
+	}
+	if !exists {
+		return true, nil
+	}
+	name := m.name()
+	if target, err := storage.ModifiedTime(m.Path); err == nil {
+		source, err := m.Source.stat(name)
+		if err != nil {
+			return false, fmt.Errorf("staticfiles: collect %s: %w", m.Location, err)
+		}
+		if !source.ModTime().IsZero() && target.Unix() >= source.ModTime().Unix() {
+			c.result.Unmodified = append(c.result.Unmodified, m.Path)
+			c.log(2, "Skipping '%s' (not modified)", name)
+			return false, nil
+		}
+	}
+	if c.opts.DryRun {
+		c.log(2, "Pretending to delete '%s'", name)
+		return true, nil
+	}
+	c.log(2, "Deleting '%s'", name)
+	if err := storage.Delete(m.Path); err != nil {
 		return false, fmt.Errorf("staticfiles: collect %s: %w", m.Location, err)
 	}
 	return true, nil

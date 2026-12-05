@@ -2739,6 +2739,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `ExceptionReporterFilter.IsActive` change what the report hides. The
   report shows the user of the request (USER).
 
+- `collectstatic` can save the static files in a remote storage such as
+  S3, as Django's staticfiles storage can: set `Application.StaticStorage`
+  or `staticfiles.CollectOptions.Storage` to a `files.Storage`. `--link`
+  then fails with Django's "Can't symlink to a remote destination."
+
 ### Changed
 
 - With database routers, the related managers (`RelatedSet`, `Many`,

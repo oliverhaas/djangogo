@@ -418,9 +418,12 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
   build. There is no Watchman reloader: the reloader polls only the sources
   in the local modules, not the standard library or the module cache, where
   Django's polls every imported module.
-  `shell` is a query shell over the models, not a Go REPL. `collectstatic` has no post-processing (manifest
-  or hashed names), and `collectstatic --link` copies the embedded static
-  files of the apps, which have no path to link to. A `startproject` or `startapp`
+  `shell` is a query shell over the models, not a Go REPL.
+  `collectstatic --link` copies the embedded static files of the apps,
+  which have no path to link to. With `Application.StaticStorage` (a
+  staticfiles storage such as S3), `collectstatic` saves the files in that
+  storage without post-processing, and `{% static %}` still builds its URLs
+  from `Settings.StaticURL`. A `startproject` or `startapp`
   template is a Go `text/template` with the delimiters `[[` and `]]`, not a
   Django template, and it cannot be an lzma or xz archive or an ftp URL.
   `createsuperuser` reads answers line by line when stdin is not a terminal.

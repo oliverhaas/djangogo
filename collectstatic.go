@@ -20,8 +20,9 @@ import (
 
 // collectstaticCommand is Django's collectstatic: it copies the static files
 // of Settings.StaticFilesDirs and of the apps into Settings.StaticRoot, or
-// with --link links the files of Settings.StaticFilesDirs and copies the
-// embedded files of the apps. With the manifest storage
+// into Application.StaticStorage when it is set, or with --link links the
+// files of Settings.StaticFilesDirs and copies the embedded files of the
+// apps. With the manifest storage
 // (Settings.StaticFilesStorage) it then post-processes the files, unless
 // --no-post-process is given. Copies and new directories take the modes of
 // FILE_UPLOAD_PERMISSIONS and FILE_UPLOAD_DIRECTORY_PERMISSIONS, as Django's
@@ -73,21 +74,26 @@ func (c *collectstaticCommand) Flags(fs *flag.FlagSet) {
 // files and prints Django's summary.
 func (c *collectstaticCommand) Run(_ []string) error {
 	a := c.app
-	root := a.Settings.StaticRoot
-	if root == "" {
-		return manage.Errorf("%w", staticfiles.ErrStaticRootNotSet)
+	storage, root := a.StaticStorage, ""
+	if storage == nil {
+		root = a.Settings.StaticRoot
+		if root == "" {
+			return manage.Errorf("%w", staticfiles.ErrStaticRootNotSet)
+		}
+		if abs, err := filepath.Abs(root); err == nil {
+			root = abs
+		}
 	}
-	if abs, err := filepath.Abs(root); err == nil {
-		root = abs
-	}
-	if !c.noInput && dirHasEntries(root) {
+	// As in Django, the files of a storage are not looked at: the command
+	// always asks.
+	if !c.noInput && (storage != nil || dirHasEntries(root)) {
 		if err := c.confirm(root); err != nil {
 			return err
 		}
 	}
 
 	var manifest *staticfiles.Manifest
-	if !c.noPostProcess {
+	if !c.noPostProcess && storage == nil {
 		manifest = c.manifest(root)
 	}
 	cfg := files.CurrentConfig()
@@ -104,6 +110,7 @@ func (c *collectstaticCommand) Run(_ []string) error {
 		Manifest:        manifest,
 		FileMode:        cfg.FileUploadPermissions,
 		DirMode:         cfg.FileUploadDirectoryPermissions,
+		Storage:         storage,
 	})
 	if err != nil {
 		return manage.Errorf("%w", err)
@@ -130,8 +137,9 @@ func (c *collectstaticCommand) manifest(root string) *staticfiles.Manifest {
 	return staticfiles.NewManifest(root, s.StaticURL)
 }
 
-// confirm asks Django's question before files in root are overwritten or
-// deleted and returns Django's error unless the answer is "yes".
+// confirm asks Django's question before files in root, or in the storage for
+// an empty root, are overwritten or deleted and returns Django's error unless
+// the answer is "yes".
 func (c *collectstaticCommand) confirm(root string) error {
 	var b strings.Builder
 	b.WriteString("\n")
@@ -139,7 +147,12 @@ func (c *collectstaticCommand) confirm(root string) error {
 		b.WriteString("You have activated the --dry-run option so no files will be modified.\n\n")
 	}
 	b.WriteString("You have requested to collect static files at the destination\n" +
-		"location as specified in your settings:\n\n    " + root + "\n\n")
+		"location as specified in your settings")
+	if root == "" {
+		b.WriteString(".\n\n")
+	} else {
+		b.WriteString(":\n\n    " + root + "\n\n")
+	}
 	if c.clear {
 		b.WriteString("This will DELETE ALL FILES in this location!\n")
 	} else {

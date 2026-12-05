@@ -19,9 +19,7 @@ import (
 // django_staticfiles_manifest_test.go), which owns the collectstatic command.
 //
 // No Go counterpart: tests/staticfiles_tests/test_management.py::TestCollectionPathLib: it reruns TestCollection with a pathlib.Path as STATIC_ROOT; paths are strings here.
-// No Go counterpart: tests/staticfiles_tests/test_management.py::TestCollectionNonLocalStorage.test_storage_properties: Collect writes to a directory; there are no storage backends without a path.
-// No Go counterpart: tests/staticfiles_tests/test_management.py::TestCollectionClear.test_handle_path_notimplemented: Collect writes to a directory; there are no storage backends without a path.
-// No Go counterpart: tests/staticfiles_tests/test_management.py::TestConfiguration.test_local_storage_detection_helper: there is no storage class to detect; Collect always writes to a local directory.
+// No Go counterpart: tests/staticfiles_tests/test_management.py::TestConfiguration.test_local_storage_detection_helper: there is no storage class to detect; CollectOptions.Root is the local destination and CollectOptions.Storage any other.
 // No Go counterpart: tests/staticfiles_tests/test_management.py::TestConfiguration.test_collectstatis_check: it sets STATICFILES_DIRS to a string, a wrong Python type that a []Source cannot hold.
 // No Go counterpart: tests/staticfiles_tests/test_management.py::TestRunserver.test_middleware_loaded_only_once: it mocks the middleware classes of runserver's handler; staticfiles.Middleware wraps a handler that the caller builds once.
 
@@ -167,7 +165,8 @@ func TestCollectionDryRunNoFilesCreated(t *testing.T) {
 
 // Ported from Django: tests/staticfiles_tests/test_management.py::TestNoFilesCreated.test_no_files_created
 // Go: this is the run of TestCollectionDryRunManifestStaticFilesStorage, a
-// dry run with a manifest; TestCollectionNonLocalStorage has no counterpart.
+// dry run with a manifest; the run of TestCollectionNonLocalStorage is
+// TestCollectionNonLocalStorageNoFilesCreated.
 func TestCollectionDryRunManifestStaticFilesStorageNoFilesCreated(t *testing.T) {
 	r := newManifestSetup(t, nil)
 	r.collect(t, staticfiles.CollectOptions{DryRun: true})

@@ -2,7 +2,6 @@ package staticfiles_test
 
 import (
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -257,10 +256,9 @@ func TestCollectionOverwriteWarningSummaryMultipleConflicts(t *testing.T) {
 }
 
 // TestCollectionNeverCopyStorageSkipsNewerFilesInRemoteStorage skips the
-// files whose collected copy is newer. Django swaps in a remote storage that
-// reports a modification time in the future for every file. Collect writes to
-// a directory only, so the port moves the modification times of the collected
-// files into the future instead.
+// files whose copy in a remote storage is newer: after a first run into
+// STATIC_ROOT, neverCopyRemoteStorage reports a modification time in the
+// future for every file.
 //
 // Ported from Django: tests/staticfiles_tests/test_management.py::TestCollectionNeverCopyStorage.test_skips_newer_files_in_remote_storage
 func TestCollectionNeverCopyStorageSkipsNewerFilesInRemoteStorage(t *testing.T) {
@@ -268,18 +266,8 @@ func TestCollectionNeverCopyStorageSkipsNewerFilesInRemoteStorage(t *testing.T) 
 	root := t.TempDir()
 	runCollectstatic(t, finder, staticfiles.CollectOptions{Root: root})
 
-	future := time.Now().Add(30 * 24 * time.Hour)
-	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil || entry.IsDir() {
-			return err
-		}
-		return os.Chtimes(path, future, future)
-	})
-	if err != nil {
-		t.Fatalf("set modification times: %v", err)
-	}
-
-	out := runCollectstatic(t, finder, staticfiles.CollectOptions{Root: root, Verbosity: 2})
+	storage := neverCopyRemoteStorage{newPathNotImplementedStorage(root)}
+	out := runCollectstatic(t, finder, staticfiles.CollectOptions{Storage: storage, Verbosity: 2})
 
 	assertIn(t, out, "Skipping 'test.txt' (not modified)")
 }

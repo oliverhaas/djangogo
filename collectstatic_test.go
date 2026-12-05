@@ -10,6 +10,7 @@ import (
 	"github.com/oliverhaas/djangogo"
 	"github.com/oliverhaas/djangogo/checks"
 	"github.com/oliverhaas/djangogo/conf"
+	"github.com/oliverhaas/djangogo/files"
 	"github.com/oliverhaas/djangogo/staticfiles"
 )
 
@@ -279,5 +280,41 @@ func TestCollectstaticRunsOnlyStaticfilesChecks(t *testing.T) {
 	g.app.Checks.Register(failing, checks.TagStaticfiles)
 	if code := g.app.Run([]string{"collectstatic", "--noinput"}); code != 1 {
 		t.Errorf("staticfiles check: exit code = %d, want 1", code)
+	}
+}
+
+// TestCollectstaticStorage collects into Application.StaticStorage. As
+// Django does for a storage that is not local, the command asks before it
+// overwrites anything, names no destination, and refuses --link.
+//
+// No Django test exists.
+func TestCollectstaticStorage(t *testing.T) {
+	f := newStaticFixture(t, false, "yes\n")
+	storage := &files.InMemoryStorage{}
+	f.app.StaticStorage = storage
+	if err := f.app.Execute([]string{"collectstatic", "--ignore", "*.css"}); err != nil {
+		t.Fatal(err)
+	}
+	out := f.out.String()
+	for _, want := range []string{
+		"location as specified in your settings.\n\nThis will overwrite existing files!\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	if want := "\n1 static file copied.\n"; !strings.HasSuffix(out, want) {
+		t.Errorf("output = %q, want suffix %q", out, want)
+	}
+	if ok, err := storage.Exists("test/file.txt"); err != nil || !ok {
+		t.Errorf("the storage lacks test/file.txt: %v", err)
+	}
+
+	f.errb.Reset()
+	if code := f.app.Run([]string{"collectstatic", "--noinput", "--link"}); code != 1 {
+		t.Errorf("exit code of --link = %d, want 1", code)
+	}
+	if want := "CommandError: Can't symlink to a remote destination.\n"; f.errb.String() != want {
+		t.Errorf("Err = %q, want %q", f.errb.String(), want)
 	}
 }

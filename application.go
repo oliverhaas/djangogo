@@ -26,6 +26,7 @@ import (
 	"github.com/oliverhaas/djangogo/csp"
 	"github.com/oliverhaas/djangogo/csrf"
 	"github.com/oliverhaas/djangogo/dispatch"
+	"github.com/oliverhaas/djangogo/files"
 	"github.com/oliverhaas/djangogo/forms"
 	"github.com/oliverhaas/djangogo/manage"
 	"github.com/oliverhaas/djangogo/messages"
@@ -98,6 +99,13 @@ type Application struct {
 	// manifest file and, unless Settings.Debug is on, makes {% static %}
 	// resolve its names; collectstatic updates it in place.
 	StaticManifest *staticfiles.Manifest
+	// StaticStorage is the storage that collectstatic copies the static
+	// files into in place of Settings.StaticRoot, as Django's
+	// STORAGES["staticfiles"] can name a remote backend such as S3. Such a
+	// run neither links nor post-processes. {% static %} builds its URLs
+	// from Settings.StaticURL, which has to point at the files of the
+	// storage. Nil means Settings.StaticRoot.
+	StaticStorage files.Storage
 	// stack is the default middleware stack, outermost first, project the
 	// middleware added with Use, and root the handler they wrap.
 	stack, project []func(http.Handler) http.Handler

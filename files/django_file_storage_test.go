@@ -754,8 +754,9 @@ func TestStorageHandlerSameInstance(t *testing.T) {
 }
 
 // Ported from Django: tests/file_storage/tests.py::StorageHandlerTests.test_defaults
-// Django's default STORAGES also has the staticfiles storage; the
-// staticfiles package of djangogo does not store through a Storage.
+// Django's default STORAGES also has the staticfiles storage; collectstatic
+// collects into Settings.StaticRoot unless Application.StaticStorage names a
+// Storage, so the configuration of files holds none.
 func TestStorageHandlerDefaults(t *testing.T) {
 	storages := DefaultConfig().Storages
 	if len(storages) != 1 {
