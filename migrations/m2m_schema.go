@@ -57,6 +57,10 @@ func autoThroughModelState(state *ProjectState, owner *ModelState, f FieldState)
 		App:   owner.App,
 		Name:  owner.Name + "_" + f.Attr(),
 		Table: table,
+		// The join table lives in the tablespace of its owner and its
+		// foreign key indexes in the one of the field, as Django's
+		// create_many_to_many_intermediary_model sets them.
+		DBTablespace: owner.DBTablespace,
 		Fields: []FieldState{
 			{Name: "ID", Column: "id", Kind: orm.KindAuto, PrimaryKey: true},
 			{
@@ -72,6 +76,7 @@ func autoThroughModelState(state *ProjectState, owner *ModelState, f FieldState)
 				RelTo:             owner.Label(),
 				RelOnDelete:       orm.OnDeleteCascade,
 				RelNoDBConstraint: f.RelNoDBConstraint,
+				DBTablespace:      f.DBTablespace,
 			},
 			{
 				Name:              toName,
@@ -86,6 +91,7 @@ func autoThroughModelState(state *ProjectState, owner *ModelState, f FieldState)
 				RelTo:             target.Label(),
 				RelOnDelete:       orm.OnDeleteCascade,
 				RelNoDBConstraint: f.RelNoDBConstraint,
+				DBTablespace:      f.DBTablespace,
 			},
 		},
 		UniqueTogether: [][]string{{fromName, toName}},

@@ -46,13 +46,16 @@ func (r *Registry) registerProxy(app, label string, st reflect.Type, meta Meta) 
 		cacheIndex: prefix(base.cacheIndex),
 		proxyFor:   base,
 		concrete:   base.ConcreteModel(),
-		embedded:   base,
-		embedIndex: []int{at},
-		byName:     make(map[string]*Field, len(base.fields)),
-		byAttr:     make(map[string]*Field, len(base.fields)),
-		byColumn:   make(map[string]*Field, len(base.fields)),
-		byM2MName:  make(map[string]*Field, len(base.m2mFields)),
-		byM2MAttr:  make(map[string]*Field, len(base.m2mFields)),
+
+		defaultTablespace:      r.defaultTablespace,
+		defaultIndexTablespace: r.defaultIndexTablespace,
+		embedded:               base,
+		embedIndex:             []int{at},
+		byName:                 make(map[string]*Field, len(base.fields)),
+		byAttr:                 make(map[string]*Field, len(base.fields)),
+		byColumn:               make(map[string]*Field, len(base.fields)),
+		byM2MName:              make(map[string]*Field, len(base.m2mFields)),
+		byM2MAttr:              make(map[string]*Field, len(base.m2mFields)),
 	}
 	// copies are the copies of the parent links of base.
 	copies := make(map[*Field]*Field, len(base.mtiParents))

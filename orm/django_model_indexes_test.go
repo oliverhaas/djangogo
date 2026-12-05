@@ -1,10 +1,12 @@
 package orm_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/orm"
+	"github.com/oliverhaas/djangogo/orm/backends/postgres"
 	"github.com/oliverhaas/djangogo/orm/backends/sqlite"
 )
 
@@ -12,15 +14,14 @@ import (
 // checks the options of an index when it builds an Index; Go checks them
 // when it registers a model or renders an index with orm.IndexSQL.
 
-// miBook mirrors Django's model_indexes.Book. The db_tablespace options of
-// Shortcut and Isbn have no Go counterpart.
+// miBook mirrors Django's model_indexes.Book.
 type miBook struct {
 	ID       int64
 	Title    string `orm:"max_length=50"`
 	Author   string `orm:"max_length=50"`
 	Pages    int    `orm:"column=page_count"`
-	Shortcut string `orm:"max_length=50"`
-	Isbn     string `orm:"max_length=50"`
+	Shortcut string `orm:"max_length=50;db_tablespace=idx_tbls"`
+	Isbn     string `orm:"max_length=50;db_tablespace=idx_tbls"`
 	Barcode  string `orm:"max_length=31"`
 }
 
@@ -235,7 +236,97 @@ func TestModelIndexesAbstractChildren(t *testing.T) {
 	})
 }
 
-// No Go counterpart: tests/model_indexes/tests.py::IndexesTests.test_db_tablespace
-// No Go counterpart: tests/model_indexes/tests.py::IndexesTests.test_func_with_tablespace
+// miIndexSQL renders idx on Django's Book for PostgreSQL, a database with
+// tablespaces, under the DEFAULT_INDEX_TABLESPACE indexDefault, Django's
+// index.create_sql(Book, editor).
+func miIndexSQL(t *testing.T, indexDefault string, idx orm.Index) string {
+	t.Helper()
+	reg := orm.NewRegistry()
+	reg.SetDefaultTablespaces("", indexDefault)
+	m, err := reg.RegisterApp("model_indexes", &miBook{})
+	if err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	sql, err := orm.IndexSQL(postgres.New(), m, idx)
+	if err != nil {
+		t.Fatalf("render the index: %v", err)
+	}
+	return sql
+}
+
+// miAssertIn asserts that sql contains part, Django's assertIn.
+func miAssertIn(t *testing.T, part, sql string) {
+	t.Helper()
+	if !strings.Contains(sql, part) {
+		t.Errorf("%s lacks %s", sql, part)
+	}
+}
+
+// miAssertNotIn asserts that sql does not contain part, Django's assertNotIn.
+func miAssertNotIn(t *testing.T, part, sql string) {
+	t.Helper()
+	if strings.Contains(sql, part) {
+		t.Errorf("%s contains %s", sql, part)
+	}
+}
+
+// Ported from Django: tests/model_indexes/tests.py::IndexesTests.test_db_tablespace
 //
-// Go: djangogo has no db_tablespace option.
+// Go: Django evaluates DEFAULT_INDEX_TABLESPACE when it defines the model
+// class and runs one branch per test run; a registry takes the setting, so
+// both run.
+func TestModelIndexesDBTablespace(t *testing.T) {
+	for _, indexDefault := range []string{"", "idx_dflt"} {
+		t.Run("DEFAULT_INDEX_TABLESPACE="+indexDefault, func(t *testing.T) {
+			// Index with db_tablespace attribute.
+			for _, fields := range [][]string{
+				// Field with db_tablespace specified on model.
+				{"shortcut"},
+				// Field without db_tablespace specified on model.
+				{"author"},
+				// Multi-column with db_tablespaces specified on model.
+				{"shortcut", "isbn"},
+				// Multi-column without db_tablespace specified on model.
+				{"title", "author"},
+			} {
+				sql := strings.ToLower(miIndexSQL(t, indexDefault, orm.Index{Fields: fields, DBTablespace: "idx_tbls2"}))
+				miAssertIn(t, `"idx_tbls2"`, sql)
+			}
+			// Indexes without db_tablespace attribute.
+			for _, fields := range [][]string{{"author"}, {"shortcut", "isbn"}, {"title", "author"}} {
+				sql := miIndexSQL(t, indexDefault, orm.Index{Fields: fields})
+				if indexDefault != "" {
+					miAssertIn(t, `"`+indexDefault+`"`, strings.ToLower(sql))
+				} else {
+					miAssertNotIn(t, "TABLESPACE", sql)
+				}
+			}
+			// Field with db_tablespace specified on the model and an index without
+			// db_tablespace.
+			sql := strings.ToLower(miIndexSQL(t, indexDefault, orm.Index{Fields: []string{"shortcut"}}))
+			miAssertIn(t, `"idx_tbls"`, sql)
+		})
+	}
+}
+
+// Ported from Django: tests/model_indexes/tests.py::IndexesTests.test_func_with_tablespace
+func TestModelIndexesFuncWithTablespace(t *testing.T) {
+	for _, indexDefault := range []string{"", "idx_dflt"} {
+		t.Run("DEFAULT_INDEX_TABLESPACE="+indexDefault, func(t *testing.T) {
+			// Functional index with db_tablespace attribute.
+			sql := miIndexSQL(t, indexDefault, orm.Index{
+				Expressions: []orm.Expr{orm.OrderBy(orm.Lower("shortcut").Desc())}, Name: "functional_tbls", DBTablespace: "idx_tbls2",
+			})
+			miAssertIn(t, postgres.New().Quote("idx_tbls2"), sql)
+			// Functional index without db_tablespace attribute.
+			sql = miIndexSQL(t, indexDefault, orm.Index{
+				Expressions: []orm.Expr{orm.OrderBy(orm.Lower("shortcut").Desc())}, Name: "functional_no_tbls",
+			})
+			if indexDefault != "" {
+				miAssertIn(t, postgres.New().Quote(indexDefault), sql)
+			} else {
+				miAssertNotIn(t, "TABLESPACE", sql)
+			}
+		})
+	}
+}

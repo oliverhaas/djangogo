@@ -115,7 +115,7 @@ func (e *SchemaEditor) likeIndexed(f FieldState) bool {
 // nondeterministic collation gets none, as PostgreSQL rejects such an index.
 // In collect mode, without a database to ask, a collation counts as
 // deterministic.
-func (e *SchemaEditor) likeIndexSQL(ctx context.Context, table string, f FieldState) (string, error) {
+func (e *SchemaEditor) likeIndexSQL(ctx context.Context, table string, f FieldState, tablespace string) (string, error) {
 	if !e.likeIndexed(f) {
 		return "", nil
 	}
@@ -127,13 +127,13 @@ func (e *SchemaEditor) likeIndexSQL(ctx context.Context, table string, f FieldSt
 	}
 	name := orm.LikeIndexName(e.dialect, table, f.Column)
 	opclass := orm.PatternOps(e.dialect, toOrmField(f))
-	return "CREATE INDEX " + e.q(name) + " ON " + e.q(table) + " (" + e.q(f.Column) + " " + opclass + ")", nil
+	return e.withTablespace("CREATE INDEX "+e.q(name)+" ON "+e.q(table)+" ("+e.q(f.Column)+" "+opclass+")", tablespace, false), nil
 }
 
 // createLikeIndex creates the index with a pattern operator class of the
-// column of f on table, when the column gets one.
-func (e *SchemaEditor) createLikeIndex(ctx context.Context, table string, f FieldState) error {
-	like, err := e.likeIndexSQL(ctx, table, f)
+// column of f on table in tablespace, when the column gets one.
+func (e *SchemaEditor) createLikeIndex(ctx context.Context, table string, f FieldState, tablespace string) error {
+	like, err := e.likeIndexSQL(ctx, table, f, tablespace)
 	if err != nil || like == "" {
 		return err
 	}
@@ -392,7 +392,7 @@ func (e *SchemaEditor) alterFieldPostgres(ctx context.Context, from, state *Proj
 			return err
 		}
 		for _, r := range referrers {
-			if err := e.retypeColumn(ctx, r.model.Table, r.old, r.new); err != nil {
+			if err := e.retypeColumn(ctx, r.model, r.old, r.new); err != nil {
 				return err
 			}
 		}
@@ -458,7 +458,7 @@ func (e *SchemaEditor) alterFieldPostgres(ctx context.Context, from, state *Proj
 		}
 	}
 	if shouldIndex(newF) && (!shouldIndex(oldF) || renamed) {
-		if err := e.Execute(ctx, e.createIndexSQL(e.fieldIndexName(table, newF.Column), table, []string{newF.Column})); err != nil {
+		if err := e.Execute(ctx, e.fieldIndexSQL(newMS, newF)); err != nil {
 			return err
 		}
 	}
@@ -480,7 +480,7 @@ func (e *SchemaEditor) alterFieldPostgres(ctx context.Context, from, state *Proj
 			}
 		}
 	}
-	if err := e.alterLikeIndex(ctx, table, oldF, newF, changingText, likeDropped); err != nil {
+	if err := e.alterLikeIndex(ctx, table, oldF, newF, changingText, likeDropped, e.indexTablespace(newMS, newF)); err != nil {
 		return err
 	}
 	if renamed {
@@ -494,11 +494,11 @@ func (e *SchemaEditor) alterFieldPostgres(ctx context.Context, from, state *Proj
 // constraint, changes its type or its name, and drops the one of oldF when
 // the column loses both, as Django's PostgreSQL alter_field does. changingText
 // reports a type change that the index does not fit, likeDropped that the
-// index of the old column is gone.
-func (e *SchemaEditor) alterLikeIndex(ctx context.Context, table string, oldF, newF FieldState, changingText, likeDropped bool) error {
+// index of the old column is gone. The new index goes to tablespace.
+func (e *SchemaEditor) alterLikeIndex(ctx context.Context, table string, oldF, newF FieldState, changingText, likeDropped bool, tablespace string) error {
 	gained := !indexedField(oldF) && !uniqueField(oldF) && indexedField(newF) || !uniqueField(oldF) && uniqueField(newF)
 	if gained || changingText || oldF.Column != newF.Column {
-		if err := e.createLikeIndex(ctx, table, newF); err != nil {
+		if err := e.createLikeIndex(ctx, table, newF, tablespace); err != nil {
 			return err
 		}
 	}
@@ -599,8 +599,10 @@ func throughReferrers(from, to *ProjectState, label string) []referrer {
 }
 
 // retypeColumn changes the type of the column of a foreign key from that of
-// oldF to that of newF, with the CHECK of a positive integer kind.
-func (e *SchemaEditor) retypeColumn(ctx context.Context, table string, oldF, newF FieldState) error {
+// oldF to that of newF, with the CHECK of a positive integer kind. ms is the
+// model of the foreign key.
+func (e *SchemaEditor) retypeColumn(ctx context.Context, ms *ModelState, oldF, newF FieldState) error {
+	table := ms.Table
 	alter := "ALTER TABLE " + e.q(table) + " "
 	if positiveCheck(oldF) && !positiveCheck(newF) {
 		if err := e.dropConstraints(ctx, table, oldF.Column, "c"); err != nil {
@@ -620,7 +622,7 @@ func (e *SchemaEditor) retypeColumn(ctx context.Context, table string, oldF, new
 	if changingText {
 		// Django drops the index and leaves it out; the column gets the one
 		// that a new table would have.
-		if err := e.createLikeIndex(ctx, table, newF); err != nil {
+		if err := e.createLikeIndex(ctx, table, newF, e.indexTablespace(ms, newF)); err != nil {
 			return err
 		}
 	}

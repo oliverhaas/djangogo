@@ -24,6 +24,9 @@ var djangoDefaults = map[string]any{
 	"INSTALLED_APPS":         []string(nil),
 	"SILENCED_SYSTEM_CHECKS": []string(nil),
 
+	"DEFAULT_TABLESPACE":       "",
+	"DEFAULT_INDEX_TABLESPACE": "",
+
 	"HOST": "127.0.0.1", // differs: the default of runserver, not a setting
 	"PORT": "8000",      // differs: the default of runserver, not a setting
 

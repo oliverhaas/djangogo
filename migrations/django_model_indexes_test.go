@@ -30,11 +30,9 @@ func renderIndex(t *testing.T, idx migrations.Index) string {
 }
 
 // Ported from Django: tests/model_indexes/tests.py::SimpleIndexesTests.test_deconstruction
-//
-// Go: djangogo has no db_tablespace option.
 func TestModelIndexesDeconstruction(t *testing.T) {
-	src := renderIndex(t, migrations.Index{Fields: []string{"Title"}, Name: "model_index_title_196f42_idx"})
-	assertContains(t, src, `Index: migrations.Index{Name: "model_index_title_196f42_idx", Fields: []string{"Title"}},`)
+	src := renderIndex(t, migrations.Index{Fields: []string{"Title"}, Name: "model_index_title_196f42_idx", DBTablespace: "idx_tbls"})
+	assertContains(t, src, `Index: migrations.Index{Name: "model_index_title_196f42_idx", Fields: []string{"Title"}, DBTablespace: "idx_tbls"},`)
 }
 
 // Ported from Django: tests/model_indexes/tests.py::SimpleIndexesTests.test_deconstruct_with_condition

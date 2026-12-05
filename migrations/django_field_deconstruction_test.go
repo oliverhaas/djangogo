@@ -64,8 +64,46 @@ func TestFieldDeconstructionName(t *testing.T) {
 	djangotest.AssertEqual(t, strings.HasPrefix(got["Author"], `Name: "Author", `), true)
 }
 
-// No Go counterpart: tests/field_deconstruction/tests.py::FieldDeconstructionTests.test_db_tablespace:
-// there are no tablespaces.
+// fdTablespace has a field without a tablespace and one with.
+type fdTablespace struct {
+	ID int64
+	A  string `orm:"max_length=65"`
+	B  string `orm:"max_length=65;db_tablespace=foo"`
+}
+
+// Ported from Django: tests/field_deconstruction/tests.py::FieldDeconstructionTests.test_db_tablespace
+//
+// Go: Django's test sets DEFAULT_DB_TABLESPACE, which is no setting; the
+// default tablespaces of a registry, DEFAULT_TABLESPACE and
+// DEFAULT_INDEX_TABLESPACE, stand in for it.
+func TestFieldDeconstructionDBTablespace(t *testing.T) {
+	want := map[string]string{
+		"A": `Name: "A", Column: "a", Kind: orm.KindChar, MaxLength: 65`,
+		"B": `Name: "B", Column: "b", Kind: orm.KindChar, MaxLength: 65, DBTablespace: "foo"`,
+	}
+	got := fdSources(t, "fdTablespace", &fdTablespace{})
+	djangotest.AssertEqual(t, got["A"], want["A"])
+	djangotest.AssertEqual(t, got["B"], want["B"])
+	// With default tablespaces.
+	reg := orm.NewRegistry()
+	reg.SetDefaultTablespaces("foo", "foo")
+	if _, err := reg.RegisterApp(fdApp, &fdTablespace{}); err != nil {
+		t.Fatalf("RegisterApp: %v", err)
+	}
+	if err := reg.Resolve(); err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	reg.Freeze()
+	for _, f := range modelOf(t, migrations.StateFromRegistry(reg), fdApp, "fdTablespace").Fields {
+		src, err := migrations.FieldSource(f)
+		if err != nil {
+			t.Fatalf("FieldSource %s: %v", f.Name, err)
+		}
+		if f.Name != "ID" {
+			djangotest.AssertEqual(t, src, want[f.Name])
+		}
+	}
+}
 
 // fdAuto has an auto primary key.
 type fdAuto struct {

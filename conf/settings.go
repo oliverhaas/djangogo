@@ -103,6 +103,15 @@ type Settings struct {
 	// struct and replaces the GetAbsoluteURL method of the model. See
 	// orm.Registry.OverrideAbsoluteURLs.
 	AbsoluteURLOverrides map[string]func(obj any) string
+	// DefaultTablespace is the tablespace of the table of a model without
+	// Meta.DBTablespace (DEFAULT_TABLESPACE, default "": the default
+	// tablespace of the database). Only PostgreSQL has tablespaces. See
+	// orm.Registry.SetDefaultTablespaces.
+	DefaultTablespace string `env:"DEFAULT_TABLESPACE"`
+	// DefaultIndexTablespace is the tablespace of an index that neither the
+	// index nor its only field places (DEFAULT_INDEX_TABLESPACE, default "":
+	// the tablespace of the table).
+	DefaultIndexTablespace string `env:"DEFAULT_INDEX_TABLESPACE"`
 
 	// Templates configures the default template engine (the first entry of
 	// TEMPLATES).

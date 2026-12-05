@@ -233,6 +233,7 @@ func New(settings conf.Settings, appConfigs ...apps.Config) (*Application, error
 	// the app label and in start order, so the models of a dependency come
 	// before the models that relate to them.
 	modelReg := orm.NewRegistry()
+	modelReg.SetDefaultTablespaces(s.DefaultTablespace, s.DefaultIndexTablespace)
 	if err := modelReg.Swap("AUTH_USER_MODEL", s.AuthUserModel); err != nil {
 		return nil, err
 	}

@@ -340,10 +340,19 @@ func TestIndexesOpsClassPartial(t *testing.T) {
 	})
 }
 
-// No Go counterpart: tests/indexes/tests.py::SchemaIndexesPostgreSQLTests.test_ops_class_partial_tablespace
-// No Go counterpart: tests/indexes/tests.py::SchemaIndexesPostgreSQLTests.test_ops_class_include_tablespace
-//
-// Go: djangogo has no db_tablespace option.
+// Ported from Django: tests/indexes/tests.py::SchemaIndexesPostgreSQLTests.test_ops_class_partial_tablespace
+func TestIndexesOpsClassPartialTablespace(t *testing.T) {
+	idxEachPostgres(t, func(t *testing.T, db *orm.DB) {
+		idxAddIndex(t, db, &idxIndexedArticle2{}, orm.Index{
+			Name:         "test_ops_class_tblspace",
+			Fields:       []string{"body"},
+			OpClasses:    []string{"text_pattern_ops"},
+			Condition:    orm.Q("headline__contains", "China"),
+			DBTablespace: "pg_default",
+		}, `TABLESPACE "pg_default" `)
+		djangotest.AssertEqual(t, idxOpClasses(t, db, "test_ops_class_tblspace"), []string{"text_pattern_ops"})
+	})
+}
 
 // Ported from Django: tests/indexes/tests.py::SchemaIndexesPostgreSQLTests.test_ops_class_descending
 func TestIndexesOpsClassDescending(t *testing.T) {
@@ -378,6 +387,20 @@ func TestIndexesOpsClassInclude(t *testing.T) {
 			Include:   []string{"headline"},
 		})
 		djangotest.AssertEqual(t, idxOpClasses(t, db, "test_ops_class_include"), []string{"text_pattern_ops"})
+	})
+}
+
+// Ported from Django: tests/indexes/tests.py::SchemaIndexesPostgreSQLTests.test_ops_class_include_tablespace
+func TestIndexesOpsClassIncludeTablespace(t *testing.T) {
+	idxEachPostgres(t, func(t *testing.T, db *orm.DB) {
+		idxAddIndex(t, db, &idxIndexedArticle2{}, orm.Index{
+			Name:         "test_ops_class_include_tblspace",
+			Fields:       []string{"body"},
+			OpClasses:    []string{"text_pattern_ops"},
+			Include:      []string{"headline"},
+			DBTablespace: "pg_default",
+		}, `TABLESPACE "pg_default"`)
+		djangotest.AssertEqual(t, idxOpClasses(t, db, "test_ops_class_include_tblspace"), []string{"text_pattern_ops"})
 	})
 }
 

@@ -50,10 +50,23 @@ func (Dialect) SupportsReturning() bool { return true }
 //   - Otherwise: base type (DBType, or the type of the kind) + the
 //     database default of DBDefault + the generated clause of a
 //     generated field or NOT NULL + optional constraints (PRIMARY KEY,
-//     UNIQUE)
+//     UNIQUE), whose index goes to USING INDEX TABLESPACE f.DBTablespace
+//     when it is set. CreateTableSQL places it with Model.IndexTablespace.
 func (d Dialect) ColumnType(f *orm.Field) string {
+	return d.columnType(f, f.DBTablespace)
+}
+
+// columnType is ColumnType with the index of a primary key or unique column
+// in tablespace, Django's inline tablespace_sql.
+func (d Dialect) columnType(f *orm.Field, tablespace string) string {
+	inline := ""
+	if f.PrimaryKey || f.Unique {
+		if clause := orm.TablespaceSQL(d, tablespace, true); clause != "" {
+			inline = " " + clause
+		}
+	}
 	if f.Kind == orm.KindAuto {
-		return "BIGSERIAL PRIMARY KEY"
+		return "BIGSERIAL PRIMARY KEY" + inline
 	}
 
 	base, check := d.baseType(f)
@@ -93,6 +106,7 @@ func (d Dialect) ColumnType(f *orm.Field) string {
 	} else if f.Unique {
 		b.WriteString(" UNIQUE")
 	}
+	b.WriteString(inline)
 
 	if check != "" {
 		b.WriteByte(' ')
@@ -218,7 +232,7 @@ func (d Dialect) createTableSQL(m *orm.Model, foreignKeys bool) string {
 	defs := make([]string, 0, len(fields))
 
 	for _, f := range fields {
-		defs = append(defs, d.Quote(f.Column)+" "+d.ColumnType(f))
+		defs = append(defs, d.Quote(f.Column)+" "+d.columnType(f, m.IndexTablespace(f)))
 	}
 	for _, f := range fields {
 		if foreignKeys && f.Rel != nil && f.Rel.Target != nil && !f.Rel.NoDBConstraint {
@@ -226,7 +240,17 @@ func (d Dialect) createTableSQL(m *orm.Model, foreignKeys bool) string {
 		}
 	}
 
-	return "CREATE TABLE " + d.Quote(m.Table()) + " (" + strings.Join(defs, ", ") + ")"
+	return withTablespace("CREATE TABLE "+d.Quote(m.Table())+" ("+strings.Join(defs, ", ")+")",
+		orm.TablespaceSQL(d, m.Tablespace(), false))
+}
+
+// withTablespace appends the TABLESPACE clause clause, when there is one, to
+// the CREATE TABLE statement stmt.
+func withTablespace(stmt, clause string) string {
+	if clause == "" {
+		return stmt
+	}
+	return stmt + " " + clause
 }
 
 // foreignKey returns the FOREIGN KEY constraint of a field with a resolved

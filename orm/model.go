@@ -10,35 +10,41 @@ import (
 // All mutation happens during Register; after Freeze the registry and its
 // models are read-only by convention (no exported setters exist).
 type Model struct {
-	app                   string
-	name                  string
-	table                 string
-	fields                []*Field
-	pk                    *Field
-	byName                map[string]*Field
-	byAttr                map[string]*Field
-	byColumn              map[string]*Field
-	goType                reflect.Type
-	cacheIndex            []int
-	autoCreated           bool
-	unmanaged             bool
-	tableComment          string
-	requiredDBFeatures    []Feature
-	requiredDBVendor      string
-	m2mFields             []*Field
-	byM2MName             map[string]*Field
-	byM2MAttr             map[string]*Field
-	reverseRels           []*ReverseRelation
-	hiddenReverseRels     []*ReverseRelation // hidden reverse relations, for GetFields
-	byReverseName         map[string]*ReverseRelation
-	byReverseQuery        map[string]*ReverseRelation
-	ambiguousReverseName  map[string]bool
-	ambiguousReverseQuery map[string]bool
-	privateFields         []*PrivateField
-	genericRels           []*GenericRelation
-	byGenericQuery        map[string]*GenericRelation
-	ordering              []orderTerm
-	getLatestBy           []string
+	app          string
+	name         string
+	table        string
+	fields       []*Field
+	pk           *Field
+	byName       map[string]*Field
+	byAttr       map[string]*Field
+	byColumn     map[string]*Field
+	goType       reflect.Type
+	cacheIndex   []int
+	autoCreated  bool
+	unmanaged    bool
+	tableComment string
+	// tablespace is Meta.DBTablespace; defaultTablespace and
+	// defaultIndexTablespace are the default tablespaces of the registry
+	// when the model was registered.
+	tablespace             string
+	defaultTablespace      string
+	defaultIndexTablespace string
+	requiredDBFeatures     []Feature
+	requiredDBVendor       string
+	m2mFields              []*Field
+	byM2MName              map[string]*Field
+	byM2MAttr              map[string]*Field
+	reverseRels            []*ReverseRelation
+	hiddenReverseRels      []*ReverseRelation // hidden reverse relations, for GetFields
+	byReverseName          map[string]*ReverseRelation
+	byReverseQuery         map[string]*ReverseRelation
+	ambiguousReverseName   map[string]bool
+	ambiguousReverseQuery  map[string]bool
+	privateFields          []*PrivateField
+	genericRels            []*GenericRelation
+	byGenericQuery         map[string]*GenericRelation
+	ordering               []orderTerm
+	getLatestBy            []string
 	// orderWrt is the field of Meta.OrderWithRespectTo, or orderWrtPrivate
 	// the private field it names, and orderField the _order field that
 	// holds the order; orderingClash reports that Meta also set an ordering
@@ -404,6 +410,33 @@ func (m *Model) Managed() bool { return !m.unmanaged }
 // TableComment returns the comment of the table of m (Meta.TableComment,
 // Django's Options.db_table_comment), or "".
 func (m *Model) TableComment() string { return m.tableComment }
+
+// DBTablespace returns the tablespace that Meta.DBTablespace declares for
+// the table of m, or "". Tablespace adds the default of the registry.
+func (m *Model) DBTablespace() string { return m.tablespace }
+
+// Tablespace returns the tablespace of the table of m, Django's
+// Options.db_tablespace: Meta.DBTablespace, else the default tablespace
+// that the registry had when it registered m, else "".
+func (m *Model) Tablespace() string {
+	if m.tablespace != "" {
+		return m.tablespace
+	}
+	return m.defaultTablespace
+}
+
+// IndexTablespace returns the tablespace of an index on fields of m that
+// names no tablespace of its own, as Django's schema editor picks it: the
+// db_tablespace of the field when the index has one field, else the default
+// index tablespace of the registry, else Tablespace. The index of a unique
+// column, which CREATE TABLE writes, goes to IndexTablespace of the field.
+func (m *Model) IndexTablespace(fields ...*Field) string {
+	own := make([]string, len(fields))
+	for i, f := range fields {
+		own[i] = f.DBTablespace
+	}
+	return IndexTablespace(own, m.defaultIndexTablespace, m.Tablespace())
+}
 
 // RequiredDBFeatures returns the features that a database needs for the
 // table of m (Meta.RequiredDBFeatures, Django's

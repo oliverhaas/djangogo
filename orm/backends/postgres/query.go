@@ -37,7 +37,7 @@ func (Dialect) Features() orm.Features {
 	return orm.Features{
 		MaxQueryParams: maxQueryParams, SelectForUpdate: true, UniqueNullsNotDistinct: true, CastJoinColumns: true,
 		SlicingOrderingInCompound: true, DistinctOnFields: true, DefaultKeywordInInsert: true,
-		CoveringIndexes: true, IndexOpClasses: true, DeferrableUniqueConstraints: true, Comments: true,
+		CoveringIndexes: true, IndexOpClasses: true, Tablespaces: true, DeferrableUniqueConstraints: true, Comments: true,
 		CastCaseInUpdates: true, ExplainPrefix: "EXPLAIN", ExplainFormats: []string{"JSON", "TEXT", "XML", "YAML"},
 		ExplainOptions: []string{
 			"ANALYZE", "BUFFERS", "COSTS", "GENERIC_PLAN", "MEMORY", "SETTINGS", "SERIALIZE", "SUMMARY",

@@ -93,17 +93,20 @@ func IndexSQL(d Dialect, m *Model, idx Index) (string, error) {
 
 // ddl renders the CREATE INDEX statement of idx, a prepared index of m, as
 // Django's Index.create_sql does: the columns with their operator classes
-// and order, or the expressions, the included columns and the condition.
+// and order, or the expressions, the included columns, the tablespace and
+// the condition.
 func (idx Index) ddl(db *DB, m *Model) (string, error) {
 	d := db.Dialect()
 	features := dialectFeatures(d)
 	cols := make([]string, 0, len(idx.Fields)+len(idx.Expressions))
+	fields := make([]*Field, 0, len(idx.Fields))
 	for i, raw := range idx.Fields {
 		bare, desc := strings.CutPrefix(raw, "-")
 		f, ok := m.byName[bare]
 		if !ok {
 			return "", fmt.Errorf("orm: create index %s on %s: unknown field %q", idx.Name, m.Table(), raw)
 		}
+		fields = append(fields, f)
 		col := d.Quote(f.Column)
 		if features.IndexOpClasses && len(idx.OpClasses) > 0 {
 			col += " " + idx.OpClasses[i]
@@ -130,6 +133,11 @@ func (idx Index) ddl(db *DB, m *Model) (string, error) {
 		}
 		stmt += " INCLUDE (" + strings.Join(include, ", ") + ")"
 	}
+	tablespace := idx.DBTablespace
+	if tablespace == "" {
+		tablespace = m.IndexTablespace(fields...)
+	}
+	stmt = withTablespace(d, stmt, tablespace)
 	if !idx.Condition.empty() {
 		cond, err := conditionSQL(db, m, idx.Name, idx.Condition)
 		if err != nil {

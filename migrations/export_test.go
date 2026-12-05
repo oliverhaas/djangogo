@@ -1,5 +1,16 @@
 package migrations
 
+import "github.com/oliverhaas/djangogo/orm"
+
+// CollectSQLFrom is CollectSQL with the default tablespaces of reg, which
+// Loader.CollectSQL takes from the registry of its database.
+func CollectSQLFrom(d orm.Dialect, reg *orm.Registry, fn func(e *SchemaEditor) error) ([]string, error) {
+	return CollectSQL(d, func(e *SchemaEditor) error {
+		e.registry = reg
+		return fn(e)
+	})
+}
+
 // GeneratePlan exposes generatePlan to the external test package, which ports
 // a Django test of the private _generate_plan.
 func (g *Graph) GeneratePlan(targets []Key, atEnd bool) ([]Key, error) {

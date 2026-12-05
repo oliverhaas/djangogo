@@ -41,6 +41,9 @@ type SchemaEditor struct {
 	alias string
 	// router decides whether an operation runs on the database.
 	router *orm.ConnectionRouter
+	// registry holds the default tablespaces in collect mode, which has no
+	// database; otherwise they come from the registry of base.
+	registry *orm.Registry
 }
 
 // Dialect returns the dialect the editor writes SQL for.
@@ -173,7 +176,78 @@ func toOrmField(f FieldState) *orm.Field {
 		Null: f.Null, Unique: f.Unique, MaxLength: f.MaxLength,
 		MaxDigits: f.MaxDigits, DecimalPlaces: f.DecimalPlaces, DBDefault: f.DBDefault,
 		DBCollation: f.DBCollation, DBType: f.DBType, Generated: f.Generated, DBPersist: f.DBPersist,
+		DBTablespace: f.DBTablespace,
 	}
+}
+
+// defaultTablespaces returns the default tablespaces of tables and indexes,
+// Django's DEFAULT_TABLESPACE and DEFAULT_INDEX_TABLESPACE.
+func (e *SchemaEditor) defaultTablespaces() (table, index string) {
+	reg := e.registry
+	if e.base != nil {
+		reg = e.base.Registry()
+	}
+	if reg == nil {
+		return "", ""
+	}
+	return reg.DefaultTablespaces()
+}
+
+// tablespace returns the tablespace of the table of ms, Django's
+// Options.db_tablespace: its own or the default.
+func (e *SchemaEditor) tablespace(ms *ModelState) string {
+	if ms.DBTablespace != "" {
+		return ms.DBTablespace
+	}
+	table, _ := e.defaultTablespaces()
+	return table
+}
+
+// indexTablespace returns the tablespace of an index of ms on fields,
+// Django's _get_index_tablespace_sql.
+func (e *SchemaEditor) indexTablespace(ms *ModelState, fields ...FieldState) string {
+	own := make([]string, len(fields))
+	for i, f := range fields {
+		own[i] = f.DBTablespace
+	}
+	_, index := e.defaultTablespaces()
+	return orm.IndexTablespace(own, index, e.tablespace(ms))
+}
+
+// withTablespace appends the TABLESPACE clause of tablespace to stmt, when
+// the dialect has tablespaces.
+func (e *SchemaEditor) withTablespace(stmt, tablespace string, inline bool) string {
+	if clause := orm.TablespaceSQL(e.dialect, tablespace, inline); clause != "" {
+		return stmt + " " + clause
+	}
+	return stmt
+}
+
+// fieldIndexSQL renders the single-column index of f, a field of ms, in its
+// tablespace.
+func (e *SchemaEditor) fieldIndexSQL(ms *ModelState, f FieldState) string {
+	stmt := e.createIndexSQL(e.fieldIndexName(ms.Table, f.Column), ms.Table, []string{f.Column})
+	return e.withTablespace(stmt, e.indexTablespace(ms, f), false)
+}
+
+// stateIndex returns idx with the tablespace Django's
+// _get_index_tablespace_sql gives an index of ms without its own.
+func (e *SchemaEditor) stateIndex(ms *ModelState, idx Index) Index {
+	if idx.DBTablespace != "" {
+		return idx
+	}
+	var fields []FieldState
+	for _, raw := range idx.Fields {
+		name := strings.TrimPrefix(raw, "-")
+		for _, f := range ms.Fields {
+			if f.Name == name || f.Attr() == name {
+				fields = append(fields, f)
+				break
+			}
+		}
+	}
+	idx.DBTablespace = e.indexTablespace(ms, fields...)
+	return idx
 }
 
 // dbDefaultSQL returns the database default of f as SQL, a literal or an
@@ -211,6 +285,11 @@ func (e *SchemaEditor) columnDef(state *ProjectState, ms *ModelState, f FieldSta
 		if _, err := orm.GeneratedSQL(e.dialect, of); err != nil {
 			return "", err
 		}
+	}
+	// The index of a primary key or unique column lives in the tablespace
+	// of the field or the table, Django's column_sql.
+	if f.PrimaryKey || f.Unique {
+		of.DBTablespace = e.indexTablespace(ms, f)
 	}
 	return e.q(f.Column) + " " + e.dialect.ColumnType(of), nil
 }
@@ -312,7 +391,7 @@ func (e *SchemaEditor) createTableSQL(state *ProjectState, ms *ModelState, table
 		return "", err
 	}
 	defs = append(defs, constraints...)
-	return "CREATE TABLE " + e.q(table) + " (" + strings.Join(defs, ", ") + ")", nil
+	return e.withTablespace("CREATE TABLE "+e.q(table)+" ("+strings.Join(defs, ", ")+")", e.tablespace(ms), false), nil
 }
 
 // shouldIndex reports whether a field gets its own index. Foreign keys are
@@ -378,9 +457,9 @@ func (e *SchemaEditor) indexStatements(ctx context.Context, state *ProjectState,
 	var out []string
 	for _, f := range ms.Fields {
 		if shouldIndex(f) {
-			out = append(out, e.createIndexSQL(e.fieldIndexName(ms.Table, f.Column), ms.Table, []string{f.Column}))
+			out = append(out, e.fieldIndexSQL(ms, f))
 		}
-		like, err := e.likeIndexSQL(ctx, ms.Table, f)
+		like, err := e.likeIndexSQL(ctx, ms.Table, f, e.indexTablespace(ms, f))
 		if err != nil {
 			return nil, err
 		}
@@ -393,7 +472,7 @@ func (e *SchemaEditor) indexStatements(ctx context.Context, state *ProjectState,
 		if m == nil {
 			m = stateModel(state, ms)
 		}
-		stmt, err := orm.IndexSQL(e.dialect, m, idx)
+		stmt, err := orm.IndexSQL(e.dialect, m, e.stateIndex(ms, idx))
 		if err != nil {
 			return nil, err
 		}
@@ -613,11 +692,11 @@ func (e *SchemaEditor) addField(ctx context.Context, state *ProjectState, oldMS,
 		}
 	}
 	if shouldIndex(f) {
-		if err := e.Execute(ctx, e.createIndexSQL(e.fieldIndexName(newMS.Table, f.Column), newMS.Table, []string{f.Column})); err != nil {
+		if err := e.Execute(ctx, e.fieldIndexSQL(newMS, f)); err != nil {
 			return err
 		}
 	}
-	return e.createLikeIndex(ctx, newMS.Table, f)
+	return e.createLikeIndex(ctx, newMS.Table, f, e.indexTablespace(newMS, f))
 }
 
 // removeField drops the column of f (or its auto-created M2M join table).
@@ -905,7 +984,7 @@ func (e *SchemaEditor) alterUniqueTogether(ctx context.Context, oldMS, newMS *Mo
 
 // addIndex creates a named index on the table of ms, a model of state.
 func (e *SchemaEditor) addIndex(ctx context.Context, state *ProjectState, ms *ModelState, idx Index) error {
-	stmt, err := orm.IndexSQL(e.dialect, stateModel(state, ms), idx)
+	stmt, err := orm.IndexSQL(e.dialect, stateModel(state, ms), e.stateIndex(ms, idx))
 	if err != nil {
 		return err
 	}

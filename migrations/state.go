@@ -51,6 +51,10 @@ type FieldState struct {
 	// DBComment is the comment of the column, Django's db_comment, or "" for
 	// none. A database with comments, PostgreSQL, stores it.
 	DBComment string
+	// DBTablespace is the tablespace of the index of the column, Django's
+	// db_tablespace, or "" for the default one; on a many-to-many field, of
+	// the indexes of its auto-created join table.
+	DBTablespace string
 	// DBCollation is the collation of the column, Django's db_collation, or
 	// "" for the default one. A foreign key carries the collation of the key
 	// it refers to, as it carries its kind and length.
@@ -159,6 +163,7 @@ func fieldStateFromField(f *orm.Field) FieldState {
 			RelDBTable:        f.Rel.DBTable,
 			RelSymmetrical:    f.Rel.Symmetrical,
 			RelNoDBConstraint: f.Rel.NoDBConstraint,
+			DBTablespace:      f.DBTablespace,
 		}
 		if f.Rel.Target != nil {
 			target := f.Rel.Target.ConcreteModel()
@@ -189,6 +194,7 @@ func fieldStateFromField(f *orm.Field) FieldState {
 		AutoNow:       f.AutoNow,
 		AutoNowAdd:    f.AutoNowAdd,
 		DBComment:     f.DBComment,
+		DBTablespace:  f.DBTablespace,
 		DBCollation:   f.DBCollation,
 		DBType:        f.DBType,
 		OrderWrt:      f.IsOrderWrt(),
@@ -255,6 +261,10 @@ type ModelState struct {
 	// db_table_comment), or "" for none. A database with comments,
 	// PostgreSQL, stores it.
 	TableComment string
+	// DBTablespace is the tablespace of the table (Meta.DBTablespace,
+	// Django's db_tablespace option), or "" for the default tablespace of
+	// the models of the database. Only PostgreSQL has tablespaces.
+	DBTablespace string
 	// OrderWithRespectTo is the Go name of the field that
 	// Meta.OrderWithRespectTo names, Django's order_with_respect_to option,
 	// or "" for none. The model then has a field of type orm.OrderWrt.
@@ -592,6 +602,7 @@ func StateFromRegistry(r *orm.Registry) *ProjectState {
 			Constraints:        m.Constraints(),
 			Unmanaged:          !m.Managed(),
 			TableComment:       m.TableComment(),
+			DBTablespace:       m.DBTablespace(),
 			OrderWithRespectTo: orderWrt,
 			RequiredDBFeatures: m.RequiredDBFeatures(),
 			RequiredDBVendor:   m.RequiredDBVendor(),

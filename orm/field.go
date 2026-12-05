@@ -195,6 +195,14 @@ type Field struct {
 	// must accept the type. The ORM reads and writes the values as values of
 	// the kind. A foreign key takes the type of the key it refers to.
 	DBType string
+	// DBTablespace is the tablespace of the index of the column (Django's
+	// db_tablespace), set by the tag db_tablespace=<name>: the index of a
+	// db_index or relation field, and the one of a unique column. Empty is
+	// the default index tablespace of the registry, else the tablespace of
+	// the table (see Model.IndexTablespace). On a many-to-many field it is
+	// the tablespace of the indexes of the auto-created join table. A
+	// database without Features.Tablespaces ignores it.
+	DBTablespace string
 	// UniqueForDate is the attribute name of the date field this field is
 	// unique for per day (Django's unique_for_date), or "". Model validation
 	// checks it; the database does not.
@@ -522,6 +530,8 @@ func applyCommonTagOption(f *Field, fieldName, token string) (bool, error) {
 		f.HelpText = token[len("help_text="):]
 	case strings.HasPrefix(token, "db_comment="):
 		f.DBComment = token[len("db_comment="):]
+	case strings.HasPrefix(token, "db_tablespace="):
+		return true, applyDBTablespaceTag(f, fieldName, token)
 	case strings.HasPrefix(token, "unique_for_date="), strings.HasPrefix(token, "unique_for_year="),
 		strings.HasPrefix(token, "unique_for_month="):
 		option, name, _ := strings.Cut(token, "=")
@@ -734,6 +744,16 @@ func applyRelationTagOption(f *Field, fieldName, token string) error {
 	default:
 		return fmt.Errorf("orm: field %s: unknown tag option %q", fieldName, token)
 	}
+	return nil
+}
+
+// applyDBTablespaceTag applies the token db_tablespace=<name> to f.
+func applyDBTablespaceTag(f *Field, fieldName, token string) error {
+	name := token[len("db_tablespace="):]
+	if name == "" {
+		return fmt.Errorf("orm: field %s: db_tablespace must name a tablespace", fieldName)
+	}
+	f.DBTablespace = name
 	return nil
 }
 

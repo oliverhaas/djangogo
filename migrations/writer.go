@@ -294,6 +294,9 @@ func (w *writer) operation(op Operation) (string, error) {
 		if o.TableComment != "" {
 			fmt.Fprintf(&b, "TableComment: %q,\n", o.TableComment)
 		}
+		if o.DBTablespace != "" {
+			fmt.Fprintf(&b, "DBTablespace: %q,\n", o.DBTablespace)
+		}
 		if o.OrderWithRespectTo != "" {
 			fmt.Fprintf(&b, "OrderWithRespectTo: %q,\n", o.OrderWithRespectTo)
 		}
@@ -519,6 +522,9 @@ func (w *writer) fieldParts(f FieldState) (string, error) {
 	if f.DBComment != "" {
 		parts = append(parts, fmt.Sprintf("DBComment: %q", f.DBComment))
 	}
+	if f.DBTablespace != "" {
+		parts = append(parts, fmt.Sprintf("DBTablespace: %q", f.DBTablespace))
+	}
 	if f.DBCollation != "" {
 		parts = append(parts, fmt.Sprintf("DBCollation: %q", f.DBCollation))
 	}
@@ -685,6 +691,9 @@ func (w *writer) indexParts(idx Index) (string, error) {
 	}
 	if len(idx.OpClasses) > 0 {
 		parts = append(parts, "OpClasses: "+stringList(idx.OpClasses))
+	}
+	if idx.DBTablespace != "" {
+		parts = append(parts, fmt.Sprintf("DBTablespace: %q", idx.DBTablespace))
 	}
 	return strings.Join(parts, ", "), nil
 }

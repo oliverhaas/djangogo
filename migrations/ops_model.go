@@ -29,6 +29,10 @@ type CreateModel struct {
 	Unmanaged bool
 	// TableComment is the comment of the table (Meta.TableComment).
 	TableComment string
+	// DBTablespace is the tablespace of the table (Meta.DBTablespace,
+	// Django's db_tablespace option), or "" for the default tablespace of
+	// the models of the database.
+	DBTablespace string
 	// OrderWithRespectTo is the Go name of the field that
 	// Meta.OrderWithRespectTo names, or "". Fields then hold the field of
 	// type orm.OrderWrt.
@@ -64,7 +68,7 @@ func (o CreateModel) StateForwards(app string, state *ProjectState) error {
 	ms := &ModelState{
 		App: app, Name: o.Name, Table: table, Fields: o.Fields, Indexes: o.Indexes,
 		UniqueTogether: o.UniqueTogether, Constraints: o.Constraints, Unmanaged: o.Unmanaged,
-		TableComment: o.TableComment, OrderWithRespectTo: o.OrderWithRespectTo,
+		TableComment: o.TableComment, DBTablespace: o.DBTablespace, OrderWithRespectTo: o.OrderWithRespectTo,
 		RequiredDBFeatures: o.RequiredDBFeatures, RequiredDBVendor: o.RequiredDBVendor,
 	}
 	state.AddModel(ms.clone())

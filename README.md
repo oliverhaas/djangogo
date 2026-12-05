@@ -254,8 +254,10 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
   writes the condition and expressions of a constraint as Go code, which
   covers every expression except aggregates, window expressions and the
   time zone of `In`. A constraint cannot hold a subquery. There is no
-  `db_tablespace` and no `RenameIndex`
-  operation.
+  `RenameIndex` operation. Tablespaces (`Meta.DBTablespace`, the
+  `db_tablespace` tag, `Index.DBTablespace`) work on PostgreSQL; SQLite
+  ignores them, and a migration does not move an existing table or index to
+  another tablespace, as in Django.
 - **Database:** an application opens every alias of `Settings.Databases`,
   and a query runs on the handle it starts from. With database routers,
   `Application.DB` asks them for the database of each queryset, and

@@ -26,14 +26,6 @@ import (
 // No Go counterpart: tests/model_options/test_default_pk.py::TestDefaultPK.test_m2m_default_auto_field_setting: no setting
 // No Go counterpart: tests/model_options/test_default_pk.py::TestDefaultPK.test_m2m_app_default_auto_field: no setting
 
-// Go: djangogo has no db_tablespace option and no DEFAULT_TABLESPACE setting.
-//
-// No Go counterpart: tests/model_options/test_tablespaces.py::TablespacesTests.test_tablespace_for_model: no tablespaces
-// No Go counterpart: tests/model_options/test_tablespaces.py::TablespacesTests.test_tablespace_ignored_for_model: no tablespaces
-// No Go counterpart: tests/model_options/test_tablespaces.py::TablespacesTests.test_tablespace_for_indexed_field: no tablespaces
-// No Go counterpart: tests/model_options/test_tablespaces.py::TablespacesTests.test_tablespace_ignored_for_indexed_field: no tablespaces
-// No Go counterpart: tests/model_options/test_tablespaces.py::TablespacesTests.test_tablespace_for_many_to_many_field: no tablespaces
-
 // drnAuthor is tests/model_options/models/default_related_name.py::Author.
 type drnAuthor struct {
 	ID        int64

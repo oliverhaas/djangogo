@@ -450,7 +450,7 @@ func (l *Loader) CollectSQL(ctx context.Context, d orm.Dialect, plan []PlanStep)
 	var state *ProjectState
 	return CollectSQL(d, func(e *SchemaEditor) error {
 		if l.db != nil {
-			e.alias, e.router = l.db.Alias(), l.db.Router()
+			e.alias, e.router, e.registry = l.db.Alias(), l.db.Router(), l.db.Registry()
 		}
 		for _, step := range plan {
 			if state == nil {

@@ -54,6 +54,11 @@ type Features struct {
 	// IndexOpClasses reports that a column of an index can name its operator
 	// class, as on PostgreSQL. Without it Index.OpClasses is left out.
 	IndexOpClasses bool
+	// Tablespaces reports that a table and an index can be placed in a
+	// tablespace, as on PostgreSQL (Django's supports_tablespaces). Without
+	// it Meta.DBTablespace, the db_tablespace tag and Index.DBTablespace are
+	// left out.
+	Tablespaces bool
 	// DeferrableUniqueConstraints reports that a unique constraint can be
 	// DEFERRABLE, as on PostgreSQL (Django's
 	// supports_deferrable_unique_constraints). Without it a UniqueConstraint
@@ -117,6 +122,7 @@ const (
 	FeatureVirtualGeneratedColumns        Feature = "supports_virtual_generated_columns"
 	FeatureSelectForUpdate                Feature = "has_select_for_update"
 	FeatureDistinctOnFields               Feature = "can_distinct_on_fields"
+	FeatureTablespaces                    Feature = "supports_tablespaces"
 	// Both backends have the features below.
 	FeaturePartialIndexes         Feature = "supports_partial_indexes"
 	FeatureExpressionIndexes      Feature = "supports_expression_indexes"
@@ -147,6 +153,8 @@ func (f Features) Supports(feature Feature) bool {
 		return f.SelectForUpdate
 	case FeatureDistinctOnFields:
 		return f.DistinctOnFields
+	case FeatureTablespaces:
+		return f.Tablespaces
 	case FeaturePartialIndexes, FeatureExpressionIndexes, FeatureTableCheckConstraints, FeatureJSONField,
 		FeatureCollationOnCharField, FeatureCollationOnTextField, FeatureExpressionDefaults,
 		FeatureStoredGeneratedColumns:

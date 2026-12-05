@@ -89,8 +89,13 @@ func (db *DB) createTable(ctx context.Context, m *Model, pending map[*Model]bool
 		}
 	}
 	if len(defs) > 0 {
-		// Add the table constraints to the column definitions.
-		ddl = strings.TrimSuffix(ddl, ")") + ", " + strings.Join(defs, ", ") + ")"
+		// Add the table constraints to the column definitions, before the
+		// TABLESPACE clause.
+		suffix := ")"
+		if clause := TablespaceSQL(db.dialect, m.Tablespace(), false); clause != "" {
+			suffix += " " + clause
+		}
+		ddl = strings.TrimSuffix(ddl, suffix) + ", " + strings.Join(defs, ", ") + suffix
 	}
 	if _, err := db.conn(ctx).ExecContext(ctx, ddl); err != nil {
 		return fmt.Errorf("orm: create table %s: %w", m.Table(), err)

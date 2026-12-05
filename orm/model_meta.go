@@ -198,6 +198,7 @@ func applyModelMeta(m *Model, meta Meta, options []fieldOptions) error {
 	m.swappable = meta.Swappable
 	m.unmanaged = meta.Unmanaged
 	m.tableComment = meta.TableComment
+	m.tablespace = meta.DBTablespace
 	m.requiredDBFeatures = slices.Clone(meta.RequiredDBFeatures)
 	m.requiredDBVendor = meta.RequiredDBVendor
 	m.verboseName = meta.VerboseName

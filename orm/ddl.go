@@ -7,6 +7,45 @@ import (
 	"strings"
 )
 
+// TablespaceSQL returns the clause of dialect d that places a table or an
+// index in tablespace, Django's DatabaseOperations.tablespace_sql: TABLESPACE
+// "name", or USING INDEX TABLESPACE "name" for the index of a unique column
+// inside CREATE TABLE when inline is true. It returns "" when tablespace is
+// empty or d has no Features.Tablespaces.
+func TablespaceSQL(d Dialect, tablespace string, inline bool) string {
+	if tablespace == "" || !dialectFeatures(d).Tablespaces {
+		return ""
+	}
+	if inline {
+		return "USING INDEX TABLESPACE " + d.Quote(tablespace)
+	}
+	return "TABLESPACE " + d.Quote(tablespace)
+}
+
+// IndexTablespace returns the tablespace of an index that names none of its
+// own, Django's _get_index_tablespace_sql: fields holds the db_tablespace of
+// each field of the index, and the one of a single field wins, then
+// defaultIndex (DEFAULT_INDEX_TABLESPACE), then table, the tablespace of the
+// table of the model.
+func IndexTablespace(fields []string, defaultIndex, table string) string {
+	if len(fields) == 1 && fields[0] != "" {
+		return fields[0]
+	}
+	if defaultIndex != "" {
+		return defaultIndex
+	}
+	return table
+}
+
+// withTablespace appends the TABLESPACE clause of tablespace to the CREATE
+// INDEX statement stmt.
+func withTablespace(d Dialect, stmt, tablespace string) string {
+	if clause := TablespaceSQL(d, tablespace, false); clause != "" {
+		return stmt + " " + clause
+	}
+	return stmt
+}
+
 // PatternOps returns the operator class that an index of the column of f
 // needs on PostgreSQL to serve LIKE queries outside the C locale:
 // varchar_pattern_ops for a varchar column, text_pattern_ops for a text
@@ -66,11 +105,12 @@ func (db *DB) createTableExtras(ctx context.Context, m *Model) error {
 		if (f.DBIndex || f.Rel != nil) && !f.Unique && !f.PrimaryKey {
 			name := CreateIndexName(table, []string{f.Column}, "", maxLen)
 			stmt := "CREATE INDEX " + d.Quote(name) + " ON " + d.Quote(table) + " (" + d.Quote(f.Column) + ")"
+			stmt = withTablespace(d, stmt, m.IndexTablespace(f))
 			if _, err := db.conn(ctx).ExecContext(ctx, stmt); err != nil {
 				return fmt.Errorf("orm: create index %s on %s: %w", name, table, err)
 			}
 		}
-		if err := db.createLikeIndex(ctx, table, f); err != nil {
+		if err := db.createLikeIndex(ctx, m, f); err != nil {
 			return err
 		}
 	}
@@ -115,7 +155,7 @@ func (db *DB) createTableExtras(ctx context.Context, m *Model) error {
 // column of f on table when f has db_index, is a relation, is unique or is
 // the primary key, as Django's PostgreSQL schema editor does. A column with a
 // nondeterministic collation gets none.
-func (db *DB) createLikeIndex(ctx context.Context, table string, f *Field) error {
+func (db *DB) createLikeIndex(ctx context.Context, m *Model, f *Field) error {
 	opclass := PatternOps(db.dialect, f)
 	if opclass == "" || !f.DBIndex && f.Rel == nil && !f.Unique && !f.PrimaryKey {
 		return nil
@@ -127,8 +167,10 @@ func (db *DB) createLikeIndex(ctx context.Context, table string, f *Field) error
 		}
 	}
 	d := db.dialect
+	table := m.Table()
 	name := LikeIndexName(d, table, f.Column)
 	stmt := "CREATE INDEX " + d.Quote(name) + " ON " + d.Quote(table) + " (" + d.Quote(f.Column) + " " + opclass + ")"
+	stmt = withTablespace(d, stmt, m.IndexTablespace(f))
 	if _, err := db.conn(ctx).ExecContext(ctx, stmt); err != nil {
 		return fmt.Errorf("orm: create index %s on %s: %w", name, table, err)
 	}

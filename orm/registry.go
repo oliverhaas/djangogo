@@ -21,7 +21,11 @@ type Registry struct {
 	// throughBindings are the types that RegisterThrough bound to
 	// auto-created through models, which Resolve binds again.
 	throughBindings []throughBinding
-	frozen          bool
+	// defaultTablespace and defaultIndexTablespace are the tablespaces of
+	// SetDefaultTablespaces.
+	defaultTablespace      string
+	defaultIndexTablespace string
+	frozen                 bool
 }
 
 // NewRegistry returns an empty, unfrozen Registry.
@@ -31,6 +35,22 @@ func NewRegistry() *Registry {
 		byLabel: make(map[string]*Model),
 		byName:  make(map[string][]*Model),
 	}
+}
+
+// SetDefaultTablespaces sets the tablespace of the table of a model without
+// Meta.DBTablespace and the tablespace of an index that neither the index
+// nor its only field places, Django's DEFAULT_TABLESPACE and
+// DEFAULT_INDEX_TABLESPACE. Django reads them when it defines a model class,
+// so they apply to the models registered after the call: call it before
+// Register. Empty is no tablespace. A database without Features.Tablespaces,
+// such as SQLite, ignores them.
+func (r *Registry) SetDefaultTablespaces(table, index string) {
+	r.defaultTablespace, r.defaultIndexTablespace = table, index
+}
+
+// DefaultTablespaces returns the tablespaces of SetDefaultTablespaces.
+func (r *Registry) DefaultTablespaces() (table, index string) {
+	return r.defaultTablespace, r.defaultIndexTablespace
 }
 
 // Register inspects the struct type pointed to by model, builds a Model
@@ -363,6 +383,9 @@ func (r *Registry) RegisterApp(app string, model any) (*Model, error) {
 
 		privateFields: privateFields,
 		genericRels:   genericRels,
+
+		defaultTablespace:      r.defaultTablespace,
+		defaultIndexTablespace: r.defaultIndexTablespace,
 	}
 	for _, f := range slices.Concat(fields, m2mFields) {
 		if f.inheritedFrom == nil {

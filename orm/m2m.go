@@ -25,6 +25,7 @@ import (
 //   - through_fields=<src>,<dst> FK field names on the through model when multiple FKs target the same model
 //   - symmetrical=true|false     for self-referential M2M only (default true for self-ref)
 //   - db_table=<name>            override the auto-created join table name
+//   - db_tablespace=<name>       tablespace of the indexes of the auto-created join table
 //   - blank                      validation/form flag (blank=True)
 //   - editable=true|false        form/admin flag
 //   - verbose_name=<text>        human-readable field name
@@ -97,6 +98,8 @@ func applyM2MTagOption(f *Field, fieldName, token string) error {
 			return fmt.Errorf("orm: field %s: db_table must not be empty", fieldName)
 		}
 		f.Rel.DBTable = tbl
+	case strings.HasPrefix(token, "db_tablespace="):
+		return applyDBTablespaceTag(f, fieldName, token)
 	case token == "pk", token == "unique", token == "index", token == "null", token == "null=true", token == "null=false",
 		strings.HasPrefix(token, "column="), strings.HasPrefix(token, "on_delete="),
 		token == "type=text", strings.HasPrefix(token, "max_length="),
@@ -383,6 +386,8 @@ func synthesizeThroughModel(src *Model, f *Field, target *Model) (through *Model
 		},
 	}
 	applyFKTargetKind(dstField, dstPK)
+	srcField.DBTablespace = f.DBTablespace
+	dstField.DBTablespace = f.DBTablespace
 
 	fields := []*Field{idField, srcField, dstField}
 	byName := map[string]*Field{idField.Name: idField, srcField.Name: srcField, dstField.Name: dstField}
@@ -404,7 +409,11 @@ func synthesizeThroughModel(src *Model, f *Field, target *Model) (through *Model
 		// so a database that src does not fit gets neither.
 		requiredDBFeatures: src.requiredDBFeatures,
 		requiredDBVendor:   src.requiredDBVendor,
-		uniqueTogether:     [][]string{{srcField.Name, dstField.Name}},
+		// The join table goes to the tablespace of the table of src, and
+		// its indexes to the one of the field, as in Django.
+		tablespace:             src.Tablespace(),
+		defaultIndexTablespace: src.defaultIndexTablespace,
+		uniqueTogether:         [][]string{{srcField.Name, dstField.Name}},
 		// Django names the relationship by the lowercase model names, the
 		// attribute names of the foreign keys.
 		verboseName:       srcAttr + "-" + dstAttr + " relationship",

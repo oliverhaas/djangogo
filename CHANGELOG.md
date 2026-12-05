@@ -2686,6 +2686,16 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   and `select_template` do without `using`; `Default` is
   `Engine.get_default()`. The `TemplateDoesNotExist` of a search over several
   engines has a `Chain` with the error of each engine.
+- Tablespaces on PostgreSQL, Django's `db_tablespace`: `orm.Meta.DBTablespace`
+  puts a table, the index of its primary key and its unique columns in a
+  tablespace; the `db_tablespace=<name>` tag does it for the index of a
+  field, and on a many-to-many field for the indexes of its join table;
+  `orm.Index.DBTablespace` for a `Meta` index. `conf.Settings.DefaultTablespace`
+  and `DefaultIndexTablespace` (`DEFAULT_TABLESPACE`,
+  `DEFAULT_INDEX_TABLESPACE`) set the defaults through
+  `Registry.SetDefaultTablespaces`. Migrations record the options and create
+  tables and indexes in their tablespaces. SQLite ignores tablespaces
+  (`Features.Tablespaces`).
 
 ### Changed
 

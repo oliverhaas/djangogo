@@ -38,6 +38,12 @@ type Index struct {
 	// such as "varchar_pattern_ops", Django's opclasses. Other databases
 	// leave them out.
 	OpClasses []string
+	// DBTablespace is the tablespace of the index, Django's db_tablespace.
+	// Empty is the tablespace of the only field of the index, the default
+	// index tablespace of the registry, or the tablespace of the table of
+	// the model, in that order. A database without Features.Tablespaces
+	// ignores it.
+	DBTablespace string
 }
 
 // ValueFunc computes a value of a field when it is needed: a default of
@@ -64,6 +70,13 @@ type Meta struct {
 	// Meta.db_table_comment). A database with Features.Comments, such as
 	// PostgreSQL, stores it with COMMENT ON TABLE; SQLite has no comments.
 	TableComment string
+	// DBTablespace is the tablespace of the table of the model, of the
+	// indexes of its unique columns and, without Settings'
+	// DefaultIndexTablespace, of its other indexes (Django's
+	// Meta.db_tablespace). Empty is the default tablespace of the registry,
+	// see Registry.SetDefaultTablespaces. A database without
+	// Features.Tablespaces, such as SQLite, ignores it.
+	DBTablespace string
 	// RequiredDBFeatures are the features that a database needs for the
 	// table of the model (Django's Meta.required_db_features). A database
 	// that lacks one of them gets no table from migrate, migrations or the
