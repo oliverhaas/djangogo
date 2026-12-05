@@ -411,6 +411,21 @@ func checkInsertDeferred(m *Model, sv reflect.Value) error {
 	return nil
 }
 
+// RefreshFromDB loads the fields of obj again from its row among the rows of
+// the base manager of T on db, Django's refresh_from_db() without
+// from_queryset. On a handle made by Routing, it reads on the database that
+// the routers choose for a read with the hint "instance", obj, and without
+// an answer on the database that obj records (see State). It works as
+// QuerySet.RefreshFromDB.
+func RefreshFromDB[T any](ctx context.Context, db *DB, obj *T, keys ...string) error {
+	qs := hintedQuerySet[T](db, Hints{"instance": obj})
+	if qs.q.err != nil {
+		return qs.q.err
+	}
+	qs.q = qs.q.model.BaseManager().apply(qs.q)
+	return qs.RefreshFromDB(ctx, obj, keys...)
+}
+
 // RefreshFromDB loads the fields of obj again from its row, Django's
 // refresh_from_db with the queryset as from_queryset: the row is the one with
 // obj's primary key among the rows of the queryset. Without keys it loads the

@@ -260,9 +260,9 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
   and a query runs on the handle it starts from. With database routers,
   `Application.DB` asks them for the database of each queryset, and
   `Application.Database` returns handles that do not, the Go form of
-  `using()`. A related manager asks the routers once, for a write of the
-  model of its instance, where Django asks them per query and falls back
-  to the database of the instance. Without routers, a relation between
+  `using()`. `FK.Fetch` has no instance to pass the routers as a hint, so
+  without a router answer it reads on the default database, where Django
+  reads on the database of the instance. Without routers, a relation between
   objects of two databases is refused when both record their database
   (`orm.RelCache`). A key set with `SetObject` is checked when the object is
   saved, where Django checks the assignment.

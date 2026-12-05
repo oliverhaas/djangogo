@@ -19,6 +19,9 @@ type query struct {
 	// routing is the handle made by Routing that the queryset started on,
 	// whose routers chose db. It is nil for a queryset of any other handle.
 	routing *DB
+	// hints are the hints that the routers get for the queryset, Django's
+	// _hints: "instance" for a queryset of a related manager.
+	hints Hints
 	// filters holds one condition per Filter or Exclude call, in call order.
 	// The order matters: each call may change the type of the joins it uses.
 	filters []Cond
@@ -139,10 +142,16 @@ type valuesSpec struct {
 // routes, so only the querysets started on a routing handle ask the
 // routers.
 func newQuery(db *DB, m *Model) *query {
-	q := &query{db: db, model: m, limit: -1, err: swappedError(m)}
+	return newHintedQuery(db, m, nil)
+}
+
+// newHintedQuery returns the empty query for model T on db whose routers get
+// hints, Django's _hints.
+func newHintedQuery(db *DB, m *Model, hints Hints) *query {
+	q := &query{db: db, model: m, limit: -1, err: swappedError(m), hints: hints}
 	if db != nil && db.routes != nil {
 		q.routing = db
-		to, err := db.route(m, false, nil)
+		to, err := db.route(m, false, hints)
 		q.db = to
 		q.setErr(err)
 	}
@@ -157,7 +166,7 @@ func (q *query) forWrite() *query {
 		return q
 	}
 	cp := q.clone()
-	to, err := q.routing.route(q.model, true, nil)
+	to, err := q.routing.route(q.model, true, q.hints)
 	cp.db = to
 	cp.setErr(err)
 	return cp

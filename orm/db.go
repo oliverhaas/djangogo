@@ -96,9 +96,12 @@ func NewDB(sqlDB *sql.DB, d Dialect, r *Registry, opts ...DBOption) *DB {
 // that names another alias makes the queryset fail with a
 // ConnectionDoesNotExistError.
 //
-// Everything else runs on db: Atomic, the related managers and the
-// functions that take the handle. The handle shares the query hooks of db,
-// and a queryset runs with the Now of the handle it is routed to.
+// The routers get the hint "instance" from the related managers (RelatedSet,
+// Many and GenericSet), whose owner it is, and from Save, RefreshFromDB and
+// a Delete with WithOrigin, whose object it is. Everything else runs on db:
+// Atomic and the functions that take the handle. The handle shares the
+// query hooks of db, and a queryset runs with the Now of the handle it is
+// routed to.
 func (db *DB) Routing(dbs ...*DB) *DB {
 	r := *db
 	r.routes = make(map[string]*DB, len(dbs)+1)
@@ -156,15 +159,6 @@ func (db *DB) route(m *Model, write bool, hints Hints) (*DB, error) {
 		return to, nil
 	}
 	return db, &ConnectionDoesNotExistError{Alias: alias}
-}
-
-// forOwner returns the handle that a related manager of owner, an instance
-// of m, runs on. On a handle made by Routing it is the database that the
-// routers choose for a write of m with the hint "instance", or without an
-// answer the database that the instance records (see State). Any other
-// handle returns itself.
-func (db *DB) forOwner(m *Model, owner any) (*DB, error) {
-	return db.route(m, true, Hints{"instance": owner})
 }
 
 // Alias returns the alias of the database, Django's connection.alias.

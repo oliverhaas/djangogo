@@ -199,6 +199,12 @@ func managerQuery(db *DB, m *Model, mgr AnyManager) *query {
 	return mgr.apply(newQuery(db, m))
 }
 
+// hintedManagerQuery is managerQuery for a queryset whose routers get
+// hints.
+func hintedManagerQuery(db *DB, m *Model, mgr AnyManager, hints Hints) *query {
+	return mgr.apply(newHintedQuery(db, m, hints))
+}
+
 // hasFilters reports whether q restricts the rows, Django's
 // Query.has_filters: a Filter or Exclude call, a merge by And, Or or Xor,
 // or None.

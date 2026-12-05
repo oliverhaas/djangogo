@@ -20,28 +20,11 @@ import (
 // instance of a model that embeds orm.RelCache records the database it came
 // from, Django's _state.db.
 
-// No Go counterpart: tests/multiple_database/tests.py::QueryTestCase.test_refresh_router_instance_hint: a routed queryset asks the routers when it starts, before RefreshFromDB has an instance to pass as a hint.
 // No Go counterpart: tests/multiple_database/tests.py::QueryTestCase.test_o2o_cross_database_protection: the profile is linked by the reverse manager of the user, whose error names the user, where Django's names the profile; an unsaved object does not take the database of the object it is assigned.
 // No Go counterpart: tests/multiple_database/tests.py::RouterTestCase.test_deferred_models: a deferred field keeps its zero value; nothing loads it later from the database of the instance.
 // No Go counterpart: tests/multiple_database/tests.py::PickleQuerySetTestCase.test_pickling: Go has no pickling.
 // No Go counterpart: tests/multiple_database/tests.py::SignalTests.test_database_arg_save_and_delete: a signal handler gets no database argument.
 // No Go counterpart: tests/multiple_database/tests.py::SignalTests.test_database_arg_m2m: a signal handler gets no database argument.
-// No Go counterpart: tests/multiple_database/tests.py::RouteForWriteTestCase.test_fk_delete: a related manager asks the routers once, for a write of the model of its instance, where Django asks them per query for the related model.
-// No Go counterpart: tests/multiple_database/tests.py::RouteForWriteTestCase.test_reverse_fk_delete: a related manager asks the routers once, for a write of the model of its instance.
-// No Go counterpart: tests/multiple_database/tests.py::RouteForWriteTestCase.test_reverse_fk_get_or_create: a related manager asks the routers once, for a write of the model of its instance.
-// No Go counterpart: tests/multiple_database/tests.py::RouteForWriteTestCase.test_reverse_fk_update: a related manager asks the routers once, for a write of the model of its instance.
-// No Go counterpart: tests/multiple_database/tests.py::RouteForWriteTestCase.test_m2m_add: a related manager asks the routers once, for a write of the model of its instance.
-// No Go counterpart: tests/multiple_database/tests.py::RouteForWriteTestCase.test_m2m_clear: a related manager asks the routers once, for a write of the model of its instance.
-// No Go counterpart: tests/multiple_database/tests.py::RouteForWriteTestCase.test_m2m_delete: a related manager asks the routers once, for a write of the model of its instance.
-// No Go counterpart: tests/multiple_database/tests.py::RouteForWriteTestCase.test_m2m_get_or_create: a related manager asks the routers once, for a write of the model of its instance.
-// No Go counterpart: tests/multiple_database/tests.py::RouteForWriteTestCase.test_m2m_remove: a related manager asks the routers once, for a write of the model of its instance.
-// No Go counterpart: tests/multiple_database/tests.py::RouteForWriteTestCase.test_m2m_update: a related manager asks the routers once, for a write of the model of its instance.
-// No Go counterpart: tests/multiple_database/tests.py::RouteForWriteTestCase.test_reverse_m2m_add: a related manager asks the routers once, for a write of the model of its instance.
-// No Go counterpart: tests/multiple_database/tests.py::RouteForWriteTestCase.test_reverse_m2m_clear: a related manager asks the routers once, for a write of the model of its instance.
-// No Go counterpart: tests/multiple_database/tests.py::RouteForWriteTestCase.test_reverse_m2m_delete: a related manager asks the routers once, for a write of the model of its instance.
-// No Go counterpart: tests/multiple_database/tests.py::RouteForWriteTestCase.test_reverse_m2m_get_or_create: a related manager asks the routers once, for a write of the model of its instance.
-// No Go counterpart: tests/multiple_database/tests.py::RouteForWriteTestCase.test_reverse_m2m_remove: a related manager asks the routers once, for a write of the model of its instance.
-// No Go counterpart: tests/multiple_database/tests.py::RouteForWriteTestCase.test_reverse_m2m_update: a related manager asks the routers once, for a write of the model of its instance.
 
 // mdbPerson is the Person model of tests/multiple_database.
 type mdbPerson struct {
@@ -235,6 +218,31 @@ func TestMultipleDatabaseRefresh(t *testing.T) {
 		djangotest.AssertEqual(t, dive.Title, "Dive into Python (on default)")
 		state, _ := orm.State(dive)
 		djangotest.AssertEqual(t, state.DB, orm.DefaultAlias)
+	})
+}
+
+// mdbReadRecorder records the questions of reads and answers none, Django's
+// Mock router whose db_for_read returns None.
+type mdbReadRecorder struct{ calls *[]mdbRouterUsed }
+
+func (r mdbReadRecorder) DBForRead(m *orm.Model, hints orm.Hints) string {
+	*r.calls = append(*r.calls, mdbRouterUsed{model: m, hints: hints})
+	return ""
+}
+
+// Ported from Django: tests/multiple_database/tests.py::QueryTestCase.test_refresh_router_instance_hint
+func TestMultipleDatabaseRefreshRouterInstanceHint(t *testing.T) {
+	mdbEachDB(t, func(t *testing.T, db, other *orm.DB) {
+		book := create(t, db, &mdbBook{Title: "Dive Into Python", Published: orm.NewDate(1957, 10, 12)})
+		var calls []mdbRouterUsed
+		routing := mdbRouting(t, db, other, mdbReadRecorder{calls: &calls})
+		if err := orm.RefreshFromDB(context.Background(), routing, book); err != nil {
+			t.Fatal(err)
+		}
+		if len(calls) != 1 {
+			t.Fatalf("db_for_read called %d times, want once", len(calls))
+		}
+		mdbAssertRouterUsed(t, calls[0], mdbModel[mdbBook](t, db), book)
 	})
 }
 
@@ -2164,5 +2172,273 @@ func TestMultipleDatabaseRelationAssignmentM2M(t *testing.T) {
 		assertErrorContains(t, authors.Add(ctx, marty), msg)
 		assertErrorContains(t, authors.Set(ctx, []*mdbPerson{marty}), msg)
 		mdbAssertCounts(t, db, 1, 1, 0)
+	})
+}
+
+// mdbRouterUsed is a question a router was asked: the model and the hints,
+// Django's RouterUsed.
+type mdbRouterUsed struct {
+	model *orm.Model
+	hints orm.Hints
+}
+
+// mdbWriteCheckRouter panics with the question at its first question about
+// a write, Django's RouteForWriteTestCase.WriteCheckRouter.
+type mdbWriteCheckRouter struct{}
+
+func (mdbWriteCheckRouter) DBForWrite(m *orm.Model, hints orm.Hints) string {
+	panic(mdbRouterUsed{model: m, hints: hints})
+}
+
+// mdbModel returns the model of T on db.
+func mdbModel[T any](t *testing.T, db *orm.DB) *orm.Model {
+	t.Helper()
+	var zero T
+	m, ok := db.Registry().ModelOf(zero)
+	if !ok {
+		t.Fatalf("no model for %T", zero)
+	}
+	return m
+}
+
+// mdbAuthorsThrough returns the through model of Book.authors.
+func mdbAuthorsThrough(t *testing.T, db *orm.DB) *orm.Model {
+	t.Helper()
+	f, ok := mdbModel[mdbBook](t, db).ManyToManyField("authors")
+	if !ok {
+		t.Fatal("Book has no field authors")
+	}
+	return f.Rel.Through
+}
+
+// mdbAssertRouterUsed checks that used is a question about model with the
+// hint "instance", instance, and no other hint.
+func mdbAssertRouterUsed(t *testing.T, used mdbRouterUsed, model *orm.Model, instance any) {
+	t.Helper()
+	if used.model != model {
+		t.Errorf("model = %s, want %s", used.model.Name(), model.Name())
+	}
+	if len(used.hints) != 1 || used.hints["instance"] != instance {
+		t.Errorf("hints = %v, want {instance: %v}", used.hints, instance)
+	}
+}
+
+// mdbAssertRouteForWrite runs op on a handle routed by mdbWriteCheckRouter
+// and checks that the router was asked about a write of model with the hint
+// "instance", instance, Django's override_router() and
+// assertRaises(RouterUsed).
+func mdbAssertRouteForWrite(t *testing.T, db, other *orm.DB, model *orm.Model, instance any, op func(ctx context.Context, routing *orm.DB)) {
+	t.Helper()
+	routing := mdbRouting(t, db, other, mdbWriteCheckRouter{})
+	used, ok := func() (used mdbRouterUsed, ok bool) {
+		defer func() { used, ok = recover().(mdbRouterUsed) }()
+		op(context.Background(), routing)
+		return used, ok
+	}()
+	if !ok {
+		t.Fatal("the router was not asked about a write")
+	}
+	mdbAssertRouterUsed(t, used, model, instance)
+}
+
+// mdbProDjango creates the book of the RouteForWriteTestCase tests on db.
+func mdbProDjango(t *testing.T, db *orm.DB) *mdbBook {
+	t.Helper()
+	return create(t, db, &mdbBook{Title: "Pro Django", Published: orm.NewDate(2008, 12, 16)})
+}
+
+// mdbAddAuthor adds auth to the authors of book on db.
+func mdbAddAuthor(t *testing.T, db *orm.DB, book *mdbBook, auth *mdbPerson) {
+	t.Helper()
+	if err := orm.Many[mdbPerson](db, book, "authors").Add(context.Background(), auth); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Ported from Django: tests/multiple_database/tests.py::RouteForWriteTestCase.test_fk_delete
+func TestMultipleDatabaseRouteForWriteFKDelete(t *testing.T) {
+	mdbEachDB(t, func(t *testing.T, db, other *orm.DB) {
+		owner := create(t, db, &mdbPerson{Name: "Someone"})
+		pet := create(t, db, &mdbPet{Name: "fido", Owner: fkOf(owner)})
+		mdbAssertRouteForWrite(t, db, other, mdbModel[mdbPerson](t, db), owner, func(ctx context.Context, routing *orm.DB) {
+			o, err := pet.Owner.Fetch(ctx, routing)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _ = orm.Query[mdbPerson](routing).Filter("pk", o.ID).Delete(ctx, orm.WithOrigin(o))
+		})
+	})
+}
+
+// Ported from Django: tests/multiple_database/tests.py::RouteForWriteTestCase.test_reverse_fk_delete
+func TestMultipleDatabaseRouteForWriteReverseFKDelete(t *testing.T) {
+	mdbEachDB(t, func(t *testing.T, db, other *orm.DB) {
+		owner := create(t, db, &mdbPerson{Name: "Someone"})
+		mdbAssertRouteForWrite(t, db, other, mdbModel[mdbPet](t, db), owner, func(ctx context.Context, routing *orm.DB) {
+			toDel := orm.RelatedSet[mdbPet](routing, owner, "mdbpet_set").QuerySet()
+			_, _ = toDel.Delete(ctx)
+		})
+	})
+}
+
+// Ported from Django: tests/multiple_database/tests.py::RouteForWriteTestCase.test_reverse_fk_get_or_create
+func TestMultipleDatabaseRouteForWriteReverseFKGetOrCreate(t *testing.T) {
+	mdbEachDB(t, func(t *testing.T, db, other *orm.DB) {
+		owner := create(t, db, &mdbPerson{Name: "Someone"})
+		mdbAssertRouteForWrite(t, db, other, mdbModel[mdbPet](t, db), owner, func(ctx context.Context, routing *orm.DB) {
+			_, _, _ = orm.RelatedSet[mdbPet](routing, owner, "mdbpet_set").GetOrCreate(ctx, nil, "name", "fido")
+		})
+	})
+}
+
+// Ported from Django: tests/multiple_database/tests.py::RouteForWriteTestCase.test_reverse_fk_update
+func TestMultipleDatabaseRouteForWriteReverseFKUpdate(t *testing.T) {
+	mdbEachDB(t, func(t *testing.T, db, other *orm.DB) {
+		owner := create(t, db, &mdbPerson{Name: "Someone"})
+		create(t, db, &mdbPet{Name: "fido", Owner: fkOf(owner)})
+		mdbAssertRouteForWrite(t, db, other, mdbModel[mdbPet](t, db), owner, func(ctx context.Context, routing *orm.DB) {
+			_, _ = orm.RelatedSet[mdbPet](routing, owner, "mdbpet_set").QuerySet().Update(ctx, "name", "max")
+		})
+	})
+}
+
+// Ported from Django: tests/multiple_database/tests.py::RouteForWriteTestCase.test_m2m_add
+func TestMultipleDatabaseRouteForWriteM2MAdd(t *testing.T) {
+	mdbEachDB(t, func(t *testing.T, db, other *orm.DB) {
+		auth := create(t, db, &mdbPerson{Name: "Someone"})
+		book := mdbProDjango(t, db)
+		mdbAssertRouteForWrite(t, db, other, mdbAuthorsThrough(t, db), book, func(ctx context.Context, routing *orm.DB) {
+			_ = orm.Many[mdbPerson](routing, book, "authors").Add(ctx, auth)
+		})
+	})
+}
+
+// Ported from Django: tests/multiple_database/tests.py::RouteForWriteTestCase.test_m2m_clear
+func TestMultipleDatabaseRouteForWriteM2MClear(t *testing.T) {
+	mdbEachDB(t, func(t *testing.T, db, other *orm.DB) {
+		auth := create(t, db, &mdbPerson{Name: "Someone"})
+		book := mdbProDjango(t, db)
+		mdbAddAuthor(t, db, book, auth)
+		mdbAssertRouteForWrite(t, db, other, mdbAuthorsThrough(t, db), book, func(ctx context.Context, routing *orm.DB) {
+			_ = orm.Many[mdbPerson](routing, book, "authors").Clear(ctx)
+		})
+	})
+}
+
+// Ported from Django: tests/multiple_database/tests.py::RouteForWriteTestCase.test_m2m_delete
+func TestMultipleDatabaseRouteForWriteM2MDelete(t *testing.T) {
+	mdbEachDB(t, func(t *testing.T, db, other *orm.DB) {
+		auth := create(t, db, &mdbPerson{Name: "Someone"})
+		book := mdbProDjango(t, db)
+		mdbAddAuthor(t, db, book, auth)
+		mdbAssertRouteForWrite(t, db, other, mdbModel[mdbPerson](t, db), book, func(ctx context.Context, routing *orm.DB) {
+			_, _ = orm.Many[mdbPerson](routing, book, "authors").QuerySet().Delete(ctx)
+		})
+	})
+}
+
+// Ported from Django: tests/multiple_database/tests.py::RouteForWriteTestCase.test_m2m_get_or_create
+func TestMultipleDatabaseRouteForWriteM2MGetOrCreate(t *testing.T) {
+	mdbEachDB(t, func(t *testing.T, db, other *orm.DB) {
+		create(t, db, &mdbPerson{Name: "Someone"})
+		book := mdbProDjango(t, db)
+		mdbAssertRouteForWrite(t, db, other, mdbModel[mdbBook](t, db), book, func(ctx context.Context, routing *orm.DB) {
+			_, _, _ = orm.Many[mdbPerson](routing, book, "authors").GetOrCreate(ctx, nil, "name", "Someone else")
+		})
+	})
+}
+
+// Ported from Django: tests/multiple_database/tests.py::RouteForWriteTestCase.test_m2m_remove
+func TestMultipleDatabaseRouteForWriteM2MRemove(t *testing.T) {
+	mdbEachDB(t, func(t *testing.T, db, other *orm.DB) {
+		auth := create(t, db, &mdbPerson{Name: "Someone"})
+		book := mdbProDjango(t, db)
+		mdbAddAuthor(t, db, book, auth)
+		mdbAssertRouteForWrite(t, db, other, mdbAuthorsThrough(t, db), book, func(ctx context.Context, routing *orm.DB) {
+			_ = orm.Many[mdbPerson](routing, book, "authors").Remove(ctx, auth)
+		})
+	})
+}
+
+// Ported from Django: tests/multiple_database/tests.py::RouteForWriteTestCase.test_m2m_update
+func TestMultipleDatabaseRouteForWriteM2MUpdate(t *testing.T) {
+	mdbEachDB(t, func(t *testing.T, db, other *orm.DB) {
+		auth := create(t, db, &mdbPerson{Name: "Someone"})
+		book := mdbProDjango(t, db)
+		mdbAddAuthor(t, db, book, auth)
+		mdbAssertRouteForWrite(t, db, other, mdbModel[mdbPerson](t, db), book, func(ctx context.Context, routing *orm.DB) {
+			_, _ = orm.Many[mdbPerson](routing, book, "authors").QuerySet().Update(ctx, "name", "Different")
+		})
+	})
+}
+
+// Ported from Django: tests/multiple_database/tests.py::RouteForWriteTestCase.test_reverse_m2m_add
+func TestMultipleDatabaseRouteForWriteReverseM2MAdd(t *testing.T) {
+	mdbEachDB(t, func(t *testing.T, db, other *orm.DB) {
+		auth := create(t, db, &mdbPerson{Name: "Someone"})
+		book := mdbProDjango(t, db)
+		mdbAssertRouteForWrite(t, db, other, mdbAuthorsThrough(t, db), auth, func(ctx context.Context, routing *orm.DB) {
+			_ = orm.Many[mdbBook](routing, auth, "mdbbook_set").Add(ctx, book)
+		})
+	})
+}
+
+// Ported from Django: tests/multiple_database/tests.py::RouteForWriteTestCase.test_reverse_m2m_clear
+func TestMultipleDatabaseRouteForWriteReverseM2MClear(t *testing.T) {
+	mdbEachDB(t, func(t *testing.T, db, other *orm.DB) {
+		auth := create(t, db, &mdbPerson{Name: "Someone"})
+		book := mdbProDjango(t, db)
+		mdbAddAuthor(t, db, book, auth)
+		mdbAssertRouteForWrite(t, db, other, mdbAuthorsThrough(t, db), auth, func(ctx context.Context, routing *orm.DB) {
+			_ = orm.Many[mdbBook](routing, auth, "mdbbook_set").Clear(ctx)
+		})
+	})
+}
+
+// Ported from Django: tests/multiple_database/tests.py::RouteForWriteTestCase.test_reverse_m2m_delete
+func TestMultipleDatabaseRouteForWriteReverseM2MDelete(t *testing.T) {
+	mdbEachDB(t, func(t *testing.T, db, other *orm.DB) {
+		auth := create(t, db, &mdbPerson{Name: "Someone"})
+		book := mdbProDjango(t, db)
+		mdbAddAuthor(t, db, book, auth)
+		mdbAssertRouteForWrite(t, db, other, mdbModel[mdbBook](t, db), auth, func(ctx context.Context, routing *orm.DB) {
+			_, _ = orm.Many[mdbBook](routing, auth, "mdbbook_set").QuerySet().Delete(ctx)
+		})
+	})
+}
+
+// Ported from Django: tests/multiple_database/tests.py::RouteForWriteTestCase.test_reverse_m2m_get_or_create
+func TestMultipleDatabaseRouteForWriteReverseM2MGetOrCreate(t *testing.T) {
+	mdbEachDB(t, func(t *testing.T, db, other *orm.DB) {
+		auth := create(t, db, &mdbPerson{Name: "Someone"})
+		mdbProDjango(t, db)
+		mdbAssertRouteForWrite(t, db, other, mdbModel[mdbPerson](t, db), auth, func(ctx context.Context, routing *orm.DB) {
+			_, _, _ = orm.Many[mdbBook](routing, auth, "mdbbook_set").GetOrCreate(ctx, nil,
+				"title", "New Book", "published", orm.NewDate(2026, 12, 5))
+		})
+	})
+}
+
+// Ported from Django: tests/multiple_database/tests.py::RouteForWriteTestCase.test_reverse_m2m_remove
+func TestMultipleDatabaseRouteForWriteReverseM2MRemove(t *testing.T) {
+	mdbEachDB(t, func(t *testing.T, db, other *orm.DB) {
+		auth := create(t, db, &mdbPerson{Name: "Someone"})
+		book := mdbProDjango(t, db)
+		mdbAddAuthor(t, db, book, auth)
+		mdbAssertRouteForWrite(t, db, other, mdbAuthorsThrough(t, db), auth, func(ctx context.Context, routing *orm.DB) {
+			_ = orm.Many[mdbBook](routing, auth, "mdbbook_set").Remove(ctx, book)
+		})
+	})
+}
+
+// Ported from Django: tests/multiple_database/tests.py::RouteForWriteTestCase.test_reverse_m2m_update
+func TestMultipleDatabaseRouteForWriteReverseM2MUpdate(t *testing.T) {
+	mdbEachDB(t, func(t *testing.T, db, other *orm.DB) {
+		auth := create(t, db, &mdbPerson{Name: "Someone"})
+		book := mdbProDjango(t, db)
+		mdbAddAuthor(t, db, book, auth)
+		mdbAssertRouteForWrite(t, db, other, mdbModel[mdbBook](t, db), auth, func(ctx context.Context, routing *orm.DB) {
+			_, _ = orm.Many[mdbBook](routing, auth, "mdbbook_set").QuerySet().Update(ctx, "title", "Different")
+		})
 	})
 }

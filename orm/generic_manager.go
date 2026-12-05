@@ -12,8 +12,13 @@ import (
 // content type is the owner's and whose object id is the owner's primary
 // key. Construct one with GenericSet. It reads and removes the rows of the
 // default manager of Child; WithManager picks another manager.
+//
+// On a handle made by Routing, it asks the routers as RelatedSet does, with
+// the hint "instance", the owner. The content type of the owner is read on
+// the database of the owner (see State).
 type GenericRelatedManager[Child any] struct {
 	db         *DB
+	hints      Hints
 	gr         *GenericRelation
 	ownerModel *Model
 	ownerVal   reflect.Value
@@ -29,11 +34,8 @@ type GenericRelatedManager[Child any] struct {
 // a saved model instance (Django's instance.<name>). Errors are reported when
 // the manager is used.
 func GenericSet[Child any](db *DB, owner any, name string) *GenericRelatedManager[Child] {
-	mgr := &GenericRelatedManager[Child]{db: db}
+	mgr := &GenericRelatedManager[Child]{db: db, hints: Hints{"instance": owner}}
 	ownerModel, ownerVal, _, err := inspectOwner(db.Registry(), owner)
-	if err == nil {
-		mgr.db, err = db.forOwner(ownerModel, owner)
-	}
 	if err != nil {
 		mgr.err = err
 		return mgr
@@ -76,10 +78,21 @@ func (m *GenericRelatedManager[Child]) WithManager(name string) *GenericRelatedM
 	return &cp
 }
 
-// managerSet returns every row of the manager of m, not only the rows of the
-// owner.
-func (m *GenericRelatedManager[Child]) managerSet() *QuerySet[Child] {
-	return &QuerySet[Child]{q: managerQuery(m.db, m.gr.Related, m.manager)}
+// managerSetOn returns every row of the manager of m on db, not only the
+// rows of the owner, Django's using(db) of a related manager.
+func (m *GenericRelatedManager[Child]) managerSetOn(db *DB) *QuerySet[Child] {
+	return &QuerySet[Child]{q: hintedManagerQuery(db, m.gr.Related, m.manager, m.hints)}
+}
+
+// rowsOn returns the rows of the relation on db.
+func (m *GenericRelatedManager[Child]) rowsOn(db *DB) *QuerySet[Child] {
+	return &QuerySet[Child]{q: m.managerSetOn(db).q.genericFilter(m.gr, []any{m.ownerPK})}
+}
+
+// writeDB returns the database of a write through m, Django's
+// router.db_for_write(self.model, instance=self.instance).
+func (m *GenericRelatedManager[Child]) writeDB() (*DB, error) {
+	return m.db.route(m.gr.Related, true, m.hints)
 }
 
 // QuerySet returns the rows of the relation. A result that PrefetchRelated
@@ -93,7 +106,7 @@ func (m *GenericRelatedManager[Child]) QuerySet() *QuerySet[Child] {
 		q.setErr(m.err)
 		return &QuerySet[Child]{q: q}
 	}
-	qs := &QuerySet[Child]{q: m.managerSet().q.genericFilter(m.gr, []any{m.ownerPK})}
+	qs := m.rowsOn(m.db)
 	if m.named {
 		return qs
 	}
@@ -138,9 +151,15 @@ func (m *GenericRelatedManager[Child]) Exists(ctx context.Context) (bool, error)
 	return m.QuerySet().Exists(ctx)
 }
 
-// contentTypeID returns the primary key of the owner's content type.
+// contentTypeID returns the primary key of the owner's content type, read on
+// the database of the owner, as Django's manager reads it with
+// db_manager(instance._state.db).
 func (m *GenericRelatedManager[Child]) contentTypeID(ctx context.Context) (int64, error) {
-	id, err := m.gr.impl.ContentTypeID(ctx, m.db, m.gr.contentTypeModel(m.ownerModel))
+	db := m.db
+	if d := m.db.Using(hintDB(m.hints)); d != nil {
+		db = d
+	}
+	id, err := m.gr.impl.ContentTypeID(ctx, db, m.gr.contentTypeModel(m.ownerModel))
 	if err != nil {
 		return 0, err
 	}
@@ -170,6 +189,10 @@ func (m *GenericRelatedManager[Child]) Create(ctx context.Context, obj *Child) e
 		return errors.New("orm: generic related Create requires a non-nil object")
 	}
 	m.clearPrefetch()
+	db, err := m.writeDB()
+	if err != nil {
+		return err
+	}
 	ctID, err := m.contentTypeID(ctx)
 	if err != nil {
 		return err
@@ -177,7 +200,7 @@ func (m *GenericRelatedManager[Child]) Create(ctx context.Context, obj *Child) e
 	if err := m.link(ctx, obj, ctID); err != nil {
 		return err
 	}
-	return Query[Child](m.db).Create(ctx, obj)
+	return Query[Child](db).Create(ctx, obj)
 }
 
 // Add moves saved rows into the relation with one UPDATE, Django's
@@ -191,11 +214,15 @@ func (m *GenericRelatedManager[Child]) Add(ctx context.Context, objs ...*Child) 
 	if len(objs) == 0 {
 		return nil
 	}
+	db, err := m.writeDB()
+	if err != nil {
+		return err
+	}
 	pks, err := collectSavedPKs(m.gr.Related, objs)
 	if err != nil {
 		return err
 	}
-	if err := checkAddSaved(m.gr.Related, objs, m.db.Alias()); err != nil {
+	if err := checkAddSaved(m.gr.Related, objs, db.Alias()); err != nil {
 		return err
 	}
 	ctID, err := m.contentTypeID(ctx)
@@ -207,7 +234,7 @@ func (m *GenericRelatedManager[Child]) Add(ctx context.Context, objs ...*Child) 
 			return err
 		}
 	}
-	base := &QuerySet[Child]{q: managerQuery(m.db, m.gr.Related, m.gr.Related.BaseManager())}
+	base := &QuerySet[Child]{q: managerQuery(db, m.gr.Related, m.gr.Related.BaseManager())}
 	_, err = base.Filter("pk__in", pks).Update(ctx,
 		m.gr.ContentType.Column, ctID, m.gr.ObjectID.Column, m.ownerPK)
 	return err
@@ -223,19 +250,27 @@ func (m *GenericRelatedManager[Child]) AddSave(ctx context.Context, objs ...*Chi
 	if len(objs) == 0 {
 		return nil
 	}
+	db, err := m.writeDB()
+	if err != nil {
+		return err
+	}
 	ctID, err := m.contentTypeID(ctx)
 	if err != nil {
 		return err
 	}
-	for _, obj := range objs {
-		if err := m.link(ctx, obj, ctID); err != nil {
-			return err
+	// As Django, the saves run in a transaction on the database of the
+	// write, and each save asks the routers for the database of its object.
+	return db.Atomic(ctx, func(txCtx context.Context) error {
+		for _, obj := range objs {
+			if err := m.link(txCtx, obj, ctID); err != nil {
+				return err
+			}
+			if err := Query[Child](m.db).Save(txCtx, obj); err != nil {
+				return err
+			}
 		}
-		if err := Query[Child](m.db).Save(ctx, obj); err != nil {
-			return err
-		}
-	}
-	return nil
+		return nil
+	}, WithoutSavepoint())
 }
 
 // Remove deletes the given rows of the relation. A generic relation has no
@@ -259,7 +294,11 @@ func (m *GenericRelatedManager[Child]) RemoveWith(ctx context.Context, objs []*C
 	if err != nil {
 		return err
 	}
-	return m.deleteRows(ctx, m.QuerySet().Filter("pk__in", pks), parseManyConfig(opts))
+	db, err := m.writeDB()
+	if err != nil {
+		return err
+	}
+	return m.deleteRows(ctx, db, m.rowsOn(db).Filter("pk__in", pks), parseManyConfig(opts))
 }
 
 // Clear deletes every row of the relation that the manager holds.
@@ -274,24 +313,28 @@ func (m *GenericRelatedManager[Child]) ClearWith(ctx context.Context, opts ...Ma
 		return m.err
 	}
 	m.clearPrefetch()
-	return m.deleteRows(ctx, m.QuerySet(), parseManyConfig(opts))
+	db, err := m.writeDB()
+	if err != nil {
+		return err
+	}
+	return m.deleteRows(ctx, db, m.rowsOn(db), parseManyConfig(opts))
 }
 
-// deleteRows deletes the rows of qs, Django's
+// deleteRows deletes the rows of qs, a queryset on db, Django's
 // GenericRelatedObjectManager._clear: with one DELETE, or with cfg.noBulk
 // one row at a time.
-func (m *GenericRelatedManager[Child]) deleteRows(ctx context.Context, qs *QuerySet[Child], cfg manyConfig) error {
+func (m *GenericRelatedManager[Child]) deleteRows(ctx context.Context, db *DB, qs *QuerySet[Child], cfg manyConfig) error {
 	if !cfg.noBulk {
 		_, err := qs.Delete(ctx)
 		return err
 	}
-	return m.db.Atomic(ctx, func(txCtx context.Context) error {
+	return db.Atomic(ctx, func(txCtx context.Context) error {
 		keys, err := qs.q.pks(txCtx)
 		if err != nil {
 			return err
 		}
 		for _, pk := range keys {
-			if _, err := Query[Child](m.db).Filter("pk", pk).Delete(txCtx); err != nil {
+			if _, err := Query[Child](db).Filter("pk", pk).Delete(txCtx); err != nil {
 				return err
 			}
 		}
@@ -313,7 +356,11 @@ func (m *GenericRelatedManager[Child]) Set(ctx context.Context, objs []*Child, o
 	if cfg.noBulk {
 		add = m.AddSave
 	}
-	return m.db.Atomic(ctx, func(ctx context.Context) error {
+	db, err := m.writeDB()
+	if err != nil {
+		return err
+	}
+	return db.Atomic(ctx, func(ctx context.Context) error {
 		if cfg.clear {
 			if err := m.Clear(ctx); err != nil {
 				return err
@@ -321,7 +368,7 @@ func (m *GenericRelatedManager[Child]) Set(ctx context.Context, objs []*Child, o
 			return add(ctx, objs...)
 		}
 		m.clearPrefetch()
-		current, err := m.QuerySet().q.pks(ctx)
+		current, err := m.rowsOn(db).q.pks(ctx)
 		if err != nil {
 			return err
 		}
@@ -350,7 +397,7 @@ func (m *GenericRelatedManager[Child]) Set(ctx context.Context, objs []*Child, o
 			for pk := range old {
 				stale = append(stale, pk)
 			}
-			if _, err := m.QuerySet().Filter("pk__in", stale).Delete(ctx); err != nil {
+			if _, err := m.rowsOn(db).Filter("pk__in", stale).Delete(ctx); err != nil {
 				return err
 			}
 		}
@@ -365,13 +412,17 @@ func (m *GenericRelatedManager[Child]) GetOrCreate(ctx context.Context, defaults
 	if m.err != nil {
 		return zero, false, m.err
 	}
+	db, err := m.writeDB()
+	if err != nil {
+		return zero, false, err
+	}
 	ctID, err := m.contentTypeID(ctx)
 	if err != nil {
 		return zero, false, err
 	}
 	m.clearPrefetch()
 	args = append(args, m.gr.ContentType.Attr, ctID, m.gr.ObjectID.Attr, m.ownerPK)
-	return m.managerSet().GetOrCreate(ctx, defaults, args...)
+	return m.managerSetOn(db).GetOrCreate(ctx, defaults, args...)
 }
 
 // UpdateOrCreate updates the row of the relation that matches args with
@@ -382,13 +433,17 @@ func (m *GenericRelatedManager[Child]) UpdateOrCreate(ctx context.Context, defau
 	if m.err != nil {
 		return zero, false, m.err
 	}
+	db, err := m.writeDB()
+	if err != nil {
+		return zero, false, err
+	}
 	ctID, err := m.contentTypeID(ctx)
 	if err != nil {
 		return zero, false, err
 	}
 	m.clearPrefetch()
 	args = append(args, m.gr.ContentType.Attr, ctID, m.gr.ObjectID.Attr, m.ownerPK)
-	return m.managerSet().UpdateOrCreate(ctx, defaults, args...)
+	return m.managerSetOn(db).UpdateOrCreate(ctx, defaults, args...)
 }
 
 // genericOwners returns the rows of gr.Model whose generic relation gr holds
@@ -397,10 +452,7 @@ func (m *GenericRelatedManager[Child]) UpdateOrCreate(ctx context.Context, defau
 // cached on owner serves it until the QuerySet is refined.
 func genericOwners[Child any](db *DB, owner any, gr *GenericRelation) *QuerySet[Child] {
 	ownerModel, ownerVal, _, err := inspectOwner(db.Registry(), owner)
-	if err == nil {
-		db, err = db.forOwner(ownerModel, owner)
-	}
-	q := newQuery(db, gr.Model)
+	q := newHintedQuery(db, gr.Model, Hints{"instance": owner})
 	if err == nil && reflect.TypeFor[Child]() != gr.Model.goType {
 		err = fmt.Errorf("orm: %s.%s relates %s, got %s",
 			ownerModel.Name(), gr.QueryName, gr.Model.Name(), reflect.TypeFor[Child]())

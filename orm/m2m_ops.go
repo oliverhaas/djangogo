@@ -80,6 +80,10 @@ func (c *manyCore) addPKs(ctx context.Context, raw []any, opts ...ManyOption) er
 	if c.err != nil {
 		return c.err
 	}
+	c, err := c.routed(c.through, true)
+	if err != nil {
+		return err
+	}
 	if len(raw) == 0 {
 		return nil
 	}
@@ -445,6 +449,10 @@ func (c *manyCore) removePKs(ctx context.Context, raw []any) error {
 	if c.err != nil {
 		return c.err
 	}
+	c, err := c.routed(c.through, true)
+	if err != nil {
+		return err
+	}
 	if len(raw) == 0 {
 		return nil
 	}
@@ -571,7 +579,11 @@ func (c *manyCore) clear(ctx context.Context) error {
 	if c.err != nil {
 		return c.err
 	}
-	err := c.db.Atomic(ctx, func(txCtx context.Context) error {
+	c, err := c.routed(c.through, true)
+	if err != nil {
+		return err
+	}
+	err = c.db.Atomic(ctx, func(txCtx context.Context) error {
 		if err := fireM2MChanged(txCtx, c.declaringModel, c.field, M2MChangedEvent{
 			Sender:   c.through,
 			Instance: c.ownerInstance,
@@ -646,6 +658,10 @@ func (c *manyCore) clear(ctx context.Context) error {
 func (c *manyCore) setPKs(ctx context.Context, raw []any, opts ...ManyOption) error {
 	if c.err != nil {
 		return c.err
+	}
+	c, err := c.routed(c.through, true)
+	if err != nil {
+		return err
 	}
 	// Validate and normalize all inputs before touching existing links.
 	newPKs, err := c.normalizeAndDedupePKs(raw)

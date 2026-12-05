@@ -27,9 +27,15 @@ type QuerySet[T any] struct {
 // the struct of an abstract base model the queryset reports Django's
 // "Manager isn't available; <name> is abstract" when it runs.
 func Query[T any](db *DB) *QuerySet[T] {
+	return hintedQuerySet[T](db, nil)
+}
+
+// hintedQuerySet is Query for a queryset whose routers get hints, Django's
+// _hints.
+func hintedQuerySet[T any](db *DB, hints Hints) *QuerySet[T] {
 	var zero T
 	m, ok := db.Registry().ModelOf(zero)
-	q := newQuery(db, m)
+	q := newHintedQuery(db, m, hints)
 	if !ok {
 		t := reflect.TypeFor[T]()
 		if _, abstract := abstractMeta(t); abstract {
@@ -44,6 +50,18 @@ func Query[T any](db *DB) *QuerySet[T] {
 // DB returns the handle the queryset runs on, Django's QuerySet.db: on a
 // handle made by Routing, the database that the routers chose.
 func (qs *QuerySet[T]) DB() *DB { return qs.q.db }
+
+// withInstance returns qs whose routers get the hint "instance", obj, as
+// Django's Model.save and Model.delete ask them. A queryset not started on
+// a handle made by Routing returns itself.
+func (qs *QuerySet[T]) withInstance(obj any) *QuerySet[T] {
+	if qs.q.routing == nil {
+		return qs
+	}
+	cp := qs.q.clone()
+	cp.hints = Hints{"instance": obj}
+	return &QuerySet[T]{q: cp}
+}
 
 // forWrite returns qs on the database that the routers choose for a write;
 // see Routing.

@@ -615,6 +615,9 @@ func (qs *QuerySet[T]) Delete(ctx context.Context, opts ...DeleteOption) (int64,
 	}
 	if cfg.origin == nil {
 		cfg.origin = qs
+	} else {
+		// Django's Model.delete asks the routers with the hint "instance".
+		qs = qs.withInstance(cfg.origin)
 	}
 	return qs.forWrite().deleteWithCollector(ctx, cfg)
 }

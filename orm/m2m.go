@@ -580,6 +580,11 @@ func ManyValues(ctx context.Context, db *DB, owner any, f *Field) ([]any, error)
 	if err != nil {
 		return nil, err
 	}
+	// Django's value_from_object reads the related objects on the database
+	// of a read of the target model.
+	if m, err = m.routed(m.targetModel, false); err != nil {
+		return nil, err
+	}
 	keys, err := m.fetchAllTargetPKs(ctx)
 	if err != nil || m.targetFK.Rel.targetKey == nil || len(keys) == 0 {
 		return keys, err
@@ -593,7 +598,7 @@ func (c *manyCore) keysOfPKs(ctx context.Context, pks []any) ([]any, error) {
 	if c.targetFK.Rel.targetKey == nil || len(pks) == 0 {
 		return pks, nil
 	}
-	q := newQuery(c.db, c.targetModel).filter([]any{"pk__in", pks}, false)
+	q := newHintedQuery(c.db, c.targetModel, c.hints).filter([]any{"pk__in", pks}, false)
 	return (&ValuesListQuerySet{q: q.withValues([]string{c.targetKey.Attr})}).Flat(ctx)
 }
 

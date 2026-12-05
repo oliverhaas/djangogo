@@ -9,8 +9,9 @@ import (
 // question about a model has "model_name", the lowercase model name, and
 // "model": an *orm.Model, or a *migrations.ModelState inside a migration,
 // where Django passes the historical model. RunSQL and RunGo pass their own
-// hints. A related manager and SaveRaw pass "instance", the instance they
-// write for.
+// hints. The related managers pass "instance", their owner, and Save,
+// SaveRaw, RefreshFromDB and a Delete with WithOrigin pass "instance", the
+// object they write or read.
 type Hints map[string]any
 
 // ReadRouter picks the database of a read query on a model, Django's

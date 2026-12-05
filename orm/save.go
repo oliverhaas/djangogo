@@ -361,7 +361,7 @@ func forcedInserts(reg *Registry, m *Model, members []any) (map[*Model]bool, err
 // Save is the per-object path. Update on a queryset writes only the fields it
 // is given, to every matching row, without stamps or signals.
 func (qs *QuerySet[T]) Save(ctx context.Context, obj *T, opts ...SaveOption) error {
-	qs = qs.forWrite()
+	qs = qs.withInstance(obj).forWrite()
 	if qs.q.err != nil {
 		return qs.q.err
 	}

@@ -342,8 +342,15 @@ func Related[Child any](db *DB, owner any, name string) *QuerySet[Child] {
 // create, add, remove, clear, set). Construct one with RelatedSet. It reads
 // and removes the rows of the default manager of Child; WithManager picks
 // another manager.
+//
+// On a handle made by Routing, each queryset of the manager asks the routers
+// for the database of Child with the hint "instance", the owner, as Django's
+// related managers add the hint to their querysets. Create, GetOrCreate,
+// UpdateOrCreate, Add, Remove, Clear and Set run on the database that the
+// routers choose for a write of Child with that hint.
 type RelatedManager[Child any] struct {
 	db         *DB
+	hints      Hints
 	ownerModel *Model
 	ownerVal   reflect.Value
 	ownerPtr   reflect.Value
@@ -364,11 +371,8 @@ type RelatedManager[Child any] struct {
 // RelatedSet returns a RelatedManager for the reverse foreign-key relation
 // named name on owner (the related_name tag, or "<child>_set" by default).
 func RelatedSet[Child any](db *DB, owner any, name string) *RelatedManager[Child] {
-	mgr := &RelatedManager[Child]{db: db}
+	mgr := &RelatedManager[Child]{db: db, hints: Hints{"instance": owner}}
 	ownerModel, ownerVal, ownerPtr, err := inspectOwner(db.Registry(), owner)
-	if err == nil {
-		mgr.db, err = db.forOwner(ownerModel, owner)
-	}
 	if err != nil {
 		mgr.err = err
 		return mgr
@@ -419,7 +423,18 @@ func (m *RelatedManager[Child]) WithManager(name string) *RelatedManager[Child] 
 // managerSet returns every row of the manager of m, not only the rows of the
 // owner.
 func (m *RelatedManager[Child]) managerSet() *QuerySet[Child] {
-	return &QuerySet[Child]{q: managerQuery(m.db, m.rev.Source, m.manager)}
+	return m.managerSetOn(m.db)
+}
+
+// managerSetOn is managerSet on db, Django's using(db) of a related manager.
+func (m *RelatedManager[Child]) managerSetOn(db *DB) *QuerySet[Child] {
+	return &QuerySet[Child]{q: hintedManagerQuery(db, m.rev.Source, m.manager, m.hints)}
+}
+
+// writeDB returns the database of a write through m, Django's
+// router.db_for_write(self.model, instance=self.instance).
+func (m *RelatedManager[Child]) writeDB() (*DB, error) {
+	return m.db.route(m.rev.Source, true, m.hints)
 }
 
 // clearPrefetch removes any cached prefetch result for this relation on the
@@ -607,6 +622,10 @@ func (m *RelatedManager[Child]) Create(ctx context.Context, obj *Child) error {
 	if obj == nil {
 		return fmt.Errorf("orm: related Create requires a non-nil object")
 	}
+	db, err := m.writeDB()
+	if err != nil {
+		return err
+	}
 	if err := m.allowRelation([]*Child{obj}); err != nil {
 		return err
 	}
@@ -616,7 +635,7 @@ func (m *RelatedManager[Child]) Create(ctx context.Context, obj *Child) error {
 	} else {
 		setForwardKey(elem, m.rev.Field, m.ownerPK)
 	}
-	if err := Query[Child](m.db).Create(ctx, obj); err != nil {
+	if err := Query[Child](db).Create(ctx, obj); err != nil {
 		return err
 	}
 	m.clearPrefetch()
@@ -631,8 +650,13 @@ func (m *RelatedManager[Child]) GetOrCreate(ctx context.Context, defaults Defaul
 		var zero Child
 		return zero, false, err
 	}
+	db, err := m.writeDB()
+	if err != nil {
+		var zero Child
+		return zero, false, err
+	}
 	m.clearPrefetch()
-	return m.managerSet().GetOrCreate(ctx, defaults, m.ownerArgs(args)...)
+	return m.managerSetOn(db).GetOrCreate(ctx, defaults, m.ownerArgs(args)...)
 }
 
 // UpdateOrCreate updates the related Child row matching args with defaults,
@@ -644,8 +668,13 @@ func (m *RelatedManager[Child]) UpdateOrCreate(ctx context.Context, defaults Def
 		var zero Child
 		return zero, false, err
 	}
+	db, err := m.writeDB()
+	if err != nil {
+		var zero Child
+		return zero, false, err
+	}
 	m.clearPrefetch()
-	return m.managerSet().UpdateOrCreate(ctx, defaults, m.ownerArgs(args)...)
+	return m.managerSetOn(db).UpdateOrCreate(ctx, defaults, m.ownerArgs(args)...)
 }
 
 // ownerArgs returns the conditions args followed by the condition on the
@@ -667,6 +696,10 @@ func (m *RelatedManager[Child]) Add(ctx context.Context, objs ...*Child) error {
 	if len(objs) == 0 {
 		return nil
 	}
+	db, err := m.writeDB()
+	if err != nil {
+		return err
+	}
 	if err := m.allowRelation(objs); err != nil {
 		return err
 	}
@@ -674,10 +707,10 @@ func (m *RelatedManager[Child]) Add(ctx context.Context, objs ...*Child) error {
 	if err != nil {
 		return err
 	}
-	if err := checkAddSaved(m.rev.Source, objs, m.db.Alias()); err != nil {
+	if err := checkAddSaved(m.rev.Source, objs, db.Alias()); err != nil {
 		return err
 	}
-	base := &QuerySet[Child]{q: managerQuery(m.db, m.rev.Source, m.rev.Source.BaseManager())}
+	base := &QuerySet[Child]{q: managerQuery(db, m.rev.Source, m.rev.Source.BaseManager())}
 	if _, err := base.Filter("pk__in", pks).Update(ctx, attname(m.rev.Field), m.ownerPK); err != nil {
 		return err
 	}
@@ -700,22 +733,34 @@ func (m *RelatedManager[Child]) AddSave(ctx context.Context, objs ...*Child) err
 	if err := m.writeErr(); err != nil {
 		return err
 	}
+	db, err := m.writeDB()
+	if err != nil {
+		return err
+	}
 	if err := m.allowRelation(objs); err != nil {
 		return err
 	}
-	for _, obj := range objs {
-		if obj == nil {
-			return fmt.Errorf("orm: related AddSave requires non-nil objects")
+	// As Django, the saves run in a transaction on the database of the
+	// write, and each save asks the routers for the database of its object.
+	err = db.Atomic(ctx, func(txCtx context.Context) error {
+		for _, obj := range objs {
+			if obj == nil {
+				return fmt.Errorf("orm: related AddSave requires non-nil objects")
+			}
+			elem := reflect.ValueOf(obj).Elem()
+			if m.ownerPtr.IsValid() {
+				setForwardObject(elem, m.rev.Field, m.ownerPtr, m.ownerPK)
+			} else {
+				setForwardKey(elem, m.rev.Field, m.ownerPK)
+			}
+			if err := Query[Child](m.db).Save(txCtx, obj); err != nil {
+				return err
+			}
 		}
-		elem := reflect.ValueOf(obj).Elem()
-		if m.ownerPtr.IsValid() {
-			setForwardObject(elem, m.rev.Field, m.ownerPtr, m.ownerPK)
-		} else {
-			setForwardKey(elem, m.rev.Field, m.ownerPK)
-		}
-		if err := Query[Child](m.db).Save(ctx, obj); err != nil {
-			return err
-		}
+		return nil
+	}, WithoutSavepoint())
+	if err != nil {
+		return err
 	}
 	if len(objs) > 0 {
 		m.clearPrefetch()
@@ -753,8 +798,12 @@ func (m *RelatedManager[Child]) RemoveWith(ctx context.Context, objs []*Child, o
 	if err != nil {
 		return err
 	}
-	qs := m.managerSet().Filter(attname(m.rev.Field), m.ownerPK, "pk__in", pks)
-	removed, err := m.detach(ctx, qs, parseManyConfig(opts), pks)
+	db, err := m.writeDB()
+	if err != nil {
+		return err
+	}
+	qs := m.managerSetOn(db).Filter(attname(m.rev.Field), m.ownerPK, "pk__in", pks)
+	removed, err := m.detach(ctx, db, qs, parseManyConfig(opts), pks)
 	if err != nil {
 		return err
 	}
@@ -811,21 +860,24 @@ func (m *RelatedManager[Child]) ClearWith(ctx context.Context, opts ...ManyOptio
 	if !m.rev.Field.Null {
 		return fmt.Errorf("orm: cannot clear non-nullable foreign key %s.%s", m.rev.Source.Name(), m.rev.Field.Attr)
 	}
-	qs := m.managerSet().Filter(attname(m.rev.Field), m.ownerPK)
-	_, err := m.detach(ctx, qs, parseManyConfig(opts), nil)
+	db, err := m.writeDB()
+	if err != nil {
+		return err
+	}
+	_, err = m.detach(ctx, db, m.managerSetOn(db).Filter(attname(m.rev.Field), m.ownerPK), parseManyConfig(opts), nil)
 	return err
 }
 
-// detach sets the foreign key of the rows of qs to NULL, Django's
-// RelatedManager._clear, and returns the primary keys of those rows. A plain
-// manager runs one UPDATE and returns pks unchanged. A manager that changes
-// the queryset first reads the keys of its rows, and cfg.noBulk saves each
-// row instead.
-func (m *RelatedManager[Child]) detach(ctx context.Context, qs *QuerySet[Child], cfg manyConfig, pks []any) ([]any, error) {
+// detach sets the foreign key of the rows of qs, a queryset on db, to NULL,
+// Django's RelatedManager._clear, and returns the primary keys of those
+// rows. A plain manager runs one UPDATE and returns pks unchanged. A manager
+// that changes the queryset first reads the keys of its rows, and
+// cfg.noBulk saves each row instead.
+func (m *RelatedManager[Child]) detach(ctx context.Context, db *DB, qs *QuerySet[Child], cfg manyConfig, pks []any) ([]any, error) {
 	defer m.clearPrefetch()
 	if cfg.noBulk {
 		var keys []any
-		err := m.db.Atomic(ctx, func(txCtx context.Context) error {
+		err := db.Atomic(ctx, func(txCtx context.Context) error {
 			rows, err := qs.All(txCtx)
 			if err != nil {
 				return err
@@ -847,7 +899,7 @@ func (m *RelatedManager[Child]) detach(ctx context.Context, qs *QuerySet[Child],
 		if err != nil || len(keys) == 0 {
 			return nil, err
 		}
-		pks, qs = keys, Query[Child](m.db).Filter("pk__in", keys)
+		pks, qs = keys, Query[Child](db).Filter("pk__in", keys)
 	}
 	if _, err := qs.Update(ctx, attname(m.rev.Field), nil); err != nil {
 		return nil, err
@@ -884,13 +936,17 @@ func (m *RelatedManager[Child]) Set(ctx context.Context, objs []*Child, opts ...
 			return err
 		}
 	}
-	err := m.db.Atomic(ctx, func(txCtx context.Context) error {
+	db, err := m.writeDB()
+	if err != nil {
+		return err
+	}
+	err = db.Atomic(ctx, func(txCtx context.Context) error {
 		if m.rev.Field.Null {
-			qs := m.managerSet().Filter(attname(m.rev.Field), m.ownerPK)
+			qs := m.managerSetOn(db).Filter(attname(m.rev.Field), m.ownerPK)
 			if len(pks) > 0 {
 				qs = qs.Exclude("pk__in", pks)
 			}
-			if _, err := m.detach(txCtx, qs, cfg, nil); err != nil {
+			if _, err := m.detach(txCtx, db, qs, cfg, nil); err != nil {
 				return err
 			}
 		}

@@ -71,7 +71,10 @@ func parseManyConfig(opts []ManyOption) manyConfig {
 // manyCore holds the non-generic state shared by ManyManager[T] and the
 // reflection helpers ManyValues / SetManyPKs.
 type manyCore struct {
-	db            *DB
+	db *DB
+	// hints are the hints of the routing questions of c: "instance", the
+	// owner, as Django's related managers pass.
+	hints         Hints
 	ownerModel    *Model
 	ownerVal      reflect.Value
 	ownerInstance any // pointer to owner struct
@@ -104,7 +107,28 @@ type manyCore struct {
 // managerRows returns the query of every row of the manager of c, not only
 // the rows related to the owner.
 func (c *manyCore) managerRows() *query {
-	return managerQuery(c.db, c.targetModel, c.manager)
+	return hintedManagerQuery(c.db, c.targetModel, c.manager, c.hints)
+}
+
+// on returns c running on db, Django's using(db) of a related manager.
+func (c *manyCore) on(db *DB) *manyCore {
+	if db == c.db {
+		return c
+	}
+	cp := *c
+	cp.db = db
+	return &cp
+}
+
+// routed returns c on the database that the routers choose for m with the
+// hints of c, for a write when write is set: Django's
+// router.db_for_write(m, instance=self.instance) and db_for_read.
+func (c *manyCore) routed(m *Model, write bool) (*manyCore, error) {
+	db, err := c.db.route(m, write, c.hints)
+	if err != nil {
+		return nil, err
+	}
+	return c.on(db), nil
 }
 
 // ownerRows returns the query of the rows of the manager of c that are
@@ -156,11 +180,8 @@ func (c *manyCore) clearPrefetch() {
 
 // newManyCore builds a manyCore by resolving forward or reverse M2M name on owner.
 func newManyCore(db *DB, owner any, name string, wantTarget reflect.Type) manyCore {
-	core := manyCore{db: db}
+	core := manyCore{db: db, hints: Hints{"instance": owner}}
 	ownerModel, ownerVal, ownerPtr, err := inspectOwner(db.Registry(), owner)
-	if err == nil {
-		core.db, err = db.forOwner(ownerModel, owner)
-	}
 	if err != nil {
 		core.err = err
 		return core
@@ -370,14 +391,20 @@ func (m *ManyManager[T]) Count(ctx context.Context) (int64, error) {
 			return int64(len(slice)), nil
 		}
 	}
-	d := m.core.db.dialect
+	// As Django's constrained_target, the count reads the through table on
+	// the database of a read of the through model.
+	c, err := m.core.routed(m.core.through, false)
+	if err != nil {
+		return 0, err
+	}
+	d := c.db.dialect
 	w := newSQLWriter(d)
 	w.write("SELECT COUNT(*) FROM ")
 	w.ident(m.core.through.Table())
 	w.write(" WHERE ")
 	w.ident(m.core.sourceFK.Column)
 	w.write(" = ")
-	arg, err := bindField(d, m.core.sourceFK, m.core.ownerPK)
+	arg, err := bindField(d, c.sourceFK, c.ownerPK)
 	if err != nil {
 		return 0, err
 	}
@@ -388,7 +415,7 @@ func (m *ManyManager[T]) Count(ctx context.Context) (int64, error) {
 		w.write(" IS NOT NULL")
 	}
 	var count int64
-	if err := scanOne(ctx, m.core.db.conn(ctx), w.String(), w.args, &count); err != nil {
+	if err := scanOne(ctx, c.db.conn(ctx), w.String(), w.args, &count); err != nil {
 		return 0, fmt.Errorf("orm: M2M count %s.%s: %w", m.core.ownerModel.Name(), m.core.field.Attr, err)
 	}
 	return count, nil
@@ -411,14 +438,18 @@ func (m *ManyManager[T]) Exists(ctx context.Context) (bool, error) {
 			return len(slice) > 0, nil
 		}
 	}
-	d := m.core.db.dialect
+	c, err := m.core.routed(m.core.through, false)
+	if err != nil {
+		return false, err
+	}
+	d := c.db.dialect
 	w := newSQLWriter(d)
 	w.write("SELECT EXISTS(SELECT 1 FROM ")
 	w.ident(m.core.through.Table())
 	w.write(" WHERE ")
 	w.ident(m.core.sourceFK.Column)
 	w.write(" = ")
-	arg, err := bindField(d, m.core.sourceFK, m.core.ownerPK)
+	arg, err := bindField(d, c.sourceFK, c.ownerPK)
 	if err != nil {
 		return false, err
 	}
@@ -430,7 +461,7 @@ func (m *ManyManager[T]) Exists(ctx context.Context) (bool, error) {
 	}
 	w.write(" LIMIT 1)")
 	var exists bool
-	if err := scanOne(ctx, m.core.db.conn(ctx), w.String(), w.args, &exists); err != nil {
+	if err := scanOne(ctx, c.db.conn(ctx), w.String(), w.args, &exists); err != nil {
 		return false, fmt.Errorf("orm: M2M exists %s.%s: %w", m.core.ownerModel.Name(), m.core.field.Attr, err)
 	}
 	return exists, nil
@@ -540,8 +571,12 @@ func (m *ManyManager[T]) Create(ctx context.Context, obj *T, opts ...ManyOption)
 	if obj == nil {
 		return fmt.Errorf("orm: M2M Create requires a non-nil object")
 	}
-	return runInTx(ctx, m.core.db, func(txCtx context.Context) error {
-		if err := Query[T](m.core.db).Create(txCtx, obj); err != nil {
+	db, err := m.ownerWriteDB()
+	if err != nil {
+		return err
+	}
+	return runInTx(ctx, db, func(txCtx context.Context) error {
+		if err := Query[T](db).Create(txCtx, obj); err != nil {
 			return err
 		}
 		return m.AddWith(txCtx, []*T{obj}, opts...)
@@ -557,12 +592,16 @@ func (m *ManyManager[T]) GetOrCreate(ctx context.Context, defaults Defaults, arg
 		return zero, false, m.core.err
 	}
 	filterArgs, opts := splitManyOptions(args)
+	db, err := m.ownerWriteDB()
+	if err != nil {
+		return zero, false, err
+	}
 	var (
 		obj     T
 		created bool
 	)
-	err := runInTx(ctx, m.core.db, func(txCtx context.Context) error {
-		existing, err := m.QuerySet().Get(txCtx, filterArgs...)
+	err = runInTx(ctx, db, func(txCtx context.Context) error {
+		existing, err := (&ManyManager[T]{core: *m.core.on(db)}).QuerySet().Get(txCtx, filterArgs...)
 		if err == nil {
 			obj = existing
 			return nil
@@ -571,10 +610,10 @@ func (m *ManyManager[T]) GetOrCreate(ctx context.Context, defaults Defaults, arg
 			return err
 		}
 		var fresh T
-		if err := Query[T](m.core.db).populate(txCtx, &fresh, filterArgs, defaults); err != nil {
+		if err := Query[T](db).populate(txCtx, &fresh, filterArgs, defaults); err != nil {
 			return err
 		}
-		if err := Query[T](m.core.db).Create(txCtx, &fresh); err != nil {
+		if err := Query[T](db).Create(txCtx, &fresh); err != nil {
 			return err
 		}
 		if err := m.AddWith(txCtx, []*T{&fresh}, opts...); err != nil {
@@ -602,11 +641,15 @@ func (m *ManyManager[T]) UpdateOrCreate(ctx context.Context, defaults Defaults, 
 	}
 	filterArgs, opts := splitManyOptions(args)
 	filterArgs, createDefaults := splitCreateDefaults(defaults, filterArgs)
+	db, err := m.ownerWriteDB()
+	if err != nil {
+		return zero, false, err
+	}
 	var (
 		obj     T
 		created bool
 	)
-	err := runInTx(ctx, m.core.db, func(txCtx context.Context) error {
+	err = runInTx(ctx, db, func(txCtx context.Context) error {
 		got, isNew, err := m.GetOrCreate(txCtx, createDefaults, append(filterArgs, toAnyOptions(opts)...)...)
 		if err != nil {
 			return err
@@ -615,16 +658,24 @@ func (m *ManyManager[T]) UpdateOrCreate(ctx context.Context, defaults Defaults, 
 		if created {
 			return nil
 		}
-		opts, ok, err := applyUpdateDefaults(txCtx, m.core.db, m.core.targetModel, &obj, defaults)
+		opts, ok, err := applyUpdateDefaults(txCtx, db, m.core.targetModel, &obj, defaults)
 		if err != nil || !ok {
 			return err
 		}
-		return Query[T](m.core.db).Save(txCtx, &obj, opts...)
+		return Query[T](db).Save(txCtx, &obj, opts...)
 	})
 	if err != nil {
 		return zero, false, err
 	}
 	return obj, created, nil
+}
+
+// ownerWriteDB returns the database of Create, GetOrCreate and
+// UpdateOrCreate, Django's router.db_for_write(self.instance.__class__,
+// instance=self.instance). The association runs on the database of a write
+// of the through model, as Add.
+func (m *ManyManager[T]) ownerWriteDB() (*DB, error) {
+	return m.core.db.route(m.core.ownerModel, true, m.core.hints)
 }
 
 // splitManyOptions separates ManyOption values from QuerySet filter args.

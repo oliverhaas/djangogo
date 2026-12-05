@@ -2670,9 +2670,28 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   and the others with its engine, and a renderer that embeds it overrides
   single templates. The application makes a `TemplateRenderer` over its
   template engine the default (`forms.Configure`).
+- `orm.RefreshFromDB`, Django's `refresh_from_db()` without
+  `from_queryset`: it reads the row on the database that the routers choose
+  with the hint `instance`, and without a router answer on the database of
+  the object.
 
 ### Changed
 
+- With database routers, the related managers (`RelatedSet`, `Many`,
+  `GenericSet`) now ask the routers for each queryset and each write, as
+  Django does. Before, a manager asked once, for a write of the owner's
+  model, and ran everything on that database, so a router that sends reads
+  of the related model elsewhere was ignored. Reads now ask for the related
+  model with the hint `instance`, the owner. `Create`, `Add`, `Remove`,
+  `Clear` and `Set` of a reverse foreign key or generic relation ask for a
+  write of the related model; `Add`, `Remove`, `Clear` and `Set` of a
+  many-to-many relation ask for a write of the through model, and its
+  `Create`, `GetOrCreate` and `UpdateOrCreate` for a write of the owner's
+  model. `Save` and a `Delete` with `WithOrigin` now pass the hint
+  `instance`, the object, so that without a router answer they write to
+  the database of the object, as Django's `Model.save()` and
+  `Model.delete()`. `AddSave` of a related manager now saves the objects in
+  one transaction, as Django's `add(bulk=False)`.
 - **BREAKING**: the `Renderer` of a formset is now also the renderer of its
   forms, its management form and its error lists, as in Django. A
   `*templates.Engine` set there cannot render Django's built-in form
