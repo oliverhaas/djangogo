@@ -287,7 +287,7 @@ func adminFieldContext(bf *forms.BoundField, first bool) map[string]any {
 func (s *AdminSite) readonlyFieldContext(ctx context.Context, e *entry, af *adminForm, name string, first bool) map[string]any {
 	obj := af.obj
 	f := readonlyModelField(e.model, name)
-	label, help := readonlyLabel(e, af.opts, f, name)
+	label, help := readonlyLabel(e, af.form, af.opts, f, name)
 	class := ""
 	if !first {
 		class = ` class="inline"`
@@ -312,9 +312,12 @@ func (s *AdminSite) readonlyFieldContext(ctx context.Context, e *entry, af *admi
 // WithHelpText options of the form come first, as Django reads
 // ModelForm.Meta.labels and help_texts in AdminReadonlyField and
 // InlineAdminFormSet.fields; then the verbose name and the help text of the
-// model field, the description of a DisplayColumn, or the pretty name of a
-// model method.
-func readonlyLabel(e *entry, opts []forms.ModelFormOption, f *orm.Field, name string) (label, help string) {
+// model field, the description of a DisplayColumn, the pretty name of a
+// model method, or the label and the help text of a field that only form,
+// which may be nil, declares, Django's form argument of label_for_field.
+// Django gives such a field the pretty name of its name and no help text;
+// Go shows what the editable form shows.
+func readonlyLabel(e *entry, form *forms.Form, opts []forms.ModelFormOption, f *orm.Field, name string) (label, help string) {
 	label = prettyName(name)
 	if f != nil {
 		label, help = fieldVerboseName(f), f.HelpText
@@ -326,6 +329,10 @@ func readonlyLabel(e *entry, opts []forms.ModelFormOption, f *orm.Field, name st
 		label = col.Description
 	} else if mm, ok := findModelMethod(e.model, name); ok {
 		label = prettyName(mm.name)
+	} else if form != nil {
+		if bf := form.Field(name); bf != nil {
+			label, help = bf.Label(), bf.HelpText()
+		}
 	}
 	labels, helpTexts := forms.ModelFormLabels(opts...)
 	keys := []string{name}

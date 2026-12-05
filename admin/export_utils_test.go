@@ -73,8 +73,16 @@ func ColumnCell(site *AdminSite, app, slug, name string, obj any) (string, error
 // model app.slug, Django's help_text_for_field, for external tests.
 func ReadonlyHelpText(site *AdminSite, app, slug, name string) string {
 	e := testEntry(site, app, slug)
-	_, help := readonlyLabel(e, nil, readonlyModelField(e.model, name), name)
+	_, help := readonlyLabel(e, nil, nil, readonlyModelField(e.model, name), name)
 	return help
+}
+
+// ReadonlyLabel returns the label and the help text of the read-only field
+// name with the form form, Django's label_for_field with its form argument,
+// for external tests.
+func ReadonlyLabel(site *AdminSite, app, slug, name string, form *forms.Form) (label, help string) {
+	e := testEntry(site, app, slug)
+	return readonlyLabel(e, form, nil, readonlyModelField(e.model, name), name)
 }
 
 // FlattenFields returns the names of a layout, Django's flatten, for

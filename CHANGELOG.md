@@ -2788,6 +2788,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `ValuesListQuerySet.FlatIterator` yields one value a row, Django's
   `values_list(flat=True).iterator()`. **BREAKING**: a call that spreads a
   `[]string` into `ValuesList` must convert it to `[]any`.
+- A read-only field that only the form declares, such as one of
+  `forms.WithFormField`, showed its pretty name and no help text on the
+  change and view-only pages. It now shows the label and the help text of the
+  form field, as the editable form does.
 
 ### Changed
 

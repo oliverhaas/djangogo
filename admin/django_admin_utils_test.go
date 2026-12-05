@@ -285,7 +285,31 @@ func TestUtilsLabelForFieldFailedLookup(t *testing.T) {
 	djangotest.AssertEqual(t, got, "Not Really the Model")
 }
 
-// No Go counterpart: tests/admin_utils/tests.py::UtilsTests.test_label_for_field_form_argument: a Go column or read-only field resolves against the model and the ModelAdmin, never against a field that only the form declares.
+// Ported from Django: tests/admin_utils/tests.py::UtilsTests.test_label_for_field_form_argument
+//
+// Go: a name that the model, the ModelAdmin and the form all lack gets its
+// pretty name, where Django raises AttributeError: the system checks report
+// it in ReadonlyFields (admin.E035), and the form of the page reports it in
+// the fieldsets.
+func TestUtilsLabelForFieldFormArgument(t *testing.T) {
+	site := utilsSite(t, nil)
+	form := forms.NewModelForm[LogArticle](site.DB(), forms.WithFormField("extra_form_field", forms.NewBooleanField()))
+	label, _ := admin.ReadonlyLabel(site, "admin_utils", "logarticle", "extra_form_field", form.Form)
+	djangotest.AssertEqual(t, label, "Extra form field")
+}
+
+// No Django test exists for the label and the help text of a field that only
+// the form declares: Django shows the pretty name of the name and no help
+// text, Go the label and the help text of the form field, as the editable
+// form does.
+func TestUtilsReadonlyFormFieldLabelAndHelpText(t *testing.T) {
+	site := utilsSite(t, nil)
+	form := forms.NewModelForm[LogArticle](site.DB(), forms.WithFormField("extra_form_field",
+		forms.NewBooleanField(forms.Label("Approved"), forms.HelpText("Set by an editor."))))
+	label, help := admin.ReadonlyLabel(site, "admin_utils", "logarticle", "extra_form_field", form.Form)
+	djangotest.AssertEqual(t, label, "Approved")
+	djangotest.AssertEqual(t, help, "Set by an editor.")
+}
 
 // Ported from Django: tests/admin_utils/tests.py::UtilsTests.test_label_for_property
 // Go: a property of the model admin is a DisplayColumn.

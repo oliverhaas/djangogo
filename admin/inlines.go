@@ -1186,7 +1186,7 @@ func (s *AdminSite) inlineHeaders(ifs *inlineFormSet, empty *forms.Form) []map[s
 		}
 		bf := empty.Field(attr)
 		if !ifs.hasChange || slices.Contains(ifs.readonly, attr) {
-			label, help := readonlyLabel(ie, ie.admin.FormOptions, readonlyModelField(ie.model, attr), attr)
+			label, help := readonlyLabel(ie, empty, ie.admin.FormOptions, readonlyModelField(ie.model, attr), attr)
 			out = append(out, map[string]any{
 				"name":      attr,
 				"label":     label,

@@ -97,10 +97,13 @@ func setupPermFixture(t *testing.T, db *orm.DB, env *adminTestEnv) *permUsers {
 // RowLevelChangePermissionModel with per-object permission hooks.
 func registerPermModels(site *admin.AdminSite) {
 	// The fieldsets of ArticleAdmin in tests/admin_views/admin.py over the
-	// fields of the Go Article.
+	// fields of the Go Article, with the extra field of its ArticleForm.
 	admin.Register[Article](site, admin.ModelAdmin{
+		FormOptions: []forms.ModelFormOption{
+			forms.WithFormField("extra_form_field", forms.NewBooleanField(forms.Required(false))),
+		},
 		Fieldsets: []admin.Fieldset{
-			{Name: "Some fields", Classes: []string{"collapse"}, Fields: []any{"title"}},
+			{Name: "Some fields", Classes: []string{"collapse"}, Fields: []any{"title", "extra_form_field"}},
 			{Name: "Some other fields", Classes: []string{"wide"}, Fields: []any{"views"}},
 			{Name: "이름", Fields: []any{"published"}},
 		},
@@ -512,6 +515,7 @@ func TestChangeViewPermissions(t *testing.T) {
 		resp = env.client.Get(articleChangeURL)
 		djangotest.AssertContains(t, resp, "<title>- | View article | Django site admin</title>")
 		djangotest.AssertContains(t, resp, "<h1>View article</h1>")
+		djangotest.AssertContains(t, resp, "<label>Extra form field:</label>")
 		djangotest.AssertContains(t, resp, `<a role="button" href="`+articleChangelistURL+`" class="closelink">Close</a>`)
 		djangotest.AssertContains(t, resp, `<div class="readonly">`)
 		djangotest.AssertNotContains(t, resp, `name="_save"`)
