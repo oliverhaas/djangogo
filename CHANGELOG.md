@@ -2750,6 +2750,14 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   itself. `Library.InclusionTagTemplate` adds an inclusion tag that renders
   a `Template`.
 
+- A lookup or transform can be registered for one field, for the value of
+  one transform, or for relations, as in Django, where it could only be
+  registered for a field kind. `Field.RegisterLookup` and
+  `Field.RegisterTransform` register on one field, a foreign key included
+  (`"date__year"` on a foreign key to a datetime), `RegisterTransformLookup`
+  on a transform, and `RegisterRelationLookup` on every foreign key and
+  one-to-one field.
+
 ### Changed
 
 - With database routers, the related managers (`RelatedSet`, `Many`,

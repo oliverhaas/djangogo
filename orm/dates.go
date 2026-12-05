@@ -142,24 +142,18 @@ func (q *query) keyKind(key string) (string, Kind, bool, error) {
 		if err != nil {
 			return "", 0, false, err
 		}
-		name, k := parts[0], c.annotKind(parts[0], c.annots[parts[0]])
-		for _, t := range parts[1:] {
-			name, k = t, outputOf(k, t)
-		}
-		return name, k, false, nil
+		s := kindScope(c.annotKind(parts[0], c.annots[parts[0]]))
+		return parts[len(parts)-1], s.through(parts[1:]).kind, false, nil
 	}
 	p, err := resolveFieldPath(q.model, key, pathNames{filtered: q.filtered})
 	if err != nil {
 		return "", 0, false, err
 	}
-	name, k := p.field.Attr, p.field.Kind
-	if len(p.rest) > 0 && p.forwardKey() {
-		k = p.valueKind()
+	name := p.field.Attr
+	if len(p.rest) > 0 {
+		name = p.rest[len(p.rest)-1]
 	}
-	for _, t := range p.rest {
-		name, k = t, outputOf(k, t)
-	}
-	return name, k, p.relation, nil
+	return name, pathScope(p).through(p.rest).kind, p.relation, nil
 }
 
 // truncatedTime returns the value in loc that the extracts n of

@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
-	"strings"
 	"sync"
 
 	"github.com/oliverhaas/djangogo/validators"
@@ -395,41 +394,44 @@ func (e Expr) outputKind(input Kind) Kind {
 	return input
 }
 
-// kindRegistry holds functions by name for the values of each kind: the
-// transforms of RegisterTransform and the lookups of RegisterLookup.
-type kindRegistry[F any] struct {
-	mu     sync.RWMutex
-	byKind map[Kind][]*kindEntry[F]
+// registry holds functions by name for each key: the transforms and lookups
+// of a kind, of a field, of a transform or of a relation.
+type registry[K comparable, F any] struct {
+	mu    sync.RWMutex
+	byKey map[K][]*registryEntry[F]
 }
 
-// kindEntry is a function of a kindRegistry and its name.
-type kindEntry[F any] struct {
+// registryEntry is a function of a registry and its name.
+type registryEntry[F any] struct {
 	name string
 	fn   F
 }
 
-// add registers fn as name for kind k and returns the function that removes
+// add registers fn as name for key k and returns the function that removes
 // it again.
-func (r *kindRegistry[F]) add(k Kind, name string, fn F) (remove func()) {
-	e := &kindEntry[F]{name: name, fn: fn}
+func (r *registry[K, F]) add(k K, name string, fn F) (remove func()) {
+	e := &registryEntry[F]{name: name, fn: fn}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.byKind == nil {
-		r.byKind = map[Kind][]*kindEntry[F]{}
+	if r.byKey == nil {
+		r.byKey = map[K][]*registryEntry[F]{}
 	}
-	r.byKind[k] = append(r.byKind[k], e)
+	r.byKey[k] = append(r.byKey[k], e)
 	return func() {
 		r.mu.Lock()
 		defer r.mu.Unlock()
-		r.byKind[k] = slices.DeleteFunc(r.byKind[k], func(x *kindEntry[F]) bool { return x == e })
+		r.byKey[k] = slices.DeleteFunc(r.byKey[k], func(x *registryEntry[F]) bool { return x == e })
+		if len(r.byKey[k]) == 0 {
+			delete(r.byKey, k)
+		}
 	}
 }
 
-// get returns the function that add registered last as name for kind k.
-func (r *kindRegistry[F]) get(k Kind, name string) (F, bool) {
+// get returns the function that add registered last as name for key k.
+func (r *registry[K, F]) get(k K, name string) (F, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	list := r.byKind[k]
+	list := r.byKey[k]
 	for i := len(list) - 1; i >= 0; i-- {
 		if list[i].name == name {
 			return list[i].fn, true
@@ -439,12 +441,12 @@ func (r *kindRegistry[F]) get(k Kind, name string) (F, bool) {
 	return zero, false
 }
 
-// names returns the names registered for kind k, each once.
-func (r *kindRegistry[F]) names(k Kind) []string {
+// names returns the names registered for key k, each once.
+func (r *registry[K, F]) names(k K) []string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	var names []string
-	for _, e := range r.byKind[k] {
+	for _, e := range r.byKey[k] {
 		if !slices.Contains(names, e.name) {
 			names = append(names, e.name)
 		}
@@ -462,10 +464,10 @@ type registeredTransform struct {
 
 // transformRegistry holds the transforms of RegisterTransform and
 // RegisterBilateralTransform by field kind.
-var transformRegistry kindRegistry[registeredTransform]
+var transformRegistry registry[Kind, registeredTransform]
 
 // lookupRegistry holds the lookups of RegisterLookup by field kind.
-var lookupRegistry kindRegistry[func(lhs, rhs any) Expr]
+var lookupRegistry registry[Kind, func(lhs, rhs any) Expr]
 
 // RegisterTransform makes fn the transform name of the fields of kind k,
 // Django's Field.register_lookup with a Transform such as Lower. After
@@ -511,9 +513,7 @@ func RegisterBilateralTransform(k Kind, name string, fn func(arg any) Expr) (unr
 // registerTransform registers fn as the transform name of kind k for the
 // function caller.
 func registerTransform(caller string, k Kind, name string, fn func(arg any) Expr, bilateral bool) func() {
-	if name == "" || strings.Contains(name, lookupSep) || fn == nil {
-		panic(fmt.Sprintf("orm: %s needs a name without %q and a function", caller, lookupSep))
-	}
+	checkRegistration(caller, name, fn == nil)
 	return transformRegistry.add(k, name, registeredTransform{fn: fn, bilateral: bilateral})
 }
 
@@ -540,14 +540,14 @@ func registerTransform(caller string, k Kind, name string, fn func(arg any) Expr
 // of "birthdate__year__div3". It takes the place of a built-in lookup of the
 // same name, such as "exact", and of a transform of the same name at the end
 // of a key, as Django tries the lookups of a value first. A relation keeps
-// its lookups. As with RegisterTransform, the lookup applies to kind k only,
-// and a later registration of a name takes the place of an earlier one.
+// its lookups; RegisterRelationLookup adds one. As with RegisterTransform,
+// the lookup applies to kind k only, and a later registration of a name
+// takes the place of an earlier one. Field.RegisterLookup registers a lookup
+// of one field, and RegisterTransformLookup one of the value of a transform.
 // RegisterLookup returns the function that removes the lookup again. It
 // panics on an empty name, a name with "__" or a nil fn.
 func RegisterLookup(k Kind, name string, fn func(lhs, rhs any) Expr) (unregister func()) {
-	if name == "" || strings.Contains(name, lookupSep) || fn == nil {
-		panic(fmt.Sprintf("orm: RegisterLookup needs a name without %q and a function", lookupSep))
-	}
+	checkRegistration("RegisterLookup", name, fn == nil)
 	return lookupRegistry.add(k, name, fn)
 }
 

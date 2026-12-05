@@ -536,12 +536,12 @@ func resolveFieldPath(m *Model, key string, names pathNames) (fieldPath, error) 
 	if err != nil {
 		return p, err
 	}
-	if len(p.rest) == 0 || (!p.relation && validTransforms(p.field.Kind, p.rest)) {
+	if len(p.rest) == 0 || (!p.relation && pathScope(p).validTransforms(p.rest)) {
 		return p, nil
 	}
 	// A transform after a forward relation reads its column, as Django trims
 	// the join and transforms the foreign key: "date__month".
-	if p.forwardKey() && validTransforms(p.valueKind(), p.rest) {
+	if p.forwardKey() && pathScope(p).validTransforms(p.rest) {
 		return p, nil
 	}
 	if p.relation {
@@ -674,13 +674,13 @@ func ResolveLookupPath(m *Model, lookupPath string) (LookupPathInfo, bool) {
 	return info, true
 }
 
-// registeredLookup reports whether RegisterLookup registered name for the
-// kind of the scalar field that p ends on.
+// registeredLookup reports whether name is a registered lookup of the field
+// or relation that p ends on.
 func registeredLookup(p fieldPath, name string) bool {
-	if p.relation || p.field == nil {
+	if p.field == nil {
 		return false
 	}
-	_, ok := lookupRegistry.get(p.field.Kind, name)
+	_, ok := filterScope(&p).registeredLookup(name)
 	return ok
 }
 

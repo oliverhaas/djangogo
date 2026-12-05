@@ -285,9 +285,9 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
   a naive datetime.
   A transform of `RegisterTransform` and a lookup of `RegisterLookup` apply
   to one field kind, where Django's registration on `CharField` also covers
-  its subclasses. A lookup applies to every value of that kind, the value of
-  a transform included, where Django registers a lookup on a field class or
-  on a transform class. A lookup builds a condition from expressions, and
+  its subclasses. A lookup of a transform is registered for the name of the
+  transform, where Django registers it on the transform class, which can
+  have several names. A lookup builds a condition from expressions, and
   cannot write SQL of its own per database as Django's `as_sql` and
   `as_postgresql` do. There are no fetch modes.
   `Extra` (Django's `extra()`) writes its parameters as `?`, so a `%s` in

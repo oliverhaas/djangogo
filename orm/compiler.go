@@ -978,16 +978,16 @@ func (c *compiler) annotationTransform(key string) (sqlNode, bool, error) {
 		if !ok {
 			continue
 		}
-		kind := c.annotKind(name, n)
-		if !validTransforms(kind, parts[i:]) {
+		s := kindScope(c.annotKind(name, n))
+		if !s.validTransforms(parts[i:]) {
 			return nil, false, nil
 		}
 		for _, t := range parts[i:] {
 			var err error
-			if n, err = c.transform(n, kind, t); err != nil {
+			if n, err = c.transform(n, s, t); err != nil {
 				return nil, true, err
 			}
-			kind = outputOf(kind, t)
+			s = s.next(t)
 		}
 		return n, true, nil
 	}
@@ -1030,14 +1030,10 @@ func (c *compiler) sourceKind(e Expr) (Kind, bool) {
 			return c.annotKind(e.key, n), true
 		}
 		p, err := resolveFieldPath(c.q.model, e.key, c.pathNames())
-		if err != nil || p.field == nil || !validTransforms(p.field.Kind, p.rest) {
+		if err != nil || p.field == nil || !pathScope(p).validTransforms(p.rest) {
 			return 0, false
 		}
-		kind := p.field.Kind
-		for _, t := range p.rest {
-			kind = outputOf(kind, t)
-		}
-		return kind, true
+		return pathScope(p).through(p.rest).kind, true
 	case exprFunc, exprCast, exprWrap:
 		if e.arg != nil {
 			return c.sourceKind(*e.arg)

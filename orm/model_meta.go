@@ -77,18 +77,22 @@ func validOrderingKey(m *Model, key string) bool {
 
 // orderingLookup reports whether name is a lookup or a transform of the last
 // field that a key of Meta.Ordering reached: f, or a relation when relation
-// is set, which takes the lookups Django registers on a ForeignKey.
+// is set, which takes the lookups Django registers on a ForeignKey and those
+// registered on its field.
 func orderingLookup(f *Field, relation bool, name string) bool {
+	s := lookupScope{relation: relation}
 	switch {
-	case relation:
-		return slices.Contains(relationLookupNames, name)
-	case f == nil:
+	case !relation && f == nil:
 		return false
-	case knownLookup(name) || hasTransform(f.Kind, name):
-		return true
+	case !relation:
+		if knownLookup(name) {
+			return true
+		}
+		s.field, s.kind = f, f.Kind
+	case f != nil && f.Rel != nil && f.Rel.Kind != RelM2M:
+		s.field, s.kind = f, preparingField(f).Kind
 	}
-	_, ok := lookupRegistry.get(f.Kind, name)
-	return ok
+	return s.hasLookup(name) || s.hasTransform(name)
 }
 
 // UniqueTogether returns a deep copy of the model's unique-together field sets

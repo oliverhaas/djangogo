@@ -543,16 +543,16 @@ func (c *compiler) buildFilter(key string, value any, currentNegated, branchNega
 		if !ok {
 			continue
 		}
-		kind := c.annotKind(strings.Join(parts[:i], lookupSep), n)
-		lookup, transforms, err := c.kindLookupOf(parts[i:], kind)
+		s := kindScope(c.annotKind(strings.Join(parts[:i], lookupSep), n))
+		lookup, transforms, err := c.scopeLookupOf(parts[i:], s)
 		if err != nil {
 			return nil, nil, err
 		}
 		var pred *predicate
 		if len(transforms) == 0 {
-			pred, err = c.lookupPredicate(lookup, n, kind, annotationField(n), value, nil)
+			pred, err = c.lookupPredicate(lookup, n, s, annotationField(n), value, nil)
 		} else {
-			pred, err = c.transformPredicate(lookup, transforms, n, kind, value)
+			pred, err = c.transformPredicate(lookup, transforms, n, s, value)
 		}
 		if err != nil {
 			return nil, nil, err
@@ -630,49 +630,37 @@ func (c *compiler) buildFilter(key string, value any, currentNegated, branchNega
 // lookupOf returns the lookup named by the trailing parts of a key that
 // ends on the field path, "exact" when there is none, and the transforms
 // before it, as Django's Query.build_lookup splits them. A relation takes
-// one lookup and no transforms; a plain field is read by kindLookupOf.
+// the lookups and transforms of a relation only, those of its field
+// included.
 func (c *compiler) lookupOf(rest []string, path *fieldPath) (string, []string, error) {
-	if len(rest) == 0 {
-		return lookupExact, nil, nil
-	}
-	if path.relation {
-		name := rest[0]
-		if len(rest) == 1 && slices.Contains(relationLookupNames, name) {
-			return name, nil, nil
-		}
-		return "", nil, c.unsupportedLookup(strings.Join(rest, lookupSep), name, relationFieldName(path), relationLookupNames)
-	}
-	return c.kindLookupOf(rest, path.field.Kind)
+	return c.scopeLookupOf(rest, filterScope(path))
 }
 
-// kindLookupOf returns the lookup named by rest, the trailing parts of a key
-// that ends on a value of kind kind, "exact" when there is none, and the
+// scopeLookupOf returns the lookup named by rest, the trailing parts of a key
+// that ends on a value of scope s, "exact" when there is none, and the
 // transforms before it: every part but the last must be a transform of the
 // value before it, and the last is a lookup or, failing that, a transform
 // compared with "exact". Anything else is a FieldError worded as Django's
 // Query.try_transform words it, with the same "perhaps you meant"
 // suggestions.
-func (c *compiler) kindLookupOf(rest []string, kind Kind) (string, []string, error) {
+func (c *compiler) scopeLookupOf(rest []string, s lookupScope) (string, []string, error) {
 	if len(rest) == 0 {
 		return lookupExact, nil, nil
 	}
-	fieldName := kind.FieldClassName()
 	last := len(rest) - 1
-	for _, name := range rest[:last] {
-		if !hasTransform(kind, name) {
-			unsupported := strings.Join(rest[slices.Index(rest, name):], lookupSep)
-			return "", nil, c.unsupportedLookup(unsupported, name, fieldName, lookupCandidates(kind))
+	for i, name := range rest[:last] {
+		if !s.hasTransform(name) {
+			return "", nil, c.unsupportedLookup(strings.Join(rest[i:], lookupSep), name, s.className(), s.candidates())
 		}
-		kind = outputOf(kind, name)
-		fieldName = kind.FieldClassName()
+		s = s.next(name)
 	}
 	switch name := rest[last]; {
-	case slices.Contains(lookupsOf(kind), name):
+	case s.hasLookup(name):
 		return name, rest[:last], nil
-	case hasTransform(kind, name):
+	case s.hasTransform(name):
 		return lookupExact, rest, nil
 	default:
-		return "", nil, c.unsupportedLookup(name, name, fieldName, lookupCandidates(kind))
+		return "", nil, c.unsupportedLookup(name, name, s.className(), s.candidates())
 	}
 }
 
@@ -718,18 +706,19 @@ func (c *compiler) unsupportedLookup(unsupported, name, kind string, candidates 
 // relation only, as Django's ForeignObject has its own.
 func (c *compiler) fieldPredicate(lookup string, transforms []string, col colNode, path fieldPath, value any) (*predicate, error) {
 	field := path.field
+	s := filterScope(&path)
 	if len(transforms) > 0 {
-		return c.transformPredicate(lookup, transforms, col, field.Kind, value)
+		return c.transformPredicate(lookup, transforms, col, s, value)
 	}
 	if path.relation {
 		if err := querySetModelError(value, path); err != nil {
 			return nil, err
 		}
 	}
-	if path.relation || field == nil || field.Rel != nil {
+	if !s.relation && (field == nil || field.Rel != nil) {
 		return c.buildPredicate(lookup, col, field, value, path.expectedModel())
 	}
-	return c.lookupPredicate(lookup, col, field.Kind, field, value, path.expectedModel())
+	return c.lookupPredicate(lookup, col, s, field, value, path.expectedModel())
 }
 
 // querySetModelError returns Django's error for a queryset value of a lookup
@@ -754,32 +743,36 @@ func querySetModelError(value any, path fieldPath) error {
 		sub.model.Name(), want.Name())
 }
 
-// transformPredicate returns the predicate of lhs, a value of kind kind,
+// transformPredicate returns the predicate of lhs, a value of scope s,
 // wrapped in transforms and compared with value under lookup. The bilateral
 // transforms among them apply to value as well.
-func (c *compiler) transformPredicate(lookup string, transforms []string, lhs sqlNode, kind Kind, value any) (*predicate, error) {
+func (c *compiler) transformPredicate(lookup string, transforms []string, lhs sqlNode, s lookupScope, value any) (*predicate, error) {
 	var bilateral []func(arg any) Expr
 	for _, name := range transforms {
-		if rt, ok := transformRegistry.get(kind, name); ok && rt.bilateral {
+		if rt, ok := s.transformOf(name); ok && rt.bilateral {
 			bilateral = append(bilateral, rt.fn)
 		}
-		n, err := c.transform(lhs, kind, name)
+		n, err := c.transform(lhs, s, name)
 		if err != nil {
 			return nil, err
 		}
-		lhs, kind = n, outputOf(kind, name)
+		lhs, s = n, s.next(name)
 	}
 	if len(bilateral) > 0 && lookup != lookupIsNull {
-		v, err := c.bilateralValue(bilateral, lookup, kind, value)
+		v, err := c.bilateralValue(bilateral, lookup, s.kind, value)
 		if err != nil {
 			return nil, err
 		}
 		value = v
 	}
-	if last, ok := lhs.(transformNode); ok {
-		if p, err := c.yearPredicate(lookup, last, value); p != nil || err != nil {
-			return p, err
+	// A lookup registered on the transform takes the place of the year
+	// lookups, as Django's YearExact is a lookup of ExtractYear.
+	if _, ok := transformLookups.get(s.after, lookup); !ok {
+		if last, ok := lhs.(transformNode); ok {
+			if p, err := c.yearPredicate(lookup, last, value); p != nil || err != nil {
+				return p, err
+			}
 		}
 	}
-	return c.lookupPredicate(lookup, lhs, kind, &Field{Kind: kind}, value, nil)
+	return c.lookupPredicate(lookup, lhs, s, &Field{Kind: s.kind}, value, nil)
 }

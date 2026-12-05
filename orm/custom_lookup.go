@@ -7,17 +7,17 @@ import (
 	"time"
 )
 
-// lookupPredicate returns the predicate of lhs, a value of kind kind,
-// compared with value under lookup: the lookup of RegisterLookup of that
-// name, or else the built-in lookup. field is the field a value of the
-// lookup binds as, or nil for a value that binds as it is.
-func (c *compiler) lookupPredicate(lookup string, lhs sqlNode, kind Kind, field *Field, value any, expectedModel *Model) (*predicate, error) {
-	fn, ok := lookupRegistry.get(kind, lookup)
+// lookupPredicate returns the predicate of lhs, a value of scope s,
+// compared with value under lookup: the registered lookup of that name, or
+// else the built-in lookup. field is the field a value of the lookup binds
+// as, or nil for a value that binds as it is.
+func (c *compiler) lookupPredicate(lookup string, lhs sqlNode, s lookupScope, field *Field, value any, expectedModel *Model) (*predicate, error) {
+	fn, ok := s.registeredLookup(lookup)
 	if !ok {
 		return c.buildPredicate(lookup, lhs, field, value, expectedModel)
 	}
 	if field == nil {
-		field = &Field{Kind: kind}
+		field = &Field{Kind: s.kind}
 	}
 	rhs, err := c.lookupRHS(field, value, expectedModel)
 	if err != nil {
@@ -36,7 +36,7 @@ func (c *compiler) lookupPredicate(lookup string, lhs sqlNode, kind Kind, field 
 		return nil, err
 	}
 	if n.vtype() != typeBool {
-		return nil, fmt.Errorf("orm: the %s lookup of RegisterLookup is not a condition", lookup)
+		return nil, fmt.Errorf("orm: the registered %s lookup is not a condition", lookup)
 	}
 	return &predicate{lookup: lookupExpr, lhs: n}, nil
 }

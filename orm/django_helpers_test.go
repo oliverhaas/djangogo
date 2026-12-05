@@ -28,6 +28,21 @@ func fkTo[T any](pk int64) orm.FK[T] {
 	return f
 }
 
+// modelField returns the field name of the model of value in the registry of
+// db, as Django's _meta.get_field.
+func modelField(t *testing.T, db *orm.DB, value any, name string) *orm.Field {
+	t.Helper()
+	m, ok := db.Registry().ModelOf(value)
+	if !ok {
+		t.Fatalf("no model of %T", value)
+	}
+	f, err := m.GetField(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f.(*orm.Field)
+}
+
 // fkOf returns a foreign key that holds obj, a saved row, as Django's
 // assignment of an instance does. The save takes the key from obj, which
 // under to_field= is the value of that field.

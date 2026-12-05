@@ -154,11 +154,7 @@ func (q *query) selectedKind() (Kind, bool) {
 	if err != nil || p.relation || p.field == nil || p.field.Rel != nil {
 		return 0, false
 	}
-	kind := p.field.Kind
-	for _, name := range p.rest {
-		kind = outputOf(kind, name)
-	}
-	return kind, true
+	return pathScope(p).through(p.rest).kind, true
 }
 
 // existsNode binds Exists of sub as part of the query of c. An Exists of a

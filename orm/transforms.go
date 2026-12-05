@@ -105,13 +105,6 @@ func transformOutput(name string) Kind {
 	}
 }
 
-// lookupCandidates returns the names Django's get_lookups() lists for a value
-// of kind k, which "perhaps you meant" suggestions are chosen from: the
-// lookups and the transforms.
-func lookupCandidates(k Kind) []string {
-	return slices.Concat(lookupsOf(k), transformsOf(k))
-}
-
 // TransformDialect is an optional capability of a Dialect: the SQL of a date
 // or time transform. input is the kind of the transformed expression:
 // KindDate, KindDateTime or KindTime. tzname is the time zone a datetime is
@@ -197,13 +190,14 @@ func applyTransform(d Dialect, n sqlNode, input Kind, name string) (transformNod
 	return transformNode{name: name, inner: n, input: input}, nil
 }
 
-// transform wraps n, a value of kind input, in transform name: a transform
-// of RegisterTransform, or else a key transform of a JSON value or a date or
-// time transform.
-func (c *compiler) transform(n sqlNode, input Kind, name string) (sqlNode, error) {
-	if fn, ok := registered(input, name); ok {
-		return c.resolveExpr(fn(Expr{kind: exprNode, node: n}))
+// transform wraps n, a value of scope s, in transform name: a registered
+// transform, or else a key transform of a JSON value or a date or time
+// transform.
+func (c *compiler) transform(n sqlNode, s lookupScope, name string) (sqlNode, error) {
+	if rt, ok := s.transformOf(name); ok {
+		return c.resolveExpr(rt.fn(Expr{kind: exprNode, node: n}))
 	}
+	input := s.kind
 	if input == KindJSON {
 		return c.keyTransform(n, name, false)
 	}
@@ -236,18 +230,6 @@ func withColumn(n sqlNode, col colNode) sqlNode {
 	}
 }
 
-// validTransforms reports whether names is a chain of transforms that a
-// value of kind k accepts, each one a transform of the value before it.
-func validTransforms(k Kind, names []string) bool {
-	for _, name := range names {
-		if !hasTransform(k, name) {
-			return false
-		}
-		k = outputOf(k, name)
-	}
-	return true
-}
-
 // keyNode returns the expression of a path that resolveFieldPath resolved:
 // its column, wrapped in the transforms that follow the field.
 func (c *compiler) keyNode(p fieldPath) (sqlNode, error) {
@@ -256,16 +238,13 @@ func (c *compiler) keyNode(p fieldPath) (sqlNode, error) {
 		return nil, err
 	}
 	var n sqlNode = col
-	kind := p.field.Kind
-	if len(p.rest) > 0 && p.forwardKey() {
-		kind = p.valueKind()
-	}
+	s := pathScope(p)
 	for _, name := range p.rest {
-		tn, err := c.transform(n, kind, name)
+		tn, err := c.transform(n, s, name)
 		if err != nil {
 			return nil, err
 		}
-		n, kind = tn, outputOf(kind, name)
+		n, s = tn, s.next(name)
 	}
 	return n, nil
 }

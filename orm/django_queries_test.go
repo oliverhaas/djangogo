@@ -363,20 +363,33 @@ func TestQueriesOrderByRelatedFieldTransform(t *testing.T) {
 	})
 }
 
-// No Go counterpart: tests/queries/tests.py::Queries1Tests.test_filter_by_related_field_transform
-// registers ExtractYear on one foreign key field; a relation keeps its
-// lookups in Go, and RegisterTransform applies to the values of a kind.
+// Ported from Django: tests/queries/tests.py::Queries1Tests.test_filter_by_related_field_transform
+func TestQueriesFilterByRelatedFieldTransform(t *testing.T) {
+	djangotest.EachDB(t, qModels(), func(t *testing.T, db *orm.DB) {
+		qSetUp(t, db)
+		extraOld := create(t, db, &qExtraInfo{
+			Info: "extra 12",
+			Date: fkOf(create(t, db, &qDateTimePK{Date: time.Date(2020, 12, 10, 0, 0, 0, 0, time.UTC)})),
+		})
+		create(t, db, &qExtraInfo{Info: "extra 11", Date: fkOf(create(t, db, &qDateTimePK{}))})
+		a5 := create(t, db, &qAuthor{Name: "a5", Num: 5005, Extra: fkOf(extraOld)})
+
+		fkField := modelField(t, db, &qExtraInfo{}, "date")
+		t.Cleanup(fkField.RegisterTransform("year", orm.ExtractYear))
+		djangotest.AssertQuerySetEqual(t, orm.Query[qExtraInfo](db).Filter("date__year", 2020),
+			[]int64{extraOld.ID}, func(e qExtraInfo) int64 { return e.ID })
+		djangotest.AssertQuerySetEqual(t, orm.Query[qAuthor](db).Filter("extra__date__year", 2020),
+			[]int64{a5.ID}, func(a qAuthor) int64 { return a.ID })
+	})
+}
 
 // Ported from Django: tests/queries/tests.py::Queries1Tests.test_filter_by_related_field_nested_transforms
-//
-// Go: Length is registered on all char fields, as a transform is registered
-// per kind; Django registers it on ExtraInfo.info only.
 func TestQueriesFilterByRelatedFieldNestedTransforms(t *testing.T) {
 	djangotest.EachDB(t, qModels(), func(t *testing.T, db *orm.DB) {
 		qSetUp(t, db)
 		extra := create(t, db, &qExtraInfo{Info: " extra"})
 		a5 := create(t, db, &qAuthor{Name: "a5", Num: 5005, Extra: fkOf(extra)})
-		t.Cleanup(orm.RegisterTransform(orm.KindChar, "length", orm.Length))
+		t.Cleanup(modelField(t, db, &qExtraInfo{}, "info").RegisterTransform("length", orm.Length))
 		t.Cleanup(orm.RegisterTransform(orm.KindChar, "ltrim", orm.LTrim))
 		djangotest.AssertQuerySetEqual(t, orm.Query[qAuthor](db).Filter("extra__info__ltrim__length", 5),
 			[]int64{a5.ID}, func(a qAuthor) int64 { return a.ID })

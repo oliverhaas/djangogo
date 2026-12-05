@@ -20,9 +20,26 @@ type clAuthor struct {
 	AverageRating *float64  `orm:"null"`
 }
 
+// clArticle is Article.
+type clArticle struct {
+	ID     int64
+	Author orm.FK[clAuthor]
+}
+
 // clModels returns the models of the custom_lookups app that the ports use.
 func clModels() []any {
-	return []any{djangotest.App("custom_lookups", &clAuthor{})}
+	return []any{djangotest.App("custom_lookups", &clAuthor{}, &clArticle{})}
+}
+
+// clArticleID is the transform of the assertions on articles.
+func clArticleID(a clArticle) int64 { return a.ID }
+
+// clAssertUnsupported asserts that filtering qs by key with the value "Isa"
+// is the error of the unsupported lookup of the field class.
+func clAssertUnsupported[T any](t *testing.T, qs *orm.QuerySet[T], key, lookup, class string) {
+	t.Helper()
+	_, err := qs.Filter(key, "Isa").All(context.Background())
+	assertErrorContains(t, err, "unsupported lookup '"+lookup+"' for "+class)
 }
 
 // clID is the transform of the assertions: the primary key of an author.
@@ -75,13 +92,14 @@ func clInMonth(lhs, rhs any) orm.Expr {
 
 // Ported from Django: tests/custom_lookups/tests.py::LookupTests.test_custom_name_lookup
 //
-// Go: Exactly is registered for integers, the kind of the year that testyear
-// yields, where Django registers it on YearTransform.
+// Go: a lookup of a transform is registered for the name of the transform,
+// so Exactly is registered for both names of YearTransform.
 func TestCustomLookupsCustomNameLookup(t *testing.T) {
-	t.Cleanup(orm.RegisterTransform(orm.KindDate, "testyear", clYear))
-	t.Cleanup(orm.RegisterTransform(orm.KindDate, "justtheyear", clYear))
-	t.Cleanup(orm.RegisterLookup(orm.KindInt, "exactly", orm.Exact))
-	t.Cleanup(orm.RegisterLookup(orm.KindInt, "isactually", orm.Exact))
+	for _, name := range []string{"testyear", "justtheyear"} {
+		t.Cleanup(orm.RegisterTransform(orm.KindDate, name, clYear))
+		t.Cleanup(orm.RegisterTransformLookup(orm.KindDate, name, "exactly", orm.Exact))
+		t.Cleanup(orm.RegisterTransformLookup(orm.KindDate, name, "isactually", orm.Exact))
+	}
 	djangotest.EachDB(t, clModels(), func(t *testing.T, db *orm.DB) {
 		a1 := create(t, db, &clAuthor{Name: "a1", Birthdate: new(orm.NewDate(1981, 2, 16))})
 		create(t, db, &clAuthor{Name: "a2", Birthdate: new(orm.NewDate(2012, 2, 29))})
@@ -110,13 +128,10 @@ func TestCustomLookupsCustomLookupWithSubquery(t *testing.T) {
 }
 
 // Ported from Django: tests/custom_lookups/tests.py::LookupTests.test_custom_exact_lookup_none_rhs
-//
-// Go: the lookup is registered for dates, where Django registers it on the
-// birthdate field.
 func TestCustomLookupsCustomExactLookupNoneRHS(t *testing.T) {
-	t.Cleanup(orm.RegisterLookup(orm.KindDate, "exact", orm.Exact))
 	djangotest.EachDB(t, clModels(), func(t *testing.T, db *orm.DB) {
 		author := create(t, db, &clAuthor{Name: "author"})
+		t.Cleanup(modelField(t, db, &clAuthor{}, "birthdate").RegisterLookup("exact", orm.Exact))
 		if got := mustGet(t, orm.Query[clAuthor](db), "birthdate__exact", nil); got.ID != author.ID {
 			t.Errorf("got author %d, want %d", got.ID, author.ID)
 		}
@@ -178,11 +193,51 @@ func TestCustomLookupsDiv3Extract(t *testing.T) {
 	})
 }
 
-// No Go counterpart: tests/custom_lookups/tests.py::LookupTests.test_foreignobject_lookup_registration
-// and tests/custom_lookups/tests.py::LookupTests.test_lookups_caching read the
-// lookups that Django
-// registers on ForeignObject; a relation keeps its lookups in Go, and a
-// lookup of RegisterLookup applies to the values of a kind.
+// Ported from Django: tests/custom_lookups/tests.py::LookupTests.test_foreignobject_lookup_registration
+//
+// Go: the test filters with the lookup, where Django reads get_lookup. A
+// lookup of RegisterLookup for the kind of the key stands for Django's
+// registration on Field.
+func TestCustomLookupsForeignObjectLookupRegistration(t *testing.T) {
+	djangotest.EachDB(t, clModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		author := create(t, db, &clAuthor{Name: "a1"})
+		article := create(t, db, &clArticle{Author: fkOf(author)})
+		articles := orm.Query[clArticle](db)
+
+		unregister := orm.RegisterRelationLookup("exactly", orm.Exact)
+		djangotest.AssertQuerySetEqual(t, articles.Filter("author__exactly", author), []int64{article.ID}, clArticleID)
+		unregister()
+
+		// ForeignObject should ignore regular Field lookups
+		pk := modelField(t, db, &clAuthor{}, "id")
+		t.Cleanup(orm.RegisterLookup(pk.Kind, "exactly", orm.Exact))
+		_, err := articles.Filter("author__exactly", author).All(ctx)
+		assertErrorContains(t, err, "unsupported lookup 'exactly' for ForeignKey")
+	})
+}
+
+// Ported from Django: tests/custom_lookups/tests.py::LookupTests.test_lookups_caching
+//
+// Go: Go keeps no cache of the lookups. The test checks that the lookup is
+// unknown before its registration and after its removal.
+func TestCustomLookupsLookupsCaching(t *testing.T) {
+	djangotest.EachDB(t, clModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		author := create(t, db, &clAuthor{Name: "a1"})
+		article := create(t, db, &clArticle{Author: fkOf(author)})
+		articles := orm.Query[clArticle](db)
+		_, err := articles.Filter("author__exactly", author).All(ctx)
+		assertErrorContains(t, err, "unsupported lookup 'exactly' for ForeignKey")
+		// registration should bust the cache
+		unregister := orm.RegisterRelationLookup("exactly", orm.Exact)
+		djangotest.AssertQuerySetEqual(t, articles.Filter("author__exactly", author), []int64{article.ID}, clArticleID)
+		// Unregistration should bust the cache.
+		unregister()
+		_, err = articles.Filter("author__exactly", author).All(ctx)
+		assertErrorContains(t, err, "unsupported lookup 'exactly' for ForeignKey")
+	})
+}
 
 // Ported from Django: tests/custom_lookups/tests.py::BilateralTransformTests.test_bilateral_upper
 func TestCustomLookupsBilateralUpper(t *testing.T) {
@@ -397,12 +452,149 @@ func TestCustomLookupsClassLookup(t *testing.T) {
 	})
 }
 
-// No Go counterpart: tests/custom_lookups/tests.py::RegisterLookupTests.test_instance_lookup,
-// tests/custom_lookups/tests.py::RegisterLookupTests.test_instance_lookup_override_class_lookups,
-// tests/custom_lookups/tests.py::RegisterLookupTests.test_instance_lookup_override,
-// tests/custom_lookups/tests.py::RegisterLookupTests.test_lookup_on_transform,
-// tests/custom_lookups/tests.py::RegisterLookupTests.test_transform_on_field,
-// tests/custom_lookups/tests.py::RegisterLookupTests.test_related_lookup and
-// tests/custom_lookups/tests.py::RegisterLookupTests.test_instance_related_lookup register lookups on one
-// field, on a transform or on a relation; RegisterLookup and
-// RegisterTransform register for the values of a kind.
+// Ported from Django: tests/custom_lookups/tests.py::RegisterLookupTests.test_instance_lookup
+//
+// Go: the test filters with the lookup, where Django reads get_lookup and
+// instance_lookups.
+func TestCustomLookupsInstanceLookup(t *testing.T) {
+	djangotest.EachDB(t, clModels(), func(t *testing.T, db *orm.DB) {
+		author := create(t, db, &clAuthor{Name: "Isabella", Alias: "Isa"})
+		create(t, db, &clAuthor{Name: "Plato", Alias: "Isabella"})
+		authors := orm.Query[clAuthor](db)
+		unregister := modelField(t, db, &clAuthor{}, "name").RegisterLookup("sw", orm.StartsWith)
+		djangotest.AssertQuerySetEqual(t, authors.Filter("name__sw", "Isa"), clIDs(author), clID)
+		clAssertUnsupported(t, authors, "alias__sw", "sw", "CharField")
+		unregister()
+		clAssertUnsupported(t, authors, "name__sw", "sw", "CharField")
+		clAssertUnsupported(t, authors, "alias__sw", "sw", "CharField")
+	})
+}
+
+// Ported from Django: tests/custom_lookups/tests.py::RegisterLookupTests.test_instance_lookup_override_class_lookups
+//
+// Go: the test filters with the lookup, where Django reads get_lookup.
+func TestCustomLookupsInstanceLookupOverrideClassLookups(t *testing.T) {
+	djangotest.EachDB(t, clModels(), func(t *testing.T, db *orm.DB) {
+		a1 := create(t, db, &clAuthor{Name: "Isabella", Alias: "Bea"})
+		a2 := create(t, db, &clAuthor{Name: "Bea", Alias: "Isabella"})
+		authors := orm.Query[clAuthor](db).OrderBy("id")
+		unregisterClass := orm.RegisterLookup(orm.KindChar, "st_end", orm.StartsWith)
+		unregisterAlias := modelField(t, db, &clAuthor{}, "alias").RegisterLookup("st_end", orm.EndsWith)
+		djangotest.AssertQuerySetEqual(t, authors.Filter("name__st_end", "Isa"), clIDs(a1), clID)
+		djangotest.AssertQuerySetEqual(t, authors.Filter("alias__st_end", "bella"), clIDs(a2), clID)
+		unregisterAlias()
+		djangotest.AssertQuerySetEqual(t, authors.Filter("name__st_end", "Isa"), clIDs(a1), clID)
+		djangotest.AssertQuerySetEqual(t, authors.Filter("alias__st_end", "Isa"), clIDs(a2), clID)
+		unregisterClass()
+		clAssertUnsupported(t, authors, "name__st_end", "st_end", "CharField")
+		clAssertUnsupported(t, authors, "alias__st_end", "st_end", "CharField")
+	})
+}
+
+// Ported from Django: tests/custom_lookups/tests.py::RegisterLookupTests.test_instance_lookup_override
+//
+// Go: each registration returns the function that removes it, where
+// Django's register_lookup context removes the name.
+func TestCustomLookupsInstanceLookupOverride(t *testing.T) {
+	djangotest.EachDB(t, clModels(), func(t *testing.T, db *orm.DB) {
+		a1 := create(t, db, &clAuthor{Name: "Isabella"})
+		a2 := create(t, db, &clAuthor{Name: "Abella"})
+		authors := orm.Query[clAuthor](db)
+		name := modelField(t, db, &clAuthor{}, "name")
+		unregisterStart := name.RegisterLookup("st_end", orm.StartsWith)
+		djangotest.AssertQuerySetEqual(t, authors.Filter("name__st_end", "Isa"), clIDs(a1), clID)
+		unregisterEnd := name.RegisterLookup("st_end", orm.EndsWith)
+		djangotest.AssertQuerySetEqual(t, authors.Filter("name__st_end", "bella"), clIDs(a1, a2), clID, djangotest.Unordered())
+		unregisterEnd()
+		unregisterStart()
+		clAssertUnsupported(t, authors, "name__st_end", "st_end", "CharField")
+	})
+}
+
+// Ported from Django: tests/custom_lookups/tests.py::RegisterLookupTests.test_lookup_on_transform
+//
+// Go: the transform is Lower on char fields, whose value StartsWith and
+// EndsWith compare as text, where Django registers them on Div3Transform. The
+// test filters with the lookups, where Django reads get_lookups.
+func TestCustomLookupsLookupOnTransform(t *testing.T) {
+	t.Cleanup(orm.RegisterTransform(orm.KindChar, "lower", orm.Lower))
+	djangotest.EachDB(t, clModels(), func(t *testing.T, db *orm.DB) {
+		author := create(t, db, &clAuthor{Name: "Isabella"})
+		create(t, db, &clAuthor{Name: "Plato"})
+		authors := orm.Query[clAuthor](db)
+		unregisterSW := orm.RegisterTransformLookup(orm.KindChar, "lower", "sw", orm.StartsWith)
+		unregisterEW := orm.RegisterTransformLookup(orm.KindChar, "lower", "ew", orm.EndsWith)
+		djangotest.AssertQuerySetEqual(t, authors.Filter("name__lower__sw", "isa"), clIDs(author), clID)
+		djangotest.AssertQuerySetEqual(t, authors.Filter("name__lower__ew", "ella"), clIDs(author), clID)
+		clAssertUnsupported(t, authors, "name__sw", "sw", "CharField")
+		unregisterEW()
+		djangotest.AssertQuerySetEqual(t, authors.Filter("name__lower__sw", "isa"), clIDs(author), clID)
+		clAssertUnsupported(t, authors, "name__lower__ew", "ew", "CharField")
+		unregisterSW()
+		clAssertUnsupported(t, authors, "name__lower__sw", "sw", "CharField")
+	})
+}
+
+// Ported from Django: tests/custom_lookups/tests.py::RegisterLookupTests.test_transform_on_field
+//
+// Go: the transform is Lower, where Django registers Div3Transform on the
+// char fields. The test filters with the transform, where Django reads
+// get_transform.
+func TestCustomLookupsTransformOnField(t *testing.T) {
+	djangotest.EachDB(t, clModels(), func(t *testing.T, db *orm.DB) {
+		author := create(t, db, &clAuthor{Name: "Isabella", Alias: "Isa"})
+		authors := orm.Query[clAuthor](db)
+		unregister := orm.RegisterTransform(orm.KindChar, "lower", orm.Lower)
+		djangotest.AssertQuerySetEqual(t, authors.Filter("alias__lower", "isa"), clIDs(author), clID)
+		djangotest.AssertQuerySetEqual(t, authors.Filter("name__lower", "isabella"), clIDs(author), clID)
+		unregister()
+		unregister = modelField(t, db, &clAuthor{}, "alias").RegisterTransform("lower", orm.Lower)
+		djangotest.AssertQuerySetEqual(t, authors.Filter("alias__lower", "isa"), clIDs(author), clID)
+		clAssertUnsupported(t, authors, "name__lower", "lower", "CharField")
+		unregister()
+		clAssertUnsupported(t, authors, "alias__lower", "lower", "CharField")
+		clAssertUnsupported(t, authors, "name__lower", "lower", "CharField")
+	})
+}
+
+// Ported from Django: tests/custom_lookups/tests.py::RegisterLookupTests.test_related_lookup
+//
+// Go: a lookup of RegisterLookup for the kind of the key stands for Django's
+// registration on Field, and RegisterRelationLookup for the registration on
+// ForeignKey. The test filters with the lookups, where Django reads
+// get_lookup.
+func TestCustomLookupsRelatedLookup(t *testing.T) {
+	djangotest.EachDB(t, clModels(), func(t *testing.T, db *orm.DB) {
+		a1 := create(t, db, &clAuthor{Name: "a1"})
+		a2 := create(t, db, &clAuthor{Name: "a2"})
+		create(t, db, &clArticle{Author: fkOf(a1)})
+		article := create(t, db, &clArticle{Author: fkOf(a2)})
+		articles := orm.Query[clArticle](db)
+		pk := modelField(t, db, &clAuthor{}, "id")
+		unregister := orm.RegisterLookup(pk.Kind, "sw", orm.StartsWith)
+		_, err := articles.Filter("author__sw", "1").All(context.Background())
+		assertErrorContains(t, err, "unsupported lookup 'sw' for ForeignKey")
+		unregister()
+		t.Cleanup(orm.RegisterRelationLookup("rmt", orm.GreaterThan))
+		djangotest.AssertQuerySetEqual(t, articles.Filter("author__rmt", a1), []int64{article.ID}, clArticleID)
+	})
+}
+
+// Ported from Django: tests/custom_lookups/tests.py::RegisterLookupTests.test_instance_related_lookup
+//
+// Go: the test filters with the lookup, where Django reads get_lookup.
+func TestCustomLookupsInstanceRelatedLookup(t *testing.T) {
+	djangotest.EachDB(t, clModels(), func(t *testing.T, db *orm.DB) {
+		a1 := create(t, db, &clAuthor{Name: "a1"})
+		a2 := create(t, db, &clAuthor{Name: "a2"})
+		create(t, db, &clArticle{Author: fkOf(a1)})
+		article := create(t, db, &clArticle{Author: fkOf(a2)})
+		articles := orm.Query[clArticle](db)
+		unregister := modelField(t, db, &clArticle{}, "author").RegisterLookup("rmt", orm.GreaterThan)
+		djangotest.AssertQuerySetEqual(t, articles.Filter("author__rmt", a1), []int64{article.ID}, clArticleID)
+		djangotest.AssertQuerySetEqual(t, articles.Filter("author__rmt", a1.ID), []int64{article.ID}, clArticleID)
+		unregister()
+		_, err := articles.Filter("author__rmt", a1).All(context.Background())
+		assertErrorContains(t, err, "unsupported lookup 'rmt' for ForeignKey")
+	})
+}
