@@ -12,11 +12,58 @@ import (
 // that clashes with a field of the model or of its ancestors; check reports
 // a field that clashes with a reverse relation of an ancestor.
 
-// No Go counterpart: tests/invalid_models_tests/test_models.py::ShadowingFieldsTests.test_multiinheritance_clash
-// No Go counterpart: tests/invalid_models_tests/test_models.py::ShadowingFieldsTests.test_diamond_mti_common_parent
-//
-// Go: the registry refuses multi-table inheritance from more than one
-// parent, so no two parents clash (models.E005) and no parent links meet.
+// Ported from Django: tests/invalid_models_tests/test_models.py::ShadowingFieldsTests.test_multiinheritance_clash
+func TestShadowingMultiinheritanceClash(t *testing.T) {
+	type Mother struct {
+		ID    int64
+		Clash int64 `orm:"type=int"`
+	}
+	type Father struct {
+		ID    int64
+		Clash int64 `orm:"type=int"`
+	}
+	// Here we have two clashes: id (automatic field) and clash, because
+	// both parents define these fields.
+	type Child struct {
+		Mother
+		Father
+	}
+	reg := modelRegistry(t, invalidModelsApp, &Mother{}, &Father{}, &Child{})
+	child := model(t, reg, &Child{})
+	assertMessages(t, modelMessages(reg),
+		checks.Error(
+			"The field 'id' from parent model 'invalid_models_tests.mother' clashes with the field 'id' "+
+				"from parent model 'invalid_models_tests.father'.",
+			checks.Obj(child),
+			checks.ID("models.E005"),
+		),
+		checks.Error(
+			"The field 'clash' from parent model 'invalid_models_tests.mother' clashes with the field 'clash' "+
+				"from parent model 'invalid_models_tests.father'.",
+			checks.Obj(child),
+			checks.ID("models.E005"),
+		),
+	)
+}
+
+// Ported from Django: tests/invalid_models_tests/test_models.py::ShadowingFieldsTests.test_diamond_mti_common_parent
+func TestShadowingDiamondMTICommonParent(t *testing.T) {
+	type GrandParent struct {
+		ID int64
+	}
+	type Parent struct{ GrandParent }
+	type Child struct{ Parent }
+	type MTICommonParentModel struct {
+		Child
+		GrandParent
+	}
+	reg := modelRegistry(t, invalidModelsApp, &GrandParent{}, &Parent{}, &Child{}, &MTICommonParentModel{})
+	assertMessages(t, modelMessages(reg), checks.Error(
+		"The field 'grandparent_ptr' clashes with the field 'grandparent_ptr' from model 'invalid_models_tests.parent'.",
+		checks.Obj(model(t, reg, &MTICommonParentModel{})),
+		checks.ID("models.E006"),
+	))
+}
 
 // Ported from Django: tests/invalid_models_tests/test_models.py::ShadowingFieldsTests.test_field_name_clash_with_child_accessor
 func TestShadowingFieldNameClashWithChildAccessor(t *testing.T) {

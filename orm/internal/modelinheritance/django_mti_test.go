@@ -92,12 +92,51 @@ func TestCustomPKM2M(t *testing.T) {
 
 // Ported from Django: tests/model_inheritance/tests.py::ModelInheritanceTests.test_create_diamond_mti_default_pk
 func TestCreateDiamondMTIDefaultPK(t *testing.T) {
-	t.Skip("FIXME-PORT: a model with two concrete parents is not supported")
+	djangotest.EachDB(t, inheritanceModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		var commonChild *CommonChild
+		// 1 INSERT for each base.
+		djangotest.AssertNumQueries(t, db, 4, func() {
+			commonChild = mustCreate(t, db, &CommonChild{})
+		})
+		// 3 SELECTs for the parents, 1 UPDATE for the child.
+		djangotest.AssertNumQueries(t, db, 4, func() {
+			if err := orm.Query[CommonChild](db).Save(ctx, commonChild); err != nil {
+				t.Fatal(err)
+			}
+		})
+	})
 }
 
 // Ported from Django: tests/model_inheritance/tests.py::ModelInheritanceTests.test_create_diamond_mti_common_parent
 func TestCreateDiamondMTICommonParent(t *testing.T) {
-	t.Skip("FIXME-PORT: a model with two concrete parents is not supported")
+	djangotest.EachDB(t, inheritanceModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		var child *ItalianRestaurantCommonParent
+		djangotest.AssertNumQueries(t, db, 4, func() {
+			child = mustCreate(t, db, &ItalianRestaurantCommonParent{
+				Place: Place{Name: "Ristorante Miron", Address: "1234 W. Ash"},
+			})
+		})
+		// Go: the struct holds Place twice, once in ItalianRestaurant and
+		// once for place_ptr_two. The parent links are the primary keys of
+		// the embedded structs, so the test compares the keys and reads the
+		// parents back.
+		djangotest.AssertEqual(t, child.ItalianRestaurant.Restaurant.Place.ID, child.Place.ID)
+		restaurant, err := orm.Query[Restaurant](db).Get(ctx, "pk", child.ItalianRestaurant.Restaurant.Place.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, restaurant.ID, child.Place.ID)
+		djangotest.AssertEqual(t, child.Name, "Ristorante Miron")
+		djangotest.AssertEqual(t, child.Address, "1234 W. Ash")
+		// Go: the common parent Place has one row.
+		places, err := orm.Query[Place](db).Count(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, places, int64(1))
+	})
 }
 
 // Ported from Django: tests/model_inheritance/tests.py::ModelInheritanceTests.test_update_parent_filtering

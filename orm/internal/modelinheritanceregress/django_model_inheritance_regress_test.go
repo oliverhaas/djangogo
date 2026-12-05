@@ -526,9 +526,23 @@ func TestInheritanceValuesJoins(t *testing.T) {
 	})
 }
 
-// No Go counterpart: tests/model_inheritance_regress/tests.py::ModelInheritanceTest.test_issue_21554
-// uses Senator, a model with two concrete parents, which the ORM does not
-// have.
+// Ported from Django: tests/model_inheritance_regress/tests.py::ModelInheritanceTest.test_issue_21554
+func TestIssue21554(t *testing.T) {
+	djangotest.EachDB(t, regressModels(), func(t *testing.T, db *orm.DB) {
+		senator := mustCreate(t, db, &Senator{Congressman{
+			Person:     Person{Name: "John Doe"},
+			Politician: Politician{Title: "X"},
+			State:      "Y",
+		}})
+		got, err := orm.Query[Senator](db).Get(context.Background(), "pk", senator.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, got.Name, "John Doe")
+		djangotest.AssertEqual(t, got.Title, "X")
+		djangotest.AssertEqual(t, got.State, "Y")
+	})
+}
 
 // Ported from Django: tests/model_inheritance_regress/tests.py::ModelInheritanceTest.test_inheritance_resolve_columns
 func TestInheritanceResolveColumns(t *testing.T) {
@@ -664,7 +678,81 @@ func TestCreateNewInstanceWithPKEqualsNone(t *testing.T) {
 	})
 }
 
-// No Go counterpart: tests/model_inheritance_regress/tests.py::ModelInheritanceTest.test_create_new_instance_with_pk_equals_none_multi_inheritance,
-// tests/model_inheritance_regress/tests.py::ModelInheritanceTest.test_mti_update_parent_through_child and
-// tests/model_inheritance_regress/tests.py::ModelInheritanceTest.test_mti_update_grand_parent_through_child use Congressman and Senator,
-// models with two concrete parents, which the ORM does not have.
+// Ported from Django: tests/model_inheritance_regress/tests.py::ModelInheritanceTest.test_create_new_instance_with_pk_equals_none_multi_inheritance
+func TestCreateNewInstanceWithPKEqualsNoneMultiInheritance(t *testing.T) {
+	djangotest.EachDB(t, regressModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		c1 := mustCreate(t, db, &Congressman{
+			Person:     Person{Name: "John"},
+			Politician: Politician{Title: "senator 1"},
+			State:      "PA",
+		})
+		person, err := orm.Query[Person](db).Get(ctx, "pk", c1.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c2, err := orm.RelatedOne[Congressman](ctx, db, &person, "congressman")
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Create a new congressman by clearing the primary key and the
+		// parent links. Go: the primary key and the link to Person are the
+		// field ID, the link to Politician is PoliticianID.
+		c2.ID = 0
+		c2.PoliticianID = 0
+		c2.Name = "Bill"
+		c2.Title = "senator 2"
+		if err := orm.Query[Congressman](db).Save(ctx, c2); err != nil {
+			t.Fatal(err)
+		}
+		n, err := orm.Query[Congressman](db).Count(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, n, int64(2))
+		person, err = orm.Query[Person](db).Get(ctx, "pk", c1.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, person.Name, "John")
+		politician, err := orm.Query[Politician](db).Get(ctx, "pk", c1.PoliticianID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, politician.Title, "senator 1")
+	})
+}
+
+// Ported from Django: tests/model_inheritance_regress/tests.py::ModelInheritanceTest.test_mti_update_parent_through_child
+func TestMTIUpdateParentThroughChild(t *testing.T) {
+	djangotest.EachDB(t, regressModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		mustCreate(t, db, &Politician{})
+		mustCreate(t, db, &Congressman{})
+		if _, err := orm.Query[Congressman](db).Update(ctx, "title", "senator 1"); err != nil {
+			t.Fatal(err)
+		}
+		got, err := orm.Query[Congressman](db).Get(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, got.Title, "senator 1")
+	})
+}
+
+// Ported from Django: tests/model_inheritance_regress/tests.py::ModelInheritanceTest.test_mti_update_grand_parent_through_child
+func TestMTIUpdateGrandParentThroughChild(t *testing.T) {
+	djangotest.EachDB(t, regressModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		mustCreate(t, db, &Politician{})
+		mustCreate(t, db, &Senator{})
+		if _, err := orm.Query[Senator](db).Update(ctx, "title", "senator 1"); err != nil {
+			t.Fatal(err)
+		}
+		got, err := orm.Query[Senator](db).Get(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, got.Title, "senator 1")
+	})
+}

@@ -182,11 +182,43 @@ type Child struct{ Parent }
 // GrandChild is tests/model_inheritance/models.py::GrandChild.
 type GrandChild struct{ Child }
 
+// ItalianRestaurantCommonParent is
+// tests/model_inheritance/models.py::ItalianRestaurantCommonParent, a child
+// of ItalianRestaurant and of Place, which ItalianRestaurant has as an
+// ancestor. Its link to Place is the explicit link place_ptr_two.
+type ItalianRestaurantCommonParent struct {
+	ItalianRestaurant
+	Place `orm:"parent_link=place_ptr_two"`
+}
+
+// CommonAncestor is tests/model_inheritance/models.py::CommonAncestor.
+type CommonAncestor struct {
+	ID int64 `orm:"pk;type=int;default=1"`
+}
+
+// FirstParent is tests/model_inheritance/models.py::FirstParent.
+type FirstParent struct {
+	CommonAncestor `orm:"parent_link=first_ancestor"`
+}
+
+// SecondParent is tests/model_inheritance/models.py::SecondParent.
+type SecondParent struct {
+	CommonAncestor `orm:"parent_link=second_ancestor"`
+}
+
+// CommonChild is tests/model_inheritance/models.py::CommonChild, a child of
+// FirstParent and SecondParent, which have CommonAncestor as their parent.
+type CommonChild struct {
+	FirstParent
+	SecondParent
+}
+
 // inheritanceModels is the registry of the ported model inheritance tests.
 func inheritanceModels() []any {
 	return []any{djangotest.App("model_inheritance",
 		&Worker{}, &Student{}, &Post{}, &Comment{}, &Link{},
 		&Chef{}, &Place{}, &Restaurant{}, &ItalianRestaurant{}, &Supplier{}, &CustomSupplier{}, &ParkingLot{},
 		&Title{}, &Base{}, &SubBase{},
-		&GrandParent{}, &Parent{}, &Child{}, &GrandChild{})}
+		&GrandParent{}, &Parent{}, &Child{}, &GrandChild{}, &ItalianRestaurantCommonParent{},
+		&CommonAncestor{}, &FirstParent{}, &SecondParent{}, &CommonChild{})}
 }

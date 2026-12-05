@@ -498,10 +498,36 @@ func TestGetFieldDoesNotExist(t *testing.T) {
 // No Go counterpart: tests/model_meta/tests.py::RelationTreeTests.test_first_relation_tree_access_populates_all: private cache
 // No Go counterpart: tests/model_meta/tests.py::RelationTreeTests.test_relations_related_objects: private cache
 
-// No Go counterpart: tests/model_meta/tests.py::AllParentsTests.test_all_parents
-// and tests/model_meta/tests.py::AllParentsTests.test_get_parent_list read Child, which has two concrete parents. The
-// ORM supports one concrete parent per model; Model.Parents is Django's
-// all_parents and get_parent_list for that case.
+// parentNames returns the names of the ancestors of the model named name in
+// reg.
+func parentNames(t *testing.T, reg *orm.Registry, name string) []string {
+	t.Helper()
+	var out []string
+	for _, p := range model(t, reg, name).Parents() {
+		out = append(out, p.Name())
+	}
+	return out
+}
+
+// Ported from Django: tests/model_meta/tests.py::AllParentsTests.test_all_parents
+// Go: Model.Parents is Django's all_parents and get_parent_list.
+func TestAllParents(t *testing.T) {
+	reg := registry(t)
+	djangotest.AssertEqual(t, parentNames(t, reg, "CommonAncestor"), []string(nil))
+	djangotest.AssertEqual(t, parentNames(t, reg, "FirstParent"), []string{"CommonAncestor"})
+	djangotest.AssertEqual(t, parentNames(t, reg, "SecondParent"), []string{"CommonAncestor"})
+	djangotest.AssertEqual(t, parentNames(t, reg, "Child"), []string{"FirstParent", "SecondParent", "CommonAncestor"})
+}
+
+// Ported from Django: tests/model_meta/tests.py::AllParentsTests.test_get_parent_list
+// Go: Model.Parents is both of Django's lists, so the test checks that a
+// copy of the list keeps the order.
+func TestGetParentList(t *testing.T) {
+	reg := registry(t)
+	child := model(t, reg, "Child")
+	djangotest.AssertEqual(t, slices.Clone(child.Parents()), child.Parents())
+	djangotest.AssertEqual(t, len(child.Parents()), 3)
+}
 
 // No Go counterpart: tests/model_meta/tests.py::PropertyNamesTests.test_person
 // checks Python properties and descriptors.

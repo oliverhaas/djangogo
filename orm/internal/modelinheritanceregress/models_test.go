@@ -1,9 +1,6 @@
 // Package modelinheritanceregress_test ports Django's
 // tests/model_inheritance_regress. It lives in its own package because the
 // tests declare models with names that other tests use as well.
-//
-// Django's Politician, Congressman and Senator have two concrete parents.
-// The ORM does not support that, so the models are left out.
 package modelinheritanceregress_test
 
 import (
@@ -213,6 +210,23 @@ type Person struct {
 // Meta orders by name.
 func (Person) Meta() orm.Meta { return orm.Meta{Ordering: []string{"name"}} }
 
+// Politician is tests/model_inheritance_regress/models.py::Politician.
+type Politician struct {
+	PoliticianID int64  `orm:"pk"`
+	Title        string `orm:"max_length=50"`
+}
+
+// Congressman is tests/model_inheritance_regress/models.py::Congressman, a
+// child of Person and Politician.
+type Congressman struct {
+	Person
+	Politician
+	State string `orm:"max_length=2"`
+}
+
+// Senator is tests/model_inheritance_regress/models.py::Senator.
+type Senator struct{ Congressman }
+
 // AbstractEvent is tests/model_inheritance_regress/models.py::AbstractEvent.
 type AbstractEvent struct {
 	Name      string          `orm:"max_length=100"`
@@ -295,6 +309,7 @@ func regressModels() []any {
 		&SelfRefParent{}, &SelfRefChild{}, &Article{}, &ArticleWithAuthor{},
 		&M2MBase{}, &M2MChild{}, &QualityControl{}, &BaseM{}, &DerivedM{},
 		&InternalCertificationAudit{}, &Person{}, &BirthdayParty{},
+		&Politician{}, &Congressman{}, &Senator{},
 		&BachelorParty{}, &MessyBachelorParty{}, &SearchableLocation{},
 		&BusStation{}, &TrainStation{}, &User{}, &Profile{})}
 }

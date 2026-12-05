@@ -119,12 +119,35 @@ type Relating struct {
 	PeopleHidden orm.M2M[Person] `orm:"related_name=+"`
 }
 
+// CommonAncestor is tests/model_meta/models.py::CommonAncestor.
+type CommonAncestor struct {
+	ID int64
+}
+
+// FirstParent is tests/model_meta/models.py::FirstParent.
+type FirstParent struct {
+	CommonAncestor `orm:"parent_link=first_ancestor"`
+}
+
+// SecondParent is tests/model_meta/models.py::SecondParent.
+type SecondParent struct {
+	CommonAncestor `orm:"parent_link=second_ancestor"`
+}
+
+// Child is tests/model_meta/models.py::Child, a child of FirstParent and
+// SecondParent.
+type Child struct {
+	FirstParent
+	SecondParent
+}
+
 // models returns the models of Django's model_meta test app.
 func models() []any {
 	return []any{
 		contenttypes.App{},
 		djangotest.App("model_meta",
 			&Relation{}, &BasePerson{}, &Person{}, &ProxyPerson{},
-			&PersonThroughProxySubclass{}, &Relating{}),
+			&PersonThroughProxySubclass{}, &Relating{},
+			&CommonAncestor{}, &FirstParent{}, &SecondParent{}, &Child{}),
 	}
 }

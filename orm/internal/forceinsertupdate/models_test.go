@@ -1,10 +1,6 @@
 // Package forceinsertupdate_test ports Django's tests/force_insert_update.
 // It lives in its own package because the error messages of the tests name
 // the models, whose names other tests use as well.
-//
-// Django's OtherSubCounter and DiamondSubSubCounter make a diamond of two
-// concrete parents. The ORM does not support that, so the models are left
-// out.
 package forceinsertupdate_test
 
 import (
@@ -37,6 +33,19 @@ type SubCounter struct{ Counter }
 // SubSubCounter is tests/force_insert_update/models.py::SubSubCounter.
 type SubSubCounter struct{ SubCounter }
 
+// OtherSubCounter is tests/force_insert_update/models.py::OtherSubCounter.
+type OtherSubCounter struct {
+	Counter `orm:"parent_link=other_counter_ptr"`
+}
+
+// DiamondSubSubCounter is
+// tests/force_insert_update/models.py::DiamondSubSubCounter, a child of
+// SubCounter and OtherSubCounter, which have Counter as their parent.
+type DiamondSubSubCounter struct {
+	SubCounter
+	OtherSubCounter
+}
+
 // WithCustomPK is tests/force_insert_update/models.py::WithCustomPK.
 type WithCustomPK struct {
 	Name  int64 `orm:"pk;type=int"`
@@ -46,5 +55,6 @@ type WithCustomPK struct {
 // models returns the models of Django's force_insert_update test app.
 func models() []any {
 	return []any{djangotest.App("force_insert_update",
-		&Counter{}, &InheritedCounter{}, &ProxyCounter{}, &SubCounter{}, &SubSubCounter{}, &WithCustomPK{})}
+		&Counter{}, &InheritedCounter{}, &ProxyCounter{}, &SubCounter{}, &SubSubCounter{},
+		&OtherSubCounter{}, &DiamondSubSubCounter{}, &WithCustomPK{})}
 }

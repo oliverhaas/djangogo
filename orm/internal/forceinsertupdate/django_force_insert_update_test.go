@@ -231,5 +231,31 @@ func TestForceInsertWithExistingGrandparent(t *testing.T) {
 	})
 }
 
-// No Go counterpart: tests/force_insert_update/tests.py::ForceInsertInheritanceTests.test_force_insert_diamond_mti
-// saves a model with two concrete parents, which the ORM does not support.
+// Ported from Django: tests/force_insert_update/tests.py::ForceInsertInheritanceTests.test_force_insert_diamond_mti
+func TestForceInsertDiamondMTI(t *testing.T) {
+	djangotest.EachDB(t, models(), func(t *testing.T, db *orm.DB) {
+		// Go: the struct holds Counter twice, and Go promotes neither ID
+		// nor Value. The ORM reads the copy of the first parent.
+		diamond := func(pk int64) *DiamondSubSubCounter {
+			return &DiamondSubSubCounter{SubCounter: SubCounter{Counter{ID: pk, Value: 1}}}
+		}
+		// Force insert all parents.
+		djangotest.AssertNumQueries(t, db, 4, func() {
+			save(t, db, diamond(1), orm.ForceInsert(Counter{}, SubCounter{}, OtherSubCounter{}))
+		})
+		djangotest.AssertNumQueries(t, db, 4, func() { save(t, db, diamond(2), orm.ForceInsert(orm.AllParents)) })
+		// Force insert parents, and don't force insert a common grandparent.
+		djangotest.AssertNumQueries(t, db, 5, func() {
+			save(t, db, diamond(3), orm.ForceInsert(SubCounter{}, OtherSubCounter{}))
+		})
+		grandparent := &Counter{ID: 4, Value: 1}
+		create(t, db, grandparent)
+		djangotest.AssertNumQueries(t, db, 4, func() {
+			save(t, db, diamond(grandparent.ID), orm.ForceInsert(SubCounter{}, OtherSubCounter{}))
+		})
+		// Force insert all parents, grandparent conflicts.
+		grandparent = &Counter{ID: 5, Value: 1}
+		create(t, db, grandparent)
+		assertIntegrityError(t, atomicSave(db, diamond(grandparent.ID), orm.ForceInsert(orm.AllParents)))
+	})
+}
