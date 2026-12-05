@@ -313,9 +313,22 @@ func TestRadioSelectRenderAsSubwidget(t *testing.T) {
 // No Go counterpart: tests/forms_tests/widget_tests/test_radioselect.py::RadioSelectTest.test_choices_constructor_generator:
 // Choices is a slice, which a render does not use up.
 
-// No Go counterpart: tests/forms_tests/widget_tests/test_radioselect.py::RadioSelectTest.test_choices_escaping:
-// a label is plain text, which the widget always escapes. There is no safe
-// string to leave unescaped.
+// Ported from Django: tests/forms_tests/widget_tests/test_radioselect.py::RadioSelectTest.test_choices_escaping
+//
+// Go: Choice.SafeLabel stands for mark_safe().
+func TestRadioSelectChoicesEscaping(t *testing.T) {
+	choices := []forms.Choice{{Value: "bad", Label: "you & me"}, {Value: "good", Label: "you &gt; me", SafeLabel: true}}
+	widgetCheckHTML(t, forms.RadioSelect{Choices: choices}, "escape", nil, nil, `
+        <div>
+          <div>
+            <label><input type="radio" name="escape" value="bad">you & me</label>
+          </div>
+          <div>
+            <label><input type="radio" name="escape" value="good">you &gt; me</label>
+          </div>
+        </div>
+        `)
+}
 
 // No Go counterpart: tests/forms_tests/widget_tests/test_radioselect.py::RadioSelectTest.test_doesnt_localize_input_value:
 // an option value is a string, and there is no localization.

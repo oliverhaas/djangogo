@@ -178,15 +178,19 @@ func (w BoundWidget) TemplateValue() any {
 	for k, v := range w.Attrs {
 		attrs[k] = v
 	}
+	var label any = w.Label
+	if w.SafeLabel {
+		label = SafeHTML(w.Label)
+	}
 	return TemplateWidget{
 		templateSelf:   w,
 		"tag":          lazyHTML(w.Tag),
-		"choice_label": w.Label,
+		"choice_label": label,
 		"id_for_label": w.IDForLabel(),
 		"data": map[string]any{
 			"name":     w.Name,
 			"value":    w.Value,
-			"label":    w.Label,
+			"label":    label,
 			"selected": w.Selected,
 			"index":    strconv.Itoa(w.Index),
 			"attrs":    attrs,

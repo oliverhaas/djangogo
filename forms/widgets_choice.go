@@ -16,6 +16,10 @@ type Choice struct {
 	Value string
 	// Label is the text shown to the user, or the name of a group.
 	Label string
+	// SafeLabel marks Label as HTML that the widgets write without escaping,
+	// a label of Django's mark_safe(). Leave it false for text that users
+	// entered.
+	SafeLabel bool
 	// Group holds the options of an option group, Django's nested choices.
 	// A Select shows them in an <optgroup>, a RadioSelect and a
 	// CheckboxSelectMultiple under the name of the group.
@@ -69,7 +73,16 @@ func choiceValues(value any, multiple bool) []string {
 // group with an empty label, an entry of Django's ChoiceWidget.optgroups.
 type optGroup struct {
 	label   string
+	safe    bool
 	options []BoundWidget
+}
+
+// choiceLabelHTML returns the label of a choice as HTML: escaped, unless safe.
+func choiceLabelHTML(label string, safe bool) string {
+	if safe {
+		return label
+	}
+	return escape(label)
 }
 
 // optionRenderer returns the HTML of an option, with its <label> when
@@ -108,7 +121,7 @@ func optGroups(choices []Choice, value any, multiple bool, createOption func(*Bo
 			groups[i].options = []BoundWidget{option(c, strconv.Itoa(i))}
 			continue
 		}
-		groups[i].label = c.Label
+		groups[i].label, groups[i].safe = c.Label, c.SafeLabel
 		for j, sub := range c.Group {
 			groups[i].options = append(groups[i].options, option(sub, strconv.Itoa(i)+"_"+strconv.Itoa(j)))
 		}
@@ -137,7 +150,7 @@ func renderSelect(name string, choices []Choice, value any, multiple bool, creat
 	b.WriteString(`<select name="` + escape(name) + `"` + RenderAttrs(attrs) + ">")
 	for _, g := range selectGroups(name, choices, value, multiple, createOption) {
 		if g.label != "" {
-			b.WriteString("\n  <optgroup label=\"" + escape(g.label) + "\">")
+			b.WriteString("\n  <optgroup label=\"" + choiceLabelHTML(g.label, g.safe) + "\">")
 		}
 		for _, o := range g.options {
 			b.WriteString("\n  " + o.String())
@@ -315,7 +328,7 @@ func renderInputGroup(inputType, name string, choices []Choice, value any, multi
 	b.WriteString(">")
 	for _, g := range inputGroups(inputType, name, choices, value, multiple, attrs, createOption) {
 		if g.label != "" {
-			b.WriteString("\n  <div><label>" + escape(g.label) + "</label>")
+			b.WriteString("\n  <div><label>" + choiceLabelHTML(g.label, g.safe) + "</label>")
 		}
 		for _, option := range g.options {
 			b.WriteString("<div>\n    " + option.String() + "</div>")

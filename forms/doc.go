@@ -91,6 +91,8 @@
 // choices. A Select renders it as an <optgroup>, a RadioSelect and a
 // CheckboxSelectMultiple as a <div> under the name of the group. Subwidgets
 // returns the options without their groups, as Django's options() does.
+// The widgets escape a label, unless SafeLabel marks it as HTML, Django's
+// mark_safe().
 //
 // # Model forms
 //

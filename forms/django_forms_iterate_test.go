@@ -157,6 +157,25 @@ func TestIterateRadiosAttributes(t *testing.T) {
 			`<input type="radio" name="language" value="J" required id="id_language_1" checked></span></label>J1*;`)
 }
 
+// No Django test exists for a safe label of a radio button in a template,
+// which Django leaves unescaped as the widget does; a label and the name of
+// a group without SafeLabel are escaped.
+func TestIterateRadiosSafeLabel(t *testing.T) {
+	f := forms.New(forms.F("escape", forms.NewChoiceField(forms.ChoiceList([]forms.Choice{
+		{Value: "bad", Label: "you & me"},
+		{Value: "good", Label: "you &gt; me", SafeLabel: true},
+		{Label: "<b>Group</b>", SafeLabel: true, Group: []forms.Choice{{Value: "in", Label: "<i>in</i>"}}},
+	}), forms.UseWidget(forms.RadioSelect{}))))
+	src := "{% for radio in form.escape %}{{ radio.choice_label }}|{{ radio.data.label }};{% endfor %}"
+	equal(t, renderTemplate(t, src, map[string]any{"form": f}),
+		"you &amp; me|you &amp; me;you &gt; me|you &gt; me;&lt;i&gt;in&lt;/i&gt;|&lt;i&gt;in&lt;/i&gt;;")
+	assertHTMLEqual(t, f.Field("escape").String(), `<div id="id_escape">
+		<div><label for="id_escape_0"><input type="radio" name="escape" value="bad" required id="id_escape_0"> you &amp; me</label></div>
+		<div><label for="id_escape_1"><input type="radio" name="escape" value="good" required id="id_escape_1"> you &gt; me</label></div>
+		<div><label><b>Group</b></label><div><label for="id_escape_2_0"><input type="radio" name="escape" value="in" required id="id_escape_2_0"> &lt;i&gt;in&lt;/i&gt;</label></div></div>
+		</div>`)
+}
+
 // formSnippet is Django's forms_tests/form_snippet.html.
 const formSnippet = `{% for field in form %}
   <div class="fieldWrapper">

@@ -16,6 +16,8 @@ type BoundWidget struct {
 	Value any
 	// Label is the label of the option, "" for a widget without options.
 	Label string
+	// SafeLabel marks Label as HTML, as Choice.SafeLabel does.
+	SafeLabel bool
 	// Selected reports whether the option is selected or checked.
 	Selected bool
 	// Index is the position of the option among the options, from 0,
@@ -86,7 +88,7 @@ func (bf *BoundField) Subwidgets() []BoundWidget {
 // selectOption returns one <option> of a <select> with its attributes,
 // Django's select_option.html.
 func selectOption(o BoundWidget, _ bool) string {
-	return `<option value="` + escape(pyString(o.Value)) + `"` + RenderAttrs(o.Attrs) + ">" + escape(o.Label) + "</option>"
+	return `<option value="` + escape(pyString(o.Value)) + `"` + RenderAttrs(o.Attrs) + ">" + choiceLabelHTML(o.Label, o.SafeLabel) + "</option>"
 }
 
 // selectGroups returns the options of a <select> in their groups. An option
@@ -98,7 +100,7 @@ func selectGroups(name string, choices []Choice, value any, multiple bool, creat
 		if selected {
 			attrs["selected"] = true
 		}
-		return BoundWidget{Name: name, Value: c.Value, Label: c.Label, Selected: selected, Attrs: attrs}
+		return BoundWidget{Name: name, Value: c.Value, Label: c.Label, SafeLabel: c.SafeLabel, Selected: selected, Attrs: attrs}
 	}, selectOption)
 }
 
@@ -118,7 +120,7 @@ func inputOption(inputType string, o BoundWidget, wrapLabel bool) string {
 	b.WriteString(`<input type="` + inputType + `" name="` + escape(o.Name) + `" value="` + escape(pyString(o.Value)) + `"`)
 	b.WriteString(RenderAttrs(o.Attrs) + ">")
 	if wrapLabel {
-		b.WriteString(" " + escape(o.Label) + "</label>")
+		b.WriteString(" " + choiceLabelHTML(o.Label, o.SafeLabel) + "</label>")
 	}
 	return b.String()
 }
@@ -137,6 +139,6 @@ func inputGroups(inputType, name string, choices []Choice, value any, multiple b
 		if selected {
 			option["checked"] = true
 		}
-		return BoundWidget{Name: name, Value: c.Value, Label: c.Label, Selected: selected, Attrs: option}
+		return BoundWidget{Name: name, Value: c.Value, Label: c.Label, SafeLabel: c.SafeLabel, Selected: selected, Attrs: option}
 	}, func(o BoundWidget, wrapLabel bool) string { return inputOption(inputType, o, wrapLabel) })
 }

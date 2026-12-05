@@ -2778,6 +2778,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   change of a many-to-many relation wrote to. `orm.Using(ctx)` returns the
   alias in these handlers, Django's `using` argument, and
   `M2MChangedEvent.Using` holds it too.
+- A choice label could not hold HTML: `Select`, `RadioSelect` and
+  `CheckboxSelectMultiple` escaped every label. `forms.Choice.SafeLabel`
+  marks a label as HTML that the widgets and the `choice_label` of a
+  template write without escaping, Django's `mark_safe()` label.
 
 ### Changed
 
