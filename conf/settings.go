@@ -434,6 +434,23 @@ type Database struct {
 	// Empty selects Django's default: "test_" and the database name on
 	// PostgreSQL, a database in memory on SQLite.
 	TestName string
+	// MaxOpenConns limits the open connections of the pool, the max_size of
+	// Django's OPTIONS["pool"]. A request that finds every connection busy
+	// waits for one. Zero keeps the default: no limit, or one connection for
+	// a SQLite database in memory. A negative number means no limit.
+	MaxOpenConns int
+	// MaxIdleConns is the number of idle connections the pool keeps open for
+	// the next requests. Zero keeps the default of database/sql, two; a
+	// negative number keeps none, so every request opens a connection, as
+	// Django's default CONN_MAX_AGE of 0 does.
+	MaxIdleConns int
+	// ConnMaxLifetime closes a connection that has been open this long, the
+	// max_lifetime of Django's pool and the CONN_MAX_AGE of a persistent
+	// connection. Zero means no limit.
+	ConnMaxLifetime time.Duration
+	// ConnMaxIdleTime closes a connection that has been idle this long, the
+	// max_idle of Django's pool. Zero means no limit.
+	ConnMaxIdleTime time.Duration
 }
 
 // Templates configures the template engine (an entry of Django's TEMPLATES).

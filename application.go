@@ -3,6 +3,7 @@ package djangogo
 import (
 	"cmp"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -371,7 +372,26 @@ func openDatabase(alias string, db conf.Database, reg *orm.Registry, router *orm
 	if err != nil {
 		return nil, fmt.Errorf("djangogo: open %s database %q: %w", driver, alias, err)
 	}
+	configurePool(sqlDB, db)
 	return orm.NewDB(sqlDB, dialect, reg, orm.WithAlias(alias), orm.WithRouter(router)), nil
+}
+
+// configurePool applies the pool settings of db to sqlDB. A zero setting
+// keeps the value that database/sql or the driver chose, such as the single
+// connection of a SQLite database in memory.
+func configurePool(sqlDB *sql.DB, db conf.Database) {
+	if db.MaxOpenConns != 0 {
+		sqlDB.SetMaxOpenConns(db.MaxOpenConns)
+	}
+	if db.MaxIdleConns != 0 {
+		sqlDB.SetMaxIdleConns(db.MaxIdleConns)
+	}
+	if db.ConnMaxLifetime != 0 {
+		sqlDB.SetConnMaxLifetime(db.ConnMaxLifetime)
+	}
+	if db.ConnMaxIdleTime != 0 {
+		sqlDB.SetConnMaxIdleTime(db.ConnMaxIdleTime)
+	}
 }
 
 // start runs the wire and ready passes of the apps and builds what depends

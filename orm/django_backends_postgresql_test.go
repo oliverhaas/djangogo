@@ -20,8 +20,8 @@ import (
 // No Go counterpart: tests/backends/postgresql/tests.py::Tests.test_service_name_default_db: the driver reads a service of the DSN itself.
 // No Go counterpart: tests/backends/postgresql/tests.py::Tests.test_connect_and_rollback: Go sets no session time zone; the ORM converts time zones itself.
 // No Go counterpart: tests/backends/postgresql/tests.py::Tests.test_connect_non_autocommit: database/sql has no AUTOCOMMIT setting; outside of Atomic every statement commits.
-// No Go counterpart: tests/backends/postgresql/tests.py::Tests.test_connect_pool: database/sql pools the connections; there is no psycopg_pool to configure.
-// No Go counterpart: tests/backends/postgresql/tests.py::Tests.test_connect_pool_set_to_true: database/sql pools the connections; there is no psycopg_pool to configure.
+// Go: tests/backends/postgresql/tests.py::Tests.test_connect_pool is TestConnectPool in django_backends_pool_test.go, with the pool settings of conf.Database.
+// No Go counterpart: tests/backends/postgresql/tests.py::Tests.test_connect_pool_set_to_true: database/sql always pools the connections; conf.Database holds its limits, so there is no pool switch.
 // No Go counterpart: tests/backends/postgresql/tests.py::Tests.test_connect_pool_with_timezone: database/sql pools the connections, and Go sets no session time zone.
 // No Go counterpart: tests/backends/postgresql/tests.py::Tests.test_pooling_health_checks: database/sql checks the connections of its pool.
 // No Go counterpart: tests/backends/postgresql/tests.py::Tests.test_cannot_open_new_connection_in_atomic_block: Atomic holds one connection of the pool for its whole block.

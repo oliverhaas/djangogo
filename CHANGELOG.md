@@ -2594,6 +2594,13 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   admin inline edits them. Such an inline needs the permissions of the
   target model, as in Django. `djangotest.Through` adds the binding to a
   test registry.
+- Under concurrent requests, a PostgreSQL project kept only two idle
+  connections and opened a new one for most requests. `conf.Database` now
+  sets the connection pool: `MaxOpenConns` (Django's pool `max_size`),
+  `MaxIdleConns`, `ConnMaxLifetime` (`max_lifetime` and `CONN_MAX_AGE`) and
+  `ConnMaxIdleTime` (`max_idle`). Set `MaxIdleConns` to the number of
+  connections the server keeps busy. Settings left at zero keep the
+  defaults of `database/sql`.
 
 ### Changed
 
