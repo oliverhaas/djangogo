@@ -132,8 +132,10 @@ func TestSummarize(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := checks.Summarize(tt.messages, tt.silenced, tt.failLevel, tt.displayNumErrors)
-			djangotest.AssertEqual(t, got, tt.want)
+			got := checks.Summarize(tt.messages, tt.silenced, tt.failLevel, tt.displayNumErrors, nil)
+			djangotest.AssertEqual(t, got.Text, tt.want.Text)
+			djangotest.AssertEqual(t, got.Failed, tt.want.Failed)
+			djangotest.AssertEqual(t, got.Issues, tt.want.Issues)
 		})
 	}
 }
@@ -141,7 +143,7 @@ func TestSummarize(t *testing.T) {
 // TestSummarizeKeepsMessageWithoutID shows a message without an id whatever
 // the silenced list holds: there is no id to silence it by.
 func TestSummarizeKeepsMessageWithoutID(t *testing.T) {
-	report := checks.Summarize([]checks.Message{reportDebug}, []string{""}, checks.LevelError, false)
+	report := checks.Summarize([]checks.Message{reportDebug}, []string{""}, checks.LevelError, false, nil)
 
 	djangotest.AssertEqual(t, report.Issues, 1)
 }
@@ -149,11 +151,39 @@ func TestSummarizeKeepsMessageWithoutID(t *testing.T) {
 // TestSystemCheckErrorText prints the report of a failed run as Django's check
 // command does, once the caller has put the name of the error in front.
 func TestSystemCheckErrorText(t *testing.T) {
-	report := checks.Summarize([]checks.Message{reportError}, nil, checks.LevelError, true)
+	report := checks.Summarize([]checks.Message{reportError}, nil, checks.LevelError, true, nil)
 	var err error = &checks.SystemCheckError{Report: report}
 
 	djangotest.AssertEqual(t, "SystemCheckError: "+err.Error()+"\n",
 		"SystemCheckError: System check identified some issues:\n"+
 			"\nERRORS:\nobj: (app.E001) An error\n\tHINT: Fix it\n"+
 			"\nSystem check identified 1 issue (0 silenced).\n")
+}
+
+// tagStyle marks the text it styles, so that a test sees which style a line
+// got.
+type tagStyle struct{}
+
+func (tagStyle) Error(text string) string   { return "<E>" + text + "</E>" }
+func (tagStyle) Warning(text string) string { return "<W>" + text + "</W>" }
+
+// No Django test exists: Summarize styles each message as Django's
+// BaseCommand.check does, a message at ERROR or above with the Error style
+// and any other with the Warning style, whatever the fail level, and
+// SystemCheckError.Formatted styles "SystemCheckError: " and the header line
+// with the Error style.
+func TestSummarizeStyle(t *testing.T) {
+	report := checks.Summarize([]checks.Message{reportWarning, reportError, reportCritical, reportInfo},
+		nil, checks.LevelWarning, true, tagStyle{})
+
+	const body = "\nCRITICALS:\n<E>?: (app.C001) A critical</E>\n" +
+		"\nERRORS:\n<E>obj: (app.E001) An error\n\tHINT: Fix it</E>\n" +
+		"\nWARNINGS:\n<W>?: (app.W001) A warning\n\tHINT: A hint</W>\n" +
+		"\nINFOS:\n<W>?: (app.I001) An info</W>\n" +
+		"\nSystem check identified 4 issues (0 silenced).\n"
+	djangotest.AssertEqual(t, report.Text, "System check identified some issues:\n"+body)
+	djangotest.AssertEqual(t, report.Failed, true)
+	err := &checks.SystemCheckError{Report: report}
+	djangotest.AssertEqual(t, err.Formatted(),
+		"<E>SystemCheckError: System check identified some issues:\n</E>"+body)
 }

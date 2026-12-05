@@ -2616,9 +2616,19 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   options that need these features. `orm.Feature` names the features by
   their names in Django, `Features.Supports` answers for a database, and
   `Model.CanMigrate` is Django's `Options.can_migrate`.
+- The system check report has colors in a terminal and with
+  `--force-color`, as in Django: errors in red, warnings in yellow, and the
+  `SystemCheckError:` line in red. This holds for `check`, for `runserver`
+  and for the checks that run before any other command.
 
 ### Changed
 
+- **BREAKING**: the `manage.Registry.SystemChecks` hook takes the color style
+  of the run as a second argument, `func(c manage.Command, style
+  manage.Style) error`, and `checks.Summarize` takes a `checks.Styler` as its
+  last argument, so that the system check report has colors. Add the
+  argument to a hook that you set yourself, and pass `nil` to `Summarize`
+  for a report without colors. `manage.Style` is a `checks.Styler`.
 - `djangotest.AssertQuerySetEqual` fails when it compares a queryset without
   an order (no `OrderBy`, no default ordering) in order with more than one
   value, as Django's `assertQuerySetEqual` does: the database does not fix

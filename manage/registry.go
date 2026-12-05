@@ -40,8 +40,10 @@ type Registry struct {
 	// SystemChecks, when set, runs before a command that requires the system
 	// checks: every command except those that implement CheckSkipper (returning
 	// true), those named with ExemptFromChecks, and a run with --skip-checks.
-	// A non-nil error stops the command.
-	SystemChecks func(c Command) error
+	// A non-nil error stops the command. It gets the command named on the
+	// command line and the color style of the run, which Django's
+	// BaseCommand.check uses for the report.
+	SystemChecks func(c Command, style Style) error
 	// MigrationChecks, when set, runs after the system checks before a
 	// command that implements MigrationChecker and returns true (Django's
 	// check_migrations), also with --skip-checks. It gets the command named
@@ -254,7 +256,7 @@ func (r *Registry) runCommand(e entry, args []string) error {
 		}
 	}
 	if r.requiresChecks(e) && !p.skipChecks && r.SystemChecks != nil {
-		if err := r.SystemChecks(e.cmd); err != nil {
+		if err := r.SystemChecks(e.cmd, style); err != nil {
 			return err
 		}
 	}

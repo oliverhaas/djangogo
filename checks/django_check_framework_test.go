@@ -337,7 +337,7 @@ func TestTagsDeploymentCheckIncluded(t *testing.T) {
 
 	djangotest.AssertEqual(t, registry.TagExists("deploymenttag", true), true)
 	msgs := registry.Run(&checks.Context{}, checks.RunOptions{Tags: []string{"deploymenttag"}, Deploy: true})
-	report := checks.Summarize(msgs, nil, checks.LevelError, true)
+	report := checks.Summarize(msgs, nil, checks.LevelError, true, nil)
 
 	if !strings.Contains(report.Text, "Deployment Check") {
 		t.Errorf("report %q does not contain the deployment check message", report.Text)
@@ -357,8 +357,8 @@ func TestFailLevel(t *testing.T) {
 
 	msgs := registry.Run(&checks.Context{}, checks.RunOptions{})
 
-	djangotest.AssertEqual(t, checks.Summarize(msgs, nil, level, true).Failed, true)
-	djangotest.AssertEqual(t, checks.Summarize(msgs, nil, checks.LevelError, true).Failed, false)
+	djangotest.AssertEqual(t, checks.Summarize(msgs, nil, level, true, nil).Failed, true)
+	djangotest.AssertEqual(t, checks.Summarize(msgs, nil, checks.LevelError, true, nil).Failed, false)
 }
 
 // TestDatabaseSystemChecks runs a check tagged database only for a run that
@@ -389,7 +389,7 @@ func TestSilencedError(t *testing.T) {
 	})
 
 	msgs := registry.Run(&checks.Context{}, checks.RunOptions{})
-	report := checks.Summarize(msgs, []string{"myerrorcheck.E001"}, checks.LevelError, true)
+	report := checks.Summarize(msgs, []string{"myerrorcheck.E001"}, checks.LevelError, true, nil)
 
 	djangotest.AssertEqual(t, report.Text, "System check identified no issues (1 silenced).\n")
 	djangotest.AssertEqual(t, report.Issues, 0)
@@ -406,7 +406,7 @@ func TestSilencedWarning(t *testing.T) {
 	})
 
 	msgs := registry.Run(&checks.Context{}, checks.RunOptions{})
-	report := checks.Summarize(msgs, []string{"mywarningcheck.E001"}, checks.LevelError, true)
+	report := checks.Summarize(msgs, []string{"mywarningcheck.E001"}, checks.LevelError, true, nil)
 
 	djangotest.AssertEqual(t, report.Text, "System check identified no issues (1 silenced).\n")
 	djangotest.AssertEqual(t, report.Issues, 0)

@@ -106,7 +106,7 @@ func (c *suppressBaseOptionsCommand) Run([]string) error {
 func suppressRegistry(t *testing.T) *manage.Registry {
 	t.Helper()
 	r := newRegistry()
-	r.SystemChecks = func(manage.Command) error { return nil }
+	r.SystemChecks = func(manage.Command, manage.Style) error { return nil }
 	mustRegister(t, r, &suppressBaseOptionsCommand{})
 	return r
 }

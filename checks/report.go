@@ -15,7 +15,8 @@ type Report struct {
 	// number of issues, or only that line when there is no issue to show. It
 	// ends with a line end, except that it is empty when there is nothing to
 	// print. Django writes it to stderr when Issues is not zero and to stdout
-	// otherwise.
+	// otherwise. The message lines carry the colors of the style given to
+	// Summarize.
 	Text string
 	// Failed reports that a message at or above the fail level is not
 	// silenced: the command must stop with a SystemCheckError.
@@ -23,6 +24,10 @@ type Report struct {
 	// Issues is the number of messages shown, which leaves out the silenced
 	// ones.
 	Issues int
+	// errorText is the text of SystemCheckError.Formatted: Text with
+	// "SystemCheckError: " before it, the prefix and the header line in the
+	// Error color of the style, as Django writes the message.
+	errorText string
 }
 
 // levelGroups lists the groups of a report in the order of their output, each
@@ -51,6 +56,14 @@ func groupIndex(level Level) int {
 	return len(levelGroups)
 }
 
+// Styler colors the text of a report, as the style of a management command
+// does (manage.Style, Django's self.style): Error for the serious messages
+// and the header of a SystemCheckError, Warning for the other messages.
+type Styler interface {
+	Error(text string) string
+	Warning(text string) string
+}
+
 // Summarize formats the messages of a run as Django's BaseCommand.check does.
 // It leaves out the messages whose id is in silenced (the value of
 // SILENCED_SYSTEM_CHECKS), groups the others by level, sorts the lines of each
@@ -61,7 +74,11 @@ func groupIndex(level Level) int {
 // silenced)." in its three forms, as Django's display_num_errors does. The
 // check command sets it; a command that only runs the checks before its own
 // work does not, so it prints nothing when there is no issue.
-func Summarize(messages []Message, silenced []string, failLevel Level, displayNumErrors bool) Report {
+//
+// style, when not nil, colors each message line: with Error for a message at
+// LevelError or above, with Warning for the others. It also colors the
+// "SystemCheckError: " line of a failed run (SystemCheckError.Formatted).
+func Summarize(messages []Message, silenced []string, failLevel Level, displayNumErrors bool, style Styler) Report {
 	var report Report
 	groups := make([][]string, len(levelGroups)+1)
 	for _, m := range messages {
@@ -72,14 +89,23 @@ func Summarize(messages []Message, silenced []string, failLevel Level, displayNu
 		if m.IsSerious(failLevel) {
 			report.Failed = true
 		}
+		line := m.String()
+		switch {
+		case style == nil:
+		case m.IsSerious(LevelError):
+			line = style.Error(line)
+		default:
+			line = style.Warning(line)
+		}
 		i := groupIndex(m.Level)
-		groups[i] = append(groups[i], m.String())
+		groups[i] = append(groups[i], line)
 	}
 
-	var b strings.Builder
+	var header string
 	if report.Issues > 0 {
-		b.WriteString("System check identified some issues:\n")
+		header = "System check identified some issues:\n"
 	}
+	var rest strings.Builder
 	for i, lines := range groups {
 		if len(lines) == 0 {
 			continue
@@ -89,15 +115,20 @@ func Summarize(messages []Message, silenced []string, failLevel Level, displayNu
 			name = levelGroups[i].name
 		}
 		slices.Sort(lines)
-		b.WriteString("\n" + name + ":\n" + strings.Join(lines, "\n") + "\n")
+		rest.WriteString("\n" + name + ":\n" + strings.Join(lines, "\n") + "\n")
 	}
 	if displayNumErrors {
 		if report.Issues > 0 {
-			b.WriteString("\n")
+			rest.WriteString("\n")
 		}
-		fmt.Fprintf(&b, "System check identified %s (%d silenced).\n", issueCount(report.Issues), len(messages)-report.Issues)
+		fmt.Fprintf(&rest, "System check identified %s (%d silenced).\n", issueCount(report.Issues), len(messages)-report.Issues)
 	}
-	report.Text = b.String()
+	report.Text = header + rest.String()
+	errorHeader := "SystemCheckError: " + header
+	if style != nil {
+		errorHeader = style.Error(errorHeader)
+	}
+	report.errorText = errorHeader + rest.String()
 	return report
 }
 
@@ -130,5 +161,8 @@ func (e *SystemCheckError) Error() string {
 // run_from_argv writes a SystemCheckError: "SystemCheckError: " and the
 // report. manage.Registry.Run prints it this way.
 func (e *SystemCheckError) Formatted() string {
+	if e.Report.errorText != "" {
+		return e.Report.errorText
+	}
 	return "SystemCheckError: " + e.Report.Text
 }

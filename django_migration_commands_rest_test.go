@@ -4,6 +4,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/oliverhaas/djangogo/checks"
 	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/migrations"
 	"github.com/oliverhaas/djangogo/orm"
@@ -96,7 +97,24 @@ func TestSqlmigrateTransactionKeywordsNotColorized(t *testing.T) {
 	})
 }
 
-// No Go counterpart: tests/migrations/test_commands.py::MigrateTests.test_sqlmigrate_system_checks_colorized: the system check report has no colors.
+// Go: --force-color stands for the patched supports_color, and a check of
+// the test gives the error that contrib.auth without contenttypes gives in
+// Django.
+//
+// Ported from Django: tests/migrations/test_commands.py::MigrateTests.test_sqlmigrate_system_checks_colorized
+func TestSqlmigrateSystemChecksColorized(t *testing.T) {
+	c := newCommand(t, nil, nil, djangotest.App("migrations"))
+	c.app.Checks.Register(func(*checks.Context) []checks.Message {
+		return []checks.Message{checks.Error("my error", checks.ID("test.E001"))}
+	})
+	_, err := c.fail("sqlmigrate", "migrations", "0001", "--force-color")
+	var checkErr *checks.SystemCheckError
+	if !errors.As(err, &checkErr) {
+		t.Fatalf("error = %v (%T), want a SystemCheckError", err, err)
+	}
+	assertIn(t, checkErr.Error(), "\x1b")
+	assertIn(t, checkErr.Formatted(), "\x1b")
+}
 
 // noChangesDetector finds no changes, Django's CustomAutodetector of
 // CustomMigrationCommandTests.

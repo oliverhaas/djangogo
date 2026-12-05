@@ -413,7 +413,7 @@ type checkCounter struct {
 }
 
 // hook is the function to assign to Registry.SystemChecks.
-func (c *checkCounter) hook(cmd manage.Command) error {
+func (c *checkCounter) hook(cmd manage.Command, _ manage.Style) error {
 	c.calls = append(c.calls, cmd)
 	return c.err
 }

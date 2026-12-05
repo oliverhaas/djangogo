@@ -35,7 +35,7 @@
 // and the decision whether the run failed.
 //
 //	msgs := checks.Default.Run(ctx, checks.RunOptions{Deploy: deploy})
-//	report := checks.Summarize(msgs, settings.SilencedSystemChecks, checks.LevelError, true)
+//	report := checks.Summarize(msgs, settings.SilencedSystemChecks, checks.LevelError, true, nil)
 //	if report.Failed {
 //		return &checks.SystemCheckError{Report: report}
 //	}

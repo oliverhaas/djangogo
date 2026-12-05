@@ -158,7 +158,7 @@ func (c *runserverCommand) Run(args []string) error {
 
 	if !c.skipChecks {
 		_, _ = fmt.Fprint(a.out(), "Performing system checks...\n\n")
-		if err := a.runChecks(checkOptions{displayNumErrors: true}); err != nil {
+		if err := a.runChecks(checkOptions{displayNumErrors: true, style: c.style}); err != nil {
 			return err
 		}
 	}

@@ -45,8 +45,8 @@ type checkTagger interface{ CheckTags() []string }
 // systemChecks is the hook of manage.Registry.SystemChecks: the check
 // Django's BaseCommand.execute runs before handle. Errors stop the command
 // with a *checks.SystemCheckError; warnings are printed and the command runs.
-func (a *Application) systemChecks(c manage.Command) error {
-	var o checkOptions
+func (a *Application) systemChecks(c manage.Command, style manage.Style) error {
+	o := checkOptions{style: style}
 	if t, ok := c.(checkTagger); ok {
 		o.tags = t.CheckTags()
 	}
@@ -80,6 +80,9 @@ type checkOptions struct {
 	failLevel checks.Level
 	// displayNumErrors adds the "System check identified ..." line.
 	displayNumErrors bool
+	// style colors the messages and the header of a SystemCheckError, the
+	// style of the command that runs the checks (Django's self.style).
+	style manage.Style
 }
 
 // runChecks runs the system checks and reports them as Django's
@@ -95,7 +98,7 @@ func (a *Application) runChecks(o checkOptions) error {
 	if failLevel == 0 {
 		failLevel = checks.LevelError
 	}
-	report := checks.Summarize(messages, a.Settings.SilencedSystemChecks, failLevel, o.displayNumErrors)
+	report := checks.Summarize(messages, a.Settings.SilencedSystemChecks, failLevel, o.displayNumErrors, o.style)
 	switch {
 	case report.Failed:
 		return &checks.SystemCheckError{Report: report}
@@ -116,6 +119,7 @@ type checkCommand struct {
 	listTags  bool
 	deploy    bool
 	failLevel checks.Level
+	style     manage.Style
 }
 
 // Name returns the command name.
@@ -128,6 +132,9 @@ func (*checkCommand) Help() string {
 
 // Usage names the positional arguments.
 func (*checkCommand) Usage() string { return "[app_label ...]" }
+
+// SetStyle takes the style of the command output, which colors the report.
+func (c *checkCommand) SetStyle(s manage.Style) { c.style = s }
 
 // SkipSystemChecks reports that check runs no checks before it runs, since
 // running them is its job (requires_system_checks = []).
@@ -175,6 +182,7 @@ func (c *checkCommand) Run(labels []string) error {
 		deploy:           c.deploy,
 		failLevel:        c.failLevel,
 		displayNumErrors: true,
+		style:            c.style,
 	})
 }
 

@@ -110,7 +110,7 @@ func TestHelpShortAltert(t *testing.T) {
 // Ported from Django: tests/admin_scripts/tests.py::CommandTypes.test_specific_help
 func TestSpecificHelp(t *testing.T) {
 	r := newRegistry()
-	r.SystemChecks = func(manage.Command) error { return nil }
+	r.SystemChecks = func(manage.Command, manage.Style) error { return nil }
 	mustRegister(t, r, &checkCommand{})
 
 	got := run(r, "check", "--help")

@@ -88,7 +88,7 @@ func TestMainHelpCommandsOnly(t *testing.T) {
 // options last.
 func TestCommandHelpFormat(t *testing.T) {
 	r := newRegistry()
-	r.SystemChecks = func(manage.Command) error { return nil }
+	r.SystemChecks = func(manage.Command, manage.Style) error { return nil }
 	mustRegister(t, r, &checkCommand{})
 	const want = `usage: manage.py check [options] [app_label ...]
 
@@ -320,7 +320,7 @@ options:
 	assertEqual(t, run(r, "help", "runserver").out, want)
 
 	// With system checks, a command that requires them has the common option.
-	r.SystemChecks = func(manage.Command) error { return nil }
+	r.SystemChecks = func(manage.Command, manage.Style) error { return nil }
 	mustRegister(t, r, &rawCommand{name: "legacy"})
 	assertEqual(t, run(r, "runserver", "--help").out, want)
 	assertEqual(t, run(r, "legacy", "--help").out, `usage: manage.py legacy [options]
