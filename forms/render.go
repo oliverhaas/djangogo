@@ -3,8 +3,9 @@ package forms
 import "strings"
 
 // The layouts below produce the HTML of Django's form templates
-// (django/forms/templates/django/forms/{div,p,table,ul,field}.html). Line
-// breaks and indentation between tags differ; they carry no meaning in HTML.
+// (django/forms/templates/django/forms/{div,p,table,ul,field}.html); a
+// TemplateRenderer renders those templates with them. Line breaks and
+// indentation between tags differ; they carry no meaning in HTML.
 
 // renderParts splits the form into what a layout needs: the errors shown on
 // top (the form-level ones and those of hidden fields), the visible fields and
@@ -13,6 +14,7 @@ func (f *Form) renderParts() (top ErrorList, visible, hidden []*BoundField) {
 	nonField := f.NonFieldErrors()
 	top = *newErrorList("nonfield", "")
 	top.renderer = f.ErrorRenderer
+	top.owner = f
 	top.data = append(top.data, nonField.data...)
 	for _, bf := range f.Fields() {
 		if !bf.IsHidden() {
@@ -85,9 +87,38 @@ func joinLines(parts ...string) string {
 	return strings.Join(kept, "\n")
 }
 
-// AsFieldGroup renders the label, help text, errors and widget of the field,
-// Django's as_field_group. A grouped widget is wrapped in a <fieldset>.
-func (bf *BoundField) AsFieldGroup() string {
+// AsFieldGroup renders the label, help text, errors and widget of the field
+// with the TemplateName option of the field, or the FieldTemplateName of the
+// renderer of the form, Django's as_field_group. The default layout wraps a
+// grouped widget in a <fieldset>.
+func (bf *BoundField) AsFieldGroup() string { return bf.RenderTemplate("") }
+
+// RenderTemplate renders the field with the named template, or as
+// AsFieldGroup without a name, Django's render(template_name) of a bound
+// field. The template gets the field as "field". A failure leaves the output
+// empty and is reported by Err of the form.
+func (bf *BoundField) RenderTemplate(name string) string {
+	if name == "" {
+		name = orTemplate(bf.field.Base().TemplateName, rendererNames(bf.form.renderer()).FieldTemplateName)
+	}
+	out, err := render(bf.form.renderer(), name, bf, func() map[string]any { return map[string]any{"field": bf} })
+	if err != nil {
+		bf.form.fail(err)
+		return ""
+	}
+	return out
+}
+
+// builtIn renders FieldTemplate.
+func (bf *BoundField) builtIn(name string) (string, bool) {
+	if name != FieldTemplate {
+		return "", false
+	}
+	return bf.fieldGroup(), true
+}
+
+// fieldGroup is the layout of FieldTemplate.
+func (bf *BoundField) fieldGroup() string {
 	if !bf.UseFieldset() {
 		return joinLines(labelHTML(bf), helpHTML(bf, "div"), bf.Errors().String(), bf.String())
 	}
@@ -103,9 +134,12 @@ func (bf *BoundField) AsFieldGroup() string {
 	return joinLines(open, legend, helpHTML(bf, "div"), bf.Errors().String(), bf.String()+"</fieldset>")
 }
 
-// AsDiv renders the form as a sequence of <div> elements, one per field. It
-// is the default layout.
-func (f *Form) AsDiv() string {
+// AsDiv renders the form as a sequence of <div> elements, one per field, or
+// the template TemplateNameDiv. It is the default layout.
+func (f *Form) AsDiv() string { return f.renderNamed(orTemplate(f.TemplateNameDiv, FormTemplateDiv)) }
+
+// asDiv is the layout of FormTemplateDiv.
+func (f *Form) asDiv() string {
 	top, visible, hidden := f.renderParts()
 	parts := []string{top.String()}
 	if top.Len() > 0 && len(visible) == 0 {
@@ -124,8 +158,12 @@ func (f *Form) AsDiv() string {
 	return joinLines(parts...)
 }
 
-// AsP renders the form as a sequence of <p> elements, one per field.
-func (f *Form) AsP() string {
+// AsP renders the form as a sequence of <p> elements, one per field, or the
+// template TemplateNameP.
+func (f *Form) AsP() string { return f.renderNamed(orTemplate(f.TemplateNameP, FormTemplateP)) }
+
+// asP is the layout of FormTemplateP.
+func (f *Form) asP() string {
 	top, visible, hidden := f.renderParts()
 	parts := []string{top.String()}
 	if top.Len() > 0 && len(visible) == 0 {
@@ -146,8 +184,13 @@ func (f *Form) AsP() string {
 }
 
 // AsTable renders the form as table rows, one per field, without the
-// surrounding <table> tag.
+// surrounding <table> tag, or the template TemplateNameTable.
 func (f *Form) AsTable() string {
+	return f.renderNamed(orTemplate(f.TemplateNameTable, FormTemplateTable))
+}
+
+// asTable is the layout of FormTemplateTable.
+func (f *Form) asTable() string {
 	top, visible, hidden := f.renderParts()
 	var parts []string
 	if top.Len() > 0 {
@@ -176,8 +219,11 @@ func (f *Form) AsTable() string {
 }
 
 // AsUL renders the form as list items, one per field, without the surrounding
-// <ul> tag.
-func (f *Form) AsUL() string {
+// <ul> tag, or the template TemplateNameUL.
+func (f *Form) AsUL() string { return f.renderNamed(orTemplate(f.TemplateNameUL, FormTemplateUL)) }
+
+// asUL is the layout of FormTemplateUL.
+func (f *Form) asUL() string {
 	top, visible, hidden := f.renderParts()
 	var parts []string
 	if top.Len() > 0 {

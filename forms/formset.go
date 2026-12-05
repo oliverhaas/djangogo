@@ -140,18 +140,20 @@ type FormSet struct {
 	// a formset. A form keeps its own renderer when this one is nil.
 	ErrorRenderer ErrorRenderer
 
-	// TemplateName names the template that String renders the formset with
-	// in place of the AsDiv layout, Django's template_name. The template gets
-	// the formset as "formset" and is rendered by Renderer.
+	// TemplateName names the template that String renders the formset with,
+	// Django's template_name; empty means the FormSetTemplateName of the
+	// renderer. The template gets the formset as "formset".
 	TemplateName string
 	// TemplateNameDiv, TemplateNameP, TemplateNameTable and TemplateNameUL
 	// name the templates of AsDiv, AsP, AsTable and AsUL, Django's
-	// template_name_div and its siblings. An empty name keeps the built-in
-	// layout.
+	// template_name_div and its siblings; empty means FormSetTemplateDiv and
+	// its siblings.
 	TemplateNameDiv, TemplateNameP, TemplateNameTable, TemplateNameUL string
-	// Renderer renders the templates the template names above name, such as
-	// a *templates.Engine. Without it the formset uses its built-in layouts.
-	// A failed render leaves the output empty and is reported by Err.
+	// Renderer renders the formset, its management form and its non-form
+	// errors, and is given to each form as its Form.Renderer, Django's
+	// renderer argument of formset_factory. Nil means DefaultRenderer, and
+	// each form keeps its own renderer. A failed render leaves the output
+	// empty and is reported by Err.
 	Renderer Renderer
 
 	newForm  func() *Form
@@ -334,6 +336,7 @@ func (fs *FormSet) ManagementForm() *Form {
 	}
 	f := newManagementForm()
 	f.Prefix, f.AutoID = fs.Prefix, fs.AutoID
+	f.Renderer = fs.Renderer
 	if fs.bound {
 		f = f.BindFiles(fs.data, fs.files)
 		f.Errors()
@@ -437,6 +440,9 @@ func (fs *FormSet) constructForm(i int) *Form {
 	if fs.ErrorRenderer != nil {
 		f.ErrorRenderer = fs.ErrorRenderer
 	}
+	if fs.Renderer != nil {
+		f.Renderer = fs.Renderer
+	}
 	if fs.ConfigureForm != nil {
 		fs.ConfigureForm(f, i)
 	}
@@ -525,6 +531,9 @@ func (fs *FormSet) ExtraForms() []*Form {
 // template for client-side code that adds forms.
 func (fs *FormSet) EmptyForm() *Form {
 	f := fs.makeForm(-1)
+	if fs.Renderer != nil {
+		f.Renderer = fs.Renderer
+	}
 	if fs.ConfigureForm != nil {
 		fs.ConfigureForm(f, -1)
 	}
@@ -681,6 +690,7 @@ func (fs *FormSet) fullClean() {
 	fs.errors = []*ErrorDict{}
 	fs.nonFormErrors = newErrorList("nonform", "")
 	fs.nonFormErrors.renderer = fs.ErrorRenderer
+	fs.nonFormErrors.owner = fs
 	if !fs.bound {
 		return
 	}
@@ -709,6 +719,7 @@ func (fs *FormSet) fullClean() {
 	if err := fs.validate(emptyForms); err != nil {
 		list := newErrorList("nonform", "")
 		list.renderer = fs.ErrorRenderer
+		list.owner = fs
 		list.data = toValidationError(err).ErrorList()
 		fs.nonFormErrors = list
 	}
@@ -792,54 +803,79 @@ func (fs *FormSet) render(layout func(*Form) string) string {
 	return b.String()
 }
 
-// Renderer renders a named template with a context, the part of a Django
-// form renderer that a formset with a template name needs. A
-// *templates.Engine is one.
-type Renderer interface {
-	Render(name string, ctx map[string]any) (string, error)
+// renderer returns the Renderer of the formset, or DefaultRenderer().
+func (fs *FormSet) renderer() Renderer {
+	if fs.Renderer != nil {
+		return fs.Renderer
+	}
+	return DefaultRenderer()
 }
 
-// renderTemplate renders the named template with the formset as "formset",
-// or returns builtIn() when there is no name or no Renderer.
-func (fs *FormSet) renderTemplate(name string, builtIn func() string) string {
-	if name == "" || fs.Renderer == nil {
-		return builtIn()
-	}
-	out, err := fs.Renderer.Render(name, map[string]any{"formset": fs})
+// renderNamed renders the named template with the formset as "formset". A
+// failure leaves the output empty and is reported by Err.
+func (fs *FormSet) renderNamed(name string) string {
+	out, err := render(fs.renderer(), name, fs, func() map[string]any { return map[string]any{"formset": fs} })
 	if err != nil {
-		fs.fail(fmt.Errorf("forms: render the formset with %q: %w", name, err))
+		fs.fail(err)
 		return ""
 	}
 	return out
 }
 
+// builtIn renders Django's built-in formset templates: the management form
+// followed by each form in the layout of the same name.
+func (fs *FormSet) builtIn(name string) (string, bool) {
+	switch name {
+	case FormSetTemplateDiv:
+		return fs.render((*Form).AsDiv), true
+	case FormSetTemplateP:
+		return fs.render((*Form).AsP), true
+	case FormSetTemplateTable:
+		return fs.render((*Form).AsTable), true
+	case FormSetTemplateUL:
+		return fs.render((*Form).AsUL), true
+	}
+	return "", false
+}
+
+// orTemplate returns name, or def when name is empty.
+func orTemplate(name, def string) string {
+	if name == "" {
+		return def
+	}
+	return name
+}
+
 // AsDiv renders the management form and each form as <div> elements, or the
-// template TemplateNameDiv. It is the default layout.
+// template TemplateNameDiv.
 func (fs *FormSet) AsDiv() string {
-	return fs.renderTemplate(fs.TemplateNameDiv, func() string { return fs.render((*Form).AsDiv) })
+	return fs.renderNamed(orTemplate(fs.TemplateNameDiv, FormSetTemplateDiv))
 }
 
 // AsP renders the management form and each form as <p> elements, or the
 // template TemplateNameP.
 func (fs *FormSet) AsP() string {
-	return fs.renderTemplate(fs.TemplateNameP, func() string { return fs.render((*Form).AsP) })
+	return fs.renderNamed(orTemplate(fs.TemplateNameP, FormSetTemplateP))
 }
 
 // AsTable renders the management form and each form as table rows, or the
 // template TemplateNameTable.
 func (fs *FormSet) AsTable() string {
-	return fs.renderTemplate(fs.TemplateNameTable, func() string { return fs.render((*Form).AsTable) })
+	return fs.renderNamed(orTemplate(fs.TemplateNameTable, FormSetTemplateTable))
 }
 
 // AsUL renders the management form and each form as list items, or the
 // template TemplateNameUL.
 func (fs *FormSet) AsUL() string {
-	return fs.renderTemplate(fs.TemplateNameUL, func() string { return fs.render((*Form).AsUL) })
+	return fs.renderNamed(orTemplate(fs.TemplateNameUL, FormSetTemplateUL))
 }
 
-// String renders the template TemplateName, or AsDiv without one, as str()
-// of a Django formset does.
-func (fs *FormSet) String() string { return fs.renderTemplate(fs.TemplateName, fs.AsDiv) }
+// String renders the template TemplateName, or the FormSetTemplateName of
+// the renderer, as str() of a Django formset does. The default is the
+// layout of AsDiv.
+func (fs *FormSet) String() string {
+	return fs.renderNamed(orTemplate(fs.TemplateName, rendererNames(fs.renderer()).FormSetTemplateName))
+}
 
 // HTML returns the rendered markup; templates print it without escaping.
 func (fs *FormSet) HTML() string { return fs.String() }

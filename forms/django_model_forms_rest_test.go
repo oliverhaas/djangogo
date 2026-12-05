@@ -70,6 +70,17 @@ func TestFormFieldCallbackModelformFactoryWithAllFields(t *testing.T) {
 	})
 }
 
+// Ported from Django: tests/model_forms/tests.py::ModelFormBaseTest.test_renderer_kwarg
+// Go: Renderer is a field of the form rather than an argument.
+func TestModelFormBaseRendererKwarg(t *testing.T) {
+	eachMF(t, func(t *testing.T, db *orm.DB) {
+		custom := forms.TemplateRenderer{FormTemplateName: forms.FormTemplateP}
+		form := forms.NewModelForm[Product](db)
+		form.Renderer = custom
+		equal(t, form.Renderer, forms.Renderer(custom))
+	})
+}
+
 // notAModel is a struct that no registry knows.
 type notAModel struct {
 	ID int64
@@ -93,7 +104,6 @@ func TestModelFormBaseNoModelClass(t *testing.T) {
 // No Go counterpart: tests/model_forms/tests.py::ModelFormBaseTest.test_bad_form: ModelForm class inheritance with a Meta of another model.
 // No Go counterpart: tests/model_forms/tests.py::ModelFormBaseTest.test_invalid_meta_model: Meta.model set to a non-model class; the type parameter of NewModelForm covers it (see test_no_model_class).
 // No Go counterpart: tests/model_forms/tests.py::ModelFormBaseTest.test_subcategory_form: ModelForm subclassing without a new Meta.
-// No Go counterpart: tests/model_forms/tests.py::ModelFormBaseTest.test_renderer_kwarg: form renderers (one template engine).
 // No Go counterpart: tests/model_forms/tests.py::ModelFormInheritanceTests.test_form_subclass_inheritance: Python class inheritance of form fields.
 // No Go counterpart: tests/model_forms/tests.py::ModelFormInheritanceTests.test_field_removal: Python class inheritance (a field set to None in a subclass).
 // No Go counterpart: tests/model_forms/tests.py::ModelFormInheritanceTests.test_field_removal_name_clashes: Python class inheritance (a field set to None in a subclass).

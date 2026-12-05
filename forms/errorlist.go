@@ -13,6 +13,9 @@ type ErrorList struct {
 	fieldID    string
 	// renderer is the ErrorRenderer of the form the list belongs to.
 	renderer ErrorRenderer
+	// owner is the form or formset the list belongs to, nil for a list of
+	// its own.
+	owner renderOwner
 }
 
 // ErrorRenderer renders an error list as HTML. Set as Form.ErrorRenderer or
@@ -138,16 +141,48 @@ func (l ErrorList) AsUL() string {
 	return b.String()
 }
 
-// String returns the list rendered by the ErrorRenderer of its form, or AsUL
-// without one, as str() of a Django ErrorList does. An empty list renders as
-// the empty string without calling the renderer.
+// String returns the list rendered by the ErrorRenderer of its form, or
+// without one the template ErrorListTemplate rendered by Renderer, as str()
+// of a Django ErrorList does. The template gets the list as "errors" and its
+// CSS class as "error_class"; its default layout is AsUL. An empty list
+// renders as the empty string without calling a renderer.
 func (l ErrorList) String() string {
-	if l.renderer == nil || len(l.data) == 0 {
-		return l.AsUL()
+	if len(l.data) == 0 {
+		return ""
 	}
-	plain := l
-	plain.renderer = nil
-	return l.renderer.RenderErrors(plain)
+	if l.renderer != nil {
+		plain := l
+		plain.renderer = nil
+		return l.renderer.RenderErrors(plain)
+	}
+	out, err := render(l.Renderer(), ErrorListTemplate, l, func() map[string]any {
+		return map[string]any{"errors": l, "error_class": l.CSSClass()}
+	})
+	if err != nil {
+		if l.owner != nil {
+			l.owner.fail(err)
+		}
+		return ""
+	}
+	return out
+}
+
+// Renderer returns the Renderer of the form or formset the list belongs to,
+// or DefaultRenderer() for a list of its own, Django's renderer of an
+// ErrorList.
+func (l ErrorList) Renderer() Renderer {
+	if l.owner != nil {
+		return l.owner.renderer()
+	}
+	return DefaultRenderer()
+}
+
+// builtIn renders ErrorListTemplate as AsUL.
+func (l ErrorList) builtIn(name string) (string, bool) {
+	if name != ErrorListTemplate {
+		return "", false
+	}
+	return l.AsUL(), true
 }
 
 // CSSClass returns the CSS class of the HTML list: "errorlist", followed by
@@ -186,8 +221,9 @@ func (l ErrorList) HTML() string { return l.String() }
 type ErrorDict struct {
 	order []string
 	lists map[string]*ErrorList
-	// renderer is given to each list the dictionary creates.
+	// renderer and owner are given to each list the dictionary creates.
 	renderer ErrorRenderer
+	owner    renderOwner
 }
 
 // newErrorDict returns an empty dictionary.
@@ -310,8 +346,38 @@ func (d *ErrorDict) AsUL() string {
 	return b.String()
 }
 
-// String returns AsUL, as str() of a Django ErrorDict does.
-func (d *ErrorDict) String() string { return d.AsUL() }
+// String returns the template ErrorDictTemplate rendered by the renderer of
+// the form, as str() of a Django ErrorDict does. The template gets the
+// dictionary as "errors" and "errorlist" as "error_class"; its default
+// layout is AsUL. An empty dictionary renders as the empty string without
+// calling the renderer.
+func (d *ErrorDict) String() string {
+	if d.Len() == 0 {
+		return ""
+	}
+	r := DefaultRenderer()
+	if d.owner != nil {
+		r = d.owner.renderer()
+	}
+	out, err := render(r, ErrorDictTemplate, d, func() map[string]any {
+		return map[string]any{"errors": d, "error_class": "errorlist"}
+	})
+	if err != nil {
+		if d.owner != nil {
+			d.owner.fail(err)
+		}
+		return ""
+	}
+	return out
+}
+
+// builtIn renders ErrorDictTemplate as AsUL.
+func (d *ErrorDict) builtIn(name string) (string, bool) {
+	if name != ErrorDictTemplate {
+		return "", false
+	}
+	return d.AsUL(), true
+}
 
 // HTML returns the rendered markup; templates print it without escaping.
 func (d *ErrorDict) HTML() string { return d.String() }
@@ -327,6 +393,7 @@ func (d *ErrorDict) add(field, extraClass, fieldID string, errs []*ValidationErr
 	if !ok {
 		l = newErrorList(extraClass, fieldID)
 		l.renderer = d.renderer
+		l.owner = d.owner
 		d.lists[field] = l
 		d.order = append(d.order, field)
 	}

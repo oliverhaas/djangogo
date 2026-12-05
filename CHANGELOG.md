@@ -2659,8 +2659,24 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   to an object that the routers do not allow. Routers read the database of
   the instance hint, and `Save` of a new object whose key has a default
   inserts without trying an UPDATE first.
+- Form renderers, Django's `FORM_RENDERER`, `renderer` and `template_name`:
+  forms, bound fields, labels, error lists and formsets render through a
+  `forms.Renderer` under Django's template names, so a project can replace
+  their markup with its own templates. `Form.TemplateName` (and
+  `TemplateNameDiv` and the other layouts, `TemplateNameLabel`), the field
+  option `forms.TemplateName`, `BoundField.RenderTemplate` and
+  `Form.RenderContext` (Django's `get_context()`) select the templates;
+  `forms.TemplateRenderer` renders Django's built-in templates in Go code
+  and the others with its engine, and a renderer that embeds it overrides
+  single templates. The application makes a `TemplateRenderer` over its
+  template engine the default (`forms.Configure`).
 
 ### Changed
+
+- **BREAKING**: the `Renderer` of a formset is now also the renderer of its
+  forms, its management form and its error lists, as in Django. A
+  `*templates.Engine` set there cannot render Django's built-in form
+  templates; set `forms.TemplateRenderer{Engine: engine}` instead.
 
 - **BREAKING**: the `manage.Registry.SystemChecks` hook takes the color style
   of the run as a second argument, `func(c manage.Command, style

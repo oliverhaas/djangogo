@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"html"
+	"net/url"
 	"regexp"
 	"strings"
 	"testing"
@@ -343,28 +344,172 @@ func TestFormsEmptyDataFilesMultiValueDict(t *testing.T) {
 }
 
 // No Go counterpart: tests/forms_tests/tests/test_forms.py::FormsTestCase.test_boundfield_invalid_index: Python indexing of a bound field with a non-integer.
-// No Go counterpart: tests/forms_tests/tests/test_forms.py::FormsTestCase.test_custom_boundfield: a BoundField subclass returned from get_bound_field().
+// No Go counterpart: tests/forms_tests/tests/test_forms.py::FormsTestCase.test_custom_boundfield: a BoundField subclass returned by get_bound_field(); a Go BoundField is one type, and a field template (the TemplateName option, FieldTemplateName) or TemplateNameLabel changes its markup.
 // No Go counterpart: tests/forms_tests/tests/test_forms.py::FormsTestCase.test_empty_permitted_and_use_required_attribute: it asserts a Python warning for the two keyword arguments together.
 // No Go counterpart: tests/forms_tests/tests/test_forms.py::FormsTestCase.test_field_deep_copy_error_messages: Python deepcopy of a field's error_messages dict.
-// No Go counterpart: tests/forms_tests/tests/test_forms.py::RendererTests.test_default: form renderers (one template engine).
-// No Go counterpart: tests/forms_tests/tests/test_forms.py::RendererTests.test_kwarg_instance: form renderers (one template engine).
-// No Go counterpart: tests/forms_tests/tests/test_forms.py::RendererTests.test_kwarg_class: form renderers (one template engine).
-// No Go counterpart: tests/forms_tests/tests/test_forms.py::RendererTests.test_attribute_instance: form renderers (one template engine).
-// No Go counterpart: tests/forms_tests/tests/test_forms.py::RendererTests.test_attribute_class: form renderers (one template engine).
-// No Go counterpart: tests/forms_tests/tests/test_forms.py::RendererTests.test_attribute_override: form renderers (one template engine).
-// No Go counterpart: tests/forms_tests/tests/test_forms.py::RendererTests.test_get_context_errors: form renderers and get_context().
-// No Go counterpart: tests/forms_tests/tests/test_forms.py::RendererTests.test_boundfield_fallback: form renderers (one template engine).
-// No Go counterpart: tests/forms_tests/tests/test_forms.py::TemplateTests.test_custom_field_template: per-field template_name on a Field, a renderer feature.
-// No Go counterpart: tests/forms_tests/tests/test_forms.py::TemplateTests.test_custom_field_render_template: per-field template_name on a Field, a renderer feature.
-// No Go counterpart: tests/forms_tests/tests/test_forms.py::OverrideTests.test_custom_renderer_template_name: a custom FORM_RENDERER setting.
-// No Go counterpart: tests/forms_tests/tests/test_forms.py::OverrideTests.test_custom_renderer_field_template_name: a custom FORM_RENDERER setting.
-// No Go counterpart: tests/forms_tests/tests/test_forms.py::OverrideTests.test_per_form_template_name: it repeats TemplateTests.test_per_form_template_name (ported in django_forms_iterate_test.go) under a custom FORM_RENDERER setting.
-// No Go counterpart: tests/forms_tests/tests/test_forms.py::OverrideTests.test_custom_renderer_error_dict: a custom FORM_RENDERER setting.
-// No Go counterpart: tests/forms_tests/tests/test_forms.py::OverrideTests.test_cyclic_context_boundfield_render: a custom FORM_RENDERER setting and a template that renders the bound field from its own context.
-// No Go counterpart: tests/forms_tests/tests/test_forms.py::OverrideTests.test_legend_tag: it repeats TemplateTests.test_legend_tag (ported in django_forms_iterate_test.go) under a custom FORM_RENDERER setting.
-// No Go counterpart: tests/forms_tests/tests/test_forms.py::CustomBoundFieldTest.test_renderer_custom_bound_field: BoundField subclasses (bound_field_class).
-// No Go counterpart: tests/forms_tests/tests/test_forms.py::CustomBoundFieldTest.test_form_custom_boundfield: BoundField subclasses (bound_field_class).
-// No Go counterpart: tests/forms_tests/tests/test_forms.py::CustomBoundFieldTest.test_field_custom_bound_field: BoundField subclasses (bound_field_class).
+// No Go counterpart: tests/forms_tests/tests/test_forms.py::RendererTests.test_kwarg_class: its body passes an instance and repeats test_kwarg_instance.
+// No Go counterpart: tests/forms_tests/tests/test_forms.py::RendererTests.test_attribute_class: a renderer class that the form instantiates; a Go Renderer is a value (see test_attribute_instance).
+// No Go counterpart: tests/forms_tests/tests/test_forms.py::OverrideTests.test_cyclic_context_boundfield_render: a template tag that calls str() on every context value, checking for a Python RecursionError.
+// No Go counterpart: tests/forms_tests/tests/test_forms.py::CustomBoundFieldTest.test_renderer_custom_bound_field: BoundField subclasses (bound_field_class); see test_custom_boundfield.
+// No Go counterpart: tests/forms_tests/tests/test_forms.py::CustomBoundFieldTest.test_form_custom_boundfield: BoundField subclasses (bound_field_class); see test_custom_boundfield.
+// No Go counterpart: tests/forms_tests/tests/test_forms.py::CustomBoundFieldTest.test_field_custom_bound_field: BoundField subclasses (bound_field_class); see test_custom_boundfield.
+
+// customFieldTemplate is Django's forms_tests/custom_field.html.
+const customFieldTemplate = `{{ field.label_tag }}
+<p>Custom Field</p>
+{{ field }}
+`
+
+// formsTestsEngine returns an engine with the templates of Django's
+// forms_tests app, which Django's renderers find in the installed apps.
+func formsTestsEngine() *templates.Engine {
+	return templates.New(templates.MapSource("forms_tests", map[string]string{
+		"forms_tests/form_snippet.html": formSnippet,
+		"forms_tests/custom_field.html": customFieldTemplate,
+		"forms_tests/legend_test.html":  legendTestTemplate,
+	}))
+}
+
+// customRenderer is the CustomRenderer of Django's test_forms.py.
+func customRenderer() forms.TemplateRenderer {
+	return forms.TemplateRenderer{
+		Engine:            formsTestsEngine(),
+		FormTemplateName:  "forms_tests/form_snippet.html",
+		FieldTemplateName: "forms_tests/custom_field.html",
+	}
+}
+
+// Ported from Django: tests/forms_tests/tests/test_forms.py::RendererTests.test_default
+// Go: a nil Renderer means DefaultRenderer, which the error lists of the form
+// render with.
+func TestFormsRendererDefault(t *testing.T) {
+	custom := customRenderer()
+	defer forms.Configure(forms.Config{Renderer: custom})()
+	form := forms.New()
+	equal(t, form.Renderer, forms.Renderer(nil))
+	equal(t, forms.DefaultRenderer(), forms.Renderer(custom))
+	equal(t, form.NonFieldErrors().Renderer(), forms.Renderer(custom))
+}
+
+// Ported from Django: tests/forms_tests/tests/test_forms.py::RendererTests.test_kwarg_instance
+// Go: Renderer is a field of the form rather than an argument.
+func TestFormsRendererKwargInstance(t *testing.T) {
+	custom := customRenderer()
+	form := forms.New()
+	form.Renderer = custom
+	equal(t, form.Renderer, forms.Renderer(custom))
+}
+
+// customFormWithRenderer is the CustomForm of test_attribute_instance and
+// test_attribute_override. Its constructor sets Renderer, Django's
+// default_renderer attribute.
+func customFormWithRenderer(r forms.Renderer) func() *forms.Form {
+	return func() *forms.Form {
+		f := forms.New()
+		f.Renderer = r
+		return f
+	}
+}
+
+// Ported from Django: tests/forms_tests/tests/test_forms.py::RendererTests.test_attribute_instance
+func TestFormsRendererAttributeInstance(t *testing.T) {
+	defaultRenderer := forms.TemplateRenderer{Engine: formsTestsEngine()}
+	form := customFormWithRenderer(defaultRenderer)()
+	equal(t, form.Renderer, forms.Renderer(defaultRenderer))
+}
+
+// Ported from Django: tests/forms_tests/tests/test_forms.py::RendererTests.test_attribute_override
+func TestFormsRendererAttributeOverride(t *testing.T) {
+	custom := customRenderer()
+	form := customFormWithRenderer(forms.TemplateRenderer{Engine: formsTestsEngine()})()
+	form.Renderer = custom
+	equal(t, form.Renderer, forms.Renderer(custom))
+}
+
+// Ported from Django: tests/forms_tests/tests/test_forms.py::RendererTests.test_get_context_errors
+func TestFormsRendererGetContextErrors(t *testing.T) {
+	custom := customRenderer()
+	form := forms.New()
+	form.Renderer = custom
+	context := form.RenderContext()
+	equal(t, context["errors"].(forms.ErrorList).Renderer(), forms.Renderer(custom))
+}
+
+// Ported from Django: tests/forms_tests/tests/test_forms.py::RendererTests.test_boundfield_fallback
+// Go: a Renderer without a TemplateRenderer has Django's default template
+// names, and the field renders with it; a renderer has no BoundField type to
+// choose.
+func TestFormsRendererBoundfieldFallback(t *testing.T) {
+	form := forms.New(forms.F("name", forms.NewCharField()))
+	form.Renderer = forms.RendererFunc(func(string, map[string]any) (string, error) { return "Nice", nil })
+	equal(t, form.Field("name").AsFieldGroup(), "Nice")
+}
+
+// Ported from Django: tests/forms_tests/tests/test_forms.py::TemplateTests.test_custom_field_template
+// Go: the form renders with an engine that has the forms_tests templates.
+func TestFormsCustomFieldTemplate(t *testing.T) {
+	f := forms.New(forms.F("first_name", forms.NewCharField(forms.TemplateName("forms_tests/custom_field.html"))))
+	f.Renderer = forms.TemplateRenderer{Engine: formsTestsEngine()}
+	assertHTMLEqual(t, f.Render(),
+		`<div><label for="id_first_name">First name:</label><p>Custom Field</p>`+
+			`<input type="text" name="first_name" required id="id_first_name"></div>`)
+}
+
+// Ported from Django: tests/forms_tests/tests/test_forms.py::TemplateTests.test_custom_field_render_template
+// Go: see TestFormsCustomFieldTemplate.
+func TestFormsCustomFieldRenderTemplate(t *testing.T) {
+	f := forms.New(forms.F("first_name", forms.NewCharField()))
+	f.Renderer = forms.TemplateRenderer{Engine: formsTestsEngine()}
+	assertHTMLEqual(t, f.Field("first_name").RenderTemplate("forms_tests/custom_field.html"),
+		`<label for="id_first_name">First name:</label><p>Custom Field</p>`+
+			`<input type="text" name="first_name" required id="id_first_name">`)
+}
+
+// Ported from Django: tests/forms_tests/tests/test_forms.py::OverrideTests.test_custom_renderer_template_name
+// Go: Configure sets the default renderer, Django's FORM_RENDERER setting.
+func TestFormsCustomRendererTemplateName(t *testing.T) {
+	defer forms.Configure(forms.Config{Renderer: customRenderer()})()
+	person := forms.New(forms.F("first_name", forms.NewCharField()))
+	assertHTMLEqual(t, renderTemplate(t, "{{ form }}", map[string]any{"form": person}), `
+<div class="fieldWrapper"><label for="id_first_name">First name:</label>
+<input type="text" name="first_name" required id="id_first_name"></div>
+`)
+}
+
+// Ported from Django: tests/forms_tests/tests/test_forms.py::OverrideTests.test_custom_renderer_field_template_name
+// Go: see TestFormsCustomRendererTemplateName.
+func TestFormsCustomRendererFieldTemplateName(t *testing.T) {
+	defer forms.Configure(forms.Config{Renderer: customRenderer()})()
+	person := forms.New(forms.F("first_name", forms.NewCharField()))
+	assertHTMLEqual(t, renderTemplate(t, "{{ form.first_name.as_field_group }}", map[string]any{"form": person}), `
+<label for="id_first_name">First name:</label>
+<p>Custom Field</p>
+<input type="text" name="first_name" required id="id_first_name">
+`)
+}
+
+// errorDictRenderer is the CustomRenderer of test_custom_renderer_error_dict:
+// it renders the error dict itself and every other template as a
+// TemplateRenderer.
+type errorDictRenderer struct{ forms.TemplateRenderer }
+
+// Render renders ErrorDictTemplate as a fixed text.
+func (r errorDictRenderer) Render(name string, ctx map[string]any) (string, error) {
+	if name == forms.ErrorDictTemplate {
+		return "<strong>So many errors!</strong>", nil
+	}
+	return r.TemplateRenderer.Render(name, ctx)
+}
+
+// Ported from Django: tests/forms_tests/tests/test_forms.py::OverrideTests.test_custom_renderer_error_dict
+func TestFormsCustomRendererErrorDict(t *testing.T) {
+	form := forms.New()
+	form.Renderer = errorDictRenderer{}
+	form = form.Bind(url.Values{})
+	form.Errors()
+	form.AddError("", "Test error")
+	assertHTMLEqual(t, form.Errors().String(), "<strong>So many errors!</strong>")
+}
 
 // Ported from Django: tests/forms_tests/tests/test_forms.py::OverrideTests.test_errorlist_override
 // Go: the ErrorRenderer of the form renders Django's forms_tests/error.html
@@ -421,10 +566,20 @@ func TestFormsetCallsFormsIsValid(t *testing.T) {
 }
 
 // No Go counterpart: tests/forms_tests/tests/test_formsets.py::FormsFormsetTestCase.test_formset_name: the __name__ of the class formset_factory creates.
-// No Go counterpart: tests/forms_tests/tests/test_formsets.py::FormsFormsetTestCase.test_template_name_uses_renderer_value: form renderers (one template engine).
-// No Go counterpart: tests/forms_tests/tests/test_formsets.py::FormsFormsetTestCase.test_custom_renderer: form renderers (one template engine).
-// No Go counterpart: tests/forms_tests/tests/test_formsets.py::FormsFormsetTestCase.test_form_default_renderer: form renderers (one template engine).
-// No Go counterpart: tests/forms_tests/tests/test_formsets.py::FormsFormsetTestCase.test_form_default_renderer_class: form renderers (one template engine).
+// No Go counterpart: tests/forms_tests/tests/test_formsets.py::FormsFormsetTestCase.test_form_default_renderer_class: a renderer class that the form instantiates; a Go Renderer is a value (see test_form_default_renderer).
+
+// nameRenderer renders every template as its name.
+var nameRenderer = forms.RendererFunc(func(name string, _ map[string]any) (string, error) { return name, nil })
+
+// Ported from Django: tests/forms_tests/tests/test_formsets.py::FormsFormsetTestCase.test_template_name_uses_renderer_value
+// Go: the formset has no template_name property; String renders the
+// FormSetTemplateName of the renderer, here with an engine that renders the
+// name.
+func TestFormsetTemplateNameUsesRendererValue(t *testing.T) {
+	fs := forms.NewFormSet(choiceForm)
+	fs.Renderer = forms.TemplateRenderer{Engine: nameRenderer, FormSetTemplateName: "a/custom/formset/template.html"}
+	equal(t, fs.String(), "a/custom/formset/template.html")
+}
 
 // Ported from Django: tests/forms_tests/tests/test_formsets.py::FormsFormsetTestCase.test_template_name_can_be_overridden
 // Go: TemplateName is a field of the formset rather than a class attribute;
@@ -434,13 +589,59 @@ func TestFormsetTemplateNameCanBeOverridden(t *testing.T) {
 	fs.TemplateName = "a/custom/formset/template.html"
 	equal(t, fs.TemplateName, "a/custom/formset/template.html")
 
-	fs.Renderer = templates.New(templates.MapSource("test", map[string]string{
+	fs.Renderer = forms.TemplateRenderer{Engine: templates.New(templates.MapSource("test", map[string]string{
 		"a/custom/formset/template.html": `{% for form in formset %}<p>{{ form.prefix }}</p>{% endfor %}`,
-	}))
+	}))}
 	equal(t, fs.String(), "<p>form-0</p>")
 	if err := fs.Err(); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// Ported from Django: tests/forms_tests/tests/test_formsets.py::FormsFormsetTestCase.test_custom_renderer
+//
+// A custom renderer of a formset is passed to all forms and ErrorList.
+func TestFormsetCustomRenderer(t *testing.T) {
+	renderer := forms.TemplateRenderer{Engine: formsTestsEngine()}
+	fs := choiceFormSet()
+	fs.Renderer = renderer
+	fs = fs.Bind(vals(
+		"choices-TOTAL_FORMS", "2",
+		"choices-INITIAL_FORMS", "0",
+		"choices-MIN_NUM_FORMS", "0",
+		"choices-0-choice", "Zero",
+		"choices-0-votes", "",
+		"choices-1-choice", "One",
+		"choices-1-votes", "",
+	))
+	equal(t, fs.Renderer, forms.Renderer(renderer))
+	equal(t, fs.Forms()[0].Renderer, forms.Renderer(renderer))
+	equal(t, fs.ManagementForm().Renderer, forms.Renderer(renderer))
+	equal(t, fs.NonFormErrors().Renderer(), forms.Renderer(renderer))
+	equal(t, fs.EmptyForm().Renderer, forms.Renderer(renderer))
+}
+
+// Ported from Django: tests/forms_tests/tests/test_formsets.py::FormsFormsetTestCase.test_form_default_renderer
+//
+// Without a renderer of the formset, the renderer of each form is kept.
+// Go: the constructor of the form sets Renderer, Django's default_renderer;
+// the nil Renderer of the formset means DefaultRenderer.
+func TestFormsetFormDefaultRenderer(t *testing.T) {
+	custom := forms.TemplateRenderer{Engine: formsTestsEngine()}
+	fs := forms.NewFormSet(func() *forms.Form {
+		f := choiceForm()
+		f.Renderer = custom
+		return f
+	})
+	fs.Prefix = "choices"
+	fs = fs.Bind(vals(
+		"choices-TOTAL_FORMS", "1",
+		"choices-INITIAL_FORMS", "0",
+		"choices-MIN_NUM_FORMS", "0",
+	))
+	equal(t, fs.Forms()[0].Renderer, forms.Renderer(custom))
+	equal(t, fs.EmptyForm().Renderer, forms.Renderer(custom))
+	equal(t, fs.Renderer, forms.Renderer(nil))
 }
 
 // customErrorList is the CustomErrorList of test_formset_error_class.
@@ -462,8 +663,8 @@ func TestFormsetErrorClass(t *testing.T) {
 // No Go counterpart: tests/forms_tests/tests/test_i18n.py::FormsI18nTests.test_non_ascii_label: gettext_lazy labels (i18n).
 // No Go counterpart: tests/forms_tests/tests/test_i18n.py::FormsI18nTests.test_non_ascii_choices: translated error messages (i18n).
 // No Go counterpart: tests/forms_tests/tests/test_i18n.py::FormsI18nTests.test_select_translated_text: translated choices (i18n).
-// No Go counterpart: tests/forms_tests/tests/test_renderers.py::SharedTests.test_installed_apps_template_found: form renderers over several template engines.
-// No Go counterpart: tests/forms_tests/tests/test_renderers.py::BaseTemplateRendererTests.test_get_renderer: the abstract BaseRenderer class.
+// No Go counterpart: tests/forms_tests/tests/test_renderers.py::SharedTests.test_installed_apps_template_found: the get_template and origin of a renderer; a TemplateRenderer leaves the lookup to its Engine.
+// No Go counterpart: tests/forms_tests/tests/test_renderers.py::BaseTemplateRendererTests.test_get_renderer: the abstract BaseRenderer class, whose get_template raises NotImplementedError.
 // No Go counterpart: tests/forms_tests/tests/test_widgets.py::LiveWidgetTests.test_textarea_trailing_newlines: a Selenium browser test.
 
 // --- tests/forms_tests/tests/test_input_formats.py ---

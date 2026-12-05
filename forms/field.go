@@ -72,6 +72,10 @@ type BaseField struct {
 	// the widget. Change detection compares the submitted data with the value
 	// of that input instead of the initial value.
 	ShowHiddenInitial bool
+	// TemplateName names the template of AsFieldGroup of the bound field,
+	// Django's template_name; empty means the FieldTemplateName of the
+	// renderer of the form.
+	TemplateName string
 
 	self Field
 }
@@ -100,6 +104,7 @@ func (b *BaseField) init(self Field, widget Widget, messages map[string]string, 
 	b.HelpText = o.helpText
 	b.Disabled = o.disabled
 	b.ShowHiddenInitial = o.showHiddenInitial
+	b.TemplateName = o.templateName
 	b.ErrorMessages = map[string]string{"required": "This field is required."}
 	for code, msg := range messages {
 		b.ErrorMessages[code] = msg
@@ -258,6 +263,7 @@ type fieldOptions struct {
 	disabled      bool
 
 	showHiddenInitial bool
+	templateName      string
 
 	maxLength      int
 	minLength      int
@@ -337,6 +343,12 @@ func UseWidget(w Widget) FieldOption {
 // HelpText sets the descriptive text of the field (help_text=).
 func HelpText(text string) FieldOption {
 	return func(o *fieldOptions) { o.helpText = text }
+}
+
+// TemplateName names the template that renders the bound field in a form,
+// in place of the FieldTemplateName of the renderer (template_name=).
+func TemplateName(name string) FieldOption {
+	return func(o *fieldOptions) { o.templateName = name }
 }
 
 // ErrorMessages overrides message templates by error code (error_messages=).

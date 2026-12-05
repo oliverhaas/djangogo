@@ -24,6 +24,7 @@ import (
 	"github.com/oliverhaas/djangogo/csp"
 	"github.com/oliverhaas/djangogo/csrf"
 	"github.com/oliverhaas/djangogo/dispatch"
+	"github.com/oliverhaas/djangogo/forms"
 	"github.com/oliverhaas/djangogo/manage"
 	"github.com/oliverhaas/djangogo/messages"
 	"github.com/oliverhaas/djangogo/middleware"
@@ -496,6 +497,9 @@ func (a *Application) start() error {
 		return err
 	}
 	a.Templates = engine
+	// The forms render with the project's engine, as under Django's
+	// TemplatesSetting form renderer.
+	forms.Configure(forms.Config{Renderer: forms.TemplateRenderer{Engine: engine}})
 	ctx := &apps.Context{Settings: a.Settings, Models: a.Models, DB: a.DB, Templates: engine}
 	if err := a.Apps.Wire(ctx); err != nil {
 		return err

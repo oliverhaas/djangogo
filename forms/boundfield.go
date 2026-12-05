@@ -347,6 +347,7 @@ func (bf *BoundField) LegendTag() string { return bf.LabelTagWith("", nil, nil, 
 // label text when not empty, attrs are added to the tag, suffix replaces the
 // label suffix when not nil, and tag names the element ("label" when empty).
 // The contents are text and are escaped.
+// The tag renders with the template TemplateNameLabel of the form.
 func (bf *BoundField) LabelTagWith(contents string, attrs Attrs, suffix *string, tag string) string {
 	if contents == "" {
 		contents = bf.Label()
@@ -363,25 +364,34 @@ func (bf *BoundField) LabelTagWith(contents string, attrs Attrs, suffix *string,
 	if labelSuffix != "" && contents != "" && !strings.ContainsRune(":?.!", lastRune(contents)) {
 		contents += escape(labelSuffix)
 	}
-	id := bf.widgetID()
-	if id == "" {
-		return contents
-	}
-	tagAttrs := mergeAttrs(attrs)
-	if forID := bf.field.Base().Widget.IDForLabel(id); forID != "" && tag != "legend" {
-		tagAttrs["for"] = forID
-	}
-	if bf.field.Base().Required && bf.form.RequiredCSSClass != "" {
-		if class, ok := tagAttrs["class"]; ok && class != nil {
-			tagAttrs["class"] = pyString(class) + " " + bf.form.RequiredCSSClass
-		} else {
-			tagAttrs["class"] = bf.form.RequiredCSSClass
-		}
-	}
 	if tag == "" {
 		tag = "label"
 	}
-	return "<" + tag + RenderAttrs(tagAttrs) + ">" + contents + "</" + tag + ">"
+	parts := labelParts{contents: contents, tag: tag, attrs: attrs}
+	if id := bf.widgetID(); id != "" {
+		parts.useTag = true
+		parts.attrs = mergeAttrs(attrs)
+		if forID := bf.field.Base().Widget.IDForLabel(id); forID != "" && tag != "legend" {
+			parts.attrs["for"] = forID
+		}
+		if bf.field.Base().Required && bf.form.RequiredCSSClass != "" {
+			if class, ok := parts.attrs["class"]; ok && class != nil {
+				parts.attrs["class"] = pyString(class) + " " + bf.form.RequiredCSSClass
+			} else {
+				parts.attrs["class"] = bf.form.RequiredCSSClass
+			}
+		}
+	}
+	// The template gets Django's context of label_tag.
+	out, err := render(bf.form.renderer(), orTemplate(bf.form.TemplateNameLabel, LabelTemplate), parts,
+		func() map[string]any {
+			return map[string]any{"field": bf, "label": parts, "attrs": parts.attrs, "use_tag": parts.useTag, "tag": tag}
+		})
+	if err != nil {
+		bf.form.fail(err)
+		return ""
+	}
+	return out
 }
 
 // lastRune returns the last character of s.

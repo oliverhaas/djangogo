@@ -314,9 +314,12 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
   the autoescape setting, and the arguments of a filter are not counted
   when the template compiles. An inclusion tag takes the name of its
   template, not a compiled template.
-- **Forms:** no localization and no custom
-  renderers; `SelectDateWidget.DateFormat` and `InputFormat` take the place
-  of the date formats of a locale. A `<legend>` has no `for` attribute, which
+- **Forms:** no localization; `SelectDateWidget.DateFormat` and
+  `InputFormat` take the place of the date formats of a locale. A
+  `forms.Renderer` renders forms, fields, labels, error lists and formsets
+  under Django's template names, but widgets render in Go code, so a
+  renderer cannot replace a widget template (Django's widget
+  `template_name`). A `<legend>` has no `for` attribute, which
   HTML does not allow on it. The widget options of `ModelChoiceField` and `ModelMultipleChoiceField` do
   not carry the model instance, and a `limit_choices_to` function runs on each
   query of the options, where Django runs it once per form.

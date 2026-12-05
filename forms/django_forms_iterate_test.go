@@ -166,24 +166,21 @@ const formSnippet = `{% for field in form %}
 {% endfor %}
 `
 
-// A form has no template_name of its own, so the template renders
-// form_snippet.html with the form in its context, as Django's form does.
-//
-// Ported from Django: tests/forms_tests/tests/test_forms.py::TemplateTests.test_per_form_template_name
+// Ported from Django: tests/forms_tests/tests/test_forms.py::OverrideTests.test_per_form_template_name
+// Go: TemplateName is a field of the form rather than a class attribute. The
+// form renders with an engine that has the forms_tests templates.
 func TestPerFormTemplateName(t *testing.T) {
 	person := forms.New(forms.F("first_name", forms.NewCharField()))
-	assertHTMLEqual(t, renderTemplate(t, formSnippet, map[string]any{"form": person}), `
+	person.TemplateName = "forms_tests/form_snippet.html"
+	person.Renderer = forms.TemplateRenderer{Engine: formsTestsEngine()}
+	assertHTMLEqual(t, renderTemplate(t, "{{ form }}", map[string]any{"form": person}), `
 <div class="fieldWrapper"><label for="id_first_name">First name:</label>
 <input type="text" name="first_name" required id="id_first_name"></div>
 `)
 }
 
-// As in TestPerFormTemplateName, the template renders legend_test.html with
-// the form in its context.
-//
-// Ported from Django: tests/forms_tests/tests/test_forms.py::TemplateTests.test_legend_tag
-func TestLegendTag(t *testing.T) {
-	legendTest := `{% for field in form %}
+// legendTestTemplate is Django's forms_tests/legend_test.html.
+const legendTestTemplate = `{% for field in form %}
   {% if field.widget_type == 'radioselect' %}
     {{ field.legend_tag }}
   {% else %}
@@ -191,9 +188,15 @@ func TestLegendTag(t *testing.T) {
   {% endif %}
 {% endfor %}
 `
+
+// Ported from Django: tests/forms_tests/tests/test_forms.py::OverrideTests.test_legend_tag
+// Go: see TestPerFormTemplateName.
+func TestLegendTag(t *testing.T) {
 	f := frameworkForm()
+	f.TemplateName = "forms_tests/legend_test.html"
 	f.RequiredCSSClass = "required"
-	assertHTMLEqual(t, renderTemplate(t, legendTest, map[string]any{"form": f}),
+	f.Renderer = forms.TemplateRenderer{Engine: formsTestsEngine()}
+	assertHTMLEqual(t, f.String(),
 		`<label for="id_name" class="required">Name:</label>`+
 			`<legend class="required">Language:</legend>`)
 }

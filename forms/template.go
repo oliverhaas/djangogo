@@ -36,6 +36,7 @@ type TemplateError struct {
 
 	class, fieldID string
 	renderer       ErrorRenderer
+	owner          renderOwner
 }
 
 // String returns the escaped message.
@@ -54,7 +55,7 @@ func (l TemplateErrors) String() string {
 	if len(l) == 0 {
 		return ""
 	}
-	out := ErrorList{errorClass: l[0].class, fieldID: l[0].fieldID, renderer: l[0].renderer}
+	out := ErrorList{errorClass: l[0].class, fieldID: l[0].fieldID, renderer: l[0].renderer, owner: l[0].owner}
 	for _, e := range l {
 		out.data = append(out.data, &ValidationError{Message: e.Message, Code: e.Code})
 	}
@@ -68,7 +69,10 @@ func (l TemplateErrors) HTML() string { return l.String() }
 func (l ErrorList) TemplateValue() any {
 	out := make(TemplateErrors, len(l.data))
 	for i, e := range l.data {
-		out[i] = TemplateError{Message: e.Format(), Code: e.Code, class: l.errorClass, fieldID: l.fieldID, renderer: l.renderer}
+		out[i] = TemplateError{
+			Message: e.Format(), Code: e.Code,
+			class: l.errorClass, fieldID: l.fieldID, renderer: l.renderer, owner: l.owner,
+		}
 	}
 	return out
 }
@@ -250,13 +254,13 @@ func (bf *BoundField) TemplateValue() any {
 	}
 }
 
-// TemplateForm is a form in a template. Printed, it is the form in its default
-// layout. Its keys are the field names, each a TemplateField, and the
-// attributes of Django's Form: errors, non_field_errors, hidden_fields,
-// visible_fields, as_div, as_p, as_table, as_ul, is_bound, is_valid,
-// is_multipart, prefix and cleaned_data. A field name wins over an attribute
-// of the same name, as in Django. A loop over it yields the fields in order,
-// {% for field in form %}.
+// TemplateForm is a form in a template. Printed, it is the form rendered with
+// its template, see Form.String. Its keys are the field names, each a
+// TemplateField, and the attributes of Django's Form: errors,
+// non_field_errors, hidden_fields, visible_fields, as_div, as_p, as_table,
+// as_ul, is_bound, is_valid, is_multipart, prefix and cleaned_data. A field
+// name wins over an attribute of the same name, as in Django. A loop over it
+// yields the fields in order, {% for field in form %}.
 type TemplateForm map[string]any
 
 var _ templates.Iterable = TemplateForm(nil)
@@ -275,10 +279,10 @@ func (t TemplateForm) TemplateIter() []any {
 	return out
 }
 
-// String returns the form in its default layout.
+// String returns the form rendered as its String method does.
 func (t TemplateForm) String() string {
 	if f, ok := t[templateSelf].(*Form); ok {
-		return f.AsDiv()
+		return f.String()
 	}
 	return ""
 }

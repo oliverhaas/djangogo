@@ -72,6 +72,21 @@ type Form struct {
 	// ErrorRenderer, when set, renders the error lists of the form in place
 	// of the default <ul class="errorlist">, Django's error_class argument.
 	ErrorRenderer ErrorRenderer
+	// Renderer renders the form, its fields, labels and error lists, Django's
+	// renderer argument and default_renderer. Nil means DefaultRenderer.
+	Renderer Renderer
+	// TemplateName names the template of String, Django's template_name;
+	// empty means the FormTemplateName of the renderer. The template gets
+	// RenderContext.
+	TemplateName string
+	// TemplateNameDiv, TemplateNameP, TemplateNameTable and TemplateNameUL
+	// name the templates of AsDiv, AsP, AsTable and AsUL, Django's
+	// template_name_div and its siblings; empty means FormTemplateDiv and its
+	// siblings.
+	TemplateNameDiv, TemplateNameP, TemplateNameTable, TemplateNameUL string
+	// TemplateNameLabel names the template of the <label> and <legend> tags
+	// of the fields, Django's template_name_label; empty means LabelTemplate.
+	TemplateNameLabel string
 	// AddPrefixFunc, when set, returns the HTML name of a field from the
 	// prefix of the form and the field name in place of "prefix-name",
 	// Django's add_prefix overridden in a form class. It is also called
@@ -333,6 +348,7 @@ func (f *Form) NonFieldErrors() ErrorList {
 	}
 	l := newErrorList("nonfield", "")
 	l.renderer = f.ErrorRenderer
+	l.owner = f
 	return *l
 }
 
@@ -345,6 +361,7 @@ func (f *Form) replaceNonFieldErrors(err *ValidationError) {
 		*l = *newErrorList("", "")
 		l.data = []*ValidationError{err}
 		l.renderer = f.ErrorRenderer
+		l.owner = f
 		return
 	}
 	f.errors.add(NonFieldErrors, "", "", []*ValidationError{err})
@@ -357,6 +374,7 @@ func (f *Form) replaceNonFieldErrors(err *ValidationError) {
 func (f *Form) SkipValidation() {
 	f.errors = newErrorDict()
 	f.errors.renderer = f.ErrorRenderer
+	f.errors.owner = f
 	f.cleaned = make(map[string]any, len(f.Initial))
 	maps.Copy(f.cleaned, f.Initial)
 }
@@ -433,6 +451,7 @@ func (f *Form) HasError(field string, code ...string) bool {
 func (f *Form) fullClean() {
 	f.errors = newErrorDict()
 	f.errors.renderer = f.ErrorRenderer
+	f.errors.owner = f
 	if !f.bound {
 		return
 	}
@@ -603,14 +622,75 @@ func (f *Form) IsMultipart() bool {
 	return false
 }
 
-// String returns AsDiv, as str() of a Django form does.
-func (f *Form) String() string { return f.AsDiv() }
+// String renders the template TemplateName, or the FormTemplateName of the
+// renderer, as str() of a Django form does. The default is the layout of
+// AsDiv.
+func (f *Form) String() string { return f.renderNamed(f.templateName()) }
 
 // HTML returns the rendered markup; templates print it without escaping.
 func (f *Form) HTML() string { return f.String() }
 
-// Render returns the form in its default layout, AsDiv.
-func (f *Form) Render() string { return f.AsDiv() }
+// Render renders the form as String does, Django's render().
+func (f *Form) Render() string { return f.String() }
+
+// RenderTemplate renders the form with the named template, or as String
+// without a name, Django's render(template_name).
+func (f *Form) RenderTemplate(name string) string {
+	return f.renderNamed(orTemplate(name, f.templateName()))
+}
+
+// RenderContext returns the context of the templates of the form, Django's
+// get_context(): the form as "form", the visible fields as "fields", each a
+// pair of the bound field and its rendered errors, the hidden fields as
+// "hidden_fields" and the errors shown above the fields as "errors".
+func (f *Form) RenderContext() map[string]any {
+	top, visible, hidden := f.renderParts()
+	fields := make([][]any, len(visible))
+	for i, bf := range visible {
+		fields[i] = []any{bf, SafeHTML(bf.Errors().String())}
+	}
+	return map[string]any{"form": f, "fields": fields, "hidden_fields": hidden, "errors": top}
+}
+
+// templateName returns TemplateName, or the FormTemplateName of the
+// renderer.
+func (f *Form) templateName() string {
+	return orTemplate(f.TemplateName, rendererNames(f.renderer()).FormTemplateName)
+}
+
+// renderer returns the Renderer of the form, or DefaultRenderer().
+func (f *Form) renderer() Renderer {
+	if f.Renderer != nil {
+		return f.Renderer
+	}
+	return DefaultRenderer()
+}
+
+// renderNamed renders the named template with RenderContext. A failure
+// leaves the output empty and is reported by Err.
+func (f *Form) renderNamed(name string) string {
+	out, err := render(f.renderer(), name, f, f.RenderContext)
+	if err != nil {
+		f.fail(err)
+		return ""
+	}
+	return out
+}
+
+// builtIn renders Django's built-in form templates.
+func (f *Form) builtIn(name string) (string, bool) {
+	switch name {
+	case FormTemplateDiv:
+		return f.asDiv(), true
+	case FormTemplateP:
+		return f.asP(), true
+	case FormTemplateTable:
+		return f.asTable(), true
+	case FormTemplateUL:
+		return f.asUL(), true
+	}
+	return "", false
+}
 
 // Repr returns a short description of the form for messages, Django's
 // repr(form): "<Form bound=True, valid=False, fields=(name;email)>". valid is
