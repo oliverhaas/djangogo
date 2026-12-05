@@ -2624,6 +2624,12 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `{% get_admin_log 10 as admin_log for_user user %}`: register
   `admin.LogLibrary()` with `templates.Register`. `AdminSite.EachContext`
   now holds `log_entries`, the entries that the tag reads.
+- `Settings.MigrationModules`, Django's `MIGRATION_MODULES`, maps an app
+  label to the directory that the migration commands write its migrations
+  to. An empty directory disables the migrations of the app: its registered
+  migrations are ignored, `migrate --run-syncdb` creates its tables, and
+  `makemigrations` skips it. A custom `Questioner` can decline the initial
+  migration of an app through `migrations.InitialAsker`.
 
 ### Changed
 

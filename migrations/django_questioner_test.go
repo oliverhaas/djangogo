@@ -206,5 +206,22 @@ func TestQuestionerNoChoiceKeyboardInterrupt(t *testing.T) {
 	djangotest.AssertEqual(t, prompt.String(), question+"\n 1) a\n 2) b\n 3) c\nSelect an option: ")
 }
 
-// No Go counterpart: tests/migrations/test_questioner.py::QuestionerTests.test_ask_initial_with_disabled_migrations: there is no ask_initial and no MIGRATION_MODULES setting to disable the migrations of an app
+// Ported from Django: tests/migrations/test_questioner.py::QuestionerTests.test_ask_initial_with_disabled_migrations
+func TestAskInitialWithDisabledMigrations(t *testing.T) {
+	questioner := migrations.InitialQuestioner{MigrationModules: map[string]string{"migrations": ""}}
+	djangotest.AssertEqual(t, questioner.AskInitial("migrations"), false)
+}
+
+// No Django test exists: ask_initial answers yes for an app named on the
+// command line, also with its migrations disabled, and for an app whose
+// migrations are not disabled.
+func TestAskInitial(t *testing.T) {
+	disabled := map[string]string{"migrations": ""}
+	specified := migrations.InitialQuestioner{SpecifiedApps: []string{"migrations"}, MigrationModules: disabled}
+	djangotest.AssertEqual(t, specified.AskInitial("migrations"), true)
+	djangotest.AssertEqual(t, migrations.InitialQuestioner{}.AskInitial("migrations"), true)
+	elsewhere := migrations.InitialQuestioner{MigrationModules: map[string]string{"migrations": "other"}}
+	djangotest.AssertEqual(t, elsewhere.AskInitial("migrations"), true)
+}
+
 // No Go counterpart: tests/migrations/test_questioner.py::QuestionerHelperMethodsTests.test_questioner_default_no_user_entry: the questioner suggests no default; Django suggests one only for an auto_now_add field, which Go fills with the time of the migration without asking

@@ -73,7 +73,7 @@ func TestApplyEnvSetsEveryTaggedField(t *testing.T) {
 		}
 	}
 	djangotest.AssertEqual(t, untagged, []string{
-		"Database", "Databases", "DatabaseRouters", "AbsoluteURLOverrides", "Templates",
+		"Database", "Databases", "DatabaseRouters", "AbsoluteURLOverrides", "Templates", "MigrationModules",
 		"Ignorable404URLs", "DisallowedUserAgents", "SecureCSP", "SecureCSPReportOnly", "AuthPasswordValidators", "Tasks",
 	})
 }

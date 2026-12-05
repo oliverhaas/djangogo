@@ -148,14 +148,17 @@ func (c *makemigrationsCommand) Run(args []string) error {
 	}
 
 	var questioner migrations.Questioner
-	nonInteractive := &migrations.NonInteractiveQuestioner{}
+	initial := migrations.InitialQuestioner{SpecifiedApps: opts.labels, MigrationModules: app.Settings.MigrationModules}
+	nonInteractive := &migrations.NonInteractiveQuestioner{InitialQuestioner: initial}
 	if opts.verbosity >= 1 {
 		nonInteractive.Log = func(msg string) { c.logf("%s\n", msg) }
 	}
 	if opts.noInput {
 		questioner = nonInteractive
 	} else {
-		questioner = migrations.NewInteractiveQuestioner(app.in(), c.log, opts.dryRun)
+		interactive := migrations.NewInteractiveQuestioner(app.in(), c.log, opts.dryRun)
+		interactive.InitialQuestioner = initial
+		questioner = interactive
 	}
 	detector, err := app.newAutodetector(loader, questioner)
 	if err != nil {
@@ -275,7 +278,10 @@ func (c *makemigrationsCommand) handleMerge(loader *migrations.Loader, conflicts
 			continue
 		}
 		m := migrations.NewMergeMigration(label, leaves, opts.name)
-		dir := filepath.Join(app.MigrationsDir, label)
+		dir, err := app.migrationsDir(label)
+		if err != nil {
+			return err
+		}
 		src, _, err := c.render(dir, m)
 		if err != nil {
 			return err
@@ -375,7 +381,10 @@ func (c *makemigrationsCommand) write(changes map[string][]*migrations.Migration
 		if opts.verbosity >= 1 {
 			c.logf("Migrations for '%s':\n", label)
 		}
-		dir := filepath.Join(app.MigrationsDir, label)
+		dir, err := app.migrationsDir(label)
+		if err != nil {
+			return err
+		}
 		if !opts.dryRun && len(app.Migrations.ForApp(label)) == 0 {
 			newPackages = append(newPackages, dir)
 		}
@@ -406,7 +415,7 @@ func (c *makemigrationsCommand) write(changes map[string][]*migrations.Migration
 			}
 			app.Migrations.Add(*m)
 			if old, ok := replaced[label]; ok {
-				if err := c.dropReplaced(old, path, porting); err != nil {
+				if err := c.dropReplaced(old, dir, path, porting); err != nil {
 					return err
 				}
 			}
@@ -418,12 +427,12 @@ func (c *makemigrationsCommand) write(changes map[string][]*migrations.Migration
 	return nil
 }
 
-// dropReplaced deletes the file of the migration old that --update replaced
-// with the migration at path. porting lists the files that define a function
-// the new migration uses; the old file is kept then, as in Django, so the
-// functions can be copied first.
-func (c *makemigrationsCommand) dropReplaced(old migrations.Key, path string, porting []string) error {
-	oldPath := filepath.Join(c.app.MigrationsDir, old.App, migrations.FileName(old.Name))
+// dropReplaced deletes the file of the migration old in dir that --update
+// replaced with the migration at path. porting lists the files that define a
+// function the new migration uses; the old file is kept then, as in Django,
+// so the functions can be copied first.
+func (c *makemigrationsCommand) dropReplaced(old migrations.Key, dir, path string, porting []string) error {
+	oldPath := filepath.Join(dir, migrations.FileName(old.Name))
 	if len(porting) > 0 {
 		c.logf("Updated migration %s requires manual porting.\n"+
 			"Previous migration %s was kept and must be deleted after porting functions manually.\n",
@@ -449,11 +458,13 @@ func (c *makemigrationsCommand) render(dir string, m migrations.Migration) (src 
 
 // renderMigration returns the source of the file of m in dir. header is the
 // text of the comment at the top, empty for none. porting lists the files
-// that define a function a RunGo operation of m uses.
+// that define a function a RunGo operation of m uses. The package is named
+// after dir, which is the app label unless Settings.MigrationModules names
+// another directory.
 func renderMigration(dir string, m migrations.Migration, header string) (src string, porting []string, err error) {
 	opts := migrations.RenderOptions{Header: header}
 	opts.ImportPath, _ = goImportPath(dir)
-	return migrations.RenderMigrationWith(migrations.PackageName(m.App), m, opts)
+	return migrations.RenderMigrationWith(migrations.PackageName(filepath.Base(dir)), m, opts)
 }
 
 // writeFile writes src to path and creates its directory.

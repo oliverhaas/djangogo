@@ -225,7 +225,10 @@ func (c *squashmigrationsCommand) confirm() bool {
 // app. It refuses to replace a migration of the same name. porting lists the
 // files whose functions must be copied into the new one.
 func (c *squashmigrationsCommand) write(loader *migrations.Loader, m migrations.Migration, header bool) (path string, porting []string, err error) {
-	dir := filepath.Join(c.app.MigrationsDir, m.App)
+	dir, err := c.app.migrationsDir(m.App)
+	if err != nil {
+		return "", nil, err
+	}
 	path = filepath.Join(dir, migrations.FileName(m.Name))
 	_, exists := loader.Migration(m.Key())
 	if _, err := os.Stat(path); exists || err == nil {

@@ -161,6 +161,17 @@ type Settings struct {
 	// FixtureDirs lists extra directories searched for fixtures after the
 	// apps' own (FIXTURE_DIRS).
 	FixtureDirs []string `env:"FIXTURE_DIRS"`
+	// MigrationModules maps an app label to the directory of its migration
+	// files (MIGRATION_MODULES), in place of Application.MigrationsDir
+	// joined with the label. makemigrations, squashmigrations and
+	// optimizemigration write there. An empty directory disables the
+	// migrations of the app: the commands ignore the migrations registered
+	// for it, migrate creates its tables only with --run-syncdb, and
+	// makemigrations writes a migration for it only when the app is named,
+	// which fails. The migrations of an app are the ones registered under
+	// its label, so another directory takes effect once its package is
+	// imported.
+	MigrationModules map[string]string
 	// SiteID is the ID of the current site of the sites framework (SITE_ID,
 	// default unset). Zero leaves it unset: the current site is then the
 	// site whose domain is the host of the request.

@@ -53,8 +53,10 @@ func TestLoaderMarkedAsMigrated(t *testing.T) {
 	djangotest.AssertEqual(t, len(loader.UnmigratedApps()), 0)
 }
 
-// Go: there is no MIGRATION_MODULES setting to disable the migrations of an
-// app. An installed app without registered migrations is unmigrated.
+// Go: djangogo.New leaves the registered migrations of an app that
+// Settings.MigrationModules disables out of Application.Migrations
+// (TestNewMigrationModulesDisabled), so the loader gets a registry without
+// them. An installed app without registered migrations is unmigrated.
 //
 // Ported from Django: tests/migrations/test_loader.py::LoaderTests.test_marked_as_unmigrated
 func TestLoaderMarkedAsUnmigrated(t *testing.T) {
@@ -66,7 +68,7 @@ func TestLoaderMarkedAsUnmigrated(t *testing.T) {
 	djangotest.AssertSequenceEqual(t, loader.UnmigratedApps(), []string{"migrated_app"})
 }
 
-// No Go counterpart: tests/migrations/test_loader.py::LoaderTests.test_explicit_missing_module: migrations are compiled in, so there is no module to import and no MIGRATION_MODULES setting
+// No Go counterpart: tests/migrations/test_loader.py::LoaderTests.test_explicit_missing_module: migrations are compiled in, so the directory of Settings.MigrationModules is not imported and cannot be missing
 // No Go counterpart: tests/migrations/test_loader.py::LoaderTests.test_load_import_error: migrations are compiled in, so no import fails at load time
 // No Go counterpart: tests/migrations/test_loader.py::LoaderTests.test_load_module_file: migrations are compiled in, so a migrations module that is a file does not exist
 // No Go counterpart: tests/migrations/test_loader.py::LoaderTests.test_load_empty_dir: a Go package needs no __init__ file, and the loader reads no directory

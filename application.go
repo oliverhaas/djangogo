@@ -136,6 +136,28 @@ type Application struct {
 	sessions sessions.Store
 }
 
+// migrationsDisabled reports whether Settings.MigrationModules disables the
+// migrations of app label, Django's MIGRATION_MODULES entry None.
+func (a *Application) migrationsDisabled(label string) bool {
+	dir, ok := a.Settings.MigrationModules[label]
+	return ok && dir == ""
+}
+
+// migrationsDir returns the directory of the migration files of app label:
+// its entry in Settings.MigrationModules, or MigrationsDir joined with the
+// label. It fails for an app whose migrations that setting disables, with
+// the error of Django's MigrationWriter.basedir.
+func (a *Application) migrationsDir(label string) (string, error) {
+	if a.migrationsDisabled(label) {
+		return "", fmt.Errorf("Django can't create migrations for app '%s' because migrations have been "+ //nolint:revive,staticcheck // Django's message
+			"disabled via the MIGRATION_MODULES setting.", label)
+	}
+	if dir, ok := a.Settings.MigrationModules[label]; ok {
+		return dir, nil
+	}
+	return filepath.Join(a.MigrationsDir, label), nil
+}
+
 // Database returns the database of alias, a key of Settings.Databases, like
 // Django's connections[alias]. Its querysets run on that database without
 // asking the routers, as Django's using(alias) does. It returns nil for an
@@ -224,10 +246,14 @@ func New(settings conf.Settings, appConfigs ...apps.Config) (*Application, error
 	app.Models = modelReg
 
 	// Seed the migration registry from the process-global default so migrations
-	// registered by generated files' init() are present.
+	// registered by generated files' init() are present. The migrations of an
+	// app that Settings.MigrationModules disables stay out, as Django's
+	// MigrationLoader.load_disk skips its module.
 	app.Migrations = migrations.NewRegistry()
 	for _, m := range migrations.DefaultRegistry.All() {
-		app.Migrations.Add(m)
+		if !app.migrationsDisabled(m.App) {
+			app.Migrations.Add(m)
+		}
 	}
 
 	router, err := orm.NewConnectionRouter(s.DatabaseRouters...)

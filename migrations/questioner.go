@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -38,6 +39,38 @@ type UniqueCallableDefaultAsker interface {
 	// AskUniqueCallableDefaultAddition returns an error to stop the
 	// migration from being made.
 	AskUniqueCallableDefaultAddition(model *ModelState, field FieldState) error
+}
+
+// InitialAsker is implemented by a Questioner that decides whether an app
+// without migrations gets an initial migration, the counterpart of Django's
+// ask_initial. The autodetector drops the new migrations of an app it
+// answers no for, and a migration of another app that needs one of its
+// models depends on its "__first__" migration instead. A Questioner without
+// the method gives every such app an initial migration.
+type InitialAsker interface {
+	AskInitial(app string) bool
+}
+
+// InitialQuestioner answers the ask_initial of Django's MigrationQuestioner.
+// NonInteractiveQuestioner and InteractiveQuestioner embed it.
+type InitialQuestioner struct {
+	// SpecifiedApps lists the app labels named on the command line.
+	SpecifiedApps []string
+	// MigrationModules is Settings.MigrationModules. An app mapped to an
+	// empty directory has its migrations disabled.
+	MigrationModules map[string]string
+}
+
+// AskInitial reports whether app gets an initial migration: yes when it is
+// named, no when its migrations are disabled, and yes otherwise. Django
+// answers no as well for an app without a migrations package; Go creates
+// the package of the first migration.
+func (q InitialQuestioner) AskInitial(app string) bool {
+	if slices.Contains(q.SpecifiedApps, app) {
+		return true
+	}
+	dir, ok := q.MigrationModules[app]
+	return !ok || dir != ""
 }
 
 // CommandError is an error of a management command whose message is meant for
@@ -114,6 +147,7 @@ func (r PotentialRename) IsModel() bool { return r.Model == "" }
 // NonInteractiveMigrationQuestioner. It answers no to every rename question
 // and records the pair, so the caller can warn about the data that is lost.
 type NonInteractiveQuestioner struct {
+	InitialQuestioner
 	// Log, when set, receives the messages Django logs.
 	Log func(msg string)
 	// Declined collects the renames that were not confirmed.
@@ -156,6 +190,7 @@ func (q *NonInteractiveQuestioner) AskNotNullAlteration(model *ModelState, field
 // input counts as the default answer of a yes/no question and cancels a
 // question that has no default.
 type InteractiveQuestioner struct {
+	InitialQuestioner
 	in     *bufio.Reader
 	out    io.Writer
 	dryRun bool

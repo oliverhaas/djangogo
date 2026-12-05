@@ -37,9 +37,16 @@ func parseNumber(name string) int {
 // one of each app depend on the leaf node of that app, so they continue the
 // graph. The first migration of an app without migrations is "0001_initial".
 // migrationName, when not empty, replaces the generated part of the names.
-// Changes calls it; use it directly for migrations written by hand, such as
-// the empty one of makemigrations --empty.
+// Changes does the same and asks its questioner whether an app without
+// migrations gets any (InitialAsker); use ArrangeForGraph directly for
+// migrations written by hand, such as the empty one of makemigrations --empty.
 func ArrangeForGraph(changes map[string][]*Migration, graph *Graph, migrationName string) map[string][]*Migration {
+	return arrangeForGraph(changes, graph, migrationName, nil)
+}
+
+// arrangeForGraph is ArrangeForGraph with the questioner q, which may drop the
+// migrations of an app without migrations through InitialAsker.
+func arrangeForGraph(changes map[string][]*Migration, graph *Graph, migrationName string, q Questioner) map[string][]*Migration {
 	if graph == nil {
 		graph = NewGraph()
 	}
@@ -55,6 +62,13 @@ func ArrangeForGraph(changes map[string][]*Migration, graph *Graph, migrationNam
 				leaf = &leaves[i]
 				break
 			}
+		}
+		if asker, ok := q.(InitialAsker); ok && leaf == nil && !asker.AskInitial(app) {
+			for _, m := range migs {
+				renamed[m.Key()] = Key{App: app, Name: FirstMigration}
+			}
+			delete(changes, app)
+			continue
 		}
 		next := 1
 		if leaf != nil {

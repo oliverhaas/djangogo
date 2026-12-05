@@ -216,7 +216,7 @@ func (a *Autodetector) Changes(graph *Graph, trimToApps []string, migrationName 
 	if err := a.detectChanges(graph); err != nil {
 		return nil, err
 	}
-	changes := ArrangeForGraph(a.migrations, graph, migrationName)
+	changes := arrangeForGraph(a.migrations, graph, migrationName, a.questioner)
 	if len(trimToApps) > 0 {
 		changes = trimChanges(changes, trimToApps)
 	}

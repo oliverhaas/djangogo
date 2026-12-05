@@ -887,8 +887,65 @@ func TestMakemigrationsContinuesNumberSequenceAfterSquash(t *testing.T) {
 	assertIn(t, c.call("makemigrations", "migrations", "--noinput", "--empty"), "0003_auto")
 }
 
-// No Go counterpart: tests/migrations/test_commands.py::MakeMigrationsTests.test_makemigrations_disabled_migrations_for_app: there is no MIGRATION_MODULES setting; the migrations of an app live below MigrationsDir
-// No Go counterpart: tests/migrations/test_commands.py::MakeMigrationsTests.test_makemigrations_migrations_modules_nonexistent_toplevel_package: there is no MIGRATION_MODULES setting; the migrations of an app live below MigrationsDir
+// Ported from Django: tests/migrations/test_commands.py::MakeMigrationsTests.test_makemigrations_disabled_migrations_for_app
+func TestMakemigrationsDisabledMigrationsForApp(t *testing.T) {
+	c := newCommand(t, nil, nil, migrationsApp())
+	c.app.Settings.MigrationModules = map[string]string{"migrations": ""}
+	_, err := c.fail("makemigrations", "migrations", "--empty", "-v", "0")
+	djangotest.AssertEqual(t, err.Error(), "Django can't create migrations for app 'migrations' because migrations "+
+		"have been disabled via the MIGRATION_MODULES setting.")
+}
+
+// No Django test exists: makemigrations without app labels writes no
+// migration for an app whose migrations Settings.MigrationModules disables,
+// as Django's autodetector leaves out an unmigrated app that is not named.
+func TestMakemigrationsSkipsDisabledApp(t *testing.T) {
+	c := newCommand(t, nil, nil, migrationsApp())
+	c.app.Settings.MigrationModules = map[string]string{"migrations": ""}
+	djangotest.AssertEqual(t, c.call("makemigrations"), "No changes detected\n")
+	djangotest.AssertEqual(t, len(c.app.Migrations.ForApp("migrations")), 0)
+}
+
+// No Django test exists: makemigrations writes the migrations of an app to
+// its directory in Settings.MigrationModules, in a package named after the
+// directory, as Django writes them to the module MIGRATION_MODULES names.
+func TestMakemigrationsMigrationModulesDirectory(t *testing.T) {
+	c := newCommand(t, nil, nil, migrationsApp())
+	dir := filepath.Join(t.TempDir(), "custom")
+	c.app.Settings.MigrationModules = map[string]string{"migrations": dir}
+	c.call("makemigrations", "migrations", "-v", "0")
+	src, err := os.ReadFile(filepath.Join(dir, "0001_initial.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertIn(t, string(src), "package custom\n")
+}
+
+// No Django test exists: New leaves the registered migrations of an app that
+// Settings.MigrationModules disables out of Application.Migrations, as
+// Django's MigrationLoader.load_disk skips its module, so the commands see an
+// unmigrated app. Another directory keeps them.
+func TestNewMigrationModulesDisabled(t *testing.T) {
+	m := migrations.Migration{App: "migrations", Name: "0001_initial", Initial: true}
+	migrations.Register(m)
+	t.Cleanup(func() { migrations.DefaultRegistry.Remove(m.Key()) })
+	for _, tc := range []struct {
+		modules map[string]string
+		want    int
+	}{
+		{modules: nil, want: 1},
+		{modules: map[string]string{"migrations": ""}, want: 0},
+		{modules: map[string]string{"migrations": "elsewhere"}, want: 1},
+	} {
+		app, err := djangogo.New(conf.Settings{SecretKey: "k", MigrationModules: tc.modules}, migrationsApp())
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		djangotest.AssertEqual(t, len(app.Migrations.ForApp("migrations")), tc.want)
+	}
+}
+
+// No Go counterpart: tests/migrations/test_commands.py::MakeMigrationsTests.test_makemigrations_migrations_modules_nonexistent_toplevel_package: Settings.MigrationModules names a directory, which makemigrations creates with its parents; there is no top-level package to import
 // No Go counterpart: tests/migrations/test_commands.py::MakeMigrationsTests.test_makemigrations_no_init: a Go package needs no __init__ file
 // No Go counterpart: tests/migrations/test_commands.py::MakeMigrationsTests.test_makemigrations_no_init_ambiguous: a Go package needs no __init__ file
 // No Go counterpart: tests/migrations/test_commands.py::MakeMigrationsTests.test_makemigrations_failure_to_format_code: the writer formats the file with go/format and runs no formatter command

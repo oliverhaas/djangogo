@@ -31,6 +31,24 @@ func TestFKDependency(t *testing.T) {
 	assertMigrationDependencies(t, changes, "thirdapp", 0, k("otherapp", "auto_1"))
 }
 
+// No Django test exists: Changes drops the new migrations of an app without
+// migrations that the questioner declines through InitialAsker, and a
+// migration that needs one of its models depends on its "__first__"
+// migration, as Django's arrange_for_graph does after ask_initial.
+func TestChangesDeclinedInitial(t *testing.T) {
+	q := &migrations.NonInteractiveQuestioner{
+		InitialQuestioner: migrations.InitialQuestioner{MigrationModules: map[string]string{"testapp": ""}},
+	}
+	a := migrations.NewAutodetector(makeProjectState(), makeProjectState(authorName, book), q)
+	changes, err := a.Changes(nil, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertNumberMigrations(t, changes, "testapp", 0)
+	assertNumberMigrations(t, changes, "otherapp", 1)
+	assertMigrationDependencies(t, changes, "otherapp", 0, k("testapp", "__first__"))
+}
+
 // Ported from Django: tests/migrations/test_autodetector.py::AutodetectorTests.test_same_app_no_fk_dependency
 func TestSameAppNoFKDependency(t *testing.T) {
 	changes := getChanges(t, nil, models{authorWithPublisher, publisher}, nil)
