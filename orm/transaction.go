@@ -78,7 +78,7 @@ type commitHook struct {
 
 // txState returns the state of the transaction of db bound to ctx, or nil.
 func (db *DB) txState(ctx context.Context) *txState {
-	st, _ := ctx.Value(txKey{db.sqlDB}).(*txState)
+	st, _ := ctx.Value(txKey{db.sqlDB()}).(*txState)
 	return st
 }
 
@@ -214,7 +214,7 @@ func (db *DB) hooked(ctx context.Context) hookedQuerier {
 	if c := db.heldConn(ctx); c != nil {
 		return hookedQuerier{db: db, q: c}
 	}
-	return hookedQuerier{db: db, q: db.sqlDB}
+	return hookedQuerier{db: db, q: db.sqlDB()}
 }
 
 // AtomicOption configures an Atomic block.
@@ -281,7 +281,7 @@ func (db *DB) atomicBegin(ctx context.Context, fn func(ctx context.Context) erro
 	if c := db.heldConn(ctx); c != nil {
 		tx, err = c.BeginTx(ctx, nil)
 	} else {
-		tx, err = db.sqlDB.BeginTx(ctx, nil)
+		tx, err = db.sqlDB().BeginTx(ctx, nil)
 	}
 	if err != nil {
 		return fmt.Errorf("orm: begin transaction: %w", err)
@@ -294,7 +294,7 @@ func (db *DB) atomicBegin(ctx context.Context, fn func(ctx context.Context) erro
 			_ = tx.Rollback()
 		}
 	}()
-	err = fn(context.WithValue(ctx, txKey{db.sqlDB}, st))
+	err = fn(context.WithValue(ctx, txKey{db.sqlDB()}, st))
 	done = true
 	if err != nil || st.rollbackFlag() {
 		_ = tx.Rollback()

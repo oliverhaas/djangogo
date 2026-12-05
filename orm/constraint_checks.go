@@ -14,7 +14,7 @@ type connKey struct{ pool *sql.DB }
 
 // heldConn returns the connection of db that ctx holds, or nil.
 func (db *DB) heldConn(ctx context.Context) *sql.Conn {
-	c, _ := ctx.Value(connKey{db.sqlDB}).(*sql.Conn)
+	c, _ := ctx.Value(connKey{db.sqlDB()}).(*sql.Conn)
 	return c
 }
 
@@ -37,7 +37,7 @@ func (db *DB) Conn(ctx context.Context) (c *sql.Conn, release func(), err error)
 	if held := db.heldConn(ctx); held != nil {
 		return held, func() {}, nil
 	}
-	c, err = db.sqlDB.Conn(ctx)
+	c, err = db.sqlDB().Conn(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -59,12 +59,12 @@ func (db *DB) ConstraintChecksDisabled(ctx context.Context, fn func(ctx context.
 		return fn(ctx)
 	}
 	if db.txState(ctx) == nil && db.heldConn(ctx) == nil {
-		c, connErr := db.sqlDB.Conn(ctx)
+		c, connErr := db.sqlDB().Conn(ctx)
 		if connErr != nil {
 			return fmt.Errorf("orm: disable constraint checking: %w", connErr)
 		}
 		defer func() { _ = c.Close() }()
-		ctx = context.WithValue(ctx, connKey{db.sqlDB}, c)
+		ctx = context.WithValue(ctx, connKey{db.sqlDB()}, c)
 	}
 	disabled, err := db.disableConstraintChecking(ctx)
 	if err != nil {

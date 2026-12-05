@@ -3,6 +3,7 @@ package orm
 import (
 	"database/sql"
 	"fmt"
+	"sync/atomic"
 	"time"
 )
 
@@ -14,8 +15,10 @@ const DefaultAlias = "default"
 type DB struct {
 	// alias names the database among the databases of the project, Django's
 	// connection alias.
-	alias    string
-	sqlDB    *sql.DB
+	alias string
+	// pool holds the *sql.DB. A handle made by Routing shares it with the
+	// handle it was made from, so that Reconnect moves both.
+	pool     *sharedPool
 	dialect  Dialect
 	registry *Registry
 	// Now overrides the clock used for auto_now / auto_now_add timestamps. When
@@ -30,6 +33,16 @@ type DB struct {
 	// routes holds the handles that the querysets of a handle made by
 	// Routing run on, by alias. It is nil on a handle made by NewDB.
 	routes map[string]*DB
+}
+
+// sharedPool is the *sql.DB of a handle and of the copies of the handle.
+type sharedPool struct{ db atomic.Pointer[sql.DB] }
+
+// newSharedPool returns a sharedPool that holds sqlDB.
+func newSharedPool(sqlDB *sql.DB) *sharedPool {
+	p := &sharedPool{}
+	p.db.Store(sqlDB)
+	return p
 }
 
 // DBOption configures a DB made by NewDB.
@@ -50,7 +63,7 @@ func WithRouter(r *ConnectionRouter) DBOption {
 
 // NewDB returns a DB that pairs the given *sql.DB with a Dialect and Registry.
 func NewDB(sqlDB *sql.DB, d Dialect, r *Registry, opts ...DBOption) *DB {
-	db := &DB{alias: DefaultAlias, sqlDB: sqlDB, dialect: d, registry: r, hooks: &queryHooks{}}
+	db := &DB{alias: DefaultAlias, pool: newSharedPool(sqlDB), dialect: d, registry: r, hooks: &queryHooks{}}
 	for _, opt := range opts {
 		opt(db)
 	}
@@ -155,7 +168,34 @@ func (db *DB) Features() Features { return dialectFeatures(db.dialect) }
 func (db *DB) Registry() *Registry { return db.registry }
 
 // SQL returns the underlying *sql.DB handle.
-func (db *DB) SQL() *sql.DB { return db.sqlDB }
+func (db *DB) SQL() *sql.DB { return db.sqlDB() }
+
+// sqlDB returns the *sql.DB the handle runs on, nil for a handle without
+// one.
+func (db *DB) sqlDB() *sql.DB {
+	if db.pool == nil {
+		return nil
+	}
+	return db.pool.db.Load()
+}
+
+// Reconnect makes db run on sqlDB from now on and returns the *sql.DB it ran
+// on before, which the caller closes. A handle made by Routing shares the
+// *sql.DB of the handle it was made from, so Reconnect on either moves both,
+// and every holder of them moves along, such as an app that keeps the handle
+// it got in the wire pass. The handles of the other aliases stay where they
+// are. Django's create_test_db moves the connection of the process to the
+// test database the same way: it changes the NAME of the connection and
+// closes it. sqlDB has to be a database of the dialect of db.
+//
+// Reconnect is for a moment without queries, such as a command before it
+// serves: an Atomic block that runs meanwhile stays on the old *sql.DB.
+func (db *DB) Reconnect(sqlDB *sql.DB) (old *sql.DB) {
+	if db.pool == nil {
+		db.pool = newSharedPool(nil)
+	}
+	return db.pool.db.Swap(sqlDB)
+}
 
 // now returns the DB's clock time, defaulting to the current UTC time. Django
 // stores aware UTC timestamps under USE_TZ=True; defaulting to UTC also keeps
