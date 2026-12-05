@@ -502,8 +502,9 @@ func TestGetFieldDoesNotExist(t *testing.T) {
 // reg.
 func parentNames(t *testing.T, reg *orm.Registry, name string) []string {
 	t.Helper()
-	var out []string
-	for _, p := range model(t, reg, name).Parents() {
+	parents := model(t, reg, name).Parents()
+	out := make([]string, 0, len(parents))
+	for _, p := range parents {
 		out = append(out, p.Name())
 	}
 	return out
@@ -513,7 +514,7 @@ func parentNames(t *testing.T, reg *orm.Registry, name string) []string {
 // Go: Model.Parents is Django's all_parents and get_parent_list.
 func TestAllParents(t *testing.T) {
 	reg := registry(t)
-	djangotest.AssertEqual(t, parentNames(t, reg, "CommonAncestor"), []string(nil))
+	djangotest.AssertEqual(t, parentNames(t, reg, "CommonAncestor"), []string{})
 	djangotest.AssertEqual(t, parentNames(t, reg, "FirstParent"), []string{"CommonAncestor"})
 	djangotest.AssertEqual(t, parentNames(t, reg, "SecondParent"), []string{"CommonAncestor"})
 	djangotest.AssertEqual(t, parentNames(t, reg, "Child"), []string{"FirstParent", "SecondParent", "CommonAncestor"})

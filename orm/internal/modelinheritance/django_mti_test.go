@@ -122,12 +122,13 @@ func TestCreateDiamondMTICommonParent(t *testing.T) {
 		// once for place_ptr_two. The parent links are the primary keys of
 		// the embedded structs, so the test compares the keys and reads the
 		// parents back.
-		djangotest.AssertEqual(t, child.ItalianRestaurant.Restaurant.Place.ID, child.Place.ID)
-		restaurant, err := orm.Query[Restaurant](db).Get(ctx, "pk", child.ItalianRestaurant.Restaurant.Place.ID)
+		viaRestaurant, own := child.Restaurant.Place, child.Place
+		djangotest.AssertEqual(t, viaRestaurant.ID, own.ID)
+		restaurant, err := orm.Query[Restaurant](db).Get(ctx, "pk", viaRestaurant.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		djangotest.AssertEqual(t, restaurant.ID, child.Place.ID)
+		djangotest.AssertEqual(t, restaurant.ID, own.ID)
 		djangotest.AssertEqual(t, child.Name, "Ristorante Miron")
 		djangotest.AssertEqual(t, child.Address, "1234 W. Ash")
 		// Go: the common parent Place has one row.

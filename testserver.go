@@ -309,7 +309,7 @@ func (c *testserverCommand) removeSQLiteDatabase(name string) error {
 	if c.verbosity >= 1 {
 		c.log("Destroying old test database for alias " + c.aliasDisplay(name) + "...")
 	}
-	if _, err := os.Stat(name); err != nil {
+	if _, err := os.Stat(name); errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err := c.confirmClobber(name); err != nil {
