@@ -598,7 +598,7 @@ func TestBackendsSequenceNameLengthLimitsFlush(t *testing.T) {
 	})
 }
 
-// No Go counterpart: tests/backends/tests.py::ConnectionCreatedSignalTest.test_signal: database/sql opens the connections of its pool without a signal.
+// Go: tests/backends/tests.py::ConnectionCreatedSignalTest.test_signal is TestConnectionCreatedSignal in django_backends_signals_test.go of the root package, with Application.ConnectionCreated.
 
 // Ported from Django: tests/backends/tests.py::EscapingChecks.test_paramless_no_escaping
 // Go: a "?" inside quotes is no parameter either.

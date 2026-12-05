@@ -185,7 +185,7 @@ func (c *testserverCommand) createTestDatabase() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	sqlDB, err := openPool(driver, dsn, settings)
+	sqlDB, err := openPool(driver, dsn, settings, connectionHook(&a.ConnectionCreated, conf.DefaultDatabaseAlias))
 	if err != nil {
 		return "", fmt.Errorf("djangogo: open test database %q: %w", name, err)
 	}

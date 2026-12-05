@@ -3,14 +3,17 @@
 package sqlite
 
 import (
+	"context"
 	"database/sql"
+	"database/sql/driver"
 	"fmt"
 	"strings"
 	"time"
 
+	"github.com/oliverhaas/djangogo/internal/dbconn"
 	"github.com/oliverhaas/djangogo/orm"
 
-	_ "modernc.org/sqlite" // registers the "sqlite" driver
+	moderncsqlite "modernc.org/sqlite"
 )
 
 // Dialect implements orm.Dialect for SQLite (modernc.org/sqlite, pure Go).
@@ -208,7 +211,8 @@ type Option func(*options)
 
 // options holds the settings of the Options given to Open.
 type options struct {
-	mode string
+	mode      string
+	onConnect func(ctx context.Context, conn driver.Conn) error
 }
 
 // TransactionMode begins each transaction with "BEGIN " and mode, one of
@@ -216,6 +220,13 @@ type options struct {
 // OPTIONS["transaction_mode"]. A connection fails with another mode.
 func TransactionMode(mode string) Option {
 	return func(o *options) { o.mode = mode }
+}
+
+// OnConnect calls fn with each new connection of the pool, after the
+// pragmas of the DSN ran, Django's connection_created signal. An error of fn
+// closes the connection and fails the query that needed it.
+func OnConnect(fn func(ctx context.Context, conn driver.Conn) error) Option {
+	return func(o *options) { o.onConnect = fn }
 }
 
 // Open opens a SQLite database at dsn and returns the *sql.DB. Every connection
@@ -235,10 +246,14 @@ func Open(dsn string, opts ...Option) (*sql.DB, error) {
 	if o.mode != "" {
 		full = withQuery(full, "_txlock="+strings.ToLower(o.mode))
 	}
-	db, err := sql.Open("sqlite", full)
+	connector, err := moderncsqlite.NewConnector(full)
 	if err != nil {
 		return nil, err
 	}
+	if o.onConnect != nil {
+		connector = dbconn.Hook(connector, o.onConnect)
+	}
+	db := sql.OpenDB(connector)
 	if strings.Contains(dsn, ":memory:") || strings.Contains(dsn, "mode=memory") {
 		db.SetMaxOpenConns(1)
 	}

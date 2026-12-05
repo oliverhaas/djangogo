@@ -2716,6 +2716,12 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   without `UseTZ` or an unknown zone is an `ImproperlyConfigured` error of
   `New`. A literal `time.Time` in an expression is bound as a datetime of
   the connection, Django's `Value` of a datetime.
+- Code can set up each new database connection, such as with a SQLite
+  `PRAGMA` or a PostgreSQL `SET`, Django's `connection_created`:
+  `Application.ConnectionCreated` sends a `djangogo.ConnectionEvent` with
+  the alias, the driver connection and `Exec`. A receiver error fails the
+  query that needed the connection. `sqlite.OnConnect` and
+  `postgres.OnConnect` are the hook for pools outside an application.
 
 ### Changed
 

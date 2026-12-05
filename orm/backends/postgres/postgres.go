@@ -5,6 +5,7 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"fmt"
 	"strconv"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib" // registers the "pgx" database/sql driver
 
+	"github.com/oliverhaas/djangogo/internal/dbconn"
 	"github.com/oliverhaas/djangogo/orm"
 )
 
@@ -267,8 +269,9 @@ type Option func(*options)
 
 // options holds the settings of the Options given to Open.
 type options struct {
-	role     string
-	timeZone string
+	role      string
+	timeZone  string
+	onConnect func(ctx context.Context, conn driver.Conn) error
 }
 
 // AssumeRole switches each new connection to role with SET ROLE, Django's
@@ -285,6 +288,13 @@ func TimeZone(name string) Option {
 	return func(o *options) { o.timeZone = name }
 }
 
+// OnConnect calls fn with each new connection of the pool, a *stdlib.Conn,
+// after the role of AssumeRole is set, Django's connection_created signal.
+// An error of fn closes the connection and fails the query that needed it.
+func OnConnect(fn func(ctx context.Context, conn driver.Conn) error) Option {
+	return func(o *options) { o.onConnect = fn }
+}
+
 // Open opens a PostgreSQL database at dsn using the pgx stdlib driver and
 // returns the *sql.DB.
 func Open(dsn string, opts ...Option) (*sql.DB, error) {
@@ -292,7 +302,7 @@ func Open(dsn string, opts ...Option) (*sql.DB, error) {
 	for _, opt := range opts {
 		opt(&o)
 	}
-	if o.role == "" && o.timeZone == "" {
+	if o.role == "" && o.timeZone == "" && o.onConnect == nil {
 		return sql.Open("pgx", dsn)
 	}
 	cfg, err := pgx.ParseConfig(dsn)
@@ -302,12 +312,17 @@ func Open(dsn string, opts ...Option) (*sql.DB, error) {
 	if o.timeZone != "" {
 		cfg.RuntimeParams["timezone"] = o.timeZone
 	}
-	if o.role == "" {
-		return stdlib.OpenDB(*cfg), nil
+	var openOpts []stdlib.OptionOpenDB
+	if o.role != "" {
+		setRole := "SET ROLE '" + strings.ReplaceAll(o.role, "'", "''") + "'"
+		openOpts = append(openOpts, stdlib.OptionAfterConnect(func(ctx context.Context, c *pgx.Conn) error {
+			_, err := c.Exec(ctx, setRole)
+			return err
+		}))
 	}
-	setRole := "SET ROLE '" + strings.ReplaceAll(o.role, "'", "''") + "'"
-	return stdlib.OpenDB(*cfg, stdlib.OptionAfterConnect(func(ctx context.Context, c *pgx.Conn) error {
-		_, err := c.Exec(ctx, setRole)
-		return err
-	})), nil
+	connector := stdlib.GetConnector(*cfg, openOpts...)
+	if o.onConnect != nil {
+		connector = dbconn.Hook(connector, o.onConnect)
+	}
+	return sql.OpenDB(connector), nil
 }

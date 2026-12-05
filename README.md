@@ -273,7 +273,10 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
   sets the session `TimeZone` on PostgreSQL. SQL run with `DB.Exec` or
   `SQL()` gets no conversion, as with Django's cursor. Without
   `Database.TimeZone` a PostgreSQL session keeps the zone of the server,
-  where Django sets UTC.
+  where Django sets UTC. `Application.ConnectionCreated` (Django's
+  `connection_created`) gives a receiver the connection of the driver,
+  where Django gives the database wrapper; a pool opened with `sqlite.Open`
+  or `postgres.Open` outside an application sends nothing.
 - **Querying:** the SQL of a constraint or an index reads a datetime in UTC
   in the date and time transforms (`__year`, `__date`, `__hour` and the
   others), `Extract` and `Trunc`, where Django uses the current time zone.

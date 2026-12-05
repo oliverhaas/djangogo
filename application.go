@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	sqldriver "database/sql/driver"
 	"errors"
 	"fmt"
 	"io"
@@ -129,6 +130,13 @@ type Application struct {
 	// request, also after a panic, with the request (Django's
 	// request_finished signal). The error of a receiver is logged.
 	RequestFinished dispatch.Signal[*http.Request]
+	// ConnectionCreated goes out after the pool of a database opened a new
+	// connection, with the alias and the connection (Django's
+	// connection_created signal), so that a receiver can set up its
+	// session. A pool opens its connections when queries need them, so a
+	// receiver connected after New sees every connection. The error of a
+	// receiver closes the connection and fails the query that needed it.
+	ConnectionCreated dispatch.Signal[ConnectionEvent]
 
 	// cmdCtx is the context of the command that ExecuteContext runs.
 	cmdCtx context.Context
@@ -267,7 +275,7 @@ func New(settings conf.Settings, appConfigs ...apps.Config) (*Application, error
 	if err != nil {
 		return nil, fmt.Errorf("djangogo: Settings.DatabaseRouters: %w", err)
 	}
-	db, err := openDatabase(conf.DefaultDatabaseAlias, s.DefaultDatabase(), modelReg, router, s)
+	db, err := openDatabase(conf.DefaultDatabaseAlias, s.DefaultDatabase(), modelReg, router, s, &app.ConnectionCreated)
 	if err != nil {
 		return nil, err
 	}
@@ -367,7 +375,7 @@ func (a *Application) openDatabases(reg *orm.Registry, router *orm.ConnectionRou
 		if alias == conf.DefaultDatabaseAlias {
 			continue
 		}
-		db, err := openDatabase(alias, a.Settings.Databases[alias], reg, router, a.Settings)
+		db, err := openDatabase(alias, a.Settings.Databases[alias], reg, router, a.Settings, &a.ConnectionCreated)
 		if err != nil {
 			return err
 		}
@@ -385,8 +393,11 @@ func (a *Application) openDatabases(reg *orm.Registry, router *orm.ConnectionRou
 // openDatabase opens the database of alias, or returns nil when it has no
 // DSN. The driver names "postgres", "postgresql" and "pgx" select
 // PostgreSQL, "sqlite" and "sqlite3" SQLite. The handle asks router, and
-// logs its statements when debug is set, as Django does with DEBUG.
-func openDatabase(alias string, db conf.Database, reg *orm.Registry, router *orm.ConnectionRouter, s *conf.Settings) (*orm.DB, error) {
+// logs its statements when debug is set, as Django does with DEBUG. Each
+// new connection of its pool sends created.
+func openDatabase(alias string, db conf.Database, reg *orm.Registry, router *orm.ConnectionRouter, s *conf.Settings,
+	created *dispatch.Signal[ConnectionEvent],
+) (*orm.DB, error) {
 	if db.DSN == "" {
 		return nil, nil
 	}
@@ -404,7 +415,7 @@ func openDatabase(alias string, db conf.Database, reg *orm.Registry, router *orm
 		return nil, err
 	}
 	opts = append(opts, orm.WithAlias(alias), orm.WithRouter(router))
-	sqlDB, err := openPool(driver, db.DSN, db)
+	sqlDB, err := openPool(driver, db.DSN, db, connectionHook(created, alias))
 	if err != nil {
 		return nil, fmt.Errorf("djangogo: open %s database %q: %w", driver, alias, err)
 	}
@@ -473,10 +484,11 @@ func databaseTimeZone(alias string, db conf.Database, useTZ bool) (*time.Locatio
 
 // openPool opens the pool of dsn, a database of driver, with the connection
 // options of db: the role of AssumeRole, the session time zone of TimeZone
-// and the BEGIN of TransactionMode.
-func openPool(driver, dsn string, db conf.Database) (*sql.DB, error) {
+// and the BEGIN of TransactionMode. It calls onConnect with each new
+// connection.
+func openPool(driver, dsn string, db conf.Database, onConnect func(context.Context, sqldriver.Conn) error) (*sql.DB, error) {
 	if driver == conf.DriverPostgres {
-		var opts []postgres.Option
+		opts := []postgres.Option{postgres.OnConnect(onConnect)}
 		if db.AssumeRole != "" {
 			opts = append(opts, postgres.AssumeRole(db.AssumeRole))
 		}
@@ -485,7 +497,7 @@ func openPool(driver, dsn string, db conf.Database) (*sql.DB, error) {
 		}
 		return postgres.Open(dsn, opts...)
 	}
-	var opts []sqlite.Option
+	opts := []sqlite.Option{sqlite.OnConnect(onConnect)}
 	if db.TransactionMode != "" {
 		opts = append(opts, sqlite.TransactionMode(db.TransactionMode))
 	}
