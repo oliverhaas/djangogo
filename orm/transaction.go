@@ -281,9 +281,9 @@ func (db *DB) atomicBegin(ctx context.Context, fn func(ctx context.Context) erro
 	var err error
 	start := time.Now()
 	if c := db.heldConn(ctx); c != nil {
-		tx, err = c.BeginTx(ctx, nil)
+		tx, err = c.BeginTx(ctx, db.TxOptions())
 	} else {
-		tx, err = db.sqlDB().BeginTx(ctx, nil)
+		tx, err = db.sqlDB().BeginTx(ctx, db.TxOptions())
 	}
 	db.logTransaction(ctx, start, "BEGIN")
 	if err != nil {

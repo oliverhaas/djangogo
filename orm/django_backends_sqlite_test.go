@@ -277,10 +277,6 @@ func TestBackendsSQLiteDatabaseSharingInThreads(t *testing.T) {
 	djangotest.AssertEqual(t, n, int64(2))
 }
 
-// No Go counterpart: tests/backends/sqlite/tests.py::TestTransactionMode.test_default_transaction_mode: Go has no transaction_mode option, and the query hooks do not see BEGIN and COMMIT.
-// No Go counterpart: tests/backends/sqlite/tests.py::TestTransactionMode.test_invalid_transaction_mode: Go has no transaction_mode option.
-// No Go counterpart: tests/backends/sqlite/tests.py::TestTransactionMode.test_valid_transaction_modes: Go has no transaction_mode option; the driver's _txlock DSN parameter sets the BEGIN mode.
-
 // bkAssertUnsupportedTrunc runs query, a call of a truncation function of
 // the SQLite backend with an unknown kind, and checks its error.
 func bkAssertUnsupportedTrunc(t *testing.T, query string) {

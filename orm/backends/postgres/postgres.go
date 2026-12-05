@@ -3,14 +3,16 @@
 package postgres
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"strconv"
 	"strings"
 
-	"github.com/oliverhaas/djangogo/orm"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib" // registers the "pgx" database/sql driver
 
-	_ "github.com/jackc/pgx/v5/stdlib" // registers the "pgx" database/sql driver
+	"github.com/oliverhaas/djangogo/orm"
 )
 
 // Dialect implements orm.Dialect for PostgreSQL (pgx stdlib adapter).
@@ -236,8 +238,37 @@ func (d Dialect) foreignKey(f *orm.Field) string {
 		f.Rel.OnDelete.Clause() + orm.DeferredClause
 }
 
+// Option configures the connections of a database opened by Open.
+type Option func(*options)
+
+// options holds the settings of the Options given to Open.
+type options struct {
+	role string
+}
+
+// AssumeRole switches each new connection to role with SET ROLE, Django's
+// OPTIONS["assume_role"]. A connection fails when the role does not exist.
+func AssumeRole(role string) Option {
+	return func(o *options) { o.role = role }
+}
+
 // Open opens a PostgreSQL database at dsn using the pgx stdlib driver and
 // returns the *sql.DB.
-func Open(dsn string) (*sql.DB, error) {
-	return sql.Open("pgx", dsn)
+func Open(dsn string, opts ...Option) (*sql.DB, error) {
+	var o options
+	for _, opt := range opts {
+		opt(&o)
+	}
+	if o.role == "" {
+		return sql.Open("pgx", dsn)
+	}
+	cfg, err := pgx.ParseConfig(dsn)
+	if err != nil {
+		return nil, err
+	}
+	setRole := "SET ROLE '" + strings.ReplaceAll(o.role, "'", "''") + "'"
+	return stdlib.OpenDB(*cfg, stdlib.OptionAfterConnect(func(ctx context.Context, c *pgx.Conn) error {
+		_, err := c.Exec(ctx, setRole)
+		return err
+	})), nil
 }

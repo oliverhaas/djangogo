@@ -388,22 +388,86 @@ func openDatabase(alias string, db conf.Database, reg *orm.Registry, router *orm
 		return nil, fmt.Errorf("djangogo: unsupported database driver %q (want %q or %q)",
 			db.Driver, conf.DriverSQLite, conf.DriverPostgres)
 	}
-	var (
-		open    = sqlite.Open
-		dialect = sqlite.New()
-	)
-	if driver == conf.DriverPostgres {
-		open, dialect = postgres.Open, postgres.New()
+	opts, err := databaseOptions(alias, driver, db)
+	if err != nil {
+		return nil, err
 	}
-	sqlDB, err := open(db.DSN)
+	opts = append(opts, orm.WithAlias(alias), orm.WithRouter(router))
+	sqlDB, err := openPool(driver, db.DSN, db)
 	if err != nil {
 		return nil, fmt.Errorf("djangogo: open %s database %q: %w", driver, alias, err)
 	}
 	configurePool(sqlDB, db)
-	handle := orm.NewDB(sqlDB, dialect, reg, orm.WithAlias(alias), orm.WithRouter(router))
+	dialect := sqlite.New()
+	if driver == conf.DriverPostgres {
+		dialect = postgres.New()
+	}
+	handle := orm.NewDB(sqlDB, dialect, reg, opts...)
 	handle.SetQueriesLogged(debug)
 	return handle, nil
 }
+
+// databaseOptions checks the options of db, a database of driver, with
+// Django's messages, and returns the options of its handle.
+func databaseOptions(alias, driver string, db conf.Database) ([]orm.DBOption, error) {
+	if driver != conf.DriverPostgres {
+		if db.IsolationLevel != "" || db.AssumeRole != "" {
+			return nil, &conf.ImproperlyConfigured{Msg: fmt.Sprintf(
+				"settings.DATABASES['%s']['OPTIONS']: isolation_level and assume_role are PostgreSQL options.", alias)}
+		}
+		if mode := db.TransactionMode; mode != "" && !slices.Contains(transactionModes, strings.ToUpper(mode)) {
+			return nil, &conf.ImproperlyConfigured{Msg: fmt.Sprintf(
+				"settings.DATABASES['%s']['OPTIONS']['transaction_mode'] is improperly configured to '%s'. "+
+					"Use one of 'DEFERRED', 'EXCLUSIVE', 'IMMEDIATE', or None.", alias, mode)}
+		}
+		return nil, nil
+	}
+	if db.TransactionMode != "" {
+		return nil, &conf.ImproperlyConfigured{Msg: fmt.Sprintf(
+			"settings.DATABASES['%s']['OPTIONS']['transaction_mode'] is a SQLite option.", alias)}
+	}
+	if db.IsolationLevel == "" {
+		return nil, nil
+	}
+	level, ok := isolationLevels[strings.ToLower(db.IsolationLevel)]
+	if !ok {
+		return nil, &conf.ImproperlyConfigured{Msg: fmt.Sprintf(
+			"Invalid transaction isolation level %s specified. Use one of "+
+				"'read uncommitted', 'read committed', 'repeatable read', or 'serializable'.",
+			db.IsolationLevel)}
+	}
+	return []orm.DBOption{orm.WithIsolationLevel(level)}, nil
+}
+
+// openPool opens the pool of dsn, a database of driver, with the connection
+// options of db: the role of AssumeRole and the BEGIN of TransactionMode.
+func openPool(driver, dsn string, db conf.Database) (*sql.DB, error) {
+	if driver == conf.DriverPostgres {
+		var opts []postgres.Option
+		if db.AssumeRole != "" {
+			opts = append(opts, postgres.AssumeRole(db.AssumeRole))
+		}
+		return postgres.Open(dsn, opts...)
+	}
+	var opts []sqlite.Option
+	if db.TransactionMode != "" {
+		opts = append(opts, sqlite.TransactionMode(db.TransactionMode))
+	}
+	return sqlite.Open(dsn, opts...)
+}
+
+// isolationLevels maps the names of Database.IsolationLevel to their
+// levels, the values of Django's psycopg.IsolationLevel.
+var isolationLevels = map[string]sql.IsolationLevel{
+	"read uncommitted": sql.LevelReadUncommitted,
+	"read committed":   sql.LevelReadCommitted,
+	"repeatable read":  sql.LevelRepeatableRead,
+	"serializable":     sql.LevelSerializable,
+}
+
+// transactionModes are the modes of Database.TransactionMode, Django's
+// transaction_modes of the SQLite backend.
+var transactionModes = []string{"DEFERRED", "EXCLUSIVE", "IMMEDIATE"}
 
 // configurePool applies the pool settings of db to sqlDB. A zero setting
 // keeps the value that database/sql or the driver chose, such as the single

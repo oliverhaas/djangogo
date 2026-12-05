@@ -33,6 +33,8 @@ type DB struct {
 	// routes holds the handles that the querysets of a handle made by
 	// Routing run on, by alias. It is nil on a handle made by NewDB.
 	routes map[string]*DB
+	// isolation is the isolation level of the transactions of the handle.
+	isolation sql.IsolationLevel
 }
 
 // sharedPool is the *sql.DB of a handle and of the copies of the handle.
@@ -59,6 +61,22 @@ func WithAlias(alias string) DBOption {
 // database.
 func WithRouter(r *ConnectionRouter) DBOption {
 	return func(db *DB) { db.router = r }
+}
+
+// WithIsolationLevel begins the transactions of the DB at level, Django's
+// OPTIONS["isolation_level"] of a PostgreSQL database. Statements outside a
+// transaction keep the level of the server, as in Django.
+func WithIsolationLevel(level sql.IsolationLevel) DBOption {
+	return func(db *DB) { db.isolation = level }
+}
+
+// TxOptions returns the options of the transactions of db, for code that
+// begins one on its *sql.DB: nil without an isolation level.
+func (db *DB) TxOptions() *sql.TxOptions {
+	if db.isolation == sql.LevelDefault {
+		return nil
+	}
+	return &sql.TxOptions{Isolation: db.isolation}
 }
 
 // NewDB returns a DB that pairs the given *sql.DB with a Dialect and Registry.

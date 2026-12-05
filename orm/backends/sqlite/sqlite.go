@@ -184,16 +184,39 @@ func (d Dialect) CreateTableSQL(m *orm.Model) string {
 	return "CREATE TABLE " + d.Quote(m.Table()) + " (" + strings.Join(defs, ", ") + ")"
 }
 
+// Option configures the connections of a database opened by Open.
+type Option func(*options)
+
+// options holds the settings of the Options given to Open.
+type options struct {
+	mode string
+}
+
+// TransactionMode begins each transaction with "BEGIN " and mode, one of
+// "DEFERRED", "IMMEDIATE" and "EXCLUSIVE" in any case, Django's
+// OPTIONS["transaction_mode"]. A connection fails with another mode.
+func TransactionMode(mode string) Option {
+	return func(o *options) { o.mode = mode }
+}
+
 // Open opens a SQLite database at dsn and returns the *sql.DB. Every connection
 // of the pool enforces foreign keys, as with Django's SQLite backend. For in-memory
 // databases it pins the pool to a single connection so the in-memory database is
 // shared across queries. This covers both the ":memory:" form and the named
 // shared form "file:name?mode=memory&cache=shared" (dsn containing "mode=memory").
-func Open(dsn string) (*sql.DB, error) {
+func Open(dsn string, opts ...Option) (*sql.DB, error) {
 	if functionRegistration != nil {
 		return nil, fmt.Errorf("sqlite: register SQL functions: %w", functionRegistration)
 	}
-	db, err := sql.Open("sqlite", withForeignKeys(dsn))
+	var o options
+	for _, opt := range opts {
+		opt(&o)
+	}
+	full := withForeignKeys(dsn)
+	if o.mode != "" {
+		full = withQuery(full, "_txlock="+strings.ToLower(o.mode))
+	}
+	db, err := sql.Open("sqlite", full)
 	if err != nil {
 		return nil, err
 	}
@@ -212,9 +235,14 @@ func withForeignKeys(dsn string) string {
 	if strings.Contains(dsn, "foreign_keys") {
 		return dsn
 	}
+	return withQuery(dsn, "_pragma=foreign_keys(1)")
+}
+
+// withQuery adds param to the query of dsn.
+func withQuery(dsn, param string) string {
 	sep := "?"
 	if strings.Contains(dsn, "?") {
 		sep = "&"
 	}
-	return dsn + sep + "_pragma=foreign_keys(1)"
+	return dsn + sep + param
 }

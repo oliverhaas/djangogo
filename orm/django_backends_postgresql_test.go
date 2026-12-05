@@ -27,9 +27,6 @@ import (
 // No Go counterpart: tests/backends/postgresql/tests.py::Tests.test_cannot_open_new_connection_in_atomic_block: Atomic holds one connection of the pool for its whole block.
 // No Go counterpart: tests/backends/postgresql/tests.py::Tests.test_pooling_not_support_persistent_connections: Go has no CONN_MAX_AGE; database/sql pools the connections.
 // No Go counterpart: tests/backends/postgresql/tests.py::Tests.test_connect_pool_setting_ignored_for_psycopg2: Go has one PostgreSQL driver, pgx.
-// No Go counterpart: tests/backends/postgresql/tests.py::Tests.test_connect_isolation_level: Go has no isolation_level option; Atomic uses the default level of the server.
-// No Go counterpart: tests/backends/postgresql/tests.py::Tests.test_connect_invalid_isolation_level: Go has no isolation_level option.
-// No Go counterpart: tests/backends/postgresql/tests.py::Tests.test_connect_role: Go has no assume_role option.
 // No Go counterpart: tests/backends/postgresql/tests.py::Tests.test_connect_server_side_binding: pgx always binds parameters on the server.
 // No Go counterpart: tests/backends/postgresql/tests.py::Tests.test_connect_custom_cursor_factory: Go has no cursor objects.
 // No Go counterpart: tests/backends/postgresql/tests.py::Tests.test_connect_no_is_usable_checks: database/sql checks the connections of its pool.
@@ -89,7 +86,7 @@ func TestBackendsPostgreSQLLookupCastIsnullNoop(t *testing.T) {
 // No Go counterpart: tests/backends/postgresql/tests.py::Tests.test_check_database_version_supported: Go does not check the version of the server; NewDB opens no connection.
 // No Go counterpart: tests/backends/postgresql/tests.py::Tests.test_compose_sql_when_no_connection: Go has no compose_sql; the driver binds the parameters.
 // No Go counterpart: tests/backends/postgresql/tests.py::Tests.test_bypass_timezone_configuration: Go has no connection setup to override and sets no session time zone.
-// No Go counterpart: tests/backends/postgresql/tests.py::Tests.test_bypass_role_configuration: Go has no connection setup to override and no assume_role option.
+// No Go counterpart: tests/backends/postgresql/tests.py::Tests.test_bypass_role_configuration: Go has no DatabaseWrapper to subclass; the role comes from Database.AssumeRole alone.
 
 // unnestBulkCreate runs the BulkCreate of objs with opts on db, checks that
 // it is one statement and returns its SQL.

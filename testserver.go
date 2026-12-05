@@ -18,8 +18,6 @@ import (
 
 	"github.com/oliverhaas/djangogo/conf"
 	"github.com/oliverhaas/djangogo/manage"
-	"github.com/oliverhaas/djangogo/orm/backends/postgres"
-	"github.com/oliverhaas/djangogo/orm/backends/sqlite"
 	"github.com/oliverhaas/djangogo/validators"
 )
 
@@ -179,9 +177,7 @@ func (c *testserverCommand) createTestDatabase() (string, error) {
 		c.log("Creating test database for alias " + c.aliasDisplay(name) + "...")
 	}
 
-	open := sqlite.Open
 	if driver == conf.DriverPostgres {
-		open = postgres.Open
 		err = c.createPostgresDatabase(ctx, name)
 	} else {
 		err = c.removeSQLiteDatabase(name)
@@ -189,7 +185,7 @@ func (c *testserverCommand) createTestDatabase() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	sqlDB, err := open(dsn)
+	sqlDB, err := openPool(driver, dsn, settings)
 	if err != nil {
 		return "", fmt.Errorf("djangogo: open test database %q: %w", name, err)
 	}

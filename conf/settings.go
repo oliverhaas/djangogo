@@ -463,6 +463,19 @@ type Database struct {
 	// ConnMaxIdleTime closes a connection that has been idle this long, the
 	// max_idle of Django's pool. Zero means no limit.
 	ConnMaxIdleTime time.Duration
+	// IsolationLevel is the isolation level of the transactions on a
+	// PostgreSQL database, Django's OPTIONS["isolation_level"]: "read
+	// uncommitted", "read committed", "repeatable read" or "serializable",
+	// in any case. Empty keeps the level of the server.
+	IsolationLevel string
+	// AssumeRole is the role that each connection to a PostgreSQL database
+	// switches to with SET ROLE, Django's OPTIONS["assume_role"].
+	AssumeRole string
+	// TransactionMode is the mode of the transactions on a SQLite database,
+	// Django's OPTIONS["transaction_mode"]: "DEFERRED", "IMMEDIATE" or
+	// "EXCLUSIVE", in any case. Empty begins them with a plain BEGIN, which
+	// SQLite treats as DEFERRED.
+	TransactionMode string
 }
 
 // Templates configures the template engine (an entry of Django's TEMPLATES).

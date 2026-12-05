@@ -2641,6 +2641,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   it. The schema editor logs its statements too.
 - `templates.DebugProcessor` adds `sql_queries`, the statements of the
   request so far, each with `sql` and `time` (Django's `sql_queries`).
+- Database options, Django's `OPTIONS`: `conf.Database.IsolationLevel` and
+  `AssumeRole` on PostgreSQL, `TransactionMode` on SQLite. An invalid value
+  fails `djangogo.New` with Django's message. `orm.WithIsolationLevel`,
+  `postgres.AssumeRole` and `sqlite.TransactionMode` set them without an
+  Application.
 
 ### Changed
 

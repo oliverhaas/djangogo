@@ -91,7 +91,7 @@ func (r *Recorder) EnsureSchema(ctx context.Context) error {
 // transaction.
 func (r *Recorder) upgradeLegacy(ctx context.Context) error {
 	d := r.db.Dialect()
-	tx, err := r.db.SQL().BeginTx(ctx, nil)
+	tx, err := r.db.SQL().BeginTx(ctx, r.db.TxOptions())
 	if err != nil {
 		return err
 	}

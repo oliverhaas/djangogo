@@ -83,7 +83,7 @@ func withSchemaEditor(ctx context.Context, db *orm.DB, atomic bool, fn func(e *S
 		return nil
 	}
 
-	tx, err := conn.BeginTx(ctx, nil)
+	tx, err := conn.BeginTx(ctx, db.TxOptions())
 	if err != nil {
 		return err
 	}
@@ -146,7 +146,7 @@ func (e *SchemaEditor) runOperation(ctx context.Context, op Operation, fn func(e
 	if o, ok := op.(RunGo); !ok || !o.Atomic {
 		return fn(e)
 	}
-	tx, err := e.conn.BeginTx(ctx, nil)
+	tx, err := e.conn.BeginTx(ctx, e.base.TxOptions())
 	if err != nil {
 		return err
 	}
