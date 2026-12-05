@@ -2,6 +2,8 @@ package templates
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -150,6 +152,9 @@ type sourceLoader struct {
 	// asked for, so without it "page.html#card" and the served names of
 	// page.html would read page.html again.
 	cache map[origin][]byte
+	// kept holds the sources of the templates given as strings that a
+	// {% extends %} named, by kept name, see keep.
+	kept map[string][]byte
 	// debug turns the cache off, see Engine.SetDebug.
 	debug bool
 	// autoescapeOff is the setting of the engine, see Engine.SetAutoescape.
@@ -262,6 +267,9 @@ func originName(filename string) string {
 		return ""
 	}
 	base, _, _ := cutPartial(parseServed(filename).name)
+	if isKept(base) {
+		return ""
+	}
 	return base
 }
 
@@ -269,15 +277,61 @@ func originName(filename string) string {
 // already passed through.
 const skipped = "Skipped to avoid recursion"
 
+// notFound and keptSource are what find returns for the index of the source
+// of a template that no source has and of a kept template.
+const (
+	notFound   = -1
+	keptSource = -2
+)
+
+// keptPrefix starts the name of a kept template, see keep. No source has a
+// template whose name starts with a slash, see cleanName.
+const keptPrefix = "//string/"
+
+// keep keeps src, the source of a Template given as a string, and returns the
+// name pongo2 loads it under, so that a template can extend it. Two
+// Templates with the same source are kept once.
+func (l *sourceLoader) keep(src []byte) string {
+	sum := sha256.Sum256(src)
+	name := keptPrefix + hex.EncodeToString(sum[:])
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.kept == nil {
+		l.kept = make(map[string][]byte)
+	}
+	l.kept[name] = src
+	return name
+}
+
+// isKept reports whether name is the name of a kept template.
+func isKept(name string) bool { return strings.HasPrefix(name, keptPrefix) }
+
+// recordable reports whether a Recorder records the render of the template
+// name. A template given as a string has no name and is not recorded, as in
+// Django.
+func recordable(name string) bool { return name != "" && !isKept(name) }
+
 // find reads the first source that has name and whose template is not in
-// skip, and returns the index of that source. When there is none, at is -1,
-// tried lists the candidates and err is nil; err reports a source that has
-// the template but failed to deliver it (permissions, a directory in place
-// of a file).
+// skip, and returns the index of that source, keptSource for a kept
+// template. When there is none, at is notFound, tried lists the candidates
+// and err is nil; err reports a source that has the template but failed to
+// deliver it (permissions, a directory in place of a file).
 func (l *sourceLoader) find(name string, skip []origin) (data []byte, at int, tried []TriedSource, err error) {
+	if isKept(name) {
+		l.mu.RLock()
+		data, ok := l.kept[name]
+		l.mu.RUnlock()
+		switch {
+		case !ok:
+			return nil, notFound, nil, nil
+		case slices.Contains(skip, origin{name: name, source: keptSource}):
+			return nil, notFound, []TriedSource{{Origin: stringName, Reason: skipped}}, nil
+		}
+		return data, keptSource, nil, nil
+	}
 	clean, ok := cleanName(name)
 	if !ok {
-		return nil, -1, nil, nil
+		return nil, notFound, nil, nil
 	}
 	l.mu.RLock()
 	sources := l.sources
@@ -292,11 +346,11 @@ func (l *sourceLoader) find(name string, skip []origin) (data []byte, at int, tr
 			return data, i, tried, nil
 		}
 		if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, fs.ErrInvalid) {
-			return nil, -1, tried, fmt.Errorf("templates: read %s: %w", s.origin(clean), err)
+			return nil, notFound, tried, fmt.Errorf("templates: read %s: %w", s.origin(clean), err)
 		}
 		tried = append(tried, TriedSource{Origin: s.origin(clean), Reason: sourceMissing})
 	}
-	return nil, -1, tried, nil
+	return nil, notFound, tried, nil
 }
 
 // missing explains why pongo2 could not load name: the TemplateDoesNotExist
@@ -312,8 +366,8 @@ func (l *sourceLoader) missing(name string) error {
 	switch {
 	case err != nil:
 		return err
-	case at < 0:
-		return &TemplateDoesNotExist{Name: base, Tried: tried}
+	case at == notFound:
+		return &TemplateDoesNotExist{Name: displayName(base), Tried: tried}
 	}
 	return nil
 }
@@ -328,8 +382,11 @@ func (l *sourceLoader) source(name string) (data []byte, where string) {
 		return nil, ""
 	}
 	data, at, _, err := l.find(base, s.history)
-	if err != nil || at < 0 {
+	switch {
+	case err != nil || at == notFound:
 		return nil, ""
+	case at == keptSource:
+		return data, ""
 	}
 	clean, _ := cleanName(base)
 	l.mu.RLock()
@@ -371,11 +428,15 @@ func (l *sourceLoader) Get(name string) (io.Reader, error) {
 	if err != nil {
 		return nil, err
 	}
-	if at < 0 {
-		return nil, &TemplateDoesNotExist{Name: base}
+	if at == notFound {
+		return nil, &TemplateDoesNotExist{Name: displayName(base)}
 	}
 	if isPartial {
 		return bytes.NewReader(partialSource(data, base, partial, !l.autoescapeOff)), nil
+	}
+	if at == keptSource {
+		// A template given as a string has no name for messages.
+		return bytes.NewReader(l.serve(name, data, "", s, origin{name: base, source: at})), nil
 	}
 	clean, _ := cleanName(base)
 	return bytes.NewReader(l.serve(name, data, base, s, origin{name: clean, source: at})), nil

@@ -342,9 +342,19 @@ func (e *Engine) loadFirst(names []string) (string, *pongo2.Template, error) {
 
 // Render renders the named template with ctx and returns the output.
 func (e *Engine) Render(name string, ctx map[string]any) (string, error) {
+	tpl, err := e.load(name)
+	if err != nil {
+		return "", err
+	}
+	return e.renderTemplate(name, tpl, ctx)
+}
+
+// renderTemplate renders tpl, the compiled template name, with ctx and
+// reports the render to the Recorders of Record.
+func (e *Engine) renderTemplate(name string, tpl *pongo2.Template, ctx map[string]any) (string, error) {
 	recs := e.recorders(nil)
 	st := &renderState{recording: len(recs) > 0}
-	out, err := e.render(name, ctx, st)
+	out, err := e.execute(name, tpl, ctx, st)
 	if err == nil {
 		e.recordRender(recs, name, ctx, st)
 	}
@@ -395,7 +405,9 @@ func (e *Engine) recordRender(recs []*Recorder, name string, ctx map[string]any,
 	}
 	all := []Rendered{{Name: name, Context: ctx}}
 	for _, parent := range e.loader.chain(name) {
-		all = append(all, Rendered{Name: parent, Context: ctx})
+		if recordable(parent) {
+			all = append(all, Rendered{Name: parent, Context: ctx})
+		}
 	}
 	all = append(all, st.included...)
 	for _, rec := range recs {
@@ -411,12 +423,18 @@ func (e *Engine) render(name string, ctx map[string]any, st *renderState) (strin
 	if err != nil {
 		return "", err
 	}
+	return e.execute(name, tpl, ctx, st)
+}
+
+// execute renders tpl, the compiled template name, with the given render
+// state.
+func (e *Engine) execute(name string, tpl *pongo2.Template, ctx map[string]any, st *renderState) (string, error) {
 	if st == nil {
 		st = &renderState{}
 	}
 	st.current = name
 	var out string
-	err = guard(fmt.Sprintf("render %q", name), func() (err error) {
+	err := guard(fmt.Sprintf("render %q", name), func() (err error) {
 		out, err = tpl.Execute(e.context(ctx, st))
 		return err
 	})
@@ -455,28 +473,42 @@ func (e *Engine) RenderString(src string, ctx map[string]any) (string, error) {
 
 // renderString renders a source string with the given render state.
 func (e *Engine) renderString(src string, ctx map[string]any, st *renderState) (string, error) {
+	tpl, err := e.parseString([]byte(src), "", served{})
+	if err != nil {
+		return "", err
+	}
+	return e.executeString(tpl, []byte(src), ctx, st)
+}
+
+// parseString compiles src, a template given as a string. key is the served
+// name of a variant of it and s what the name stands for, see variant; both
+// are empty otherwise.
+func (e *Engine) parseString(src []byte, key string, s served) (*pongo2.Template, error) {
 	var tpl *pongo2.Template
 	err := guard("parse string", func() (err error) {
-		tpl, err = e.set.FromBytes(e.loader.serve("", []byte(src), "", served{}, stringOrigin))
+		tpl, err = e.set.FromBytes(e.loader.serve(key, src, "", s, stringOrigin))
 		return err
 	})
-	if err != nil {
-		if errors.Is(err, errPanic) {
-			return "", err
-		}
-		return "", fmt.Errorf("templates: parse string: %w", e.loadError(err, []byte(src)))
+	if err != nil && !errors.Is(err, errPanic) {
+		err = fmt.Errorf("templates: parse string: %w", e.loadError(err, src))
 	}
+	return tpl, err
+}
+
+// executeString renders tpl, compiled from the string src, with the given
+// render state.
+func (e *Engine) executeString(tpl *pongo2.Template, src []byte, ctx map[string]any, st *renderState) (string, error) {
 	if st == nil {
 		st = &renderState{}
 	}
-	st.source = []byte(src)
+	st.source = src
 	var out string
-	err = guard("render string", func() (err error) {
+	err := guard("render string", func() (err error) {
 		out, err = tpl.Execute(e.context(ctx, st))
 		return err
 	})
 	if err != nil && !errors.Is(err, errPanic) {
-		err = fmt.Errorf("templates: render string: %w", e.wrapPongo(err, []byte(src)))
+		err = fmt.Errorf("templates: render string: %w", e.wrapPongo(err, src))
 	}
 	return out, err
 }

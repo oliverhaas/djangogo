@@ -6,6 +6,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/templates"
 	"github.com/oliverhaas/djangogo/urls"
 )
@@ -230,8 +231,7 @@ func TestIncludeTemplateNone(t *testing.T) {
 }
 
 // TestIncludeRecursive checks a template that includes itself for each level
-// of a tree. Django's variants with a relative name and with a template object
-// in the context have no counterpart here.
+// of a tree: by name, by a relative name and as a Template in the context.
 //
 // Ported from Django: tests/template_tests/syntax_tests/test_include.py::IncludeTests.test_include_recursive
 func TestIncludeRecursive(t *testing.T) {
@@ -243,23 +243,124 @@ func TestIncludeRecursive(t *testing.T) {
 	comments := []map[string]any{
 		leaf("A1", leaf("B1"), leaf("B2"), leaf("B3", leaf("C1"))),
 	}
-	engine := memEngine(map[string]string{
-		"recursive_include.html": "Recursion!\n" +
+	recursive := func(include string) string {
+		return "Recursion!\n" +
 			"{% for comment in comments %}\n" +
 			"    {{ comment.comment }}\n" +
 			"    {% if comment.children %}\n" +
-			"        {% include \"recursive_include.html\" with comments=comment.children %}\n" +
+			"        {% include " + include + " with comments=comment.children %}\n" +
 			"    {% endif %}\n" +
-			"{% endfor %}\n",
+			"{% endfor %}\n"
+	}
+	check := func(t *testing.T, out string, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatalf("render: %v", err)
+		}
+		got := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(out, " ", ""), "\n", " "))
+		djangotest.AssertEqual(t, got, "Recursion!  A1  Recursion!  B1   B2   B3  Recursion!  C1")
+	}
+	engine := memEngine(map[string]string{
+		"recursive_include.html":          recursive(`"recursive_include.html"`),
+		"recursive_relative_include.html": recursive(`"./recursive_relative_include.html"`),
 	})
-	out, err := engine.Render("recursive_include.html", map[string]any{"comments": comments})
+	for _, name := range []string{"recursive_include.html", "recursive_relative_include.html"} {
+		t.Run(name, func(t *testing.T) {
+			out, err := engine.Render(name, map[string]any{"comments": comments})
+			check(t, out, err)
+		})
+	}
+	t.Run("tmpl", func(t *testing.T) {
+		engine := templates.New()
+		tmpl, err := engine.FromString(recursive("tmpl"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		outer, err := engine.FromString("{% include tmpl %}")
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := outer.Render(map[string]any{"tmpl": tmpl, "comments": comments})
+		check(t, out, err)
+	})
+}
+
+// Ported from Django: tests/template_tests/syntax_tests/test_include.py::IncludeTests.test_include_template_argument
+func TestIncludeTemplateArgument(t *testing.T) {
+	engine := templates.New()
+	tmpl, err := engine.FromString("This worked!")
 	if err != nil {
-		t.Fatalf("render: %v", err)
+		t.Fatal(err)
 	}
-	got := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(out, " ", ""), "\n", " "))
-	if want := "Recursion!  A1  Recursion!  B1   B2   B3  Recursion!  C1"; got != want {
-		t.Errorf("got %q, want %q", got, want)
+	outer, err := engine.FromString("{% include tmpl %}")
+	if err != nil {
+		t.Fatal(err)
 	}
+	got, err := outer.Render(map[string]any{"tmpl": tmpl})
+	if err != nil {
+		t.Fatal(err)
+	}
+	djangotest.AssertEqual(t, got, "This worked!")
+}
+
+// Ported from Django: tests/template_tests/syntax_tests/test_include.py::IncludeTests.test_include_from_loader_get_template
+func TestIncludeFromLoaderGetTemplate(t *testing.T) {
+	engine := memEngine(map[string]string{
+		"include_tpl.html": "{% include tmpl %}\n",
+		"index.html":       "index\n",
+	})
+	tmpl, err := engine.GetTemplate("include_tpl.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	index, err := engine.GetTemplate("index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := tmpl.Render(map[string]any{"tmpl": index})
+	if err != nil {
+		t.Fatal(err)
+	}
+	djangotest.AssertEqual(t, got, "index\n\n")
+}
+
+// TestIncludeTemplateRecorded records an included Template by its name, and
+// one given as a string not at all, as Django's test client keeps no name for
+// it.
+//
+// No Django test exists.
+func TestIncludeTemplateRecorded(t *testing.T) {
+	engine := memEngine(map[string]string{
+		"page.html":  "{% include named %}{% include unnamed %}",
+		"named.html": "named ",
+	})
+	named, err := engine.GetTemplate("named.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	unnamed, err := engine.FromString("unnamed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rec templates.Recorder
+	stop := engine.Record(&rec)
+	defer stop()
+	got, err := engine.Render("page.html", map[string]any{"named": named, "unnamed": unnamed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	djangotest.AssertEqual(t, got, "named unnamed")
+	djangotest.AssertEqual(t, recordedNames(&rec), []string{"page.html", "named.html"})
+}
+
+// recordedNames returns the names of the templates rec recorded, in order.
+func recordedNames(rec *templates.Recorder) []string {
+	rendered := rec.Rendered()
+	names := make([]string, 0, len(rendered))
+	for _, r := range rendered {
+		names = append(names, r.Name)
+	}
+	return names
 }
 
 // TestIncludeWithoutEnd checks that a template including itself without a

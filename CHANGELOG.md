@@ -2744,6 +2744,12 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   or `staticfiles.CollectOptions.Storage` to a `files.Storage`. `--link`
   then fails with Django's "Can't symlink to a remote destination."
 
+- A view can pass a compiled template to `{% include %}` and
+  `{% extends %}`, as in Django: `Engine.GetTemplate` and
+  `Engine.FromString` return a `templates.Template`, which also renders
+  itself. `Library.InclusionTagTemplate` adds an inclusion tag that renders
+  a `Template`.
+
 ### Changed
 
 - With database routers, the related managers (`RelatedSet`, `Many`,

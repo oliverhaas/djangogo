@@ -26,8 +26,6 @@ import (
 // No Go counterpart: tests/template_tests/syntax_tests/test_filter_syntax.py::FilterSyntaxTests.test_filter_syntax22: silent_variable_failure is a Python exception attribute; a Go method that returns an error fails the render.
 // No Go counterpart: tests/template_tests/syntax_tests/test_filter_syntax.py::FilterSyntaxTests.test_filter_syntax23: the key lookup of a Go map cannot raise, unlike a Python __getitem__.
 // No Go counterpart: tests/template_tests/syntax_tests/test_include.py::IncludeTagTests.test_include_fail2: {% load %} imports no Python module, so a broken tag library cannot fail it.
-// No Go counterpart: tests/template_tests/syntax_tests/test_include.py::IncludeTests.test_include_template_argument: djangogo has no template object; {% include %} takes names.
-// No Go counterpart: tests/template_tests/syntax_tests/test_include.py::IncludeTests.test_include_from_loader_get_template: djangogo has no template object; {% include %} takes names.
 // No Go counterpart: tests/template_tests/syntax_tests/test_invalid_string.py::InvalidStringTests.test_invalidstr07: i18n and translation are out of scope; djangogo has no {% blocktranslate %}.
 // No Go counterpart: tests/template_tests/syntax_tests/test_load.py::LoadTagTests.test_load07: {% load %} has no effect in djangogo; there are no named tag libraries to pick tags from.
 // No Go counterpart: tests/template_tests/syntax_tests/test_load.py::LoadTagTests.test_load08: {% load %} has no effect in djangogo; there are no named tag libraries to pick tags from.

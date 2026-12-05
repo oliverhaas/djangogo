@@ -124,13 +124,20 @@ func (s served) override(depth int) (string, bool) {
 // servedRe finds the history and the overrides in a served name.
 var servedRe = regexp.MustCompile("\x00[^\x00]*\x00")
 
+// keptRe finds the names of kept templates, see sourceLoader.keep.
+var keptRe = regexp.MustCompile(keptPrefix + "[0-9a-f]{64}")
+
 // displayName returns text with each served name in it cut back to the
-// template name.
+// template name, and the name of a kept template given as a string replaced
+// by "<string>".
 func displayName(text string) string {
-	if !strings.Contains(text, "\x00") {
-		return text
+	if strings.Contains(text, "\x00") {
+		text = servedRe.ReplaceAllString(text, "")
 	}
-	return servedRe.ReplaceAllString(text, "")
+	if strings.Contains(text, keptPrefix) {
+		text = keptRe.ReplaceAllString(text, stringName)
+	}
+	return text
 }
 
 // variant compiles the template name with the parents overrides give and
@@ -142,14 +149,7 @@ func (e *Engine) variant(name string, overrides []extendsOverride, src []byte) (
 		tpl, err := e.load(current)
 		return tpl, current, err
 	}
-	var tpl *pongo2.Template
-	err := guard("parse string", func() (err error) {
-		tpl, err = e.set.FromBytes(e.loader.serve(current, src, "", served{overrides: overrides}, stringOrigin))
-		return err
-	})
-	if err != nil && !errors.Is(err, errPanic) {
-		err = fmt.Errorf("templates: parse string: %w", e.loadError(err, src))
-	}
+	tpl, err := e.parseString(src, current, served{overrides: overrides})
 	return tpl, current, err
 }
 
@@ -182,8 +182,16 @@ func (n *extendsVarNode) Execute(ctx *pongo2.ExecutionContext, w pongo2.Template
 		return ctx.OrigError(errors.New(msg), n.start)
 	}
 	parent := val.String()
-	if strings.ContainsRune(parent, 0) {
-		// No template name has a NUL byte, and a served name uses it.
+	if t, ok := val.Interface().(*Template); ok {
+		// As in Django, the parent may be a Template. One given as a
+		// string has no name, so the loader keeps its source.
+		parent = t.name
+		if parent == "" {
+			parent = st.engine.loader.keep(t.source)
+		}
+	} else if strings.ContainsRune(parent, 0) || isKept(parent) {
+		// No template name has a NUL byte or is the name of a kept
+		// template, which a served name uses.
 		return ctx.OrigError(&TemplateDoesNotExist{Name: parent}, n.start)
 	}
 	// The template being rendered is st.current: the template of this tag
@@ -202,7 +210,9 @@ func (n *extendsVarNode) Execute(ctx *pongo2.ExecutionContext, w pongo2.Template
 		// The templates below this one in the chain are recorded already.
 		if chain := st.engine.loader.chain(current); len(chain) > depth {
 			for _, name := range chain[depth:] {
-				st.included = append(st.included, Rendered{Name: name, Context: visibleContext(inc)})
+				if recordable(name) {
+					st.included = append(st.included, Rendered{Name: name, Context: visibleContext(inc)})
+				}
 			}
 		}
 	}

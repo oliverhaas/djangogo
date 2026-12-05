@@ -110,6 +110,15 @@ var inheritanceTemplates = map[string]string{
 // Ported from Django: tests/template_tests/syntax_tests/test_extends.py::InheritanceTests.test_extends_duplicate
 // Ported from Django: tests/template_tests/syntax_tests/test_extends.py::InheritanceTests.test_duplicate_block
 func TestInheritance(t *testing.T) {
+	eng := templates.New(templates.MapSource("locmem", inheritanceTemplates))
+	fromString := func(src string) *templates.Template {
+		tmpl, err := eng.FromString(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tmpl
+	}
+	contextTemplate := fromString("1{% block first %}_{% endblock %}3{% block second %}_{% endblock %}")
 	tests := []struct {
 		name    string
 		tmpl    string
@@ -141,8 +150,8 @@ func TestInheritance(t *testing.T) {
 		{"inheritance21", "inheritance21", nil, "12a34", "", ""},
 		{"inheritance22", "inheritance22", nil, "1&a3_", "", ""},
 		{"inheritance23", "inheritance23", nil, "1&ab3_", "", ""},
-		{"inheritance24", "inheritance24", nil, "1234", "No Go counterpart: the parent is a Django Template object in the context", ""},
-		{"inheritance25", "inheritance25", nil, "1234", "No Go counterpart: the parent is a Django Template object in the context", ""},
+		{"inheritance24", "inheritance24", map[string]any{"context_template": contextTemplate}, "1234", "", ""},
+		{"inheritance25", "inheritance25", map[string]any{"context_template": []any{fromString("Wrong"), contextTemplate}}, "1234", "", ""},
 		{"inheritance26", "inheritance26", nil, "no tags", "", ""},
 		{"inheritance27", "inheritance27", nil, "no tags", "", ""},
 		{"inheritance_28", "inheritance 28", nil, "!", "", ""},
@@ -164,7 +173,6 @@ func TestInheritance(t *testing.T) {
 		{"extends_duplicate", "extends_duplicate", nil, "", "", "'extends' cannot appear more than once in the same template"},
 		{"duplicate_block", "duplicate_block", nil, "", "", "'block' tag with name 'content' appears more than once"},
 	}
-	eng := templates.New(templates.MapSource("locmem", inheritanceTemplates))
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			if tt.skip != "" {

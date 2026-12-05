@@ -32,7 +32,7 @@ type includePair struct {
 //
 // The name goes through the sources of the engine like any other template
 // name. A variable may also hold a list of names, of which the first that
-// exists is taken.
+// exists is taken, or a Template.
 type includeTagNode struct {
 	start    *pongo2.Token
 	nameExpr pongo2.IEvaluator
@@ -51,16 +51,15 @@ func (n *includeTagNode) Execute(ctx *pongo2.ExecutionContext, w pongo2.Template
 	if perr != nil {
 		return perr
 	}
-	names := includeNames(nameVal)
 	if nameVal.IsString() {
 		// A name from a variable may be relative to this template too.
-		rel, err := relativeName(originName(n.start.Filename), names[0], false)
+		rel, err := relativeName(originName(n.start.Filename), nameVal.String(), false)
 		if err != nil {
 			return ctx.OrigError(err, n.start)
 		}
-		names[0] = rel
+		nameVal = pongo2.AsValue(rel)
 	}
-	name, tpl, err := st.engine.loadFirst(names)
+	t, err := includeTemplate(st, nameVal)
 	if err != nil {
 		return ctx.OrigError(err, n.start)
 	}
@@ -82,7 +81,7 @@ func (n *includeTagNode) Execute(ctx *pongo2.ExecutionContext, w pongo2.Template
 
 	prevInclude := st.include
 	st.include = n
-	err = renderIncluded(st, name, tpl, inc, w)
+	err = renderIncluded(st, t, inc, w)
 	st.include = prevInclude
 	if err != nil {
 		var inner *pongo2.Error
@@ -105,24 +104,43 @@ func internalContext(ctx *pongo2.ExecutionContext, st *renderState) pongo2.Conte
 	return inc
 }
 
-// renderIncluded renders tpl, the template name, with the context inc into
-// w, as a template that the current template includes, and tells the
-// render state about it.
-func renderIncluded(st *renderState, name string, tpl *pongo2.Template, inc pongo2.Context, w io.Writer) error {
-	if st.recording {
-		st.included = append(st.included, Rendered{Name: name, Context: visibleContext(inc)})
-		for _, parent := range st.engine.loader.chain(name) {
-			st.included = append(st.included, Rendered{Name: parent, Context: visibleContext(inc)})
+// includeTemplate returns the template that the value v of {% include %}
+// stands for: v itself when it is a Template, else the first template of the
+// names of v, see includeNames.
+func includeTemplate(st *renderState, v *pongo2.Value) (*Template, error) {
+	if t, ok := v.Interface().(*Template); ok && t != nil {
+		return t, nil
+	}
+	name, tpl, err := st.engine.loadFirst(includeNames(v))
+	if err != nil {
+		return nil, err
+	}
+	return &Template{engine: st.engine, name: name, tpl: tpl}, nil
+}
+
+// renderIncluded renders t with the context inc into w, as a template that
+// the current template includes, and tells the render state about it.
+func renderIncluded(st *renderState, t *Template, inc pongo2.Context, w io.Writer) error {
+	if st.recording && recordable(t.name) {
+		st.included = append(st.included, Rendered{Name: t.name, Context: visibleContext(inc)})
+		for _, parent := range t.engine.loader.chain(t.name) {
+			if recordable(parent) {
+				st.included = append(st.included, Rendered{Name: parent, Context: visibleContext(inc)})
+			}
 		}
 	}
 	if st.depth >= maxIncludeDepth {
 		return errIncludeDepth
 	}
 	st.depth++
-	saved, savedCurrent := st.tagState, st.current
-	st.tagState, st.current = nil, name
-	err := tpl.ExecuteWriter(inc, w)
-	st.tagState, st.current = saved, savedCurrent
+	saved, savedCurrent, savedSource := st.tagState, st.current, st.source
+	st.tagState, st.current = nil, t.name
+	if t.name == "" {
+		// A {% extends %} with a variable renders a variant of the source.
+		st.source = t.source
+	}
+	err := t.tpl.ExecuteWriter(inc, w)
+	st.tagState, st.current, st.source = saved, savedCurrent, savedSource
 	st.depth--
 	return err
 }

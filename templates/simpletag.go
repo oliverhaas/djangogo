@@ -125,6 +125,19 @@ type InclusionTagFunc func(c *TagContext, args *Args) (map[string]any, error)
 // The context holds the csrf_token of the template that uses the tag, so
 // that {% csrf_token %} works in a form of the template, and nothing else.
 func (l *Library) InclusionTag(name, template string, sig Signature, fn InclusionTagFunc) {
+	l.inclusionTag(name, template, nil, sig, fn)
+}
+
+// InclusionTagTemplate adds the tag name as InclusionTag does, but the tag
+// renders the compiled template t, as Django's Library.inclusion_tag takes a
+// Template. t may come from another engine. It must not be nil.
+func (l *Library) InclusionTagTemplate(name string, t *Template, sig Signature, fn InclusionTagFunc) {
+	l.inclusionTag(name, "", t, sig, fn)
+}
+
+// inclusionTag adds the inclusion tag name, which renders t, or the template
+// named template when t is nil.
+func (l *Library) inclusionTag(name, template string, t *Template, sig Signature, fn InclusionTagFunc) {
 	l.tags[name] = func(p *TagParser) (TagFunc, error) {
 		call, _, err := parseSimpleTag(p, sig, false)
 		if err != nil {
@@ -139,21 +152,24 @@ func (l *Library) InclusionTag(name, template string, sig Signature, fn Inclusio
 			if err != nil {
 				return "", err
 			}
-			return c.include(template, values)
+			return c.include(template, t, values)
 		}, nil
 	}
 }
 
-// include renders the template name with values as the context, Django's
-// InclusionNode.render.
-func (c *TagContext) include(name string, values map[string]any) (string, error) {
+// include renders t, or the template name when t is nil, with values as the
+// context, Django's InclusionNode.render.
+func (c *TagContext) include(name string, t *Template, values map[string]any) (string, error) {
 	st := stateFrom(c.ctx)
 	if st == nil || st.engine == nil {
 		return "", errIncludeNoEngine
 	}
-	name, tpl, err := st.engine.loadFirst([]string{name})
-	if err != nil {
-		return "", err
+	if t == nil {
+		name, tpl, err := st.engine.loadFirst([]string{name})
+		if err != nil {
+			return "", err
+		}
+		t = &Template{engine: st.engine, name: name, tpl: tpl}
 	}
 	inc := internalContext(c.ctx, st)
 	conv := converter{lookup: st.engine.modelLookup(), zone: &st.zone}
@@ -164,7 +180,7 @@ func (c *TagContext) include(name string, values map[string]any) (string, error)
 		inc["csrf_token"] = token
 	}
 	var out strings.Builder
-	if err := renderIncluded(st, name, tpl, inc, &out); err != nil {
+	if err := renderIncluded(st, t, inc, &out); err != nil {
 		return "", err
 	}
 	return out.String(), nil

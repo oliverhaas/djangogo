@@ -82,6 +82,7 @@ func inclusionLibrary() *templates.Library {
 			}
 			return result("inclusion_unlimited_args_kwargs - Expected result: %s / %s", joinArgs(all...), strings.Join(kw, ", ")), nil
 		})
+	addFromTemplateTags(lib, value)
 	lib.InclusionTag("inclusion_extends1", "inclusion_extends1.html", templates.Signature{},
 		func(_ *templates.TagContext, _ *templates.Args) (map[string]any, error) { return nil, nil })
 	lib.InclusionTag("inclusion_extends2", "inclusion_extends2.html", templates.Signature{},
@@ -89,6 +90,46 @@ func inclusionLibrary() *templates.Library {
 	lib.InclusionTag("inclusion_csrf_form", "inclusion_csrf_form.html", templates.Signature{},
 		func(_ *templates.TagContext, _ *templates.Args) (map[string]any, error) { return nil, nil })
 	return lib
+}
+
+// addFromTemplateTags adds the tags of Django's inclusion library that render
+// engine.get_template("inclusion.html") of another engine.
+func addFromTemplateTags(lib *templates.Library, value func(*templates.TagContext) any) {
+	tmpl, err := templates.New(templates.MapSource("inclusion", inclusionTemplates)).GetTemplate("inclusion.html")
+	if err != nil {
+		panic(err)
+	}
+	add := func(name string, sig templates.Signature, text func(c *templates.TagContext, a *templates.Args) string) {
+		lib.InclusionTagTemplate(name, tmpl, sig, func(c *templates.TagContext, a *templates.Args) (map[string]any, error) {
+			return map[string]any{"result": name + " - Expected result" + text(c, a)}, nil
+		})
+	}
+	arg := func(_ *templates.TagContext, a *templates.Args) string { return fmt.Sprintf(": %v", a.Get("arg")) }
+	oneTwo := func(_ *templates.TagContext, a *templates.Args) string {
+		return fmt.Sprintf(": %v, %v", a.Get("one"), a.Get("two"))
+	}
+	add("inclusion_no_params_from_template", templates.Signature{},
+		func(*templates.TagContext, *templates.Args) string { return "" })
+	add("inclusion_one_param_from_template", templates.Signature{Params: []string{"arg"}}, arg)
+	add("inclusion_explicit_no_context_from_template", templates.Signature{Params: []string{"arg"}}, arg)
+	add("inclusion_no_params_with_context_from_template", templates.Signature{},
+		func(c *templates.TagContext, _ *templates.Args) string {
+			return fmt.Sprintf(" (context value: %v)", value(c))
+		})
+	add("inclusion_params_and_context_from_template", templates.Signature{Params: []string{"arg"}},
+		func(c *templates.TagContext, a *templates.Args) string {
+			return fmt.Sprintf(" (context value: %v): %v", value(c), a.Get("arg"))
+		})
+	add("inclusion_two_params_from_template", templates.Signature{Params: []string{"one", "two"}}, oneTwo)
+	add("inclusion_one_default_from_template",
+		templates.Signature{Params: []string{"one", "two"}, Defaults: []any{"hi"}}, oneTwo)
+	add("inclusion_unlimited_args_from_template",
+		templates.Signature{Params: []string{"one", "two"}, Defaults: []any{"hi"}, VarArgs: true},
+		func(_ *templates.TagContext, a *templates.Args) string {
+			return ": " + joinArgs(append([]any{a.Get("one"), a.Get("two")}, a.Rest()...)...)
+		})
+	add("inclusion_only_unlimited_args_from_template", templates.Signature{VarArgs: true},
+		func(_ *templates.TagContext, a *templates.Args) string { return ": " + joinArgs(a.Rest()...) })
 }
 
 // renderInclusion renders src with the inclusion tags registered.
@@ -209,9 +250,65 @@ func TestInclusionTagCSRFToken(t *testing.T) {
 	}
 }
 
-// No Go counterpart: tests/template_tests/test_custom.py::InclusionTagTests.test_inclusion_tags_from_template
-// passes a compiled Template to inclusion_tag; InclusionTag takes the name
-// of the template. No Go counterpart: test_include_tag_missing_context and
+// Ported from Django: tests/template_tests/test_custom.py::InclusionTagTests.test_inclusion_tags_from_template
+func TestInclusionTagsFromTemplate(t *testing.T) {
+	tests := []struct{ src, want string }{
+		{"{% load inclusion %}{% inclusion_no_params_from_template %}", "inclusion_no_params_from_template - Expected result\n"},
+		{"{% load inclusion %}{% inclusion_one_param_from_template 37 %}", "inclusion_one_param_from_template - Expected result: 37\n"},
+		{
+			"{% load inclusion %}{% inclusion_explicit_no_context_from_template 37 %}",
+			"inclusion_explicit_no_context_from_template - Expected result: 37\n",
+		},
+		{
+			"{% load inclusion %}{% inclusion_no_params_with_context_from_template %}",
+			"inclusion_no_params_with_context_from_template - Expected result (context value: 42)\n",
+		},
+		{
+			"{% load inclusion %}{% inclusion_params_and_context_from_template 37 %}",
+			"inclusion_params_and_context_from_template - Expected result (context value: 42): 37\n",
+		},
+		{
+			"{% load inclusion %}{% inclusion_two_params_from_template 37 42 %}",
+			"inclusion_two_params_from_template - Expected result: 37, 42\n",
+		},
+		{
+			"{% load inclusion %}{% inclusion_one_default_from_template 37 %}",
+			"inclusion_one_default_from_template - Expected result: 37, hi\n",
+		},
+		{
+			"{% load inclusion %}{% inclusion_one_default_from_template 37 42 %}",
+			"inclusion_one_default_from_template - Expected result: 37, 42\n",
+		},
+		{
+			"{% load inclusion %}{% inclusion_unlimited_args_from_template 37 %}",
+			"inclusion_unlimited_args_from_template - Expected result: 37, hi\n",
+		},
+		{
+			"{% load inclusion %}{% inclusion_unlimited_args_from_template 37 42 56 89 %}",
+			"inclusion_unlimited_args_from_template - Expected result: 37, 42, 56, 89\n",
+		},
+		{
+			"{% load inclusion %}{% inclusion_only_unlimited_args_from_template %}",
+			"inclusion_only_unlimited_args_from_template - Expected result: \n",
+		},
+		{
+			"{% load inclusion %}{% inclusion_only_unlimited_args_from_template 37 42 56 89 %}",
+			"inclusion_only_unlimited_args_from_template - Expected result: 37, 42, 56, 89\n",
+		},
+	}
+	for _, tt := range tests {
+		got, err := renderInclusion(t, tt.src, map[string]any{"value": 42})
+		if err != nil {
+			t.Errorf("%s: %v", tt.src, err)
+			continue
+		}
+		if got != tt.want {
+			t.Errorf("%s = %q, want %q", tt.src, got, tt.want)
+		}
+	}
+}
+
+// No Go counterpart: tests/template_tests/test_custom.py::InclusionTagTests.test_include_tag_missing_context and
 // test_include_tag_missing_context_no_params check the first parameter of a
 // takes_context function; an InclusionTagFunc always gets the TagContext.
 // No Go counterpart: test_inclusion_tag_registration checks the name and the

@@ -107,7 +107,7 @@ func (e *Engine) debugInfo(perr *pongo2.Error, src []byte) *DebugInfo {
 		filename = perr.Token.Filename
 	}
 	name, where := originName(filename), ""
-	if name != "" {
+	if name != "" || isKept(parseServed(filename).name) {
 		src, where = e.loader.source(filename)
 	}
 	if src == nil {

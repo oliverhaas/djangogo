@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/templates"
 	"github.com/oliverhaas/djangogo/urls"
 )
@@ -60,7 +61,7 @@ import (
 // No Go counterpart: tests/template_tests/test_custom.py::TemplateTagLoadingTests.test_load_annotated_function: Python annotations have no Go counterpart.
 // No Go counterpart: tests/template_tests/test_engine.py::EngineTest.test_repr_empty: the test checks the Python repr of an Engine.
 // No Go counterpart: tests/template_tests/test_engine.py::EngineTest.test_repr: the test checks the Python repr of an Engine.
-// No Go counterpart: tests/template_tests/test_engine.py::LoaderTests.test_origin: there is no Template object with an origin; TemplateDoesNotExist lists the sources tried.
+// No Go counterpart: tests/template_tests/test_engine.py::LoaderTests.test_origin: a Template has no origin; TemplateDoesNotExist lists the sources tried.
 // No Go counterpart: tests/template_tests/test_library.py::FilterRegistrationTests.test_filter_parens: the tests check the forms of Python's @register.filter decorator; Go registers with Library.Filter only, see TestLibraryRegistration.
 // No Go counterpart: tests/template_tests/test_library.py::FilterRegistrationTests.test_filter_name_arg: see FilterRegistrationTests.test_filter_parens.
 // No Go counterpart: tests/template_tests/test_library.py::FilterRegistrationTests.test_filter_name_kwarg: see FilterRegistrationTests.test_filter_parens.
@@ -125,10 +126,9 @@ import (
 // No Go counterpart: tests/template_tests/test_response.py::TemplateResponseTest.test_repickling: pickling is out of scope.
 // No Go counterpart: tests/template_tests/test_response.py::CustomURLConfTest.test_custom_urlconf: there is no per-request urlconf; Engine.SetResolver sets the routes of an engine.
 // No Go counterpart: tests/template_tests/test_response.py::CacheMiddlewareTest.test_middleware_caching: the test runs a TemplateResponse view behind the cache middleware; caching backends and the cache middleware are out of scope.
-// No Go counterpart: tests/template_tests/tests.py::TemplateTestMixin.test_string_origin: there is no Template object with an origin.
+// No Go counterpart: tests/template_tests/tests.py::TemplateTestMixin.test_string_origin: a Template has no origin and keeps no source; the Name of one given as a string is empty.
 // No Go counterpart: tests/template_tests/tests.py::TemplateTestMixin.test_url_reverse_view_name: the test counts the frames of the Python traceback.
 // No Go counterpart: tests/template_tests/tests.py::TemplateTestMixin.test_compile_tag_extra_data: there is no Parser.extra_data.
-// No Go counterpart: tests/template_tests/tests.py::TemplateTestMixin.test_extends_generic_template: there is no Template object to pass to {% extends %}; it takes a name.
 // No Go counterpart: tests/template_tests/tests.py::TemplateTestMixin.test_node_origin: there are no Node objects with an origin.
 // No Go counterpart: tests/template_tests/tests.py::TemplateTestMixin.test_callable_uses_deferred_annotations: Python annotations have no Go counterpart.
 
@@ -688,5 +688,75 @@ func TestRenderBuiltInTypeMethod(t *testing.T) {
 	got, err := templates.New().RenderString("{{ description.count }}", map[string]any{"description": "test"})
 	if err != nil || got != "" {
 		t.Errorf("got %q, %v; want empty", got, err)
+	}
+}
+
+// Ported from Django: tests/template_tests/tests.py::TemplateTestMixin.test_extends_generic_template
+func TestExtendsGenericTemplate(t *testing.T) {
+	engine := templates.New()
+	parent, err := engine.FromString("{% block content %}parent{% endblock %}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := engine.FromString("{% extends parent %}{% block content %}child{% endblock %}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := child.Render(map[string]any{"parent": parent})
+	if err != nil {
+		t.Fatal(err)
+	}
+	djangotest.AssertEqual(t, got, "child")
+}
+
+// TestExtendsTemplateChain extends a Template given as a string that extends
+// a template by name, and a Template by name. The record has the named
+// templates only.
+//
+// No Django test exists.
+func TestExtendsTemplateChain(t *testing.T) {
+	engine := templates.New(templates.MapSource("t", map[string]string{
+		"base.html":  "<{% block content %}base{% endblock %}>",
+		"child.html": "{% extends parent %}{% block content %}child {{ block.super }}{% endblock %}",
+	}))
+	middle, err := engine.FromString("{% extends 'base.html' %}{% block content %}[{{ block.super }}]{% endblock %}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, err := engine.GetTemplate("base.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rec templates.Recorder
+	stop := engine.Record(&rec)
+	defer stop()
+	got, err := engine.Render("child.html", map[string]any{"parent": middle})
+	if err != nil {
+		t.Fatal(err)
+	}
+	djangotest.AssertEqual(t, got, "<child [base]>")
+	djangotest.AssertEqual(t, recordedNames(&rec), []string{"child.html", "base.html"})
+
+	got, err = engine.Render("child.html", map[string]any{"parent": base})
+	if err != nil {
+		t.Fatal(err)
+	}
+	djangotest.AssertEqual(t, got, "<child base>")
+}
+
+// TestExtendsTemplateItself fails for a Template given as a string that
+// extends itself, where Django recurses until Python gives up.
+//
+// No Django test exists.
+func TestExtendsTemplateItself(t *testing.T) {
+	engine := templates.New()
+	tmpl, err := engine.FromString("{% extends me %}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = tmpl.Render(map[string]any{"me": tmpl})
+	djangotest.AssertErrorIs(t, err, templates.ErrTemplateDoesNotExist)
+	if strings.Contains(err.Error(), "//string/") {
+		t.Errorf("the error shows the kept name: %q", err)
 	}
 }
