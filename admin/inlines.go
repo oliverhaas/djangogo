@@ -200,9 +200,12 @@ func newInline[P, T any](cfg InlineModelAdmin, template string) Inline {
 			if !ok {
 				return nil, fmt.Errorf("admin: inline: no ORM model registered for %T", zero)
 			}
+			var zeroParent P
+			parentModel, _ := db.Registry().ModelOf(zeroParent)
 			in := &inlineAdmin{
 				cfg:      cfg,
 				template: template,
+				parent:   parentModel,
 				entry: &entry{
 					app:   m.App(),
 					slug:  strings.ToLower(m.Name()),
@@ -390,8 +393,11 @@ type inlineAdmin struct {
 	cfg      InlineModelAdmin
 	template string
 	// fk is the foreign key to the parent model, nil for a generic inline.
-	fk    *orm.Field
-	entry *entry
+	fk *orm.Field
+	// parent is the model of the admin that shows the inline, Django's
+	// parent_model, nil for a generic inline.
+	parent *orm.Model
+	entry  *entry
 	// newFormSet returns the formset of the rows of parent, ordered by
 	// ordering, empty when none is true. saveAsNew makes every form add a
 	// row, Django's save_as_new.
@@ -478,37 +484,77 @@ func (t *typedInlineSet[T]) changes() (added []any, changed []changedRow, delete
 
 // hasAdd reports whether r may add rows of the inline, Django's
 // InlineModelAdmin.has_add_permission.
+//
+// An auto-created through model of a many-to-many field has no permissions
+// of its own. For its rows the change permission on the target model is
+// needed to add, change or delete them, as in Django.
 func (in *inlineAdmin) hasAdd(s *AdminSite, r *http.Request, obj any) bool {
 	if in.cfg.HasAddPermission != nil {
 		return in.cfg.HasAddPermission(r, obj)
 	}
+	if in.entry.model.AutoCreated() {
+		return in.hasTargetPerm(s, r, "change")
+	}
 	return s.userHasPerm(r, permName(in.entry.model, "add"))
 }
 
-// hasChange reports whether r may change rows of the inline.
+// hasChange reports whether r may change rows of the inline. For an
+// auto-created through model, see hasAdd.
 func (in *inlineAdmin) hasChange(s *AdminSite, r *http.Request, obj any) bool {
 	if in.cfg.HasChangePermission != nil {
 		return in.cfg.HasChangePermission(r, obj)
 	}
+	if in.entry.model.AutoCreated() {
+		return in.hasTargetPerm(s, r, "change")
+	}
 	return s.userHasPerm(r, permName(in.entry.model, "change"))
 }
 
-// hasDelete reports whether r may delete rows of the inline.
+// hasDelete reports whether r may delete rows of the inline. For an
+// auto-created through model, see hasAdd.
 func (in *inlineAdmin) hasDelete(s *AdminSite, r *http.Request, obj any) bool {
 	if in.cfg.HasDeletePermission != nil {
 		return in.cfg.HasDeletePermission(r, obj)
+	}
+	if in.entry.model.AutoCreated() {
+		return in.hasTargetPerm(s, r, "change")
 	}
 	return s.userHasPerm(r, permName(in.entry.model, "delete"))
 }
 
 // hasView reports whether r may view rows of the inline; the change
-// permission implies it.
+// permission implies it. For an auto-created through model, the view or the
+// change permission on the target model is needed.
 func (in *inlineAdmin) hasView(s *AdminSite, r *http.Request, obj any) bool {
 	if in.cfg.HasViewPermission != nil {
 		return in.cfg.HasViewPermission(r, obj)
 	}
+	if in.entry.model.AutoCreated() {
+		return in.hasTargetPerm(s, r, "view", "change")
+	}
 	return s.userHasPerm(r, permName(in.entry.model, "view")) ||
 		s.userHasPerm(r, permName(in.entry.model, "change"))
+}
+
+// hasTargetPerm reports whether r has the permission for one of actions on
+// the target of the auto-created through model of the inline, Django's
+// _has_any_perms_for_target_model. The target is the model of the first
+// foreign key that does not lead to the parent model. When both foreign keys
+// lead to the parent, the through model is the target, as in Django.
+func (in *inlineAdmin) hasTargetPerm(s *AdminSite, r *http.Request, actions ...string) bool {
+	target := in.entry.model
+	for _, f := range target.Fields() {
+		if f.Rel != nil && f.Rel.Target != in.parent {
+			target = f.Rel.Target
+			break
+		}
+	}
+	for _, action := range actions {
+		if s.userHasPerm(r, permName(target, action)) {
+			return true
+		}
+	}
+	return false
 }
 
 // extra returns the number of extra forms, Django's get_extra.
