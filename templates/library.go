@@ -133,6 +133,18 @@ func (p *TagParser) Expr() (*Expr, error) {
 	return &Expr{e: e}, nil
 }
 
+// Digits consumes the next token and returns it when it is a number written
+// with digits only, such as the limit of {% get_admin_log 10 as log %}
+// (Python's str.isdigit on a word of the tag). Otherwise it consumes nothing.
+func (p *TagParser) Digits() (string, bool) {
+	tok := p.args.PeekType(pongo2.TokenNumber)
+	if tok == nil || tok.Val == "" || strings.Trim(tok.Val, "0123456789") != "" {
+		return "", false
+	}
+	p.args.Consume()
+	return tok.Val, true
+}
+
 // Errorf returns a syntax error of the tag.
 func (p *TagParser) Errorf(format string, args ...any) error {
 	return p.args.Error(fmt.Sprintf(format, args...), p.start)
@@ -206,8 +218,20 @@ func (c *TagContext) Get(name string) (any, bool) {
 }
 
 // Set sets the variable name for the rest of the block that the tag is in,
-// as Django's context[name] = value in Node.render.
-func (c *TagContext) Set(name string, value any) { c.ctx.Private[name] = value }
+// as Django's context[name] = value in Node.render. The value is converted
+// as the values of the context of a render are: a model instance or a
+// ModelMap prints its label HTML-escaped, and a time prints in the current
+// time zone of the render.
+func (c *TagContext) Set(name string, value any) {
+	conv := converter{}
+	if st := stateFrom(c.ctx); st != nil {
+		conv.zone = &st.zone
+		if st.engine != nil {
+			conv.lookup = st.engine.modelLookup()
+		}
+	}
+	c.ctx.Private[name] = conv.value(value, 0)
+}
 
 // Render renders the body b of the tag and returns the output, HTML ready
 // to write, as Django's NodeList.render.

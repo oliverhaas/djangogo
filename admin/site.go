@@ -573,7 +573,7 @@ func (s *AdminSite) reverse(name string, args ...any) string {
 // the admin site (Django's AdminSite.each_context).
 func (s *AdminSite) EachContext(r *http.Request) map[string]any {
 	u, _ := auth.RequestUser(r)
-	return map[string]any{
+	ctx := map[string]any{
 		"site_title":               s.siteTitle(),
 		"site_header":              s.siteHeader(),
 		"site_url":                 s.siteURL(r),
@@ -584,6 +584,12 @@ func (s *AdminSite) EachContext(r *http.Request) map[string]any {
 		"prefix":                   s.prefix(),
 		"user_has_usable_password": u.IsAuthenticated() && u.HasUsablePassword(),
 	}
+	if s.logEnabled() {
+		// The entries are read only by a template that uses them, such as
+		// with {% get_admin_log %} of LogLibrary.
+		ctx["log_entries"] = s.LogEntries(r)
+	}
+	return ctx
 }
 
 // GetAppList returns the sorted list of apps and models visible to the user of

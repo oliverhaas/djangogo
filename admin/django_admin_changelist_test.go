@@ -230,6 +230,12 @@ type CLCharPK struct {
 	CharPK string `orm:"pk;max_length=100"`
 }
 
+// CLCustomIDUser is a model whose primary key is not named ID, Django's
+// CustomIdUser.
+type CLCustomIDUser struct {
+	UUID int64 `orm:"pk"`
+}
+
 func changelistModels() []any {
 	return []any{
 		auth.App{},
@@ -256,6 +262,7 @@ func changelistModels() []any {
 			&CLInvitation{},
 			&CLEvent{},
 			&CLCharPK{},
+			&CLCustomIDUser{},
 		),
 	}
 }
@@ -2535,12 +2542,116 @@ func TestListDisplayRelatedFieldOrderingFields(t *testing.T) {
 }
 
 // No Go counterpart: tests/admin_changelist/tests.py::ChangeListTests.test_repr: the changelist is no value of the API, so it has no repr.
-// No Go counterpart: tests/admin_changelist/tests.py::GetAdminLogTests.test_custom_user_pk_not_named_id: the get_admin_log template tag is not ported; the index view passes the log entries of the user to the template.
-// No Go counterpart: tests/admin_changelist/tests.py::GetAdminLogTests.test_no_user: the get_admin_log template tag is not ported.
-// No Go counterpart: tests/admin_changelist/tests.py::GetAdminLogTests.test_missing_args: the get_admin_log template tag is not ported.
-// No Go counterpart: tests/admin_changelist/tests.py::GetAdminLogTests.test_non_integer_limit: the get_admin_log template tag is not ported.
-// No Go counterpart: tests/admin_changelist/tests.py::GetAdminLogTests.test_without_as: the get_admin_log template tag is not ported.
-// No Go counterpart: tests/admin_changelist/tests.py::GetAdminLogTests.test_without_for_user: the get_admin_log template tag is not ported.
+// adminLogTests runs fn on each database with admin.LogLibrary registered.
+func adminLogTests(t *testing.T, fn func(t *testing.T, db *orm.DB)) {
+	t.Helper()
+	djangotest.EachDB(t, changelistModels(), func(t *testing.T, db *orm.DB) {
+		t.Cleanup(templates.Register(admin.LogLibrary()))
+		fn(t, db)
+	})
+}
+
+// adminLogSyntaxError compiles src with admin.LogLibrary registered and
+// checks that it fails with msg.
+func adminLogSyntaxError(t *testing.T, src, msg string) {
+	t.Helper()
+	t.Cleanup(templates.Register(admin.LogLibrary()))
+	_, err := templates.New().RenderString(src, nil)
+	if err == nil || !strings.Contains(err.Error(), msg) {
+		t.Fatalf("error = %v, want %q", err, msg)
+	}
+}
+
+// Ported from Django: tests/admin_changelist/tests.py::GetAdminLogTests.test_custom_user_pk_not_named_id
+func TestGetAdminLogCustomUserPKNotNamedID(t *testing.T) {
+	adminLogTests(t, func(t *testing.T, db *orm.DB) {
+		out, err := templates.New().RenderString(
+			"{% load log %}{% get_admin_log 10 as admin_log for_user user %}",
+			map[string]any{"user": &CLCustomIDUser{}, "log_entries": orm.Query[admin.LogEntry](db)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// This template tag just logs.
+		djangotest.AssertEqual(t, out, "")
+	})
+}
+
+// Ported from Django: tests/admin_changelist/tests.py::GetAdminLogTests.test_no_user
+func TestGetAdminLogNoUser(t *testing.T) {
+	adminLogTests(t, func(t *testing.T, db *orm.DB) {
+		user := createTestUser(t, db, "jondoe", "secret", false, false)
+		if _, err := admin.LogActions(t.Context(), db, user.ID, []any{user}, admin.Addition, ""); err != nil {
+			t.Fatal(err)
+		}
+		out, err := templates.New().RenderString(
+			"{% load log %}"+
+				"{% get_admin_log 100 as admin_log %}"+
+				"{% for entry in admin_log %}"+
+				"{{ entry|safe }}"+
+				"{% endfor %}",
+			map[string]any{"log_entries": orm.Query[admin.LogEntry](db)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, out, "Added “jondoe”.")
+	})
+}
+
+// Ported from Django: tests/admin_changelist/tests.py::GetAdminLogTests.test_missing_args
+func TestGetAdminLogMissingArgs(t *testing.T) {
+	adminLogSyntaxError(t, "{% load log %}{% get_admin_log 10 as %}",
+		"'get_admin_log' statements require two arguments")
+}
+
+// Ported from Django: tests/admin_changelist/tests.py::GetAdminLogTests.test_non_integer_limit
+func TestGetAdminLogNonIntegerLimit(t *testing.T) {
+	adminLogSyntaxError(t, `{% load log %}{% get_admin_log "10" as admin_log for_user user %}`,
+		"First argument to 'get_admin_log' must be an integer")
+}
+
+// Ported from Django: tests/admin_changelist/tests.py::GetAdminLogTests.test_without_as
+func TestGetAdminLogWithoutAs(t *testing.T) {
+	adminLogSyntaxError(t, "{% load log %}{% get_admin_log 10 ad admin_log for_user user %}",
+		"Second argument to 'get_admin_log' must be 'as'")
+}
+
+// Ported from Django: tests/admin_changelist/tests.py::GetAdminLogTests.test_without_for_user
+func TestGetAdminLogWithoutForUser(t *testing.T) {
+	adminLogSyntaxError(t, "{% load log %}{% get_admin_log 10 as admin_log foruser user %}",
+		"Fourth argument to 'get_admin_log' must be 'for_user'")
+}
+
+// No Django test exists: {% get_admin_log %} keeps the entries of the user
+// that for_user names, by its id or by a variable with the user, at most
+// limit of them, and an anonymous user has none.
+func TestGetAdminLogForUser(t *testing.T) {
+	adminLogTests(t, func(t *testing.T, db *orm.DB) {
+		ctx := t.Context()
+		jon := createTestUser(t, db, "jondoe", "secret", false, false)
+		ann := createTestUser(t, db, "ann", "secret", false, false)
+		for _, u := range []*auth.User{jon, ann, ann} {
+			if _, err := admin.LogActions(ctx, db, u.ID, []any{u}, admin.Change, ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+		render := func(src string, user any) string {
+			t.Helper()
+			out, err := templates.New().RenderString(
+				"{% get_admin_log "+src+" %}{% for entry in admin_log %}[{{ entry.object_repr }}]{% endfor %}",
+				map[string]any{"user": user, "log_entries": orm.Query[admin.LogEntry](db).OrderBy("id")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return out
+		}
+		djangotest.AssertEqual(t, render("10 as admin_log for_user user", jon), "[jondoe]")
+		djangotest.AssertEqual(t, render("1 as admin_log for_user user", ann), "[ann]")
+		djangotest.AssertEqual(t, render(fmt.Sprintf("10 as admin_log for_user %d", ann.ID), nil), "[ann][ann]")
+		djangotest.AssertEqual(t, render("10 as admin_log for_user user", auth.AnonymousUser{}), "")
+		djangotest.AssertEqual(t, render("10 as admin_log", nil), "[jondoe][ann][ann]")
+	})
+}
+
 // No Go counterpart: tests/admin_changelist/tests.py::SeleniumTests.test_add_row_selection: Selenium browser test of the admin JavaScript.
 // No Go counterpart: tests/admin_changelist/tests.py::SeleniumTests.test_modifier_allows_multiple_section: Selenium browser test of the admin JavaScript.
 // No Go counterpart: tests/admin_changelist/tests.py::SeleniumTests.test_selection_counter_is_synced_when_page_is_shown: Selenium browser test of the admin JavaScript.

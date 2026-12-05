@@ -329,7 +329,9 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
   pages are in English only. A search field with `@` uses
   `icontains`, not full-text search. A template option such as
   `ChangeFormTemplate` names one template, not a list. Blocks that Django names with hyphens, such as `object-tools-items`,
-  have underscores.
+  have underscores. The tag `{% get_admin_log %}` needs
+  `admin.LogLibrary()` registered with `templates.Register`; the index page
+  of the admin lists the recent actions without it.
 - **Auth:** `PasswordResetForm.Save` needs a request or a `DomainOverride`;
   Django's form also finds the site of `SITE_ID` without a request. A
   password reset view without `SuccessURL` redirects to `done/` below its own

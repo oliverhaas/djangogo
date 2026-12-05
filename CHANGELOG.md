@@ -2620,6 +2620,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `--force-color`, as in Django: errors in red, warnings in yellow, and the
   `SystemCheckError:` line in red. This holds for `check`, for `runserver`
   and for the checks that run before any other command.
+- A template can list the recent admin actions with Django's
+  `{% get_admin_log 10 as admin_log for_user user %}`: register
+  `admin.LogLibrary()` with `templates.Register`. `AdminSite.EachContext`
+  now holds `log_entries`, the entries that the tag reads.
 
 ### Changed
 
@@ -3195,6 +3199,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 
 ### Fixed
 
+- The label of a model that a custom tag stored with
+  `templates.TagContext.Set`, such as a flat page of `{% get_flatpages %}`
+  in `{{ page }}`, printed without HTML escaping. It is now escaped, as in
+  Django: `Set` converts the value as the values of the context are.
 - `makemigrations` and `migrate` described an index on a descending field
   without its `-`, as `on field(s) published, created_at`. They now print
   `published, -created_at`, as Django does.

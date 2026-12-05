@@ -125,3 +125,25 @@ func TestLibraryBuiltinName(t *testing.T) {
 		}()
 	}
 }
+
+// No Django test exists: a value that a custom tag stores is converted as a
+// value of the context is, so the label of a ModelMap prints HTML-escaped,
+// and as it is with the safe filter, as {{ object }} and {{ object|safe }}
+// do in Django.
+func TestLibraryTagSetConverts(t *testing.T) {
+	lib := templates.NewLibrary()
+	lib.Tag("bold_object", func(*templates.TagParser) (templates.TagFunc, error) {
+		return func(c *templates.TagContext) (string, error) {
+			c.Set("object", templates.ModelMap{"__str__": "<b>bold</b>"})
+			return "", nil
+		}, nil
+	})
+	t.Cleanup(templates.Register(lib))
+	got, err := templates.New().RenderString("{% bold_object %}{{ object }} {{ object|safe }}", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "&lt;b&gt;bold&lt;/b&gt; <b>bold</b>"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
