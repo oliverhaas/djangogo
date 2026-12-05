@@ -30,13 +30,100 @@ func TestQueriesDuplicateValuesList(t *testing.T) {
 	})
 }
 
-// No Go counterpart: tests/queries/tests.py::ValuesQuerysetTests.test_extra_values,
-// tests/queries/tests.py::ValuesQuerysetTests.test_extra_values_order_twice, tests/queries/tests.py::ValuesQuerysetTests.test_extra_values_order_multiple,
-// tests/queries/tests.py::ValuesQuerysetTests.test_extra_values_order_in_extra,
-// tests/queries/tests.py::ValuesQuerysetTests.test_extra_select_params_values_order_in_extra,
-// tests/queries/tests.py::ValuesQuerysetTests.test_extra_multiple_select_params_values_order_by, tests/queries/tests.py::ValuesQuerysetTests.test_extra_values_list
-// and tests/queries/tests.py::ValuesQuerysetTests.test_flat_extra_values_list: Go has no extra(); Annotate with RawSQL
-// adds a computed column.
+// qvEach runs fn on each database with the number of
+// ValuesQuerysetTests.setUpTestData.
+func qvEach(t *testing.T, fn func(t *testing.T, numbers *orm.QuerySet[qNumber])) {
+	t.Helper()
+	djangotest.EachDB(t, qModels(), func(t *testing.T, db *orm.DB) {
+		create(t, db, &qNumber{Num: 72})
+		fn(t, orm.Query[qNumber](db))
+	})
+}
+
+// Ported from Django: tests/queries/tests.py::ValuesQuerysetTests.test_extra_values
+func TestQueriesExtraValues(t *testing.T) {
+	qvEach(t, func(t *testing.T, numbers *orm.QuerySet[qNumber]) {
+		qs := numbers.Extra(orm.Extra{
+			Select:       erSelect("value_plus_x", "num+?", "value_minus_x", "num-?"),
+			SelectParams: []any{1, 2},
+		}).OrderBy("value_minus_x")
+		assertValues(t, qs.Values("num"), []map[string]any{{"num": int64(72)}})
+	})
+}
+
+// Ported from Django: tests/queries/tests.py::ValuesQuerysetTests.test_extra_values_order_twice
+//
+// Go: OrderBy adds to the ordering, so the rows are ordered by both names.
+func TestQueriesExtraValuesOrderTwice(t *testing.T) {
+	qvEach(t, func(t *testing.T, numbers *orm.QuerySet[qNumber]) {
+		qs := numbers.Extra(orm.Extra{Select: erSelect("value_plus_one", "num+1", "value_minus_one", "num-1")}).
+			OrderBy("value_minus_one").OrderBy("value_plus_one")
+		assertValues(t, qs.Values("num"), []map[string]any{{"num": int64(72)}})
+	})
+}
+
+// Ported from Django: tests/queries/tests.py::ValuesQuerysetTests.test_extra_values_order_multiple
+func TestQueriesExtraValuesOrderMultiple(t *testing.T) {
+	qvEach(t, func(t *testing.T, numbers *orm.QuerySet[qNumber]) {
+		// PostgreSQL doesn't allow constants in ORDER BY, so check for that.
+		qs := numbers.Extra(orm.Extra{
+			Select: erSelect("value_plus_one", "num+1", "value_minus_one", "num-1", "constant_value", "1"),
+		}).OrderBy("value_plus_one", "value_minus_one", "constant_value")
+		assertValues(t, qs.Values("num"), []map[string]any{{"num": int64(72)}})
+	})
+}
+
+// Ported from Django: tests/queries/tests.py::ValuesQuerysetTests.test_extra_values_order_in_extra
+//
+// Go: a query reports its errors when it runs, so the port runs it.
+func TestQueriesExtraValuesOrderInExtra(t *testing.T) {
+	qvEach(t, func(t *testing.T, numbers *orm.QuerySet[qNumber]) {
+		qs := numbers.Extra(orm.Extra{
+			Select:  erSelect("value_plus_one", "num+1", "value_minus_one", "num-1"),
+			OrderBy: []string{"value_minus_one"},
+		})
+		assertValues(t, qs.Values("num"), []map[string]any{{"num": int64(72)}})
+	})
+}
+
+// Ported from Django: tests/queries/tests.py::ValuesQuerysetTests.test_extra_select_params_values_order_in_extra
+func TestQueriesExtraSelectParamsValuesOrderInExtra(t *testing.T) {
+	qvEach(t, func(t *testing.T, numbers *orm.QuerySet[qNumber]) {
+		qs := numbers.Extra(orm.Extra{
+			Select:       erSelect("value_plus_x", "num+?"),
+			SelectParams: []any{1},
+			OrderBy:      []string{"value_plus_x"},
+		}).Filter("num", 72)
+		assertValues(t, qs.Values("num"), []map[string]any{{"num": int64(72)}})
+	})
+}
+
+// Ported from Django: tests/queries/tests.py::ValuesQuerysetTests.test_extra_multiple_select_params_values_order_by
+func TestQueriesExtraMultipleSelectParamsValuesOrderBy(t *testing.T) {
+	qvEach(t, func(t *testing.T, numbers *orm.QuerySet[qNumber]) {
+		qs := numbers.Extra(orm.Extra{
+			Select:       erSelect("value_plus_x", "num+?", "value_minus_x", "num-?"),
+			SelectParams: []any{72, 72},
+		}).OrderBy("value_minus_x").Filter("num", 1)
+		assertValues(t, qs.Values("num"), []map[string]any{})
+	})
+}
+
+// Ported from Django: tests/queries/tests.py::ValuesQuerysetTests.test_extra_values_list
+func TestQueriesExtraValuesList(t *testing.T) {
+	qvEach(t, func(t *testing.T, numbers *orm.QuerySet[qNumber]) {
+		qs := numbers.Extra(orm.Extra{Select: erSelect("value_plus_one", "num+1")}).OrderBy("value_plus_one")
+		assertValuesList(t, qs.ValuesList("num"), [][]any{{int64(72)}})
+	})
+}
+
+// Ported from Django: tests/queries/tests.py::ValuesQuerysetTests.test_flat_extra_values_list
+func TestQueriesFlatExtraValuesList(t *testing.T) {
+	qvEach(t, func(t *testing.T, numbers *orm.QuerySet[qNumber]) {
+		qs := numbers.Extra(orm.Extra{Select: erSelect("value_plus_one", "num+1")}).OrderBy("value_plus_one")
+		assertFlat(t, qs.ValuesList("num"), []any{int64(72)})
+	})
+}
 
 // Ported from Django: tests/queries/tests.py::ValuesQuerysetTests.test_field_error_values_list
 //
@@ -429,23 +516,131 @@ func TestQueriesTicket15316ExcludeTrue(t *testing.T) {
 // qRankingRank returns the rank of a ranking.
 func qRankingRank(x qRanking) int64 { return x.Rank }
 
+// qGoodSQL is the Extra.Select SQL of Queries5Tests: 1 for a rank above 2,
+// else 0.
+const qGoodSQL = `case when "rank" > 2 then 1 else 0 end`
+
+// qAnnotations returns the value of the annotation name of each row of qs.
+func qAnnotations[T any](t *testing.T, qs *orm.QuerySet[T], name string) []any {
+	t.Helper()
+	rows, err := qs.AllAnnotated(context.Background())
+	if err != nil {
+		t.Fatalf("AllAnnotated: %v", err)
+	}
+	out := make([]any, len(rows))
+	for i, r := range rows {
+		out[i] = r.Annotations[name]
+	}
+	return out
+}
+
 // Ported from Django: tests/queries/tests.py::Queries5Tests.test_ordering
 //
-// Go: the parts that order by extra() columns have no counterpart.
+// Go: the test database has no django_site table, so a qNumber table of one
+// row takes its place in the Extra.Tables join.
 func TestQueriesQueries5Ordering(t *testing.T) {
 	djangotest.EachDB(t, qModels(), func(t *testing.T, db *orm.DB) {
-		qSetUp5(t, db)
+		rs := qSetUp5(t, db)
 		rankings := orm.Query[qRanking](db)
 		// Cross model ordering is possible in Meta, too.
 		djangotest.AssertQuerySetEqual(t, rankings, []int64{3, 2, 1}, qRankingRank)
 		djangotest.AssertQuerySetEqual(t, rankings.OrderBy("rank"), []int64{1, 2, 3}, qRankingRank)
-		assertFlat(t, rankings.ValuesList("rank").OrderBy("id"), []any{int64(2), int64(1), int64(3)})
+
+		// Ordering of Extra pieces is possible, too, and you can mix extra
+		// fields and model fields in the ordering.
+		create(t, db, &qNumber{Num: 1})
+		numbers := orm.Query[qNumber](db).Model().Table()
+		djangotest.AssertQuerySetEqual(t, rankings.Extra(orm.Extra{
+			Tables: []string{numbers}, OrderBy: []string{"-" + numbers + ".id", "rank"},
+		}), []int64{1, 2, 3}, qRankingRank)
+
+		qs := rankings.Extra(orm.Extra{Select: erSelect("good", qGoodSQL)})
+		djangotest.AssertEqual(t, qAnnotations(t, qs.Extra(orm.Extra{OrderBy: []string{"-good"}}), "good"),
+			[]any{int64(1), int64(0), int64(0)})
+		djangotest.AssertQuerySetEqual(t, qs.Extra(orm.Extra{OrderBy: []string{"-good", "id"}}),
+			[]int64{3, 2, 1}, qRankingRank)
+
+		// Despite having some extra aliases in the query, we can still omit
+		// them in a Values query.
+		assertValues(t, qs.Values("id", "rank").OrderBy("id"), []map[string]any{
+			{"id": rs[0].ID, "rank": int64(2)}, {"id": rs[1].ID, "rank": int64(1)}, {"id": rs[2].ID, "rank": int64(3)},
+		})
 	})
 }
 
-// No Go counterpart: tests/queries/tests.py::Queries5Tests.test_ticket7256,
-// tests/queries/tests.py::Queries5Tests.test_ticket7045, tests/queries/tests.py::Queries5Tests.test_extra_select_literal_percent_s and
-// tests/queries/tests.py::Queries5Tests.test_extra_select_alias_sql_injection: Go has no extra().
+// Ported from Django: tests/queries/tests.py::Queries5Tests.test_ticket7256
+func TestQueriesTicket7256(t *testing.T) {
+	djangotest.EachDB(t, qModels(), func(t *testing.T, db *orm.DB) {
+		qSetUp5(t, db)
+		// An empty Values call includes all aliases, including those from
+		// an Extra.
+		qs := orm.Query[qRanking](db).Extra(orm.Extra{Select: erSelect("good", qGoodSQL)})
+		dicts, err := qs.Values().OrderBy("id").All(context.Background())
+		if err != nil {
+			t.Fatalf("Values: %v", err)
+		}
+		for _, d := range dicts {
+			delete(d, "id")
+			delete(d, "author_id")
+		}
+		djangotest.AssertEqual(t, dicts, []map[string]any{
+			{"good": int64(0), "rank": int64(2)},
+			{"good": int64(0), "rank": int64(1)},
+			{"good": int64(1), "rank": int64(3)},
+		})
+	})
+}
+
+// Ported from Django: tests/queries/tests.py::Queries5Tests.test_ticket7045
+//
+// Go: the qNumber table takes the place of django_site, and the queryset
+// runs twice where Django compiles it twice.
+func TestQueriesTicket7045(t *testing.T) {
+	djangotest.EachDB(t, qModels(), func(t *testing.T, db *orm.DB) {
+		qSetUp5(t, db)
+		// Extra tables used to crash SQL construction on the second use.
+		qs := orm.Query[qRanking](db).Extra(orm.Extra{Tables: []string{orm.Query[qNumber](db).Model().Table()}})
+		mustAll(t, qs)
+		mustAll(t, qs)
+	})
+}
+
+// Ported from Django: tests/queries/tests.py::Queries5Tests.test_extra_select_literal_percent_s
+//
+// Go: the parameter placeholder of Extra is "?", not "%s", so a "%s" needs
+// no escape, and a "?" inside a quoted string is no placeholder either.
+func TestQueriesExtraSelectLiteralPercentS(t *testing.T) {
+	djangotest.EachDB(t, qModels(), func(t *testing.T, db *orm.DB) {
+		qSetUp5(t, db)
+		notes := orm.Query[qNote](db)
+		for sql, want := range map[string]string{
+			`'%s'`:        "%s",
+			`'%s bar %s'`: "%s bar %s",
+			`'bar %s'`:    "bar %s",
+			`'? bar ?'`:   "? bar ?",
+		} {
+			djangotest.AssertEqual(t, erFirst(t, notes.Extra(orm.Extra{Select: erSelect("foo", sql)}), "foo"), any(want))
+		}
+	})
+}
+
+// Ported from Django: tests/queries/tests.py::Queries5Tests.test_extra_select_alias_sql_injection
+func TestQueriesExtraSelectAliasSQLInjection(t *testing.T) {
+	djangotest.EachDB(t, qModels(), func(t *testing.T, db *orm.DB) {
+		crafted := []string{`injected_name" from "queries_note"; --`}
+		for c := range 32 {
+			crafted = append(crafted, "name"+string(rune(c)))
+		}
+		for c := 0x7F; c < 0xA0; c++ {
+			crafted = append(crafted, "name"+string(rune(c)))
+		}
+		for _, alias := range crafted {
+			_, err := orm.Query[qNote](db).Extra(orm.Extra{Select: erSelect(alias, "1")}).All(context.Background())
+			assertErrorContains(t, err, "column aliases cannot contain whitespace characters, hashes, "+
+				"control characters, quotation marks, semicolons, or SQL comments")
+		}
+	})
+}
 
 // Ported from Django: tests/queries/tests.py::Queries5Tests.test_queryset_reuse
 func TestQueriesQuerySetReuse(t *testing.T) {

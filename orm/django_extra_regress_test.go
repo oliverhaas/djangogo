@@ -9,14 +9,6 @@ import (
 	"github.com/oliverhaas/djangogo/orm"
 )
 
-// The ORM has no QuerySet.extra(). The ports below use what Django
-// recommends in its place: Annotate with orm.RawSQL for extra(select=...),
-// and Filter with a boolean orm.RawSQL for extra(where=...). Each RawSQL
-// carries its own parameters, so the bookkeeping of select_params that
-// several of these tests guard cannot go wrong in Go.
-//
-// No Go counterpart: tests/extra_regress/tests.py::ExtraRegressTests.test_regression_8039: extra(tables=...) adds a table to the FROM clause, which RawSQL cannot do.
-
 // erRevisionableModel is Django's extra_regress.RevisionableModel. Django's
 // when has default=datetime.now; the tests set it on every row.
 type erRevisionableModel struct {
@@ -32,6 +24,13 @@ func (erRevisionableModel) Meta() orm.Meta {
 	return orm.Meta{Table: "extra_regress_revisionablemodel"}
 }
 
+// erOrder is Django's extra_regress.Order.
+type erOrder struct {
+	ID        int64
+	CreatedBy orm.FK[erUser] `orm:"on_delete=cascade"`
+	Text      string
+}
+
 // erTestObject is Django's extra_regress.TestObject.
 type erTestObject struct {
 	ID     int64
@@ -40,8 +39,8 @@ type erTestObject struct {
 	Third  string `orm:"max_length=20"`
 }
 
-// erUser stands in for the auth.User of the tests, which read only its
-// primary key.
+// erUser stands in for the auth.User of the tests, which read its primary
+// key and its username.
 type erUser struct {
 	ID       int64
 	Username string `orm:"max_length=150;unique"`
@@ -49,7 +48,7 @@ type erUser struct {
 
 // erModels returns the models of Django's extra_regress test app.
 func erModels() []any {
-	return []any{djangotest.App("extra_regress", &erRevisionableModel{}, &erTestObject{}, &erUser{})}
+	return []any{djangotest.App("extra_regress", &erRevisionableModel{}, &erOrder{}, &erTestObject{}, &erUser{})}
 }
 
 // erSetUp creates the user of ExtraRegressTests.setUpTestData.
@@ -65,10 +64,28 @@ func erUserID(u erUser) int64 { return u.ID }
 // objects.
 func erObjectID(o erTestObject) int64 { return o.ID }
 
-// erInt is a parameter of the select list as an integer. PostgreSQL reads an
-// untyped parameter in the select list as text; Django's psycopg driver
-// sends it typed.
-func erInt(n int) orm.Expr { return orm.RawSQL("CAST(? AS INTEGER)", n) }
+// erSelect returns the Extra.Select of names and SQL texts given in pairs.
+func erSelect(pairs ...string) []orm.ExtraSelect {
+	out := make([]orm.ExtraSelect, 0, len(pairs)/2)
+	for i := 0; i+1 < len(pairs); i += 2 {
+		out = append(out, orm.ExtraSelect{Name: pairs[i], SQL: pairs[i+1]})
+	}
+	return out
+}
+
+// erFirst returns the value of the Extra.Select column name of the first
+// row of qs, Django's qs[0].name.
+func erFirst[T any](t *testing.T, qs *orm.QuerySet[T], name string) any {
+	t.Helper()
+	rows, err := qs.Limit(1).AllAnnotated(context.Background())
+	if err != nil {
+		t.Fatalf("AllAnnotated: %v", err)
+	}
+	if len(rows) == 0 {
+		t.Fatal("no row")
+	}
+	return rows[0].Annotations[name]
+}
 
 // erRevisions returns the title and the title of the base of each row of
 // qs.
@@ -117,10 +134,10 @@ func TestExtraRegressRegression7314And7372(t *testing.T) {
 		djangotest.AssertEqual(t, rm2.Base.PK(), rm.ID)
 
 		// Queryset to match most recent revision:
-		qs := orm.Query[erRevisionableModel](db).Filter(orm.RawSQL(
-			"extra_regress_revisionablemodel.id IN " +
-				"(SELECT MAX(rev.id) FROM extra_regress_revisionablemodel rev GROUP BY rev.base_id)",
-		).Output(orm.KindBool))
+		table := orm.Query[erRevisionableModel](db).Model().Table()
+		qs := orm.Query[erRevisionableModel](db).Extra(orm.Extra{Where: []string{
+			table + ".id IN (SELECT MAX(rev.id) FROM " + table + " rev GROUP BY rev.base_id)",
+		}})
 		djangotest.AssertSequenceEqual(t, erRevisions(t, db, qs), [][2]string{{"Second Revision", "First Revision"}})
 
 		// Queryset to search for string in title:
@@ -137,34 +154,35 @@ func TestExtraRegressRegression7314And7372(t *testing.T) {
 }
 
 // Ported from Django: tests/extra_regress/tests.py::ExtraRegressTests.test_extra_stay_tied
-//
-// Go: an annotation of a name annotated before replaces it, as a key of
-// extra(select=...) given again does.
 func TestExtraRegressExtraStayTied(t *testing.T) {
 	djangotest.EachDB(t, erModels(), func(t *testing.T, db *orm.DB) {
 		u := erSetUp(t, db)
-		qs := orm.Query[erUser](db).Annotate("alpha", erInt(1), "beta", orm.RawSQL("2"), "gamma", erInt(3))
-		qs = qs.Annotate("beta", orm.RawSQL("4"))
-		qs = qs.Annotate("alpha", erInt(5))
+		// Extra select parameters should stay tied to their corresponding
+		// select portions. Applies when portions are updated or otherwise
+		// moved around.
+		qs := orm.Query[erUser](db).Extra(orm.Extra{
+			Select:       erSelect("alpha", "?", "beta", "2", "gamma", "?"),
+			SelectParams: []any{1, 3},
+		})
+		qs = qs.Extra(orm.Extra{Select: erSelect("beta", "4")})
+		qs = qs.Extra(orm.Extra{Select: erSelect("alpha", "?"), SelectParams: []any{5}})
 		assertValues(t, qs.Filter("id", u.ID).Values("alpha", "beta", "gamma"),
 			[]map[string]any{{"alpha": int64(5), "beta": int64(4), "gamma": int64(3)}})
 	})
 }
 
 // Ported from Django: tests/extra_regress/tests.py::ExtraRegressTests.test_regression_7957
-//
-// Go: the annotation of the first row is read through ValuesList.
 func TestExtraRegressRegression7957(t *testing.T) {
 	djangotest.EachDB(t, erModels(), func(t *testing.T, db *orm.DB) {
 		erSetUp(t, db)
-		assertFlat(t, orm.Query[erUser](db).
-			Annotate("alpha", erInt(1)).
-			Annotate("beta", erInt(2)).
-			Limit(1).ValuesList("alpha"), []any{int64(1)})
-		assertFlat(t, orm.Query[erUser](db).
-			Annotate("beta", erInt(1)).
-			Annotate("alpha", erInt(2)).
-			Limit(1).ValuesList("alpha"), []any{int64(2)})
+		qs := orm.Query[erUser](db).
+			Extra(orm.Extra{Select: erSelect("alpha", "?"), SelectParams: []any{1}}).
+			Extra(orm.Extra{Select: erSelect("beta", "?"), SelectParams: []any{2}})
+		djangotest.AssertEqual(t, erFirst(t, qs, "alpha"), any(int64(1)))
+		qs = orm.Query[erUser](db).
+			Extra(orm.Extra{Select: erSelect("beta", "?"), SelectParams: []any{1}}).
+			Extra(orm.Extra{Select: erSelect("alpha", "?"), SelectParams: []any{2}})
+		djangotest.AssertEqual(t, erFirst(t, qs, "alpha"), any(int64(2)))
 	})
 }
 
@@ -173,7 +191,7 @@ func TestExtraRegressRegression7961(t *testing.T) {
 	djangotest.EachDB(t, erModels(), func(t *testing.T, db *orm.DB) {
 		u := erSetUp(t, db)
 		assertFlat(t, orm.Query[erUser](db).
-			Annotate("alpha", erInt(-6)).
+			Extra(orm.Extra{Select: erSelect("alpha", "?"), SelectParams: []any{-6}}).
 			Filter("id", u.ID).
 			ValuesList("id"), []any{u.ID})
 	})
@@ -183,9 +201,22 @@ func TestExtraRegressRegression7961(t *testing.T) {
 func TestExtraRegressRegression8063(t *testing.T) {
 	djangotest.EachDB(t, erModels(), func(t *testing.T, db *orm.DB) {
 		u := erSetUp(t, db)
-		qs := orm.Query[erUser](db).Filter(orm.RawSQL("id = ?", u.ID).Output(orm.KindBool))
+		qs := orm.Query[erUser](db).Extra(orm.Extra{Where: []string{"id=?"}, Params: []any{u.ID}})
 		djangotest.AssertQuerySetEqual(t, qs, []int64{u.ID}, erUserID)
 		djangotest.AssertQuerySetEqual(t, qs.Limit(1), []int64{u.ID}, erUserID)
+	})
+}
+
+// Ported from Django: tests/extra_regress/tests.py::ExtraRegressTests.test_regression_8039
+//
+// Go: erUser stands in for auth.User, so its table stands in for auth_user.
+func TestExtraRegressRegression8039(t *testing.T) {
+	djangotest.EachDB(t, erModels(), func(t *testing.T, db *orm.DB) {
+		erSetUp(t, db)
+		users := orm.Query[erUser](db).Model().Table()
+		djangotest.AssertQuerySetEqual(t, orm.Query[erOrder](db).Extra(orm.Extra{
+			Where: []string{"username=?"}, Params: []any{"fred"}, Tables: []string{users},
+		}).OrderBy("created_by"), []int64{}, func(o erOrder) int64 { return o.ID })
 	})
 }
 
@@ -193,10 +224,15 @@ func TestExtraRegressRegression8063(t *testing.T) {
 func TestExtraRegressRegression8819(t *testing.T) {
 	djangotest.EachDB(t, erModels(), func(t *testing.T, db *orm.DB) {
 		u := erSetUp(t, db)
-		qs := orm.Query[erUser](db).Filter("pk", u.ID).Annotate("extra_field", orm.RawSQL("1"))
-		djangotest.AssertQuerySetEqual(t, qs.Distinct(), []int64{u.ID}, erUserID)
-		djangotest.AssertQuerySetEqual(t, qs.OrderBy("extra_field"), []int64{u.ID}, erUserID)
-		djangotest.AssertQuerySetEqual(t, qs.OrderBy("extra_field").Distinct(), []int64{u.ID}, erUserID)
+		users := func() *orm.QuerySet[erUser] { return orm.Query[erUser](db).Filter("pk", u.ID) }
+		djangotest.AssertQuerySetEqual(t, users().Extra(orm.Extra{Select: erSelect("extra_field", "1")}).Distinct(),
+			[]int64{u.ID}, erUserID)
+		djangotest.AssertQuerySetEqual(t, users().Extra(orm.Extra{
+			Select: erSelect("extra_field", "1"), OrderBy: []string{"extra_field"},
+		}), []int64{u.ID}, erUserID)
+		djangotest.AssertQuerySetEqual(t, users().Extra(orm.Extra{
+			Select: erSelect("extra_field", "1"), OrderBy: []string{"extra_field"},
+		}).Distinct(), []int64{u.ID}, erUserID)
 	})
 }
 
@@ -205,24 +241,19 @@ func TestExtraRegressDatesQuery(t *testing.T) {
 	djangotest.EachDB(t, erModels(), func(t *testing.T, db *orm.DB) {
 		create(t, db, &erRevisionableModel{Title: "First Revision", When: time.Date(2008, 9, 28, 10, 30, 0, 0, time.UTC)})
 		got, err := orm.Query[erRevisionableModel](db).
-			Annotate("the_answer", orm.RawSQL("id")).
+			Extra(orm.Extra{Select: erSelect("the_answer", "id")}).
 			DateTimes(context.Background(), "when", "month", "ASC")
 		assertDateTimes(t, got, err, day(2008, 9, 1))
 	})
 }
 
 // Ported from Django: tests/extra_regress/tests.py::ExtraRegressTests.test_values_with_extra
-//
-// Go: Values and ValuesList without keys put the annotations after the
-// fields, as Django's annotate() does; extra(select=...) puts its columns
-// first. An annotation added after Values with keys is selected, as with
-// Django's annotate(). Django's extra() drops it there, so the two asserts
-// of that case are not ported.
 func TestExtraRegressValuesWithExtra(t *testing.T) {
 	djangotest.EachDB(t, erModels(), func(t *testing.T, db *orm.DB) {
 		obj := create(t, db, &erTestObject{First: "first", Second: "second", Third: "third"})
-		extra := []any{"foo", orm.RawSQL("first"), "bar", orm.RawSQL("second"), "whiz", orm.RawSQL("third")}
-		qs := func() *orm.QuerySet[erTestObject] { return orm.Query[erTestObject](db).Annotate(extra...) }
+		extra := orm.Extra{Select: erSelect("foo", "first", "bar", "second", "whiz", "third")}
+		objects := func() *orm.QuerySet[erTestObject] { return orm.Query[erTestObject](db) }
+		qs := func() *orm.QuerySet[erTestObject] { return objects().Extra(extra) }
 		all := map[string]any{
 			"bar": "second", "third": "third", "second": "second", "whiz": "third",
 			"foo": "first", "id": obj.ID, "first": "first",
@@ -230,9 +261,12 @@ func TestExtraRegressValuesWithExtra(t *testing.T) {
 
 		assertValues(t, qs().Values(), []map[string]any{all})
 		// Extra clauses after an empty values clause are still included
-		assertValues(t, orm.Query[erTestObject](db).Values().Annotate(extra...), []map[string]any{all})
+		assertValues(t, objects().Values().Extra(extra), []map[string]any{all})
 		// Extra columns are ignored if not mentioned in the values() clause
 		assertValues(t, qs().Values("first", "second"), []map[string]any{{"second": "second", "first": "first"}})
+		// Extra columns after a non-empty values() clause are ignored
+		assertValues(t, objects().Values("first", "second").Extra(extra),
+			[]map[string]any{{"second": "second", "first": "first"}})
 		// Extra columns can be partially returned
 		assertValues(t, qs().Values("first", "second", "foo"),
 			[]map[string]any{{"second": "second", "foo": "first", "first": "first"}})
@@ -241,12 +275,15 @@ func TestExtraRegressValuesWithExtra(t *testing.T) {
 
 		// Values list works the same way
 		// All columns are returned for an empty values_list()
-		row := []any{obj.ID, "first", "second", "third", "first", "second", "third"}
+		row := []any{"first", "second", "third", obj.ID, "first", "second", "third"}
 		assertValuesList(t, qs().ValuesList(), [][]any{row})
 		// Extra columns after an empty values_list() are still included
-		assertValuesList(t, orm.Query[erTestObject](db).ValuesList().Annotate(extra...), [][]any{row})
+		assertValuesList(t, objects().ValuesList().Extra(extra), [][]any{row})
 		// Extra columns ignored completely if not mentioned in values_list()
 		assertValuesList(t, qs().ValuesList("first", "second"), [][]any{{"first", "second"}})
+		// Extra columns after a non-empty values_list() clause are ignored
+		// completely
+		assertValuesList(t, objects().ValuesList("first", "second").Extra(extra), [][]any{{"first", "second"}})
 		assertFlat(t, qs().ValuesList("second"), []any{"second"})
 		// Only the extra columns specified in the values_list() are returned
 		assertValuesList(t, qs().ValuesList("first", "second", "whiz"), [][]any{{"first", "second", "third"}})
@@ -261,31 +298,27 @@ func TestExtraRegressValuesWithExtra(t *testing.T) {
 }
 
 // Ported from Django: tests/extra_regress/tests.py::ExtraRegressTests.test_regression_10847
-//
-// Go: an annotation added after Values("pk") is selected, as with Django's
-// annotate(), so the row of the third assert holds it too. The fourth
-// assert, the pk__in subquery of that queryset, would select two columns
-// and is not ported.
 func TestExtraRegressRegression10847(t *testing.T) {
 	djangotest.EachDB(t, erModels(), func(t *testing.T, db *orm.DB) {
 		obj := create(t, db, &erTestObject{First: "first", Second: "second", Third: "third"})
 		objects := func() *orm.QuerySet[erTestObject] { return orm.Query[erTestObject](db) }
+		extra := orm.Extra{Select: erSelect("extra", "1")}
 
-		assertValues(t, objects().Annotate("extra", orm.RawSQL("1")).Values("pk"), []map[string]any{{"pk": obj.ID}})
+		assertValues(t, objects().Extra(extra).Values("pk"), []map[string]any{{"pk": obj.ID}})
 		djangotest.AssertQuerySetEqual(t,
-			objects().Filter("pk__in", objects().Annotate("extra", orm.RawSQL("1")).Values("pk")),
+			objects().Filter("pk__in", objects().Extra(extra).Values("pk")),
 			[]int64{obj.ID}, erObjectID)
-		assertValues(t, objects().Values("pk").Annotate("extra", orm.RawSQL("1")),
-			[]map[string]any{{"pk": obj.ID, "extra": int64(1)}})
+		assertValues(t, objects().Values("pk").Extra(extra), []map[string]any{{"pk": obj.ID}})
 		djangotest.AssertQuerySetEqual(t,
-			objects().Filter("pk", obj.ID).Or(objects().Filter(orm.RawSQL("id > ?", obj.ID).Output(orm.KindBool))),
+			objects().Filter("pk__in", objects().Values("pk").Extra(extra)),
+			[]int64{obj.ID}, erObjectID)
+		djangotest.AssertQuerySetEqual(t,
+			objects().Filter("pk", obj.ID).Or(objects().Extra(orm.Extra{Where: []string{"id > ?"}, Params: []any{obj.ID}})),
 			[]int64{obj.ID}, erObjectID)
 	})
 }
 
 // Ported from Django: tests/extra_regress/tests.py::ExtraRegressTests.test_regression_17877
-//
-// Go: RawSQL writes its SQL in parentheses, so each condition keeps its OR.
 func TestExtraRegressRegression17877(t *testing.T) {
 	djangotest.EachDB(t, erModels(), func(t *testing.T, db *orm.DB) {
 		// Test Case 1: should appear in queryset.
@@ -301,9 +334,9 @@ func TestExtraRegressRegression17877(t *testing.T) {
 		// Test Case 6: should not appear in queryset, bug case.
 		create(t, db, &erTestObject{First: "a", Second: "b", Third: "b"})
 
-		qs := orm.Query[erTestObject](db).
-			Filter(orm.RawSQL("first = 'a' OR second = 'a'").Output(orm.KindBool)).
-			Filter(orm.RawSQL("third = 'a'").Output(orm.KindBool))
+		qs := orm.Query[erTestObject](db).Extra(orm.Extra{
+			Where: []string{"first = 'a' OR second = 'a'", "third = 'a'"},
+		})
 		djangotest.AssertQuerySetEqual(t, qs, []int64{t1.ID, t2.ID}, erObjectID, djangotest.Unordered())
 	})
 }
@@ -314,7 +347,7 @@ func TestExtraRegressExtraValuesDistinctOrdering(t *testing.T) {
 		t1 := create(t, db, &erTestObject{First: "a", Second: "a", Third: "a"})
 		t2 := create(t, db, &erTestObject{First: "a", Second: "b", Third: "b"})
 		qs := orm.Query[erTestObject](db).
-			Annotate("second_extra", orm.RawSQL("second")).
+			Extra(orm.Extra{Select: erSelect("second_extra", "second")}).
 			ValuesList("id").
 			Distinct()
 		assertFlat(t, qs.OrderBy("second_extra"), []any{t1.ID, t2.ID})

@@ -309,7 +309,17 @@ func TestSelectRelatedListWithDepth(t *testing.T) {
 
 // Ported from Django: tests/select_related/tests.py::SelectRelatedTests.test_select_related_with_extra
 func TestSelectRelatedSelectRelatedWithExtra(t *testing.T) {
-	t.Skip("needs extra(), which the ORM does not have")
+	djangotest.EachDB(t, selModels(), func(t *testing.T, db *orm.DB) {
+		selSetUp(t, db)
+		qs := orm.Query[selSpecies](db).SelectRelated()
+		rows, err := qs.Extra(orm.Extra{Select: []orm.ExtraSelect{
+			{Name: "a", SQL: qs.Model().Table() + ".id + 10"},
+		}}).Limit(1).AllAnnotated(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, rows[0].Annotations["a"], any(rows[0].Object.ID+10))
+	})
 }
 
 // Ported from Django: tests/select_related/tests.py::SelectRelatedTests.test_select_related_memory_leak

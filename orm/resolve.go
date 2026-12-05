@@ -291,11 +291,14 @@ func attname(f *Field) string {
 type pathNames struct {
 	annotations []string
 	filtered    []*filteredRelation
+	// extra holds the names of the Select columns of Extra, which only the
+	// choices of the error of a Values key list.
+	extra []string
 }
 
 // choices returns the names of n for the choices of a FieldError.
 func (n pathNames) choices() []string {
-	out := slices.Clone(n.annotations)
+	out := slices.Concat(n.annotations, n.extra)
 	for _, fr := range n.filtered {
 		out = append(out, fr.name)
 	}

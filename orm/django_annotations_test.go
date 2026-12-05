@@ -1024,12 +1024,10 @@ func anColumnOrderingRows(t *testing.T, db *orm.DB, store *anStore, qs *orm.Quer
 }
 
 // Ported from Django: tests/annotations/tests.py::NonAggregateAnnotationTestCase.test_column_field_ordering
-//
-// Go: there is no extra(); RawSQL in Annotate selects the SQL.
 func TestAnnotationsColumnFieldOrdering(t *testing.T) {
 	djangotest.EachDB(t, anAllModels(), func(t *testing.T, db *orm.DB) {
 		f := anSetUp(t, db)
-		qs := orm.Query[anEmployee](db).Annotate("random_value", orm.RawSQL("42")).SelectRelated("store").
+		qs := orm.Query[anEmployee](db).Extra(orm.Extra{Select: erSelect("random_value", "42")}).SelectRelated("store").
 			Annotate("annotated_value", orm.Value(17))
 		djangotest.AssertEqual(t, anColumnOrderingRows(t, db, f.s1, qs), [][]any{
 			{int64(1), "Max", true, int64(42), "Paine", int64(23), "50000.00", f.s1.Name, int64(17)},
@@ -1039,12 +1037,10 @@ func TestAnnotationsColumnFieldOrdering(t *testing.T) {
 }
 
 // Ported from Django: tests/annotations/tests.py::NonAggregateAnnotationTestCase.test_column_field_ordering_with_deferred
-//
-// Go: there is no extra(); RawSQL in Annotate selects the SQL.
 func TestAnnotationsColumnFieldOrderingWithDeferred(t *testing.T) {
 	djangotest.EachDB(t, anAllModels(), func(t *testing.T, db *orm.DB) {
 		f := anSetUp(t, db)
-		qs := orm.Query[anEmployee](db).Annotate("random_value", orm.RawSQL("42")).SelectRelated("store").
+		qs := orm.Query[anEmployee](db).Extra(orm.Extra{Select: erSelect("random_value", "42")}).SelectRelated("store").
 			Annotate("annotated_value", orm.Value(17))
 		// The deferred columns are respected.
 		djangotest.AssertEqual(t, anColumnOrderingRows(t, db, f.s1, qs.Defer("age")), [][]any{

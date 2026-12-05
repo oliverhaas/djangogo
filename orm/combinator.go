@@ -464,6 +464,10 @@ func (q *query) compoundOrder(parts []*compoundPart, fixed bool) ([]orderItem, e
 			e := F(key)
 			if expr != nil {
 				e = *expr
+			} else if i := slices.IndexFunc(q.extra, func(x extraSelect) bool { return x.name == key }); i >= 0 {
+				// A Select column of Extra that the rows leave out is
+				// selected by its SQL, as Django orders by its RawSQL.
+				e = RawSQL(q.extra[i].sql, q.extra[i].params...)
 			}
 			alias := "__orderbycol" + strconv.Itoa(len(first.items)+1)
 			for _, p := range parts {

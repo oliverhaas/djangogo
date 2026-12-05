@@ -66,6 +66,10 @@ type compiler struct {
 	// zone is the current time zone of the query, query.zone, which a
 	// subquery takes from its parent. Nil is UTC.
 	zone *time.Location
+	// extras holds the resolved Select columns of Extra by name, and
+	// extraNames their names in order.
+	extras     map[string]sqlNode
+	extraNames []string
 }
 
 // compile runs the first phase for q: it resolves the annotations and the
@@ -104,6 +108,9 @@ func (q *query) compileIn(parent *compiler) (*compiler, error) {
 		}
 	}
 	if err := c.resolveAnnotations(len(q.filters), len(q.merges)); err != nil {
+		return nil, err
+	}
+	if err := c.resolveExtra(); err != nil {
 		return nil, err
 	}
 	if q.values != nil && q.values.groups {
@@ -907,6 +914,17 @@ func (c *compiler) appendOrderTerm(out []orderItem, t orderTerm, selected map[st
 		if selected[t.key] != "" {
 			item.alias = t.key
 		}
+	} else if t.extra && strings.Contains(t.key, ".") {
+		item.node = c.extraOrderNode(t.key)
+		key = nodeKey(c.d, item.node)
+	} else if n, ok := c.extras[t.key]; ok {
+		// A Select column of Extra is ordered by its alias when the
+		// statement selects it, and by its SQL otherwise.
+		item.node = n
+		key = "extra " + t.key
+		if selected[t.key] != "" {
+			item.alias = t.key
+		}
 	} else if n, ok, err := c.annotationTransform(t.key); ok || err != nil {
 		if err != nil {
 			return nil, err
@@ -1565,6 +1583,7 @@ func (c *compiler) renderFrom(w *sqlWriter) {
 		}
 		w.write(")")
 	}
+	c.renderExtraTables(w)
 }
 
 // genericCastType returns the type that the far column of a hop of the

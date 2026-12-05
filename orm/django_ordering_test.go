@@ -680,17 +680,36 @@ func TestOrderingNoReorderingAfterSlicing(t *testing.T) {
 
 // Ported from Django: tests/ordering/tests.py::OrderingTests.test_extra_ordering
 func TestOrderingExtraOrdering(t *testing.T) {
-	t.Skip("needs extra(), which the ORM does not have")
+	djangotest.EachDB(t, ordModels(), func(t *testing.T, db *orm.DB) {
+		ordSetUp(t, db)
+		ordAssert(t, orm.Query[ordArticle](db).Extra(orm.Extra{
+			Select:  []orm.ExtraSelect{{Name: "foo", SQL: "pub_date"}},
+			OrderBy: []string{"foo", "headline"},
+		}), "Article 1", "Article 2", "Article 3", "Article 4")
+	})
 }
 
 // Ported from Django: tests/ordering/tests.py::OrderingTests.test_extra_ordering_quoting
 func TestOrderingExtraOrderingQuoting(t *testing.T) {
-	t.Skip("needs extra(), which the ORM does not have")
+	djangotest.EachDB(t, ordModels(), func(t *testing.T, db *orm.DB) {
+		ordSetUp(t, db)
+		ordAssert(t, orm.Query[ordArticle](db).Extra(orm.Extra{
+			Select:  []orm.ExtraSelect{{Name: "order", SQL: "pub_date"}},
+			OrderBy: []string{"order", "headline"},
+		}), "Article 1", "Article 2", "Article 3", "Article 4")
+	})
 }
 
 // Ported from Django: tests/ordering/tests.py::OrderingTests.test_extra_ordering_with_table_name
 func TestOrderingExtraOrderingWithTableName(t *testing.T) {
-	t.Skip("needs extra(), which the ORM does not have")
+	djangotest.EachDB(t, ordModels(), func(t *testing.T, db *orm.DB) {
+		ordSetUp(t, db)
+		table := orm.Query[ordArticle](db).Model().Table()
+		ordAssert(t, orm.Query[ordArticle](db).Extra(orm.Extra{OrderBy: []string{table + ".headline"}}),
+			"Article 1", "Article 2", "Article 3", "Article 4")
+		ordAssert(t, orm.Query[ordArticle](db).Extra(orm.Extra{OrderBy: []string{"-" + table + ".headline"}}),
+			"Article 4", "Article 3", "Article 2", "Article 1")
+	})
 }
 
 // Ported from Django: tests/ordering/tests.py::OrderingTests.test_order_by_f_expression

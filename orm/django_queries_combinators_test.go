@@ -475,7 +475,15 @@ func TestQuerySetSetOperationUnionWithFieldAndAnnotationValues(t *testing.T) {
 
 // Ported from Django: tests/queries/test_qs_combinators.py::QuerySetSetOperationTests.test_union_with_extra_and_values_list
 func TestQuerySetSetOperationUnionWithExtraAndValuesList(t *testing.T) {
-	t.Skip("needs extra(), which the ORM does not have")
+	qcEach(t, func(t *testing.T, db *orm.DB) {
+		numbers := orm.Query[qNumber](db)
+		qs1 := numbers.Filter("num", 1).
+			Extra(orm.Extra{Select: []orm.ExtraSelect{{Name: "count", SQL: "0"}}}).
+			ValuesList("num", "count")
+		qs2 := numbers.Filter("num", 2).Extra(orm.Extra{Select: []orm.ExtraSelect{{Name: "count", SQL: "1"}}})
+		djangotest.AssertSequenceEqual(t, qcLists(t, qs1.Union(qs2)),
+			[][]any{{int64(1), int64(0)}, {int64(2), int64(1)}}, djangotest.Unordered())
+	})
 }
 
 // Ported from Django: tests/queries/test_qs_combinators.py::QuerySetSetOperationTests.test_union_with_values_list_on_annotated_and_unannotated
@@ -634,7 +642,14 @@ func TestQuerySetSetOperationUnionMultipleModelsWithValuesListAndOrder(t *testin
 
 // Ported from Django: tests/queries/test_qs_combinators.py::QuerySetSetOperationTests.test_union_multiple_models_with_values_list_and_order_by_extra_select
 func TestQuerySetSetOperationUnionMultipleModelsWithValuesListAndOrderByExtraSelect(t *testing.T) {
-	t.Skip("needs extra(), which the ORM does not have")
+	qcEach(t, func(t *testing.T, db *orm.DB) {
+		reserved := create(t, db, &qReservedName{Name: "rn1", Order: 0})
+		extra := orm.Extra{Select: []orm.ExtraSelect{{Name: "extra_name", SQL: "name"}}}
+		qs1 := orm.Query[qCelebrity](db).Extra(extra)
+		qs2 := orm.Query[qReservedName](db).Extra(extra)
+		djangotest.AssertSequenceEqual(t, qcFlat(t, qs1.Union(qs2).OrderBy("extra_name").ValuesList("pk")),
+			[]any{reserved.ID})
+	})
 }
 
 // Ported from Django: tests/queries/test_qs_combinators.py::QuerySetSetOperationTests.test_union_multiple_models_with_values_list_and_annotations
@@ -1055,8 +1070,6 @@ func TestQuerySetSetOperationOrderBySameType(t *testing.T) {
 }
 
 // Ported from Django: tests/queries/test_qs_combinators.py::QuerySetSetOperationTests.test_unsupported_operations_on_combined_qs
-//
-// The ORM has no extra(), so its case is left out.
 func TestQuerySetSetOperationUnsupportedOperationsOnCombinedQs(t *testing.T) {
 	qcEach(t, func(t *testing.T, db *orm.DB) {
 		ctx := context.Background()
@@ -1077,6 +1090,7 @@ func TestQuerySetSetOperationUnsupportedOperationsOnCombinedQs(t *testing.T) {
 			}},
 			{"distinct", func(qs *orm.QuerySet[qNumber]) error { return all(qs.Distinct()) }},
 			{"exclude", func(qs *orm.QuerySet[qNumber]) error { return all(qs.Exclude()) }},
+			{"extra", func(qs *orm.QuerySet[qNumber]) error { return all(qs.Extra(orm.Extra{})) }},
 			{"filter", func(qs *orm.QuerySet[qNumber]) error { return all(qs.Filter()) }},
 			{"only", func(qs *orm.QuerySet[qNumber]) error { return all(qs.Only()) }},
 			{"prefetch_related", func(qs *orm.QuerySet[qNumber]) error { return all(qs.PrefetchRelated()) }},

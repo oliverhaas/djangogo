@@ -431,9 +431,50 @@ func TestBasicUnicodeData(t *testing.T) {
 // No Go counterpart: tests/basic/tests.py::ModelTest.test_hash_function
 // puts instances in a Python set, which hashes them by their primary key.
 
-// No Go counterpart: tests/basic/tests.py::ModelTest.test_extra_method_select_argument_with_dashes_and_values
-// No Go counterpart: tests/basic/tests.py::ModelTest.test_extra_method_select_argument_with_dashes
-// These two call extra(), which the ORM does not have.
+// basBulkCreateDashes creates the articles of the dashes tests of
+// ModelTest.
+func basBulkCreateDashes(t *testing.T, db *orm.DB) {
+	t.Helper()
+	rows := []*basArticle{
+		{Headline: "Article 10", PubDate: time.Date(2005, 7, 31, 12, 30, 45, 0, time.UTC)},
+		{Headline: "Article 11", PubDate: day(2008, 1, 1)},
+		{Headline: "Article 12", PubDate: time.Date(2008, 12, 31, 23, 59, 59, 999999000, time.UTC)},
+	}
+	if err := orm.Query[basArticle](db).BulkCreate(context.Background(), rows); err != nil {
+		t.Fatalf("BulkCreate: %v", err)
+	}
+}
+
+// Ported from Django: tests/basic/tests.py::ModelTest.test_extra_method_select_argument_with_dashes_and_values
+//
+// Go: basArticle has no Meta.ordering, so the query orders by it.
+func TestBasicExtraMethodSelectArgumentWithDashesAndValues(t *testing.T) {
+	djangotest.EachDB(t, basModels(), func(t *testing.T, db *orm.DB) {
+		basBulkCreateDashes(t, db)
+		vs := orm.Query[basArticle](db).Filter("pub_date__year", 2008).OrderBy("pub_date", "headline").
+			Extra(orm.Extra{Select: []orm.ExtraSelect{{Name: "dashed-value", SQL: "1"}}}).
+			Values("headline", "dashed-value")
+		assertValues(t, vs, []map[string]any{
+			{"dashed-value": int64(1), "headline": "Article 11"},
+			{"dashed-value": int64(1), "headline": "Article 12"},
+		})
+	})
+}
+
+// Ported from Django: tests/basic/tests.py::ModelTest.test_extra_method_select_argument_with_dashes
+//
+// Go: basArticle has no Meta.ordering, so the query orders by it.
+func TestBasicExtraMethodSelectArgumentWithDashes(t *testing.T) {
+	djangotest.EachDB(t, basModels(), func(t *testing.T, db *orm.DB) {
+		basBulkCreateDashes(t, db)
+		qs := orm.Query[basArticle](db).Filter("pub_date__year", 2008).OrderBy("pub_date", "headline").
+			Extra(orm.Extra{Select: []orm.ExtraSelect{
+				{Name: "dashed-value", SQL: "1"},
+				{Name: "undashedvalue", SQL: "2"},
+			}})
+		djangotest.AssertEqual(t, erFirst(t, qs, "undashedvalue"), any(int64(2)))
+	})
+}
 
 // No Go counterpart: tests/basic/tests.py::ModelTest.test_create_relation_with_gettext_lazy
 // saves lazy translation strings; djangogo has no translations.

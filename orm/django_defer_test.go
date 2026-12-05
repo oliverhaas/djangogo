@@ -187,8 +187,16 @@ func TestDeferNoneToClearDeferredSet(t *testing.T) {
 // passes None to only(); Go has no None key, and Only without keys loads
 // every field.
 
-// No Go counterpart: tests/defer/tests.py::DeferTests.test_defer_extra needs
-// extra(), which the ORM does not have.
+// Ported from Django: tests/defer/tests.py::DeferTests.test_defer_extra
+func TestDeferDeferExtra(t *testing.T) {
+	djangotest.EachDB(t, dfModels(), func(t *testing.T, db *orm.DB) {
+		dfSetUp(t, db)
+		qs := orm.Query[dfPrimary](db)
+		extra := orm.Extra{Select: []orm.ExtraSelect{{Name: "a", SQL: "1"}}}
+		dfAssertDelayed(t, dfFirst(t, qs.Defer("name").Extra(extra)), 1)
+		dfAssertDelayed(t, dfFirst(t, qs.Extra(extra).Defer("name")), 1)
+	})
+}
 
 // Ported from Django: tests/defer/tests.py::DeferTests.test_defer_values_does_not_defer
 func TestDeferValuesDoesNotDefer(t *testing.T) {

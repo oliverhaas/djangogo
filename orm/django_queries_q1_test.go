@@ -299,9 +299,49 @@ func TestQueriesReasonableNumberOfSubqAliases(t *testing.T) {
 	})
 }
 
-// No Go counterpart: tests/queries/tests.py::Queries1Tests.test_ticket3141,
-// tests/queries/tests.py::Queries1Tests.test_ticket2496 and tests/queries/tests.py::Queries1Tests.test_tickets_7087_12242
-// call extra(), which the ORM does not have.
+// Ported from Django: tests/queries/tests.py::Queries1Tests.test_ticket3141
+func TestQueriesTicket3141(t *testing.T) {
+	djangotest.EachDB(t, qModels(), func(t *testing.T, db *orm.DB) {
+		qSetUp(t, db)
+		authors := orm.Query[qAuthor](db)
+		djangotest.AssertEqual(t, mustCount(t, authors.Extra(orm.Extra{
+			Select: []orm.ExtraSelect{{Name: "foo", SQL: "1"}},
+		})), 4)
+		djangotest.AssertEqual(t, mustCount(t, authors.Extra(orm.Extra{
+			Select: []orm.ExtraSelect{{Name: "foo", SQL: "?"}}, SelectParams: []any{1},
+		})), 4)
+	})
+}
+
+// Ported from Django: tests/queries/tests.py::Queries1Tests.test_ticket2496
+func TestQueriesTicket2496(t *testing.T) {
+	djangotest.EachDB(t, qModels(), func(t *testing.T, db *orm.DB) {
+		qSetUp(t, db)
+		authors := orm.Query[qAuthor](db).Model().Table()
+		qs := orm.Query[qItem](db).Extra(orm.Extra{Tables: []string{authors}}).SelectRelated().OrderBy("name").Limit(1)
+		djangotest.AssertQuerySetEqual(t, qs, []string{"four"}, qItemName)
+	})
+}
+
+// Ported from Django: tests/queries/tests.py::Queries1Tests.test_tickets_7087_12242
+//
+// Go: DateTimes runs the query, so only the Extra before it is ported;
+// Django's datetimes().extra() has no counterpart.
+func TestQueriesTickets7087And12242(t *testing.T) {
+	djangotest.EachDB(t, qModels(), func(t *testing.T, db *orm.DB) {
+		qSetUp(t, db)
+		ctx := context.Background()
+		// Dates with extra select columns.
+		days, err := orm.Query[qItem](db).Extra(orm.Extra{Select: []orm.ExtraSelect{{Name: "a", SQL: "1"}}}).
+			DateTimes(ctx, "created", "day", "ASC")
+		assertDateTimes(t, days, err,
+			time.Date(2007, 12, 19, 0, 0, 0, 0, time.UTC), time.Date(2007, 12, 20, 0, 0, 0, 0, time.UTC))
+		name := "one"
+		days, err = orm.Query[qItem](db).Extra(orm.Extra{Where: []string{"name=?"}, Params: []any{name}}).
+			DateTimes(ctx, "created", "day", "ASC")
+		assertDateTimes(t, days, err, time.Date(2007, 12, 19, 0, 0, 0, 0, time.UTC))
+	})
+}
 
 // Ported from Django: tests/queries/tests.py::Queries1Tests.test_ticket2400
 func TestQueriesTicket2400(t *testing.T) {

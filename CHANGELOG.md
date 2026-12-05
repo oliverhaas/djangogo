@@ -2696,6 +2696,16 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `Registry.SetDefaultTablespaces`. Migrations record the options and create
   tables and indexes in their tablespaces. SQLite ignores tablespaces
   (`Features.Tablespaces`).
+- `QuerySet.Extra`, Django's `extra()`, on querysets, `Values` and
+  `ValuesList`: `orm.Extra` adds `Select` columns of SQL with their
+  `SelectParams`, `Where` conditions with their `Params`, `Tables` to join
+  with a comma, and an `OrderBy` that can name a `Select` column or a
+  `table.column`. The `Select` columns come back in
+  `Annotated.Annotations` and in the rows of `Values`, the rows can be
+  ordered and grouped by them, and they work with `Or`, `Union`, `Defer`
+  and `SelectRelated`. Names are checked as Django's
+  `check_alias` does. An `Extra` after a slice, `Union`,
+  `Intersection` or `Difference` is an error, as in Django.
 
 ### Changed
 

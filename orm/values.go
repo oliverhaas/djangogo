@@ -25,6 +25,11 @@ func (c *compiler) valuesItems() ([]selectItem, []string, error) {
 		have[key] = true
 	}
 	if len(spec.keys) == 0 {
+		// The Select columns of Extra come first, as in Django's
+		// ValuesIterable.
+		for _, name := range c.extraNames {
+			add(name, selectItem{node: c.extras[name], alias: name})
+		}
 		for _, f := range c.q.model.fields {
 			add(attname(f), selectItem{node: c.baseColumn(f)})
 		}
@@ -32,7 +37,17 @@ func (c *compiler) valuesItems() ([]selectItem, []string, error) {
 			add(name, selectItem{node: c.annots[name], alias: name})
 		}
 	}
+	names := c.pathNames()
+	if len(c.selectedAnnots(c.annotNames[:spec.annotated])) == 0 {
+		// Without annotations, Django's add_fields lists the Select
+		// columns of Extra among the choices of the error.
+		names.extra = c.extraNames
+	}
 	for _, key := range spec.keys {
+		if slices.Contains(spec.extraKeys, key) {
+			add(key, selectItem{node: c.extras[key], alias: key})
+			continue
+		}
 		if n, ok := c.annots[key]; ok {
 			if c.aliases[key] {
 				return nil, nil, &FieldError{
@@ -54,7 +69,7 @@ func (c *compiler) valuesItems() ([]selectItem, []string, error) {
 			add(key, selectItem{node: n, alias: key})
 			continue
 		}
-		p, err := resolveFieldPath(c.q.model, key, c.pathNames())
+		p, err := resolveFieldPath(c.q.model, key, names)
 		if err != nil {
 			return nil, nil, err
 		}

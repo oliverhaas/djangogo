@@ -316,6 +316,14 @@ func (c *compiler) rowsItems() ([]selectItem, *rowPlan, error) {
 			items = append(items, selectItem{node: c.relColumn(r, f)})
 		}
 	}
+	// The Select columns of Extra come before the annotations, and the
+	// rows carry both in AllAnnotated.
+	for _, name := range c.extraNames {
+		n := c.extras[name]
+		items = append(items, selectItem{node: n, alias: name})
+		plan.annots = append(plan.annots, name)
+		plan.annotTypes = append(plan.annotTypes, n.vtype())
+	}
 	for _, name := range c.selectedAnnots(c.annotNames) {
 		n := c.annots[name]
 		items = append(items, selectItem{node: n, alias: name})

@@ -575,8 +575,21 @@ func TestDeleteRegressTicket19102Annotate(t *testing.T) {
 	})
 }
 
-// No Go counterpart: tests/delete_regress/tests.py::Ticket19102Tests.test_ticket_19102_extra
-// uses QuerySet.extra(), which the ORM does not have.
+// Ported from Django: tests/delete_regress/tests.py::Ticket19102Tests.test_ticket_19102_extra
+func TestDeleteRegressTicket19102Extra(t *testing.T) {
+	djangotest.EachDB(t, deleteRegressModels(), func(t *testing.T, db *orm.DB) {
+		l1, l2 := dlLogins(t, db)
+		djangotest.AssertNumQueries(t, db, 1, func() {
+			_, err := orm.Query[dlLogin](db).OrderBy("description").Filter("orgunit__name__isnull", false).
+				Extra(orm.Extra{Select: []orm.ExtraSelect{{Name: "extraf", SQL: "1"}}}).
+				Filter("pk", l1.ID).Delete(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
+		dlAssertLoginDeleted(t, db, l1, l2)
+	})
+}
 
 // Ported from Django: tests/delete_regress/tests.py::Ticket19102Tests.test_ticket_19102_select_related
 func TestDeleteRegressTicket19102SelectRelated(t *testing.T) {

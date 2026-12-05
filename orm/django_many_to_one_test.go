@@ -3,6 +3,7 @@ package orm_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -297,19 +298,48 @@ func TestManyToOneSelects(t *testing.T) {
 			[]string{"This is a test"}, m2oHeadline)
 		djangotest.AssertEqual(t, mustCount(t, orm.Related[m2oArticle](db, f.r, "m2oarticle_set")), int64(2))
 		djangotest.AssertEqual(t, mustCount(t, orm.Related[m2oArticle](db, f.r2, "m2oarticle_set")), int64(1))
-	})
-}
-
-// Ported from Django: tests/many_to_one/tests.py::ManyToOneTests.test_joined_sql
-func TestManyToOneJoinedSQL(t *testing.T) {
-	djangotest.EachDB(t, m2oModels(), func(t *testing.T, db *orm.DB) {
-		m2oSetUp(t, db)
-		qs := orm.Query[m2oArticle](db).Filter("reporter__first_name__exact", "John", "reporter__last_name__exact", "Smith")
+		articles := func() *orm.QuerySet[m2oArticle] { return orm.Query[m2oArticle](db) }
+		john := []string{"John's second story", "This is a test"}
+		// Get articles by id.
+		djangotest.AssertQuerySetEqual(t, articles().Filter("id__exact", f.a.ID), []string{"This is a test"}, m2oHeadline)
+		djangotest.AssertQuerySetEqual(t, articles().Filter("pk", f.a.ID), []string{"This is a test"}, m2oHeadline)
+		// Query on an article property.
+		djangotest.AssertQuerySetEqual(t, articles().Filter("headline__startswith", "This"),
+			[]string{"This is a test"}, m2oHeadline)
+		// The keys follow relationships as far as you need.
+		djangotest.AssertQuerySetEqual(t, articles().Filter("reporter__first_name__exact", "John"), john, m2oHeadline)
+		// Implied __exact also works.
+		djangotest.AssertQuerySetEqual(t, articles().Filter("reporter__first_name", "John"), john, m2oHeadline)
+		// Query twice over the related field.
+		twice := articles().Filter("reporter__first_name__exact", "John", "reporter__last_name__exact", "Smith")
+		djangotest.AssertQuerySetEqual(t, twice, john, m2oHeadline)
+		// The underlying query only makes one join when a related table is
+		// referenced twice.
 		capture := djangotest.CaptureQueries(db)
-		_ = mustAll(t, qs)
+		_ = mustAll(t, twice)
 		capture.Stop()
 		djangotest.AssertEqual(t, capture.Len(), 1)
 		djangotest.AssertEqual(t, strings.Count(capture.Queries()[0].SQL, "INNER JOIN"), 1)
+		// The automatically joined table has a predictable name.
+		reporters := orm.Query[m2oReporter](db).Model().Table()
+		djangotest.AssertQuerySetEqual(t, articles().Filter("reporter__first_name__exact", "John").
+			Extra(orm.Extra{Where: []string{reporters + ".last_name='Smith'"}}), john, m2oHeadline)
+		// ... and works with a string built from a value.
+		djangotest.AssertQuerySetEqual(t, articles().Filter("reporter__first_name__exact", "John").
+			Extra(orm.Extra{Where: []string{fmt.Sprintf("%s.last_name='%s'", reporters, "Smith")}}), john, m2oHeadline)
+		// Find all Articles for a Reporter by its id, its pk and the object.
+		djangotest.AssertQuerySetEqual(t, articles().Filter("reporter__id__exact", f.r.ID), john, m2oHeadline)
+		djangotest.AssertQuerySetEqual(t, articles().Filter("reporter__pk", f.r.ID), john, m2oHeadline)
+		djangotest.AssertQuerySetEqual(t, articles().Filter("reporter", f.r.ID), john, m2oHeadline)
+		djangotest.AssertQuerySetEqual(t, articles().Filter("reporter", f.r), john, m2oHeadline)
+		all := []string{"John's second story", "Paul's story", "This is a test"}
+		djangotest.AssertQuerySetEqual(t, articles().Filter("reporter__in", []int64{f.r.ID, f.r2.ID}).Distinct(),
+			all, m2oHeadline)
+		djangotest.AssertQuerySetEqual(t, articles().Filter("reporter__in", []*m2oReporter{f.r, f.r2}).Distinct(),
+			all, m2oHeadline)
+		// A queryset of Values can stand for the list.
+		djangotest.AssertQuerySetEqual(t, articles().Filter("reporter__in",
+			orm.Query[m2oReporter](db).Filter("first_name", "John").Values("pk")).Distinct(), john, m2oHeadline)
 	})
 }
 
@@ -390,6 +420,10 @@ func TestManyToOneValuesListException(t *testing.T) {
 	djangotest.EachDB(t, m2oModels(), func(t *testing.T, db *orm.DB) {
 		_, err := orm.Query[m2oArticle](db).ValuesList("reporter__notafield").All(context.Background())
 		assertFieldError(t, err, "cannot resolve keyword 'notafield' into field. Choices are: email, first_name, id, last_name, m2oarticle")
+		_, err = orm.Query[m2oArticle](db).Extra(orm.Extra{Select: []orm.ExtraSelect{{Name: "EXTRA", SQL: "EXTRA_SELECT"}}}).
+			ValuesList("notafield").All(context.Background())
+		assertFieldError(t, err, "cannot resolve keyword 'notafield' into field. Choices are: "+
+			"EXTRA, headline, id, pub_date, reporter, reporter_id")
 	})
 }
 

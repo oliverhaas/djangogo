@@ -282,16 +282,16 @@ func TestQueriesZeroLengthValuesSlicing(t *testing.T) {
 }
 
 // Ported from Django: tests/queries/tests.py::EscapingTests.test_ticket_7302
-//
-// Go: the second half orders by an extra() select, which has no Go
-// counterpart.
 func TestQueriesTicket7302(t *testing.T) {
 	djangotest.EachDB(t, qModels(), func(t *testing.T, db *orm.DB) {
 		// Reserved names are quoted.
 		rA := create(t, db, &qReservedName{Name: "a", Order: 42})
 		rB := create(t, db, &qReservedName{Name: "b", Order: 37})
-		djangotest.AssertQuerySetEqual(t, orm.Query[qReservedName](db).OrderBy("order"),
-			[]int64{rB.ID, rA.ID}, func(r qReservedName) int64 { return r.ID })
+		id := func(r qReservedName) int64 { return r.ID }
+		djangotest.AssertQuerySetEqual(t, orm.Query[qReservedName](db).OrderBy("order"), []int64{rB.ID, rA.ID}, id)
+		djangotest.AssertQuerySetEqual(t, orm.Query[qReservedName](db).Extra(orm.Extra{
+			Select: erSelect("stuff", "name"), OrderBy: []string{"order", "stuff"},
+		}), []int64{rB.ID, rA.ID}, id)
 	})
 }
 

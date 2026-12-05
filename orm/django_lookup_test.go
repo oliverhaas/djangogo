@@ -501,8 +501,6 @@ func TestLookupInBulkNonUniqueMetaConstaint(t *testing.T) {
 // or ValuesList, and return a Go map, which has no order.
 
 // Ported from Django: tests/lookup/tests.py::LookupTests.test_values
-//
-// Go: Annotate with RawSQL stands in for extra(select=...).
 func TestLookupValues(t *testing.T) {
 	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
 		f := lkSetUp(t, db)
@@ -557,25 +555,26 @@ func TestLookupValues(t *testing.T) {
 			rows = append(rows, row)
 		}
 		djangotest.AssertEqual(t, rows, idHeadlines)
-		// Values works with the fields that RawSQL annotates.
+		// Values works with the columns of Extra.Select.
 		ordered := []*lkArticle{f.a5, f.a6, f.a4, f.a2, f.a3, f.a7, f.a1}
 		plusOne := make([]map[string]any, len(ordered))
 		for i, a := range ordered {
 			plusOne[i] = map[string]any{"id": a.ID, "id_plus_one": a.ID + 1}
 		}
-		assertValues(t, lkArticles(db).Annotate("id_plus_one", orm.RawSQL("id + 1")).Values("id", "id_plus_one"),
-			plusOne)
-		qs := lkArticles(db).Filter("id", f.a1.ID)
+		assertValues(t, lkArticles(db).Extra(orm.Extra{Select: []orm.ExtraSelect{{Name: "id_plus_one", SQL: "id + 1"}}}).
+			Values("id", "id_plus_one"), plusOne)
 		names := []string{"one", "two", "three", "four", "five", "six", "seven", "eight"}
 		keys := make([]string, 0, len(names))
+		data := make([]orm.ExtraSelect, 0, len(names))
 		want := map[string]any{}
 		for i, n := range names {
 			key := "id_plus_" + n
-			qs = qs.Annotate(key, orm.RawSQL(fmt.Sprintf("id+%d", i+1)))
+			data = append(data, orm.ExtraSelect{Name: key, SQL: fmt.Sprintf("id+%d", i+1)})
 			keys = append(keys, key)
 			want[key] = f.a1.ID + int64(i+1)
 		}
-		assertValues(t, qs.Values(keys...), []map[string]any{want})
+		assertValues(t, lkArticles(db).Filter("id", f.a1.ID).Extra(orm.Extra{Select: data}).Values(keys...),
+			[]map[string]any{want})
 		// You can specify fields from forward and reverse relations, just
 		// like Filter.
 		assertValues(t, lkArticles(db).Values("headline", "author__name"), []map[string]any{
@@ -613,9 +612,10 @@ func TestLookupValues(t *testing.T) {
 				row(f.au2, f.a6, f.t3),
 				row(f.au2, f.a7, f.t3),
 			})
-		// A name that is neither a field of the model nor an annotation is an
-		// error.
-		_, err := lkArticles(db).Annotate("id_plus_one", orm.RawSQL("id + 1")).Values("id", "id_plus_two").All(ctx)
+		// A name that is neither a field of the model nor a column of
+		// Extra.Select is an error.
+		_, err := lkArticles(db).Extra(orm.Extra{Select: []orm.ExtraSelect{{Name: "id_plus_one", SQL: "id + 1"}}}).
+			Values("id", "id_plus_two").All(ctx)
 		assertFieldError(t, err, "cannot resolve keyword 'id_plus_two' into field. Choices are: "+
 			"author, author_id, headline, id, id_plus_one, pub_date, slug, tag")
 		// If you don't specify field names to Values, all are returned.
@@ -633,8 +633,7 @@ func TestLookupValues(t *testing.T) {
 //
 // Go: flat=True is the method Flat, and orm.Pluck is its typed form. Flat
 // is a method, so the error of a flat list of two fields comes from calling
-// it rather than from building the queryset. Annotate with RawSQL stands in
-// for extra(select=...).
+// it rather than from building the queryset.
 func TestLookupValuesList(t *testing.T) {
 	djangotest.EachDB(t, lkModels(), func(t *testing.T, db *orm.DB) {
 		f := lkSetUp(t, db)
@@ -664,7 +663,8 @@ func TestLookupValuesList(t *testing.T) {
 			t.Fatalf("Pluck: %v", err)
 		}
 		djangotest.AssertSequenceEqual(t, plucked, lkIDs(byID...))
-		plusOne := lkArticles(db).Annotate("id_plus_one", orm.RawSQL("id+1")).OrderBy("id")
+		plusOne := lkArticles(db).Extra(orm.Extra{Select: []orm.ExtraSelect{{Name: "id_plus_one", SQL: "id+1"}}}).
+			OrderBy("id")
 		assertValuesList(t, plusOne.ValuesList("id"), ids)
 		plusOneFirst := make([][]any, len(byID))
 		plusOneLast := make([][]any, len(byID))

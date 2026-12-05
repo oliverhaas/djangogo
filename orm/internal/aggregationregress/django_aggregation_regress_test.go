@@ -92,8 +92,6 @@ func TestAggregatesInWhereClausePreEval(t *testing.T) {
 //
 // Regression test for #11916: Extra params + aggregation creates incorrect
 // SQL.
-//
-// Go: there is no extra(); RawSQL in Annotate selects the SQL.
 func TestAnnotateWithExtra(t *testing.T) {
 	djangotest.EachDB(t, models(), func(t *testing.T, db *orm.DB) {
 		setUp(t, db)
@@ -108,7 +106,7 @@ func TestAnnotateWithExtra(t *testing.T) {
 		// full subselect being (erroneously) added to the GROUP BY
 		// parameters
 		qs := orm.Query[Publisher](db).
-			Annotate("name_of_shortest_book", orm.RawSQL(shortestBookSQL)).
+			Extra(orm.Extra{Select: []orm.ExtraSelect{{Name: "name_of_shortest_book", SQL: shortestBookSQL}}}).
 			Annotate("total_books", orm.Count("book"))
 		// force execution of the query
 		annotated(t, qs)
@@ -116,8 +114,6 @@ func TestAnnotateWithExtra(t *testing.T) {
 }
 
 // Ported from Django: tests/aggregation_regress/tests.py::AggregationTests.test_aggregate
-//
-// Go: there is no extra(); RawSQL in Annotate selects the SQL.
 func TestAggregate(t *testing.T) {
 	djangotest.EachDB(t, models(), func(t *testing.T, db *orm.DB) {
 		setUp(t, db)
@@ -137,7 +133,9 @@ func TestAggregate(t *testing.T) {
 		}
 		assertMap(t, vals, map[string]any{"pages__sum": 3703, "pages__avg": approx{617.166, 2}})
 		// Aggregate overrides extra selected column
-		assertMap(t, aggregate(t, orm.Query[Book](db).Annotate("price_per_page", orm.RawSQL("price / pages")),
+		assertMap(t, aggregate(t, orm.Query[Book](db).Extra(orm.Extra{
+			Select: []orm.ExtraSelect{{Name: "price_per_page", SQL: "price / pages"}},
+		}),
 			orm.Sum("pages")), map[string]any{"pages__sum": 3703})
 	})
 }
@@ -176,15 +174,11 @@ func getValues(t *testing.T, vs *orm.ValuesQuerySet, args ...any) map[string]any
 }
 
 // Ported from Django: tests/aggregation_regress/tests.py::AggregationTests.test_annotation
-//
-// Go: there is no extra(); RawSQL in Annotate selects the SQL. An extra()
-// after values() selects a column that the rows leave out, which Alias
-// stands for.
 func TestAnnotation(t *testing.T) {
 	djangotest.EachDB(t, models(), func(t *testing.T, db *orm.DB) {
 		f := setUp(t, db)
 		books := orm.Query[Book](db)
-		cost := orm.RawSQL("price * .5")
+		cost := orm.Extra{Select: []orm.ExtraSelect{{Name: "manufacture_cost", SQL: "price * .5"}}}
 		assertB2 := func(row orm.Annotated[Book]) {
 			t.Helper()
 			obj := row.Object
@@ -206,11 +200,9 @@ func TestAnnotation(t *testing.T) {
 			}
 		}
 		// Annotations get combined with extra select clauses
-		assertB2(getAnnotated(t, books.Annotate("mean_auth_age", orm.Avg("authors__age")).
-			Annotate("manufacture_cost", cost), "pk", f.b2.ID))
+		assertB2(getAnnotated(t, books.Annotate("mean_auth_age", orm.Avg("authors__age")).Extra(cost), "pk", f.b2.ID))
 		// Order of the annotate/extra in the query doesn't matter
-		assertB2(getAnnotated(t, books.Annotate("manufacture_cost", cost).
-			Annotate("mean_auth_age", orm.Avg("authors__age")), "pk", f.b2.ID))
+		assertB2(getAnnotated(t, books.Extra(cost).Annotate("mean_auth_age", orm.Avg("authors__age")), "pk", f.b2.ID))
 
 		b2 := map[string]any{
 			"id":            f.b2.ID,
@@ -234,20 +226,20 @@ func TestAnnotation(t *testing.T) {
 		}
 		// Values queries can be combined with annotate and extra
 		assertValuesB2(getValues(t, books.Annotate("mean_auth_age", orm.Avg("authors__age")).
-			Annotate("manufacture_cost", cost).Values(), "pk", f.b2.ID))
+			Extra(cost).Values(), "pk", f.b2.ID))
 		// The order of the (empty) values, annotate and extra clauses doesn't
 		// matter
 		assertValuesB2(getValues(t, books.Values().Annotate("mean_auth_age", orm.Avg("authors__age")).
-			Annotate("manufacture_cost", cost), "pk", f.b2.ID))
+			Extra(cost), "pk", f.b2.ID))
 
 		// If the annotation precedes the values clause, it won't be included
 		// unless it is explicitly named
-		pricePerPage := orm.RawSQL("price / pages")
+		pricePerPage := orm.Extra{Select: []orm.ExtraSelect{{Name: "price_per_page", SQL: "price / pages"}}}
 		assertMap(t, getValues(t, books.Annotate("mean_auth_age", orm.Avg("authors__age")).
-			Annotate("price_per_page", pricePerPage).Values("name"), "pk", f.b1.ID),
+			Extra(pricePerPage).Values("name"), "pk", f.b1.ID),
 			map[string]any{"name": "The Definitive Guide to Django: Web Development Done Right"})
 		assertMap(t, getValues(t, books.Annotate("mean_auth_age", orm.Avg("authors__age")).
-			Annotate("price_per_page", pricePerPage).Values("name", "mean_auth_age"), "pk", f.b1.ID),
+			Extra(pricePerPage).Values("name", "mean_auth_age"), "pk", f.b1.ID),
 			map[string]any{
 				"mean_auth_age": 34.5,
 				"name":          "The Definitive Guide to Django: Web Development Done Right",
@@ -262,7 +254,7 @@ func TestAnnotation(t *testing.T) {
 		// The annotations are added to values output if values() precedes
 		// annotate()
 		assertMap(t, getValues(t, books.Values("name").Annotate("mean_auth_age", orm.Avg("authors__age")).
-			Alias("price_per_page", pricePerPage), "pk", f.b1.ID),
+			Extra(pricePerPage), "pk", f.b1.ID),
 			map[string]any{
 				"mean_auth_age": 34.5,
 				"name":          "The Definitive Guide to Django: Web Development Done Right",
@@ -571,8 +563,7 @@ func TestEmpty(t *testing.T) {
 
 // Ported from Django: tests/aggregation_regress/tests.py::AggregationTests.test_more_more
 //
-// Go: there is no extra(); RawSQL in Annotate selects the SQL.
-// SelectRelated() without names selects no relation, so the select_related()
+// Go: SelectRelated() without names selects no relation, so the select_related()
 // of Django, which follows every non-null foreign key, names them.
 func TestMoreMore(t *testing.T) {
 	djangotest.EachDB(t, models(), func(t *testing.T, db *orm.DB) {
@@ -618,10 +609,11 @@ func TestMoreMore(t *testing.T) {
 			{"pub": f.p3.ID, "id__count": 2},
 			{"pub": f.p4.ID, "id__count": 1},
 		}
-		assertValues(t, books.Annotate("pub", orm.RawSQL("publisher_id")).Values("pub").
-			Annotate(orm.Count("id")).OrderBy("pub"), byPublisher)
-		assertValues(t, books.Annotate("pub", orm.RawSQL("publisher_id"), "foo", orm.RawSQL("pages")).Values("pub").
-			Annotate(orm.Count("id")).OrderBy("pub"), byPublisher)
+		assertValues(t, books.Extra(orm.Extra{Select: []orm.ExtraSelect{{Name: "pub", SQL: "publisher_id"}}}).
+			Values("pub").Annotate(orm.Count("id")).OrderBy("pub"), byPublisher)
+		assertValues(t, books.Extra(orm.Extra{Select: []orm.ExtraSelect{
+			{Name: "pub", SQL: "publisher_id"}, {Name: "foo", SQL: "pages"},
+		}}).Values("pub").Annotate(orm.Count("id")).OrderBy("pub"), byPublisher)
 
 		// Regression for #10182 - Queries with aggregate calls are correctly
 		// realiased when used in a subquery
@@ -724,8 +716,6 @@ func TestReverseRelationNameConflict(t *testing.T) {
 // Go: a queryset is not pickled.
 
 // Ported from Django: tests/aggregation_regress/tests.py::AggregationTests.test_more_more_more
-//
-// Go: there is no extra(); RawSQL in Annotate selects the SQL.
 func TestMoreMoreMore(t *testing.T) {
 	djangotest.EachDB(t, models(), func(t *testing.T, db *orm.DB) {
 		f := setUp(t, db)
@@ -754,7 +744,9 @@ func TestMoreMoreMore(t *testing.T) {
 		// Regression for #10290 - extra selects with parameters can be used
 		// for grouping.
 		sheetRows := values(t, books.Annotate("mean_auth_age", orm.Avg("authors__age")).
-			Annotate("sheets", orm.RawSQL("(pages + ?) / ?", 1, 2)).OrderBy("sheets").Values("sheets"))
+			Extra(orm.Extra{
+				Select: []orm.ExtraSelect{{Name: "sheets", SQL: "(pages + ?) / ?"}}, SelectParams: []any{1, 2},
+			}).OrderBy("sheets").Values("sheets"))
 		sheets := make([]int64, 0, len(sheetRows))
 		for _, row := range sheetRows {
 			r, _ := number(row["sheets"])

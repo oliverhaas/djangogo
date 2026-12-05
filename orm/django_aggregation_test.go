@@ -2279,7 +2279,14 @@ func TestAggregationAliasSQLInjection(t *testing.T) {
 
 // Ported from Django: tests/aggregation/tests.py::AggregateTestCase.test_exists_extra_where_with_aggregate
 func TestAggregationExistsExtraWhereWithAggregate(t *testing.T) {
-	t.Skip("needs extra(), which the ORM does not have")
+	djangotest.EachDB(t, agModels(), func(t *testing.T, db *orm.DB) {
+		agSetUp(t, db)
+		qs := orm.Query[agBook](db).Annotate(
+			"count", orm.Count("id"),
+			"exists", orm.Exists(orm.Query[agAuthor](db).Extra(orm.Extra{Where: []string{"1=0"}})),
+		)
+		djangotest.AssertEqual(t, len(mustAll(t, qs)), 6)
+	})
 }
 
 // Ported from Django: tests/aggregation/tests.py::AggregateTestCase.test_multiple_aggregate_references

@@ -25,8 +25,6 @@ func TestQueriesTicket6074(t *testing.T) {
 }
 
 // Ported from Django: tests/queries/tests.py::Queries1Tests.test_tickets_1878_2939
-//
-// The assertions that select a column with extra() are not ported.
 func TestQueriesTickets1878And2939(t *testing.T) {
 	djangotest.EachDB(t, qModels(), func(t *testing.T, db *orm.DB) {
 		f := qSetUp(t, db)
@@ -42,6 +40,13 @@ func TestQueriesTickets1878And2939(t *testing.T) {
 			Name: "four", Created: f.time1, Creator: fkTo[qAuthor](f.a2.ID), Note: fkTo[qNote](f.n1.ID),
 		})
 		n, err = items.Exclude("name", "two").Values("creator", "name").Distinct().Count(ctx)
+		djangotest.AssertEqual(t, err, nil)
+		djangotest.AssertEqual(t, n, 4)
+		foo := orm.Extra{Select: []orm.ExtraSelect{{Name: "foo", SQL: "?"}}, SelectParams: []any{1}}
+		n, err = items.Exclude("name", "two").Extra(foo).Values("creator", "name", "foo").Distinct().Count(ctx)
+		djangotest.AssertEqual(t, err, nil)
+		djangotest.AssertEqual(t, n, 4)
+		n, err = items.Exclude("name", "two").Extra(foo).Values("creator", "name").Distinct().Count(ctx)
 		djangotest.AssertEqual(t, err, nil)
 		djangotest.AssertEqual(t, n, 4)
 	})

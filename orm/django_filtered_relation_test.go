@@ -467,7 +467,12 @@ func TestFilteredRelationValues(t *testing.T) {
 
 // Ported from Django: tests/filtered_relation/tests.py::FilteredRelationTests.test_extra
 func TestFilteredRelationExtra(t *testing.T) {
-	t.Skip("needs extra(), which the ORM does not have")
+	frEach(t, func(t *testing.T, db *orm.DB, _ frFixture) {
+		qs := orm.Query[frAuthor](db).Annotate("book_alice", frBookAlice()).
+			Filter("book_alice__isnull", false).
+			Extra(orm.Extra{Where: []string{"1 = 1"}})
+		djangotest.AssertQuerySetEqual(t, qs, []string{"Alice"}, frName)
+	})
 }
 
 // Ported from Django: tests/filtered_relation/tests.py::FilteredRelationTests.test_union

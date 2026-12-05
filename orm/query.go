@@ -82,7 +82,11 @@ type query struct {
 	combinator    string
 	combinatorAll bool
 	combined      []*query
-	err           error
+	// extra holds the Select columns of Extra in the order of their names,
+	// Django's extra, and extraTables its Tables, Django's extra_tables.
+	extra       []extraSelect
+	extraTables []string
+	err         error
 }
 
 // orderTerm is one ORDER BY term: a field key or annotation name, or the
@@ -100,6 +104,9 @@ type orderTerm struct {
 	// when a model orders by a relation to the model whose default ordering
 	// holds it.
 	directed bool
+	// extra marks a term of Extra.OrderBy, which may name a column of a
+	// table as it is, "table.column".
+	extra bool
 }
 
 // annotation is a named expression added by Annotate.
@@ -132,6 +139,9 @@ type valuesSpec struct {
 	// rows: ValuesQuerySet.Values after an aggregate keeps the GROUP BY of
 	// the Values it replaces, as Django's set_values keeps group_by.
 	groupKeys []string
+	// extraKeys are the keys that name Select columns of Extra when Values
+	// was called, Django's extra mask: a later Extra adds no column.
+	extraKeys []string
 }
 
 // newQuery returns the empty query for model T on db.
@@ -187,10 +197,13 @@ func (q *query) clone() *query {
 	cp.keep = slices.Clone(q.keep)
 	cp.filtered = slices.Clone(q.filtered)
 	cp.combined = slices.Clone(q.combined)
+	cp.extra = slices.Clone(q.extra)
+	cp.extraTables = slices.Clone(q.extraTables)
 	if q.values != nil {
 		v := *q.values
 		v.keys = append([]string(nil), q.values.keys...)
 		v.groupKeys = slices.Clone(q.values.groupKeys)
+		v.extraKeys = slices.Clone(q.values.extraKeys)
 		cp.values = &v
 	}
 	return &cp
@@ -465,6 +478,11 @@ func (q *query) withValues(keys []string) *query {
 		keys:      append([]string(nil), keys...),
 		annotated: len(cp.annotationNames()),
 		groups:    !cp.hasAggregates(),
+	}
+	for _, key := range keys {
+		if slices.ContainsFunc(q.extra, func(e extraSelect) bool { return e.name == key }) {
+			cp.values.extraKeys = append(cp.values.extraKeys, key)
+		}
 	}
 	// The rows stay grouped by the keys of a Values that preceded the
 	// aggregates. Without keys, that Values grouped by every field, as a

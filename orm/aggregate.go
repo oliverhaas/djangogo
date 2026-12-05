@@ -150,9 +150,9 @@ func (q *query) aggregateSQL(aggs []annotation) (string, []any, []aggOutput, err
 // before the columns of the aggregates are added, and the aliases of the
 // annotations among them that pruneInner may leave out. A Values query
 // selects its keys, each named by its key as Django's get_select names the
-// columns of values(), a distinct query every field and annotation, since
-// DISTINCT compares them all, and any other query its annotations only, as
-// Django's get_aggregation drops the default columns.
+// columns of values(), a distinct query every field, Extra column and
+// annotation, since DISTINCT compares them all, and any other query its
+// annotations only, as Django's get_aggregation drops the default columns.
 func (c *compiler) aggregateInner() ([]selectItem, map[string]bool, error) {
 	q := c.q
 	prunable := make(map[string]bool)
@@ -186,6 +186,9 @@ func (c *compiler) aggregateInner() ([]selectItem, map[string]bool, error) {
 		for _, f := range q.model.fields {
 			items = append(items, selectItem{node: c.baseColumn(f)})
 		}
+		// DISTINCT compares the Select columns of Extra too, which Django's
+		// subquery keeps.
+		items = append(items, c.extraItems()...)
 	}
 	for _, name := range c.selectedAnnots(c.annotNames) {
 		items = append(items, selectItem{node: c.annots[name], alias: name})

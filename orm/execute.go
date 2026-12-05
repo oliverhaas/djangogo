@@ -188,8 +188,8 @@ func creationOrder(models []*Model) []*Model {
 type Annotated[T any] struct {
 	// Object is the model row.
 	Object T
-	// Annotations maps each annotation name to its value; see Aggregate for
-	// the Go types.
+	// Annotations maps each annotation name, and the name of each Select
+	// column of Extra, to its value; see Aggregate for the Go types.
 	Annotations map[string]any
 }
 

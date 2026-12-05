@@ -60,8 +60,11 @@ func TestQuerysetOrderedEmptyQueryset(t *testing.T) {
 	djangotest.AssertEqual(t, orm.Query[qoAnnotation](db).None().Ordered(), true)
 }
 
-// No Go counterpart: tests/queries/tests.py::QuerysetOrderedTests.test_order_by_extra
-// orders by extra(order_by=...); the ORM has no extra().
+// Ported from Django: tests/queries/tests.py::QuerysetOrderedTests.test_order_by_extra
+func TestQuerysetOrderedOrderByExtra(t *testing.T) {
+	db := qoDB(t)
+	djangotest.AssertEqual(t, orm.Query[qoAnnotation](db).Extra(orm.Extra{OrderBy: []string{"id"}}).Ordered(), true)
+}
 
 // Ported from Django: tests/queries/tests.py::QuerysetOrderedTests.test_annotated_ordering
 //
@@ -92,23 +95,30 @@ func TestQuerysetOrderedAnnotatedValuesDefaultOrdering(t *testing.T) {
 
 // Ported from Django: tests/queries/tests.py::Queries1Tests.test_ticket7235
 //
-// Django's Eaten has a foreign key to Food; a note with its tag stands in.
-// The calls of complex_filter, extra, defer and only are left out: the ORM
-// has none of them, and Filter takes the condition of complex_filter.
+// Go: Filter takes the condition of complex_filter, and Offset stands in for
+// setting low_mark.
 func TestQueriesTicket7235(t *testing.T) {
 	djangotest.EachDB(t, qModels(), func(t *testing.T, db *orm.DB) {
-		create(t, db, &qNote{Note: "m", Misc: "m"})
-		q := orm.Query[qNote](db).None()
+		// An empty queryset doesn't raise errors if it is filtered.
+		create(t, db, &qEaten{Meal: "m"})
+		q := orm.Query[qEaten](db).None()
+		meal := func(e qEaten) string { return e.Meal }
 		djangotest.AssertNumQueries(t, db, 0, func() {
-			djangotest.AssertQuerySetEqual(t, q, []string{}, qNoteName)
-			djangotest.AssertQuerySetEqual(t, q.Filter("note", "m"), []string{}, qNoteName)
-			djangotest.AssertQuerySetEqual(t, q.Exclude("note", "m"), []string{}, qNoteName)
-			djangotest.AssertQuerySetEqual(t, q.Filter("pk", 1), []string{}, qNoteName)
-			djangotest.AssertQuerySetEqual(t, q.SelectRelated("tag"), []string{}, qNoteName)
-			djangotest.AssertQuerySetEqual(t, q.Annotate(orm.Count("tag")), []string{}, qNoteName)
-			djangotest.AssertQuerySetEqual(t, q.OrderBy("note", "tag"), []string{}, qNoteName)
-			djangotest.AssertQuerySetEqual(t, q.Distinct(), []string{}, qNoteName)
-			djangotest.AssertQuerySetEqual(t, q.Reverse(), []string{}, qNoteName)
+			djangotest.AssertQuerySetEqual(t, q, []string{}, meal)
+			djangotest.AssertQuerySetEqual(t, q.Filter("meal", "m"), []string{}, meal)
+			djangotest.AssertQuerySetEqual(t, q.Exclude("meal", "m"), []string{}, meal)
+			djangotest.AssertQuerySetEqual(t, q.Filter("pk", 1), []string{}, meal)
+			djangotest.AssertQuerySetEqual(t, q.SelectRelated("food"), []string{}, meal)
+			djangotest.AssertQuerySetEqual(t, q.Annotate(orm.Count("food")), []string{}, meal)
+			djangotest.AssertQuerySetEqual(t, q.OrderBy("meal", "food"), []string{}, meal)
+			djangotest.AssertQuerySetEqual(t, q.Distinct(), []string{}, meal)
+			foo := orm.Extra{Select: []orm.ExtraSelect{{Name: "foo", SQL: "1"}}}
+			djangotest.AssertQuerySetEqual(t, q.Extra(foo), []string{}, meal)
+			djangotest.AssertQuerySetEqual(t, q.Reverse(), []string{}, meal)
+			_, err := q.Offset(1).Extra(foo).All(context.Background())
+			assertErrorContains(t, err, "annot change a query once a slice has been taken")
+			djangotest.AssertQuerySetEqual(t, q.Defer("meal"), []string{}, meal)
+			djangotest.AssertQuerySetEqual(t, q.Only("meal"), []string{}, meal)
 		})
 	})
 }

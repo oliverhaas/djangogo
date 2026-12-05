@@ -595,8 +595,10 @@ type qFood struct {
 	Name string `orm:"max_length=20;unique"`
 }
 
-// qEaten is Django's Eaten, which links to Food by its name.
+// qEaten is Django's Eaten, which links to Food by its name. It embeds
+// orm.RelCache, which records the deferred fields of Defer and Only.
 type qEaten struct {
+	orm.RelCache
 	ID   int64
 	Food orm.FK[qFood] `orm:"null;on_delete=set_null;to_field=name"`
 	Meal string        `orm:"max_length=20"`

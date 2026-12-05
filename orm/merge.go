@@ -105,8 +105,24 @@ func (q *query) merge(rhs *query, conn connector) *query {
 		return fail(errors.New("orm: cannot combine a unique query with a non-unique query"))
 	case !slices.Equal(q.distinctFields, rhs.distinctFields):
 		return fail(errors.New("orm: cannot combine queries with different distinct fields"))
+	case conn == connOr && len(q.extra) > 0 && len(rhs.extra) > 0:
+		return fail(errors.New("orm: when merging querysets using Or, you cannot have Extra.Select on both sides"))
 	}
 	cp := q.clone()
+	// The Select columns and tables of Extra of rhs join those of q, as in
+	// Django's combine.
+	for _, e := range rhs.extra {
+		if i := slices.IndexFunc(cp.extra, func(x extraSelect) bool { return x.name == e.name }); i >= 0 {
+			cp.extra[i] = e
+		} else {
+			cp.extra = append(cp.extra, e)
+		}
+	}
+	for _, t := range rhs.extraTables {
+		if !slices.Contains(cp.extraTables, t) {
+			cp.extraTables = append(cp.extraTables, t)
+		}
+	}
 	cp.known = cp.known.merged(rhsKnown)
 	cp.merges = append(cp.merges, filterMerge{at: len(q.filters), conn: conn, rhs: rhs})
 	if len(rhs.orders) > 0 {

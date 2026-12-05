@@ -280,7 +280,12 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
   a transform included, where Django registers a lookup on a field class or
   on a transform class. A lookup builds a condition from expressions, and
   cannot write SQL of its own per database as Django's `as_sql` and
-  `as_postgresql` do. There is no `extra()` and no fetch modes.
+  `as_postgresql` do. There are no fetch modes.
+  `Extra` (Django's `extra()`) writes its parameters as `?`, so a `%s` in
+  its SQL needs no escape. A second `Extra` with `OrderBy` adds to the
+  ordering of the first, where Django replaces it, as `OrderBy` does. The
+  `Select` names of `Extra` after `Values` with keys are left out of the
+  rows, and `Extra` after `DateTimes` or `Dates` has no counterpart.
   `Aggregate` on a queryset of `Union`, `Intersection` or `Difference`
   computes `Count("*")` only. On SQLite, the querysets that these combine
   cannot have `OrderBy`, `Limit` or `Offset`, as in Django, but the
