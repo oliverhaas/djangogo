@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>{% block title %}Benchmark blog{% endblock %}</title>
+</head>
+<body>
+  <header><a href="{% url 'blog:post_list' %}">Benchmark blog</a></header>
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

@@ -1,0 +1,65 @@
+# The benchmark stack: one PostgreSQL server and the same blog in Django and in
+# djangogo. bench.py starts one site at a time against a fresh database. Each
+# service runs on its own CPU cores, so the sites get the same share of the
+# machine and leave the rest of it alone.
+name: djbench
+
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: bench
+      POSTGRES_PASSWORD: bench
+      POSTGRES_DB: bench
+    command: ["postgres", "-c", "max_connections=200"]
+    tmpfs:
+      - /var/lib/postgresql
+    cpuset: "${DB_CPUS:-22-23}"
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "bench", "-d", "bench"]
+      interval: 1s
+      retries: 30
+
+  django:
+    build: ./django
+    image: djbench-django
+    environment:
+      DB_HOST: db
+      DB_NAME: bench
+      WEB_CONCURRENCY: "${DJANGO_WORKERS:-5}"
+    cpuset: "${APP_CPUS:-20-21}"
+    mem_limit: 2g
+    ports:
+      - "127.0.0.1:8001:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  djangogo:
+    build: ./djangogo
+    image: djbench-djangogo
+    environment:
+      DATABASE_URL: postgres://bench:bench@db:5432/bench?sslmode=disable
+    cpuset: "${APP_CPUS:-20-21}"
+    mem_limit: 2g
+    ports:
+      - "127.0.0.1:8002:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # The load generator: the host's oha binary (OHA) in a container of its own.
+  # It reaches the sites on this network, without Docker's port proxy. Django's
+  # sync workers close the connection after each response, so every request
+  # leaves a port in TIME_WAIT; reusing those ports and a wide port range keep
+  # oha from running out of ports.
+  load:
+    image: debian:trixie-slim
+    profiles: ["load"]
+    cpuset: "${LOAD_CPUS:-24-27}"
+    sysctls:
+      net.ipv4.tcp_tw_reuse: "1"
+      net.ipv4.ip_local_port_range: "1024 65535"
+    volumes:
+      - "${OHA:-/usr/local/bin/oha}:/usr/local/bin/oha:ro"

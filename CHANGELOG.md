@@ -2601,6 +2601,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `ConnMaxIdleTime` (`max_idle`). Set `MaxIdleConns` to the number of
   connections the server keeps busy. Settings left at zero keep the
   defaults of `database/sql`.
+- `examples/benchmark` holds one blog in Django and in djangogo, with the
+  same models, views, templates, admin and data, and `bench.py`, which
+  measures the image size, the startup time, the memory, the throughput
+  and the latencies of seven endpoints of each. The README lists the
+  results of one run.
 
 ### Changed
 

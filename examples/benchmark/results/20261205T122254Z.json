@@ -1,0 +1,437 @@
+{
+  "settings": {
+    "sites": [
+      "django",
+      "djangogo"
+    ],
+    "endpoints": null,
+    "duration": 20,
+    "concurrency": 64,
+    "rate": 50,
+    "load_cpus": "24-27"
+  },
+  "results": {
+    "django": {
+      "image_bytes": 201339854,
+      "startup_s": 2.408838687988464,
+      "endpoints": {
+        "hello": {
+          "saturated": {
+            "rps": 6144.417849681881,
+            "bytes": 13,
+            "p50_ms": 10.075539,
+            "p90_ms": 11.441476000000002,
+            "p99_ms": 16.715847,
+            "ok": 122898,
+            "failed": 0,
+            "status_codes": {
+              "200": 122898
+            },
+            "errors": {}
+          },
+          "light": {
+            "rps": 49.99712706008516,
+            "bytes": 13,
+            "p50_ms": 0.7285539999999999,
+            "p90_ms": 0.86954,
+            "p99_ms": 1.011378,
+            "ok": 1000,
+            "failed": 0,
+            "status_codes": {
+              "200": 1000
+            },
+            "errors": {}
+          },
+          "memory_peak_bytes": 276107264
+        },
+        "api_posts": {
+          "saturated": {
+            "rps": 680.5470641570248,
+            "bytes": 3291,
+            "p50_ms": 90.134799,
+            "p90_ms": 113.010025,
+            "p99_ms": 127.68749400000002,
+            "ok": 13612,
+            "failed": 0,
+            "status_codes": {
+              "200": 13612
+            },
+            "errors": {}
+          },
+          "light": {
+            "rps": 49.99865449620859,
+            "bytes": 3291,
+            "p50_ms": 4.489528,
+            "p90_ms": 5.195138,
+            "p99_ms": 7.528789,
+            "ok": 1000,
+            "failed": 0,
+            "status_codes": {
+              "200": 1000
+            },
+            "errors": {}
+          },
+          "memory_peak_bytes": 294838272
+        },
+        "stats": {
+          "saturated": {
+            "rps": 845.8384730328008,
+            "bytes": 440,
+            "p50_ms": 72.13614,
+            "p90_ms": 85.820564,
+            "p99_ms": 133.003674,
+            "ok": 16918,
+            "failed": 0,
+            "status_codes": {
+              "200": 16918
+            },
+            "errors": {}
+          },
+          "light": {
+            "rps": 49.997584386709384,
+            "bytes": 440,
+            "p50_ms": 4.033405,
+            "p90_ms": 5.419909,
+            "p99_ms": 7.651718,
+            "ok": 1000,
+            "failed": 0,
+            "status_codes": {
+              "200": 1000
+            },
+            "errors": {}
+          },
+          "memory_peak_bytes": 294805504
+        },
+        "post_list": {
+          "saturated": {
+            "rps": 535.6872360710639,
+            "bytes": 6517,
+            "p50_ms": 117.41775200000001,
+            "p90_ms": 137.50573899999998,
+            "p99_ms": 155.641177,
+            "ok": 10715,
+            "failed": 0,
+            "status_codes": {
+              "200": 10715
+            },
+            "errors": {}
+          },
+          "light": {
+            "rps": 49.99778161092937,
+            "bytes": 6517,
+            "p50_ms": 5.149166999999999,
+            "p90_ms": 5.798191,
+            "p99_ms": 7.087713,
+            "ok": 1000,
+            "failed": 0,
+            "status_codes": {
+              "200": 1000
+            },
+            "errors": {}
+          },
+          "memory_peak_bytes": 295178240
+        },
+        "post_detail": {
+          "saturated": {
+            "rps": 692.6883310315551,
+            "bytes": 1497,
+            "p50_ms": 91.437017,
+            "p90_ms": 97.957396,
+            "p99_ms": 111.113748,
+            "ok": 13855,
+            "failed": 0,
+            "status_codes": {
+              "200": 13855
+            },
+            "errors": {}
+          },
+          "light": {
+            "rps": 49.99722970599908,
+            "bytes": 1497,
+            "p50_ms": 3.397775,
+            "p90_ms": 4.282000999999999,
+            "p99_ms": 6.227208,
+            "ok": 1000,
+            "failed": 0,
+            "status_codes": {
+              "200": 1000
+            },
+            "errors": {}
+          },
+          "memory_peak_bytes": 295153664
+        },
+        "admin_changelist": {
+          "saturated": {
+            "rps": 51.8429040439833,
+            "bytes": 66652,
+            "p50_ms": 1191.1718090000002,
+            "p90_ms": 1231.291097,
+            "p99_ms": 1703.6169,
+            "ok": 1037,
+            "failed": 0,
+            "status_codes": {
+              "200": 1037
+            },
+            "errors": {}
+          },
+          "light": {
+            "rps": 49.898152593252554,
+            "bytes": 66652,
+            "p50_ms": 52.775037,
+            "p90_ms": 581.441243,
+            "p99_ms": 721.01076,
+            "ok": 998,
+            "failed": 0,
+            "status_codes": {
+              "200": 998
+            },
+            "errors": {}
+          },
+          "memory_peak_bytes": 303489024
+        },
+        "add_comment": {
+          "saturated": {
+            "rps": 1191.5499989878124,
+            "bytes": 0,
+            "p50_ms": 52.696625,
+            "p90_ms": 57.385537,
+            "p99_ms": 72.505857,
+            "ok": 23834,
+            "failed": 0,
+            "status_codes": {
+              "302": 23834
+            },
+            "errors": {}
+          },
+          "light": {
+            "rps": 49.99935340586179,
+            "bytes": 0,
+            "p50_ms": 2.6032450000000003,
+            "p90_ms": 3.344482,
+            "p99_ms": 4.800255,
+            "ok": 1000,
+            "failed": 0,
+            "status_codes": {
+              "302": 1000
+            },
+            "errors": {}
+          },
+          "memory_peak_bytes": 310734848
+        }
+      },
+      "memory_idle_bytes": 240041984,
+      "memory_after_bytes": 309268480
+    },
+    "djangogo": {
+      "image_bytes": 37655132,
+      "startup_s": 0.30714821902802214,
+      "endpoints": {
+        "hello": {
+          "saturated": {
+            "rps": 61833.657652622926,
+            "bytes": 13,
+            "p50_ms": 0.795859,
+            "p90_ms": 2.195236,
+            "p99_ms": 4.327794,
+            "ok": 1236939,
+            "failed": 0,
+            "status_codes": {
+              "200": 1236939
+            },
+            "errors": {}
+          },
+          "light": {
+            "rps": 49.997693053944914,
+            "bytes": 13,
+            "p50_ms": 0.156885,
+            "p90_ms": 0.19632,
+            "p99_ms": 0.32376,
+            "ok": 1000,
+            "failed": 0,
+            "status_codes": {
+              "200": 1000
+            },
+            "errors": {}
+          },
+          "memory_peak_bytes": 12992512
+        },
+        "api_posts": {
+          "saturated": {
+            "rps": 6347.76370264042,
+            "bytes": 3011,
+            "p50_ms": 9.091387,
+            "p90_ms": 16.437746999999998,
+            "p99_ms": 25.282791,
+            "ok": 126969,
+            "failed": 0,
+            "status_codes": {
+              "200": 126969
+            },
+            "errors": {}
+          },
+          "light": {
+            "rps": 49.996685157278215,
+            "bytes": 3011,
+            "p50_ms": 0.6615460000000001,
+            "p90_ms": 0.826578,
+            "p99_ms": 1.297094,
+            "ok": 1000,
+            "failed": 0,
+            "status_codes": {
+              "200": 1000
+            },
+            "errors": {}
+          },
+          "memory_peak_bytes": 27127808
+        },
+        "stats": {
+          "saturated": {
+            "rps": 1064.1117215576076,
+            "bytes": 394,
+            "p50_ms": 56.145058999999996,
+            "p90_ms": 92.912251,
+            "p99_ms": 135.170967,
+            "ok": 21284,
+            "failed": 0,
+            "status_codes": {
+              "200": 21284
+            },
+            "errors": {}
+          },
+          "light": {
+            "rps": 49.9975421833232,
+            "bytes": 394,
+            "p50_ms": 2.4743109999999997,
+            "p90_ms": 2.993148,
+            "p99_ms": 4.850947000000001,
+            "ok": 1000,
+            "failed": 0,
+            "status_codes": {
+              "200": 1000
+            },
+            "errors": {}
+          },
+          "memory_peak_bytes": 21950464
+        },
+        "post_list": {
+          "saturated": {
+            "rps": 2673.257893190994,
+            "bytes": 6517,
+            "p50_ms": 21.827422,
+            "p90_ms": 38.626702,
+            "p99_ms": 59.036824,
+            "ok": 53470,
+            "failed": 0,
+            "status_codes": {
+              "200": 53470
+            },
+            "errors": {}
+          },
+          "light": {
+            "rps": 49.99680122715605,
+            "bytes": 6517,
+            "p50_ms": 1.342668,
+            "p90_ms": 1.647683,
+            "p99_ms": 2.399839,
+            "ok": 1000,
+            "failed": 0,
+            "status_codes": {
+              "200": 1000
+            },
+            "errors": {}
+          },
+          "memory_peak_bytes": 28450816
+        },
+        "post_detail": {
+          "saturated": {
+            "rps": 5466.389285088595,
+            "bytes": 1458,
+            "p50_ms": 10.836317999999999,
+            "p90_ms": 18.037601,
+            "p99_ms": 26.503545,
+            "ok": 109338,
+            "failed": 0,
+            "status_codes": {
+              "200": 109338
+            },
+            "errors": {}
+          },
+          "light": {
+            "rps": 49.99752795222645,
+            "bytes": 1458,
+            "p50_ms": 0.7288519999999999,
+            "p90_ms": 0.937465,
+            "p99_ms": 1.588792,
+            "ok": 1000,
+            "failed": 0,
+            "status_codes": {
+              "200": 1000
+            },
+            "errors": {}
+          },
+          "memory_peak_bytes": 27680768
+        },
+        "admin_changelist": {
+          "saturated": {
+            "rps": 544.3551217329285,
+            "bytes": 69249,
+            "p50_ms": 113.56746500000001,
+            "p90_ms": 161.169492,
+            "p99_ms": 209.513359,
+            "ok": 10889,
+            "failed": 0,
+            "status_codes": {
+              "200": 10889
+            },
+            "errors": {}
+          },
+          "light": {
+            "rps": 49.99735848705919,
+            "bytes": 69249,
+            "p50_ms": 5.498935,
+            "p90_ms": 6.454956,
+            "p99_ms": 8.336669,
+            "ok": 1000,
+            "failed": 0,
+            "status_codes": {
+              "200": 1000
+            },
+            "errors": {}
+          },
+          "memory_peak_bytes": 33107968
+        },
+        "add_comment": {
+          "saturated": {
+            "rps": 8638.307721552857,
+            "bytes": 0,
+            "p50_ms": 6.840681,
+            "p90_ms": 11.762259,
+            "p99_ms": 17.676976,
+            "ok": 172784,
+            "failed": 0,
+            "status_codes": {
+              "302": 172784
+            },
+            "errors": {}
+          },
+          "light": {
+            "rps": 49.99791247965847,
+            "bytes": 0,
+            "p50_ms": 0.684349,
+            "p90_ms": 0.943357,
+            "p99_ms": 1.411498,
+            "ok": 1000,
+            "failed": 0,
+            "status_codes": {
+              "302": 1000
+            },
+            "errors": {}
+          },
+          "memory_peak_bytes": 28172288
+        }
+      },
+      "memory_idle_bytes": 8167424,
+      "memory_after_bytes": 18251776
+    }
+  }
+}

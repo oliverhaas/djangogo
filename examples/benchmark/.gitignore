@@ -1,0 +1,3 @@
+djangogo/bin/
+djangogo/*.sqlite3
+__pycache__/
