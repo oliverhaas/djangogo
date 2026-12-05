@@ -84,7 +84,8 @@ func shiftTemporal(op string, lhs, rhs driver.Value) driver.Value {
 // shiftBy returns the date, datetime or time of day s moved by us
 // microseconds, in the form of s: "YYYY-MM-DD" for a date, which moves by
 // whole days as Python's date + timedelta does, Go's time.String in UTC for a
-// datetime, and "HH:MM:SS[.ffffff]" for a time of day, which wraps around
+// datetime with an offset, the wall time without one for a datetime without
+// one, and "HH:MM:SS[.ffffff]" for a time of day, which wraps around
 // midnight as PostgreSQL's time + interval does. It is nil for other text.
 func shiftBy(s string, us int64) driver.Value {
 	if !strings.Contains(s, " ") && !strings.Contains(s, "T") {
@@ -108,7 +109,13 @@ func shiftBy(s string, us int64) driver.Value {
 		return nil
 	}
 	// Move by whole days first: a time.Duration holds about 292 years only.
-	return t.AddDate(0, 0, int(us/microsPerDay)).Add(time.Duration(us%microsPerDay) * time.Microsecond).UTC().String()
+	t = t.AddDate(0, 0, int(us/microsPerDay)).Add(time.Duration(us%microsPerDay) * time.Microsecond)
+	if isNaiveDatetime(s) {
+		// The wall time in the zone of the connection, as Django's str of a
+		// naive datetime.
+		return t.Format(naiveDatetimeLayout)
+	}
+	return t.UTC().String()
 }
 
 // scaleDuration returns lhs * rhs or lhs / rhs: an integer for the product of

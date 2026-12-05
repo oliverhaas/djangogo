@@ -76,6 +76,9 @@ func QuoteValue(d Dialect, v any) (string, error) {
 	case string:
 		return quoteString(x)
 	case time.Time:
+		if loc := connectionZone(d); loc != nil {
+			return "'" + x.In(loc).Format(naiveDateTimeLayout) + "'", nil
+		}
 		return "'" + x.UTC().Format("2006-01-02 15:04:05.999999-07:00") + "'", nil
 	case netip.Addr:
 		if !x.IsValid() {

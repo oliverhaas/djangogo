@@ -69,17 +69,11 @@ func convertValue(v any, t valueType) (any, error) {
 	case typeBool:
 		return toBool(v)
 	case typeTime:
-		switch x := v.(type) {
-		case time.Time:
-			return x.UTC(), nil
-		case string:
-			t, err := parseTime(x)
-			if err != nil {
-				return nil, err
-			}
-			return t.UTC(), nil
+		t, err := readDateTime(nil, v)
+		if err != nil {
+			return nil, err
 		}
-		return nil, fmt.Errorf("orm: cannot convert %T to a time", v)
+		return t, nil
 	}
 	switch x := v.(type) {
 	case int8:
@@ -327,7 +321,7 @@ func (p *rowPlan) scanWithParent(rows *sql.Rows) (reflect.Value, any, []any, err
 	}
 	setSaved(p.model, elem, p.alias)
 	for i, t := range p.annotTypes {
-		v, err := convertValue(annots[i], t)
+		v, err := convertResult(p.dialect, annots[i], t)
 		if err != nil {
 			return elem, nil, nil, err
 		}

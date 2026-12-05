@@ -2,12 +2,16 @@ package orm_test
 
 import (
 	"context"
+	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/orm"
+	"github.com/oliverhaas/djangogo/orm/backends/postgres"
+	"github.com/oliverhaas/djangogo/orm/backends/sqlite"
 	"github.com/oliverhaas/djangogo/timezone"
 )
 
@@ -477,6 +481,177 @@ func TestTimezonesUpdateWithTimedelta(t *testing.T) {
 	})
 }
 
+// tzConnection returns a handle on the database of db whose connection has
+// the time zone name, Django's override_database_connection_timezone: on
+// SQLite a handle with the dialect of that zone. On PostgreSQL, where the
+// time zone of a connection changes no datetime the ORM reads or writes,
+// it is db.
+func tzConnection(t *testing.T, db *orm.DB, name string) *orm.DB {
+	t.Helper()
+	if db.Dialect().Name() != "sqlite" {
+		return db
+	}
+	loc, err := time.LoadLocation(name)
+	if err != nil {
+		t.Fatalf("LoadLocation: %v", err)
+	}
+	return orm.NewDB(db.SQL(), sqlite.Dialect{TimeZone: loc}, db.Registry())
+}
+
+// Ported from Django: tests/timezones/tests.py::NewDatabaseTests.test_query_convert_timezones
+func TestTimezonesQueryConvertTimezones(t *testing.T) {
+	tzNairobi(t)
+	djangotest.EachDB(t, tzModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		// Connection timezone is equal to the current timezone, datetime
+		// shouldn't be converted.
+		nairobi := tzConnection(t, db, "Africa/Nairobi")
+		eventDatetime := time.Date(2016, 1, 2, 23, 10, 11, 123000, tzEAT)
+		event := create(t, nairobi, &tzEvent{Dt: eventDatetime})
+		first, err := orm.Query[tzEvent](nairobi).Filter("dt__date", orm.Date{Year: 2016, Month: 1, Day: 2}).First(ctx)
+		if err != nil || first.ID != event.ID {
+			t.Errorf("dt__date = 2016-01-02: got %v, %v, want the event %d", first, err, event.ID)
+		}
+		// Connection timezone is not equal to the current timezone, datetime
+		// should be converted (-4h).
+		bangkok := tzConnection(t, db, "Asia/Bangkok")
+		eventDatetime = time.Date(2016, 1, 2, 3, 10, 11, 0, tzICT)
+		event = create(t, bangkok, &tzEvent{Dt: eventDatetime})
+		first, err = orm.Query[tzEvent](bangkok).Filter("dt__date", orm.Date{Year: 2016, Month: 1, Day: 1}).First(ctx)
+		if err != nil || first.ID != event.ID {
+			t.Errorf("dt__date = 2016-01-01: got %v, %v, want the event %d", first, err, event.ID)
+		}
+	})
+}
+
+// Ported from Django: tests/timezones/tests.py::NewDatabaseTests.test_cursor_explicit_time_zone
+// Go: pgx reads a timestamp with time zone as an instant in the local zone
+// of the process, so the test reads the zone of the session from the text of
+// CURRENT_TIMESTAMP and from current_setting('TimeZone'). The test runs on
+// PostgreSQL only, Django's supports_timezones.
+func TestTimezonesCursorExplicitTimeZone(t *testing.T) {
+	dsn := os.Getenv(djangotest.PostgresDSNEnv)
+	if dsn == "" {
+		t.Skipf("%s not set; skipping PostgreSQL test", djangotest.PostgresDSNEnv)
+	}
+	pool, err := postgres.Open(dsn, postgres.TimeZone("Europe/Paris"))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	t.Cleanup(func() { _ = pool.Close() })
+	var (
+		now        time.Time
+		text, name string
+	)
+	err = pool.QueryRowContext(context.Background(),
+		"SELECT CURRENT_TIMESTAMP, CURRENT_TIMESTAMP::text, current_setting('TimeZone')").Scan(&now, &text, &name)
+	if err != nil {
+		t.Fatalf("SELECT CURRENT_TIMESTAMP: %v", err)
+	}
+	djangotest.AssertEqual(t, name, "Europe/Paris")
+	paris, err := time.LoadLocation("Europe/Paris")
+	if err != nil {
+		t.Fatalf("LoadLocation: %v", err)
+	}
+	if offset := now.In(paris).Format("-07"); !strings.HasSuffix(text, offset) {
+		t.Errorf("CURRENT_TIMESTAMP is %q, want the offset %s of Europe/Paris", text, offset)
+	}
+}
+
+// tzSkipWithTimeZones skips the test on a database with time zones,
+// Django's ForcedTimeZoneDatabaseTests.setUpClass with supports_timezones:
+// it runs on SQLite only.
+func tzSkipWithTimeZones(t *testing.T, db *orm.DB) {
+	t.Helper()
+	if db.Dialect().Name() != "sqlite" {
+		t.Skip("Database has feature(s) supports_timezones")
+	}
+}
+
+// Ported from Django: tests/timezones/tests.py::ForcedTimeZoneDatabaseTests.test_read_datetime
+// Go: a second handle on the same database reads with the connection time
+// zone; the test database commits every statement, as a
+// TransactionTestCase does.
+func TestTimezonesForcedReadDatetime(t *testing.T) {
+	tzNairobi(t)
+	djangotest.EachDB(t, tzModels(), func(t *testing.T, db *orm.DB) {
+		tzSkipWithTimeZones(t, db)
+		fakeDt := time.Date(2011, 9, 1, 17, 20, 30, 0, time.UTC)
+		create(t, db, &tzEvent{Dt: fakeDt})
+
+		event := mustGet(t, orm.Query[tzEvent](tzConnection(t, db, "Asia/Bangkok")))
+		dt := time.Date(2011, 9, 1, 10, 20, 30, 0, time.UTC)
+		if !event.Dt.Equal(dt) {
+			t.Errorf("Dt = %v, want %v", event.Dt, dt)
+		}
+	})
+}
+
+// Ported from Django: tests/timezones/tests.py::ForcedTimeZoneDatabaseTests.test_write_datetime
+func TestTimezonesForcedWriteDatetime(t *testing.T) {
+	tzNairobi(t)
+	djangotest.EachDB(t, tzModels(), func(t *testing.T, db *orm.DB) {
+		tzSkipWithTimeZones(t, db)
+		dt := time.Date(2011, 9, 1, 10, 20, 30, 0, time.UTC)
+		create(t, tzConnection(t, db, "Asia/Bangkok"), &tzEvent{Dt: dt})
+
+		event := mustGet(t, orm.Query[tzEvent](db))
+		fakeDt := time.Date(2011, 9, 1, 17, 20, 30, 0, time.UTC)
+		if !event.Dt.Equal(fakeDt) {
+			t.Errorf("Dt = %v, want %v", event.Dt, fakeDt)
+		}
+	})
+}
+
+// No Django test exists: with a connection time zone, SQLite stores the wall
+// time there without an offset, and the lookups, Trunc, the arithmetic of
+// Update, aggregates and Values read it in that zone.
+func TestTimezonesConnectionTimeZoneQueries(t *testing.T) {
+	tzNairobi(t)
+	db := tzConnection(t, djangotest.NewDB(t, tzModels()...), "Asia/Bangkok")
+	ctx := context.Background()
+	// 2011-09-01 23:30 in Bangkok is 2011-09-01 19:30 in Nairobi.
+	dt := time.Date(2011, 9, 1, 16, 30, 0, 500000000, time.UTC)
+	event := create(t, db, &tzEvent{Dt: dt})
+	var stored string
+	if err := db.SQL().QueryRowContext(ctx, "SELECT CAST(dt AS TEXT) FROM timezones_event").Scan(&stored); err != nil {
+		t.Fatalf("SELECT dt: %v", err)
+	}
+	djangotest.AssertEqual(t, stored, "2011-09-01 23:30:00.5")
+	djangotest.AssertEqual(t, mustCount(t, orm.Query[tzEvent](db).Filter("dt", dt)), int64(1))
+	djangotest.AssertEqual(t, mustCount(t, orm.Query[tzEvent](db).Filter("dt__date", orm.Date{Year: 2011, Month: 9, Day: 1})), int64(1))
+	djangotest.AssertEqual(t, mustCount(t, orm.Query[tzEvent](db).Filter("dt__hour", 19)), int64(1))
+	bangkok := timezone.Activate(ctx, tzICT)
+	n, err := orm.Query[tzEvent](db).Filter("dt__hour", 23).Count(bangkok)
+	if err != nil || n != 1 {
+		t.Errorf("dt__hour = 23 in Bangkok: got %d, %v, want 1", n, err)
+	}
+
+	// The datetime moves by two hours, past midnight in Bangkok.
+	if _, err := orm.Query[tzEvent](db).Update(ctx, "dt", orm.F("dt").Add(orm.Value(2*time.Hour))); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	moved := dt.Add(2 * time.Hour)
+	tzAssertTimes(t, []time.Time{mustGet(t, orm.Query[tzEvent](db), "pk", event.ID).Dt}, nil, moved)
+	djangotest.AssertEqual(t, mustCount(t, orm.Query[tzEvent](db).Filter("dt", moved)), int64(1))
+	n, err = orm.Query[tzEvent](db).Filter("dt__date", orm.Date{Year: 2011, Month: 9, Day: 2}).Count(bangkok)
+	if err != nil || n != 1 {
+		t.Errorf("dt__date = 2011-09-02 in Bangkok: got %d, %v, want 1", n, err)
+	}
+
+	result, err := orm.Query[tzEvent](db).Aggregate(ctx, orm.Min("dt"))
+	if err != nil {
+		t.Fatalf("Aggregate: %v", err)
+	}
+	tzAssertTimes(t, []time.Time{result["dt__min"].(time.Time)}, nil, moved)
+	rows, err := orm.Query[tzEvent](db).Annotate("day", orm.Trunc("dt", "day")).Values("dt", "day").All(bangkok)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("Values: %v, %v", rows, err)
+	}
+	tzAssertTimes(t, []time.Time{rows[0]["dt"].(time.Time), rows[0]["day"].(time.Time)}, nil,
+		moved, time.Date(2011, 9, 2, 0, 0, 0, 0, tzICT))
+}
+
 // No Go counterpart: tests/timezones/tests.py::NewDatabaseTests.test_aware_time_unsupported
 // No Go counterpart: tests/timezones/tests.py::NewDatabaseTests.test_naive_datetime
 // No Go counterpart: tests/timezones/tests.py::NewDatabaseTests.test_datetime_from_date
@@ -486,11 +661,6 @@ func TestTimezonesUpdateWithTimedelta(t *testing.T) {
 //
 // A Go time.Time always has a location and orm.TimeOfDay has none, so a
 // naive datetime and an aware time of day do not exist.
-//
-// No Go counterpart: tests/timezones/tests.py::NewDatabaseTests.test_query_convert_timezones
-// No Go counterpart: tests/timezones/tests.py::NewDatabaseTests.test_cursor_explicit_time_zone
-//
-// A connection has no TIME_ZONE of its own: the ORM writes and reads UTC.
 //
 // No Go counterpart: tests/timezones/tests.py::NewDatabaseTests.test_cursor_execute_accepts_aware_datetime
 // No Go counterpart: tests/timezones/tests.py::NewDatabaseTests.test_cursor_execute_accepts_naive_datetime

@@ -14,25 +14,20 @@ import (
 	moderncsqlite "modernc.org/sqlite"
 )
 
-// connTimeZone is the conn_tzname of Django's SQLite functions, the zone of
-// a stored datetime without an offset: the time zone of a connection
-// without its own TIME_ZONE when USE_TZ is set.
-const connTimeZone = orm.TransformTimeZone
-
 // TransformSQL returns the SQL of a date or time transform: a call of one of
 // the functions this package registers, with Django's names and arguments,
 // since SQLite has no EXTRACT. A datetime is read in conn_tzname and
 // converted to tzname.
-func (Dialect) TransformSQL(name string, input orm.Kind, tzname string) (string, []any, bool) {
+func (d Dialect) TransformSQL(name string, input orm.Kind, tzname string) (string, []any, bool) {
 	switch input {
 	case orm.KindDateTime:
 		switch name {
 		case "date":
-			return "django_datetime_cast_date({}, %s, %s)", []any{tzname, connTimeZone}, true
+			return "django_datetime_cast_date({}, %s, %s)", []any{tzname, d.connTimeZone()}, true
 		case "time":
-			return "django_datetime_cast_time({}, %s, %s)", []any{tzname, connTimeZone}, true
+			return "django_datetime_cast_time({}, %s, %s)", []any{tzname, d.connTimeZone()}, true
 		}
-		return "django_datetime_extract(%s, {}, %s, %s)", []any{name, tzname, connTimeZone}, true
+		return "django_datetime_extract(%s, {}, %s, %s)", []any{name, tzname, d.connTimeZone()}, true
 	case orm.KindDate:
 		return "django_date_extract(%s, {})", []any{name}, true
 	case orm.KindTime:
@@ -45,7 +40,7 @@ func (Dialect) TransformSQL(name string, input orm.Kind, tzname string) (string,
 // django_datetime_trunc or django_time_trunc by the kind of the value, with
 // Django's arguments. tzname and conn_tzname are NULL for a value that is not
 // a datetime.
-func (Dialect) TruncSQL(kind string, input, output orm.Kind, tzname string) (string, []any, bool) {
+func (d Dialect) TruncSQL(kind string, input, output orm.Kind, tzname string) (string, []any, bool) {
 	var fn string
 	switch output {
 	case orm.KindDate:
@@ -59,7 +54,7 @@ func (Dialect) TruncSQL(kind string, input, output orm.Kind, tzname string) (str
 	}
 	params := []any{kind, nil, nil}
 	if input == orm.KindDateTime {
-		params = []any{kind, tzname, connTimeZone}
+		params = []any{kind, tzname, d.connTimeZone()}
 	}
 	return fn + "(%s, {}, %s, %s)", params, true
 }
@@ -68,7 +63,7 @@ func (Dialect) TruncSQL(kind string, input, output orm.Kind, tzname string) (str
 // which SQLite stores as text: Django's strftime and date calls, and for a
 // stored datetime the functions of the date and time transforms, which read
 // the text the driver writes. Other casts are CAST(value AS type).
-func (Dialect) CastSQL(input, output orm.Kind, _, tzname string) (string, []any, bool) {
+func (d Dialect) CastSQL(input, output orm.Kind, _, tzname string) (string, []any, bool) {
 	switch output {
 	case orm.KindDateTime:
 		if input == orm.KindDateTime {
@@ -77,13 +72,13 @@ func (Dialect) CastSQL(input, output orm.Kind, _, tzname string) (string, []any,
 		return "strftime(%s, {})", []any{"%Y-%m-%d %H:%M:%f"}, true
 	case orm.KindDate:
 		if input == orm.KindDateTime {
-			return "django_datetime_cast_date({}, %s, %s)", []any{tzname, connTimeZone}, true
+			return "django_datetime_cast_date({}, %s, %s)", []any{tzname, d.connTimeZone()}, true
 		}
 		return "date({})", nil, true
 	case orm.KindTime:
 		switch input {
 		case orm.KindDateTime:
-			return "django_datetime_cast_time({}, %s, %s)", []any{tzname, connTimeZone}, true
+			return "django_datetime_cast_time({}, %s, %s)", []any{tzname, d.connTimeZone()}, true
 		case orm.KindTime:
 			return "{}", nil, true
 		}
@@ -92,18 +87,37 @@ func (Dialect) CastSQL(input, output orm.Kind, _, tzname string) (string, []any,
 	return "", nil, false
 }
 
+// naiveDatetimeLayout is the form of a datetime stored without an offset,
+// the wall time in the zone of a connection with a TIME_ZONE of its own.
+const naiveDatetimeLayout = "2006-01-02 15:04:05.999999999"
+
 // datetimeLayouts are the forms a datetime is read in: Go's time.String,
-// which the driver writes, and the ISO 8601 forms Django writes, without and
-// with an offset. A value without an offset is in the connection's zone.
-var datetimeLayouts = []string{
+// which the driver writes, and the ISO 8601 forms Django writes, with and
+// without an offset. A value without an offset is in the connection's zone.
+var datetimeLayouts = append([]string{
 	"2006-01-02 15:04:05.999999999 -0700 MST",
 	"2006-01-02 15:04:05.999999999-07:00",
 	"2006-01-02T15:04:05.999999999-07:00",
-	"2006-01-02 15:04:05.999999999",
+}, naiveDatetimeLayouts...)
+
+// naiveDatetimeLayouts are the forms of datetimeLayouts without an offset.
+var naiveDatetimeLayouts = []string{
+	naiveDatetimeLayout,
 	"2006-01-02T15:04:05.999999999",
 	"2006-01-02 15:04",
 	"2006-01-02T15:04",
 	"2006-01-02",
+}
+
+// isNaiveDatetime reports whether s is the text of a datetime without an
+// offset.
+func isNaiveDatetime(s string) bool {
+	for _, layout := range naiveDatetimeLayouts {
+		if _, err := time.Parse(layout, s); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // locations caches the zones the datetime functions convert to.
@@ -334,8 +348,9 @@ func dateTruncFunc(_ *moderncsqlite.FunctionContext, args []driver.Value) (drive
 // datetimeTruncFunc implements django_datetime_trunc(lookup_type, value,
 // tzname, conn_tzname). Where Django's returns the truncated wall time in
 // tzname, which Python reads in that zone, this one returns its instant in
-// the form the driver writes a datetime in, so that the value compares equal
-// with a stored datetime.
+// the form a datetime is stored in, so that the value compares equal with a
+// stored datetime: Go's time.String in UTC, as the driver writes it, or the
+// wall time in conn_tzname without an offset when that is not UTC.
 func datetimeTruncFunc(_ *moderncsqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
 	t, ok, err := parseDatetime(args[1], args[2], args[3])
 	if !ok || err != nil {
@@ -344,6 +359,15 @@ func datetimeTruncFunc(_ *moderncsqlite.FunctionContext, args []driver.Value) (d
 	t, err = truncate(textOf(args[0]), t)
 	if err != nil {
 		return nil, err
+	}
+	if args[3] != nil {
+		conn, err := location(textOf(args[3]))
+		if err != nil {
+			return nil, err
+		}
+		if conn != time.UTC {
+			return t.In(conn).Format(naiveDatetimeLayout), nil
+		}
 	}
 	return t.UTC().String(), nil
 }

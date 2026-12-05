@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/oliverhaas/djangogo/orm"
 
@@ -13,10 +14,28 @@ import (
 )
 
 // Dialect implements orm.Dialect for SQLite (modernc.org/sqlite, pure Go).
-type Dialect struct{}
+type Dialect struct {
+	// TimeZone is the zone of a datetime stored without an offset, Django's
+	// DATABASES TIME_ZONE: a datetime is written as its wall time there and
+	// read back in it, for a database that other programs read and write in
+	// local time. Nil, the default, writes a datetime in UTC with its offset.
+	TimeZone *time.Location
+}
 
 // New returns the SQLite dialect.
 func New() orm.Dialect { return Dialect{} }
+
+// ConnectionTimeZone returns TimeZone, the zone a datetime is stored in.
+func (d Dialect) ConnectionTimeZone() *time.Location { return d.TimeZone }
+
+// connTimeZone returns the conn_tzname of Django's SQLite functions, the
+// name of the zone of a datetime stored without an offset.
+func (d Dialect) connTimeZone() string {
+	if d.TimeZone == nil {
+		return orm.TransformTimeZone
+	}
+	return d.TimeZone.String()
+}
 
 // Name returns "sqlite".
 func (Dialect) Name() string { return "sqlite" }

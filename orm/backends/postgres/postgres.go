@@ -267,13 +267,22 @@ type Option func(*options)
 
 // options holds the settings of the Options given to Open.
 type options struct {
-	role string
+	role     string
+	timeZone string
 }
 
 // AssumeRole switches each new connection to role with SET ROLE, Django's
 // OPTIONS["assume_role"]. A connection fails when the role does not exist.
 func AssumeRole(role string) Option {
 	return func(o *options) { o.role = role }
+}
+
+// TimeZone sets the TimeZone of each new connection to name, Django's
+// DATABASES TIME_ZONE on PostgreSQL. It changes the zone the server shows a
+// timestamp with time zone in, such as the text of now(); the ORM reads
+// and writes a datetime as an instant, in any zone.
+func TimeZone(name string) Option {
+	return func(o *options) { o.timeZone = name }
 }
 
 // Open opens a PostgreSQL database at dsn using the pgx stdlib driver and
@@ -283,12 +292,18 @@ func Open(dsn string, opts ...Option) (*sql.DB, error) {
 	for _, opt := range opts {
 		opt(&o)
 	}
-	if o.role == "" {
+	if o.role == "" && o.timeZone == "" {
 		return sql.Open("pgx", dsn)
 	}
 	cfg, err := pgx.ParseConfig(dsn)
 	if err != nil {
 		return nil, err
+	}
+	if o.timeZone != "" {
+		cfg.RuntimeParams["timezone"] = o.timeZone
+	}
+	if o.role == "" {
+		return stdlib.OpenDB(*cfg), nil
 	}
 	setRole := "SET ROLE '" + strings.ReplaceAll(o.role, "'", "''") + "'"
 	return stdlib.OpenDB(*cfg, stdlib.OptionAfterConnect(func(ctx context.Context, c *pgx.Conn) error {

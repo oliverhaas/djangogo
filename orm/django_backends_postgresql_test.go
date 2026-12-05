@@ -18,11 +18,11 @@ import (
 // No Go counterpart: tests/backends/postgresql/tests.py::Tests.test_database_name_empty: the DSN names the database, and the driver checks it.
 // No Go counterpart: tests/backends/postgresql/tests.py::Tests.test_service_name: the driver reads a service of the DSN itself.
 // No Go counterpart: tests/backends/postgresql/tests.py::Tests.test_service_name_default_db: the driver reads a service of the DSN itself.
-// No Go counterpart: tests/backends/postgresql/tests.py::Tests.test_connect_and_rollback: Go sets no session time zone; the ORM converts time zones itself.
+// Go: tests/backends/postgresql/tests.py::Tests.test_connect_and_rollback is TestConnectAndRollback in django_backends_options_test.go, with conf.Database.TimeZone.
 // No Go counterpart: tests/backends/postgresql/tests.py::Tests.test_connect_non_autocommit: database/sql has no AUTOCOMMIT setting; outside of Atomic every statement commits.
 // Go: tests/backends/postgresql/tests.py::Tests.test_connect_pool is TestConnectPool in django_backends_pool_test.go, with the pool settings of conf.Database.
 // No Go counterpart: tests/backends/postgresql/tests.py::Tests.test_connect_pool_set_to_true: database/sql always pools the connections; conf.Database holds its limits, so there is no pool switch.
-// No Go counterpart: tests/backends/postgresql/tests.py::Tests.test_connect_pool_with_timezone: database/sql pools the connections, and Go sets no session time zone.
+// Go: tests/backends/postgresql/tests.py::Tests.test_connect_pool_with_timezone is TestConnectPoolWithTimezone in django_backends_options_test.go, with conf.Database.TimeZone.
 // No Go counterpart: tests/backends/postgresql/tests.py::Tests.test_pooling_health_checks: database/sql checks the connections of its pool.
 // No Go counterpart: tests/backends/postgresql/tests.py::Tests.test_cannot_open_new_connection_in_atomic_block: Atomic holds one connection of the pool for its whole block.
 // No Go counterpart: tests/backends/postgresql/tests.py::Tests.test_pooling_not_support_persistent_connections: Go has no CONN_MAX_AGE; database/sql pools the connections.
@@ -85,7 +85,7 @@ func TestBackendsPostgreSQLLookupCastIsnullNoop(t *testing.T) {
 // No Go counterpart: tests/backends/postgresql/tests.py::Tests.test_get_database_version: Go keeps no server version on the connection.
 // No Go counterpart: tests/backends/postgresql/tests.py::Tests.test_check_database_version_supported: Go does not check the version of the server; NewDB opens no connection.
 // No Go counterpart: tests/backends/postgresql/tests.py::Tests.test_compose_sql_when_no_connection: Go has no compose_sql; the driver binds the parameters.
-// No Go counterpart: tests/backends/postgresql/tests.py::Tests.test_bypass_timezone_configuration: Go has no connection setup to override and sets no session time zone.
+// No Go counterpart: tests/backends/postgresql/tests.py::Tests.test_bypass_timezone_configuration: Go has no _configure_timezone to override; postgres.TimeZone sends the zone in the startup message of a connection, so no statement and no commit sets it.
 // No Go counterpart: tests/backends/postgresql/tests.py::Tests.test_bypass_role_configuration: Go has no DatabaseWrapper to subclass; the role comes from Database.AssumeRole alone.
 
 // unnestBulkCreate runs the BulkCreate of objs with opts on db, checks that

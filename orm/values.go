@@ -128,7 +128,7 @@ func (q *query) valuesRows(ctx context.Context) ([]string, [][]any, error) {
 		}
 		row := make([]any, len(keys))
 		for i := range keys {
-			row[i], err = convertNodeValue(raw[i], stmt.items[i].node)
+			row[i], err = convertNodeValue(q.db.dialect, raw[i], stmt.items[i].node)
 			if err != nil {
 				return nil, nil, fmt.Errorf("orm: scan %s: %s: %w", q.model.Name(), keys[i], err)
 			}

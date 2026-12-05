@@ -497,7 +497,7 @@ func (q *query) aggregate(ctx context.Context, aggs []annotation) (map[string]an
 	}
 	out := make(map[string]any, len(aggs))
 	for i, a := range aggs {
-		v, err := convertValue(raw[i], types[i].vtype)
+		v, err := convertResult(q.db.dialect, raw[i], types[i].vtype)
 		if err == nil && v != nil && types[i].custom != nil {
 			v, err = newCustomValue(types[i].custom, v)
 		}

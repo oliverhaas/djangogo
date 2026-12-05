@@ -974,8 +974,10 @@ func bindField(d Dialect, f *Field, v any) (any, error) {
 	case KindDateTime:
 		// Write in UTC, as Django does with USE_TZ: SQLite keeps the offset
 		// in the text, and text with mixed offsets sorts and compares wrong.
+		// A SQLite connection with a time zone of its own takes the wall
+		// time there.
 		if t, ok := v.(time.Time); ok {
-			v = t.UTC()
+			v = adaptDateTime(d, t)
 		}
 	case KindGenericIPAddress:
 		return bindIPAddress(f, v)
@@ -1381,9 +1383,11 @@ func assignFieldScanned(d Dialect, f *Field, dst reflect.Value, v any) error {
 		}
 	case KindDateTime:
 		// PostgreSQL returns a timestamp in the local time zone of the
-		// process. Read it in UTC, as Django does with USE_TZ.
-		if t, ok := v.(time.Time); ok {
-			v = t.UTC()
+		// process, and SQLite text without an offset in UTC. Read it in UTC,
+		// as Django does with USE_TZ, and text without an offset in the zone
+		// of the connection.
+		if t, err := readDateTime(d, v); err == nil {
+			v = t
 		}
 	case KindDuration:
 		dur, err := scanDuration(v)

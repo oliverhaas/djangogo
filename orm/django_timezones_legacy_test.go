@@ -260,9 +260,3 @@ func TestTimezonesLegacyRawSQL(t *testing.T) {
 // The ORM has no cursor of its own; database/sql passes a time.Time to the
 // driver as it is. The tests of NewDatabaseTests have no Go counterpart for
 // the same reason.
-//
-// No Go counterpart: tests/timezones/tests.py::ForcedTimeZoneDatabaseTests.test_read_datetime
-// No Go counterpart: tests/timezones/tests.py::ForcedTimeZoneDatabaseTests.test_write_datetime
-//
-// The tests set the TIME_ZONE option of a database connection. A connection
-// has no TIME_ZONE of its own: the ORM writes and reads UTC.

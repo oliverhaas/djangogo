@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
-	"time"
 )
 
 // CustomValue is the contract of a custom field value type, the Go
@@ -146,19 +145,14 @@ func scanCustomInto(dst reflect.Value, base any) error {
 // customBaseValue converts v, read from the column of f, a field of a
 // custom value type, to the value of the base field that Scan gets.
 func customBaseValue(d Dialect, f *Field, v any) (any, error) {
-	base, err := convertValue(v, fieldValueType(f))
+	// A datetime is read in UTC, as a date and time field reads it.
+	base, err := convertResult(d, v, fieldValueType(f))
 	if err != nil || base == nil {
 		return base, err
 	}
-	switch x := base.(type) {
-	case Decimal:
-		// Re-quantize as a decimal field does on SQLite.
-		if f.MaxDigits > 0 && d != nil && d.Name() == "sqlite" {
-			return x.Quantize(f.DecimalPlaces), nil
-		}
-	case time.Time:
-		// Read in UTC, as a date and time field does.
-		return x.UTC(), nil
+	// Re-quantize as a decimal field does on SQLite.
+	if x, ok := base.(Decimal); ok && f.MaxDigits > 0 && d != nil && d.Name() == "sqlite" {
+		return x.Quantize(f.DecimalPlaces), nil
 	}
 	return base, nil
 }
@@ -198,11 +192,11 @@ func customTypeOf(n sqlNode) reflect.Type {
 	return nil
 }
 
-// convertNodeValue converts v, read from the column of node n, as
-// convertValue does for the type of n, and builds the custom value of n, if
+// convertNodeValue converts v, read from d from the column of node n, as
+// convertResult does for the type of n, and builds the custom value of n, if
 // n has one.
-func convertNodeValue(v any, n sqlNode) (any, error) {
-	out, err := convertValue(v, n.vtype())
+func convertNodeValue(d Dialect, v any, n sqlNode) (any, error) {
+	out, err := convertResult(d, v, n.vtype())
 	if err != nil || out == nil {
 		return out, err
 	}

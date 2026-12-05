@@ -2706,6 +2706,16 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   and `SelectRelated`. Names are checked as Django's
   `check_alias` does. An `Extra` after a slice, `Union`,
   `Intersection` or `Difference` is an error, as in Django.
+- A database can hold its datetimes in a time zone other than UTC, for
+  data that other programs wrote in local time, Django's `TIME_ZONE` of
+  `DATABASES`: `conf.Database.TimeZone` names the zone. On SQLite
+  (`sqlite.Dialect.TimeZone`) a datetime is written as its wall time in the
+  zone without an offset, read back in the zone, and the date and time
+  transforms, `Extract` and `Trunc` read it there. On PostgreSQL
+  (`postgres.TimeZone`) the zone is the `TimeZone` of each session. A zone
+  without `UseTZ` or an unknown zone is an `ImproperlyConfigured` error of
+  `New`. A literal `time.Time` in an expression is bound as a datetime of
+  the connection, Django's `Value` of a datetime.
 
 ### Changed
 

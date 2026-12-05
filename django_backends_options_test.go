@@ -12,6 +12,7 @@ import (
 	"github.com/oliverhaas/djangogo/conf"
 	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/orm"
+	"github.com/oliverhaas/djangogo/orm/backends/sqlite"
 )
 
 // optionsApp returns an Application on db, closed at the end of the test.
@@ -110,6 +111,101 @@ func TestConnectRoleSet(t *testing.T) {
 		t.Fatalf("current_role: %v", err)
 	}
 	djangotest.AssertEqual(t, current, role)
+}
+
+// showTimeZone returns the TimeZone of a connection of the default database
+// of app, after the statements of prepare on that connection.
+func showTimeZone(t *testing.T, app *djangogo.Application, prepare func(ctx context.Context, conn *sql.Conn) error) string {
+	t.Helper()
+	ctx := context.Background()
+	conn, err := app.DB.SQL().Conn(ctx)
+	if err != nil {
+		t.Fatalf("Conn: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+	if prepare != nil {
+		if err := prepare(ctx, conn); err != nil {
+			t.Fatalf("prepare: %v", err)
+		}
+	}
+	var tz string
+	if err := conn.QueryRowContext(ctx, "SHOW TIMEZONE").Scan(&tz); err != nil {
+		t.Fatalf("SHOW TIMEZONE: %v", err)
+	}
+	return tz
+}
+
+// Ported from Django: tests/backends/postgresql/tests.py::Tests.test_connect_and_rollback
+// Go: Database.TimeZone sets the zone of the session where Django's test
+// sets TIME_ZONE. pgx sends it in the startup message of each connection,
+// so no transaction can roll it back.
+func TestConnectAndRollback(t *testing.T) {
+	dsn := postgresDSN(t)
+	// Ensure the database default time zone is different than the time
+	// zone of the new connection. We can get the default time zone by
+	// reset & show.
+	dbDefaultTZ := showTimeZone(t, optionsApp(t, conf.Database{Driver: "postgres", DSN: dsn}),
+		func(ctx context.Context, conn *sql.Conn) error {
+			_, err := conn.ExecContext(ctx, "RESET TIMEZONE")
+			return err
+		})
+	newTZ := "UTC"
+	if dbDefaultTZ == "UTC" {
+		newTZ = "Europe/Paris"
+	}
+	// Fetch a new connection with the new_tz as default time zone, run a
+	// query and rollback.
+	app := optionsApp(t, conf.Database{Driver: "postgres", DSN: dsn, TimeZone: newTZ})
+	tz := showTimeZone(t, app, func(ctx context.Context, conn *sql.Conn) error {
+		tx, err := conn.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		return tx.Rollback()
+	})
+	// Now let's see if the rollback rolled back the SET TIME ZONE.
+	djangotest.AssertEqual(t, tz, newTZ)
+}
+
+// Ported from Django: tests/backends/postgresql/tests.py::Tests.test_connect_pool_with_timezone
+// Go: database/sql always pools the connections, and Database.TimeZone
+// sets the zone of the session where Django's test sets TIME_ZONE.
+func TestConnectPoolWithTimezone(t *testing.T) {
+	dsn := postgresDSN(t)
+	newTimeZone := "Africa/Nairobi"
+	tz := showTimeZone(t, optionsApp(t, conf.Database{Driver: "postgres", DSN: dsn}), nil)
+	if tz == newTimeZone {
+		t.Fatalf("the server default time zone is already %s", newTimeZone)
+	}
+	app := optionsApp(t, conf.Database{Driver: "postgres", DSN: dsn, TimeZone: newTimeZone})
+	djangotest.AssertEqual(t, showTimeZone(t, app, nil), newTimeZone)
+}
+
+// No Django test exists: a database TimeZone needs UseTZ, with the message
+// of Django's check_settings of a connection, and gives a SQLite database
+// the dialect of the zone.
+func TestDatabaseTimeZone(t *testing.T) {
+	s := conf.Defaults()
+	s.SecretKey = "k"
+	s.UseTZ = false
+	s.Databases = map[string]conf.Database{
+		"default": {Driver: "sqlite", DSN: ":memory:"},
+		"other":   {Driver: "sqlite", DSN: ":memory:", TimeZone: "Asia/Bangkok"},
+	}
+	_, err := djangogo.New(s)
+	assertImproperlyConfigured(t, err, "Connection 'other' cannot set TIME_ZONE because USE_TZ is False.")
+
+	_, err = djangogo.New(conf.Settings{SecretKey: "k", Database: conf.Database{
+		Driver: "sqlite", DSN: ":memory:", TimeZone: "Nowhere/Nothing",
+	}})
+	assertImproperlyConfigured(t, err, "settings.DATABASES['default']['TIME_ZONE'] is improperly configured to 'Nowhere/Nothing'")
+
+	app := optionsApp(t, conf.Database{Driver: "sqlite", DSN: ":memory:", TimeZone: "Asia/Bangkok"})
+	dialect, ok := app.DB.Dialect().(sqlite.Dialect)
+	if !ok || dialect.TimeZone == nil {
+		t.Fatalf("Dialect = %#v, want sqlite.Dialect with a TimeZone", app.DB.Dialect())
+	}
+	djangotest.AssertEqual(t, dialect.TimeZone.String(), "Asia/Bangkok")
 }
 
 // No Django test exists: the options of one backend are rejected on the

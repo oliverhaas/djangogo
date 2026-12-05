@@ -491,6 +491,14 @@ type Database struct {
 	// "EXCLUSIVE", in any case. Empty begins them with a plain BEGIN, which
 	// SQLite treats as DEFERRED.
 	TransactionMode string
+	// TimeZone is the IANA name of the time zone of the connections to this
+	// database, Django's DATABASES TIME_ZONE, which needs UseTZ. On SQLite
+	// the ORM writes a datetime as its wall time in this zone, without an
+	// offset, and reads it back in this zone, for a database that other
+	// programs read and write in local time. On PostgreSQL it sets the
+	// TimeZone of each connection, the zone the server shows a timestamp with
+	// time zone in. Empty, the default, stores a datetime in UTC.
+	TimeZone string
 }
 
 // Templates configures a template engine (an entry of Django's TEMPLATES).

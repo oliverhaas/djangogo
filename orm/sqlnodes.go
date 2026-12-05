@@ -176,12 +176,16 @@ func (w *sqlWriter) castParam(arg, typed any) {
 
 // literalArg returns the argument bound for the literal v. A duration is
 // bound as the dialect stores one, a count of microseconds on SQLite, and
-// not as the nanoseconds of time.Duration. An unsigned integer and a
-// netip.Addr are bound as database/sql takes them, as an int64 and as text.
+// not as the nanoseconds of time.Duration, and a datetime as the value of a
+// date and time field is. An unsigned integer and a netip.Addr are bound as
+// database/sql takes them, as an int64 and as text.
 func literalArg(d Dialect, v any) any {
 	var f *Field
-	if _, ok := v.(time.Duration); ok {
+	switch v.(type) {
+	case time.Duration:
 		f = &Field{Kind: KindDuration}
+	case time.Time:
+		f = &Field{Kind: KindDateTime}
 	}
 	if bound, err := bindField(d, f, v); err == nil {
 		return bound

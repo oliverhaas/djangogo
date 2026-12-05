@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/oliverhaas/djangogo/admin"
 	"github.com/oliverhaas/djangogo/apps"
@@ -266,7 +267,7 @@ func New(settings conf.Settings, appConfigs ...apps.Config) (*Application, error
 	if err != nil {
 		return nil, fmt.Errorf("djangogo: Settings.DatabaseRouters: %w", err)
 	}
-	db, err := openDatabase(conf.DefaultDatabaseAlias, s.DefaultDatabase(), modelReg, router, s.Debug)
+	db, err := openDatabase(conf.DefaultDatabaseAlias, s.DefaultDatabase(), modelReg, router, s)
 	if err != nil {
 		return nil, err
 	}
@@ -366,7 +367,7 @@ func (a *Application) openDatabases(reg *orm.Registry, router *orm.ConnectionRou
 		if alias == conf.DefaultDatabaseAlias {
 			continue
 		}
-		db, err := openDatabase(alias, a.Settings.Databases[alias], reg, router, a.Settings.Debug)
+		db, err := openDatabase(alias, a.Settings.Databases[alias], reg, router, a.Settings)
 		if err != nil {
 			return err
 		}
@@ -385,7 +386,7 @@ func (a *Application) openDatabases(reg *orm.Registry, router *orm.ConnectionRou
 // DSN. The driver names "postgres", "postgresql" and "pgx" select
 // PostgreSQL, "sqlite" and "sqlite3" SQLite. The handle asks router, and
 // logs its statements when debug is set, as Django does with DEBUG.
-func openDatabase(alias string, db conf.Database, reg *orm.Registry, router *orm.ConnectionRouter, debug bool) (*orm.DB, error) {
+func openDatabase(alias string, db conf.Database, reg *orm.Registry, router *orm.ConnectionRouter, s *conf.Settings) (*orm.DB, error) {
 	if db.DSN == "" {
 		return nil, nil
 	}
@@ -398,6 +399,10 @@ func openDatabase(alias string, db conf.Database, reg *orm.Registry, router *orm
 	if err != nil {
 		return nil, err
 	}
+	zone, err := databaseTimeZone(alias, db, s.UseTZ)
+	if err != nil {
+		return nil, err
+	}
 	opts = append(opts, orm.WithAlias(alias), orm.WithRouter(router))
 	sqlDB, err := openPool(driver, db.DSN, db)
 	if err != nil {
@@ -407,9 +412,11 @@ func openDatabase(alias string, db conf.Database, reg *orm.Registry, router *orm
 	dialect := sqlite.New()
 	if driver == conf.DriverPostgres {
 		dialect = postgres.New()
+	} else if zone != nil {
+		dialect = sqlite.Dialect{TimeZone: zone}
 	}
 	handle := orm.NewDB(sqlDB, dialect, reg, opts...)
-	handle.SetQueriesLogged(debug)
+	handle.SetQueriesLogged(s.Debug)
 	return handle, nil
 }
 
@@ -445,13 +452,36 @@ func databaseOptions(alias, driver string, db conf.Database) ([]orm.DBOption, er
 	return []orm.DBOption{orm.WithIsolationLevel(level)}, nil
 }
 
+// databaseTimeZone returns the zone of the TimeZone of db, a database under
+// alias, nil for none. A TimeZone without useTZ is an error with the
+// message of Django's check_settings of a connection.
+func databaseTimeZone(alias string, db conf.Database, useTZ bool) (*time.Location, error) {
+	if db.TimeZone == "" {
+		return nil, nil
+	}
+	if !useTZ {
+		return nil, &conf.ImproperlyConfigured{Msg: fmt.Sprintf(
+			"Connection '%s' cannot set TIME_ZONE because USE_TZ is False.", alias)}
+	}
+	loc, err := time.LoadLocation(db.TimeZone)
+	if err != nil {
+		return nil, &conf.ImproperlyConfigured{Msg: fmt.Sprintf(
+			"settings.DATABASES['%s']['TIME_ZONE'] is improperly configured to '%s': %v", alias, db.TimeZone, err)}
+	}
+	return loc, nil
+}
+
 // openPool opens the pool of dsn, a database of driver, with the connection
-// options of db: the role of AssumeRole and the BEGIN of TransactionMode.
+// options of db: the role of AssumeRole, the session time zone of TimeZone
+// and the BEGIN of TransactionMode.
 func openPool(driver, dsn string, db conf.Database) (*sql.DB, error) {
 	if driver == conf.DriverPostgres {
 		var opts []postgres.Option
 		if db.AssumeRole != "" {
 			opts = append(opts, postgres.AssumeRole(db.AssumeRole))
+		}
+		if db.TimeZone != "" {
+			opts = append(opts, postgres.TimeZone(db.TimeZone))
 		}
 		return postgres.Open(dsn, opts...)
 	}
