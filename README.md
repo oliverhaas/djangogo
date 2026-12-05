@@ -136,7 +136,7 @@ go run . startproject --template https://example.com/blog_template.tgz blog
 | `csrf`            | CSRF token middleware.                                                      |
 | `csp`             | Content Security Policy headers, their nonce, and per-view policy overrides. |
 | `signing`         | Signed values, `Dumps`/`Loads` and signed cookies with Django's signatures. |
-| `urls`            | Route declaration, a `ServeMux` router, and named-route reverse.           |
+| `urls`            | Route declaration, a `ServeMux` router, named-route reverse, and IRI/URI conversion. |
 | `views`           | Request/response helpers, generic `ListView`/`DetailView`, the date-based archive views and the contenttypes `shortcut` view. |
 | `templates`       | A pongo2 engine with Django's tags and filters, humanize's among them.     |
 | `forms`           | Form fields, widgets, file uploads, and `ModelForm` from model metadata.   |

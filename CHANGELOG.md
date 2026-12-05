@@ -2722,6 +2722,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   the alias, the driver connection and `Exec`. A receiver error fails the
   query that needed the connection. `sqlite.OnConnect` and
   `postgres.OnConnect` are the hook for pools outside an application.
+- `urls.URIToIRI` turns a percent-encoded URI into readable text, Django's
+  `uri_to_iri`: it decodes the escapes of letters, `-._~` and UTF-8 text,
+  and keeps `%20`, `%2F`, other reserved escapes and broken UTF-8 escaped.
+  `urls.IRIToURI` is Django's `iri_to_uri`.
 
 ### Changed
 
