@@ -2580,6 +2580,14 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   order of Django's `Options.parents`. Checks report `models.E005` when
   fields of two parents clash, and `models.E006` when a parent link clashes
   with an inherited field.
+- The technical 500 page and its plain-text report show the template
+  source around an error raised in a template, as Django's `template_info`
+  does. `templates.DebugInfo` carries the file path in `Origin`.
+- The `testserver` command runs the development server on a new test
+  database loaded with the given fixtures, as Django's does. Name the test
+  database with `conf.Database.TestName`, Django's `TEST NAME`.
+- `orm.DB.Reconnect` moves a handle to another `*sql.DB`. The copies that
+  `Routing` makes, and the apps that keep the handle, move with it.
 
 ### Changed
 
