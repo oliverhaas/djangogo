@@ -989,7 +989,14 @@ func TestManyToOneCreateAfterPrefetch(t *testing.T) {
 		if err := districts.Create(context.Background(), &m2oDistrict{Name: "Goa"}); err != nil {
 			t.Fatalf("Create: %v", err)
 		}
-		djangotest.AssertQuerySetEqual(t, districts.QuerySet(), []string{"Ladida", "Goa"}, m2oDistrictName)
+		// Go: Django's assertSequenceEqual reads the unordered queryset as
+		// it is, which AssertQuerySetEqual refuses.
+		rows := mustAll(t, districts.QuerySet())
+		names := make([]string, len(rows))
+		for i, d := range rows {
+			names[i] = m2oDistrictName(d)
+		}
+		djangotest.AssertSequenceEqual(t, names, []string{"Ladida", "Goa"})
 	})
 }
 

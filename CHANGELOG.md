@@ -2597,6 +2597,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 
 ### Changed
 
+- `djangotest.AssertQuerySetEqual` fails when it compares a queryset without
+  an order (no `OrderBy`, no default ordering) in order with more than one
+  value, as Django's `assertQuerySetEqual` does: the database does not fix
+  the order of such rows. Add `OrderBy`, or pass `djangotest.Unordered()`.
 - The verbose names of auto-created through models use the lowercase model
   names, as Django's do: "author-book relationship(s)", not
   "Author-Book relationship(s)".

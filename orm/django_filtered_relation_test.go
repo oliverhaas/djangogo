@@ -867,7 +867,14 @@ func TestFilteredRelationConditionalExpressionOutsideRelationName(t *testing.T) 
 			t.Run(condition.String(), func(t *testing.T) {
 				qs := orm.Query[frAuthor](db).Annotate("book_editor", orm.FilteredRelation("book__editor", condition)).
 					Filter("book_editor__isnull", true)
-				djangotest.AssertQuerySetEqual(t, qs, []string{"Jane", "Jane"}, frName)
+				// Go: Django's assertSequenceEqual reads the unordered
+				// queryset as it is, which AssertQuerySetEqual refuses.
+				rows := mustAll(t, qs)
+				names := make([]string, len(rows))
+				for i, a := range rows {
+					names[i] = frName(a)
+				}
+				djangotest.AssertSequenceEqual(t, names, []string{"Jane", "Jane"})
 			})
 		}
 	})
