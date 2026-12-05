@@ -3,6 +3,8 @@ package orm_test
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -126,9 +128,110 @@ func TestBackendsBaseInitializationDisplayName(t *testing.T) {
 // No Go counterpart: tests/backends/base/test_base.py::DatabaseWrapperTests.test_get_database_version: Go has no base DatabaseWrapper and keeps no server version.
 // No Go counterpart: tests/backends/base/test_base.py::DatabaseWrapperTests.test_check_database_version_supported_with_none_as_database_version: Go does not check the version of the server.
 // No Go counterpart: tests/backends/base/test_base.py::DatabaseWrapperTests.test_release_memory_without_garbage_collection: it checks reference cycles of Python's garbage collector.
-// No Go counterpart: tests/backends/base/test_base.py::DatabaseWrapperLoggingTests.test_commit_debug_log: Go has no django.db.backends logger, and the query hooks do not see BEGIN and COMMIT.
-// No Go counterpart: tests/backends/base/test_base.py::DatabaseWrapperLoggingTests.test_rollback_debug_log: Go has no django.db.backends logger, and the query hooks do not see ROLLBACK.
-// No Go counterpart: tests/backends/base/test_base.py::DatabaseWrapperLoggingTests.test_no_logs_without_debug: Go has no django.db.backends logger and keeps no queries log.
+// logQueries turns the debug log of the statements of db on, Django's
+// DEBUG, and returns the collector of its records.
+func logQueries(db *orm.DB) *thLogs {
+	logs := &thLogs{}
+	db.SetQueryLogger(slog.New(logs))
+	db.SetQueriesLogged(true)
+	return logs
+}
+
+// messages returns the messages of the records, Django's cm.output.
+func (l *thLogs) messages() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	out := make([]string, len(l.records))
+	for i, r := range l.records {
+		out[i] = r.Message
+	}
+	return out
+}
+
+// createLoggedPerson creates a person inside an atomic block that then
+// returns want, with the QueryLog of the returned context.
+func createLoggedPerson(t *testing.T, db *orm.DB, want error) context.Context {
+	t.Helper()
+	ctx := orm.WithQueryLog(context.Background())
+	err := db.Atomic(ctx, func(ctx context.Context) error {
+		if err := orm.Query[bkPerson](db).Create(ctx, &bkPerson{FirstName: "first", LastName: "last"}); err != nil {
+			return err
+		}
+		return want
+	})
+	djangotest.AssertErrorIs(t, err, want)
+	return ctx
+}
+
+// Ported from Django: tests/backends/base/test_base.py::DatabaseWrapperLoggingTests.test_commit_debug_log
+// Go: DEBUG is SetQueriesLogged, and the queries_log is the orm.QueryLog
+// of the context. database/sql sends the BEGIN on both backends.
+func TestBackendsBaseCommitDebugLog(t *testing.T) {
+	djangotest.EachDB(t, xwModels(), func(t *testing.T, db *orm.DB) {
+		logs := logQueries(db)
+		queries := orm.QueryLogFrom(createLoggedPerson(t, db, nil)).Queries()
+		output := logs.messages()
+
+		if len(queries) < 3 || len(output) == 0 {
+			t.Fatalf("queries %v, output %v", queries, output)
+		}
+		djangotest.AssertEqual(t, queries[len(queries)-3].SQL, "BEGIN")
+		assertMatch(t, output[0], `^\(\d+.\d{3}\) BEGIN; args=None; alias=default$`)
+		djangotest.AssertEqual(t, queries[len(queries)-1].SQL, "COMMIT")
+		assertMatch(t, output[len(output)-1], `^\(\d+.\d{3}\) COMMIT; args=None; alias=default$`)
+	})
+}
+
+// Ported from Django: tests/backends/base/test_base.py::DatabaseWrapperLoggingTests.test_rollback_debug_log
+func TestBackendsBaseRollbackDebugLog(t *testing.T) {
+	djangotest.EachDB(t, xwModels(), func(t *testing.T, db *orm.DB) {
+		logs := logQueries(db)
+		queries := orm.QueryLogFrom(createLoggedPerson(t, db, errors.New("Force rollback"))).Queries()
+		output := logs.messages()
+
+		if len(queries) == 0 || len(output) == 0 {
+			t.Fatalf("queries %v, output %v", queries, output)
+		}
+		djangotest.AssertEqual(t, queries[len(queries)-1].SQL, "ROLLBACK")
+		assertMatch(t, output[len(output)-1], `^\(\d+.\d{3}\) ROLLBACK; args=None; alias=default$`)
+	})
+}
+
+// Ported from Django: tests/backends/base/test_base.py::DatabaseWrapperLoggingTests.test_no_logs_without_debug
+// Go: the DB has a query logger but does not log its statements.
+func TestBackendsBaseNoLogsWithoutDebug(t *testing.T) {
+	djangotest.EachDB(t, xwModels(), func(t *testing.T, db *orm.DB) {
+		logs := &thLogs{}
+		db.SetQueryLogger(slog.New(logs))
+		ctx := createLoggedPerson(t, db, errors.New("Force rollback"))
+
+		djangotest.AssertEqual(t, len(logs.messages()), 0)
+		djangotest.AssertEqual(t, len(orm.QueryLogFrom(ctx).Queries()), 0)
+	})
+}
+
+// No Django test exists: a statement of ExecMany is one entry of the
+// queries log, "N times: " and the statement, and one record with the
+// parameter sets, as Django's executemany logs it.
+func TestBackendsBaseExecManyDebugLog(t *testing.T) {
+	djangotest.EachDB(t, xwModels(), func(t *testing.T, db *orm.DB) {
+		logs := logQueries(db)
+		ctx := orm.WithQueryLog(context.Background())
+		query := `DELETE FROM "backends_square" WHERE 0=1 AND 0=` + db.Dialect().Placeholder(1)
+		if _, err := db.ExecMany(ctx, query, [][]any{{0}, {1}, {2}}); err != nil {
+			t.Fatalf("ExecMany: %v", err)
+		}
+		queries := orm.QueryLogFrom(ctx).Queries()
+		output := logs.messages()
+
+		if len(queries) != 1 || len(output) != 1 {
+			t.Fatalf("queries %v, output %v", queries, output)
+		}
+		djangotest.AssertEqual(t, queries[0].SQL, "3 times: "+query)
+		djangotest.AssertEqual(t, queries[0].Alias, "default")
+		assertMatch(t, output[0], `^\(\d+.\d{3}\) `+regexp.QuoteMeta(query+"; args=[[0] [1] [2]]; alias=default")+`$`)
+	})
+}
 
 // xwModels returns the models of the execute wrapper tests.
 func xwModels() []any {

@@ -230,6 +230,42 @@ func TestRequestSignalErrors(t *testing.T) {
 	})
 }
 
+// TestDebugQueryLog checks that with Settings.Debug the database logs its
+// statements and each request gets an orm.QueryLog, and that without it
+// neither happens.
+//
+// No Django test exists: Django resets connection.queries on
+// request_started, and logs with DEBUG.
+func TestDebugQueryLog(t *testing.T) {
+	for _, debug := range []bool{true, false} {
+		t.Run(fmt.Sprint(debug), func(t *testing.T) {
+			var app *Application
+			app = newWiredApp(t, conf.Settings{
+				Debug:        debug,
+				AllowedHosts: []string{djangotest.DefaultHost},
+				Database:     memoryDB(t),
+			}, routeApp{[]urls.Route{urls.PathFunc("query/", func(w http.ResponseWriter, r *http.Request) {
+				if _, err := app.DB.Exec(r.Context(), "SELECT 1"); err != nil {
+					t.Errorf("Exec: %v", err)
+				}
+				logged := -1
+				if l := orm.QueryLogFrom(r.Context()); l != nil {
+					logged = len(l.Queries())
+				}
+				_, _ = fmt.Fprint(w, logged)
+			}, "query")}})
+			want := "-1"
+			if debug {
+				want = "1"
+			}
+
+			resp := djangotest.NewClient(t, app.Handler).Get("/query/")
+			djangotest.AssertEqual(t, string(resp.Body), want)
+			djangotest.AssertEqual(t, app.DB.QueriesLogged(), debug)
+		})
+	}
+}
+
 // No Go counterpart: tests/handlers/tests.py::HandlerRequestTests.test_async_view.
 // Go has no async views.
 

@@ -3,6 +3,7 @@ package orm_test
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -701,8 +702,42 @@ func TestBackendsQueries(t *testing.T) {
 	})
 }
 
-// No Go counterpart: tests/backends/tests.py::BackendTestCase.test_queries_limit: Go keeps no queries log, so there is no limit to it.
-// No Go counterpart: tests/backends/tests.py::BackendTestCase.test_queries_logger: Go has no django.db.backends logger; AddQueryHook observes the statements.
+// No Go counterpart: tests/backends/tests.py::BackendTestCase.test_queries_limit: the orm.QueryLog keeps the last 9000 statements and warns of none it drops; the test lowers Django's queries_limit, a class attribute, to 3.
+
+// Ported from Django: tests/backends/tests.py::BackendTestCase.test_queries_logger
+// Go: the record is a slog.Record at the level Debug, to the logger of
+// SetQueryLogger. Its message is Django's message with the arguments
+// filled in, and its attributes are Django's extra. Go has no
+// format_debug_sql.
+func TestBackendsQueriesLogger(t *testing.T) {
+	djangotest.EachDB(t, nil, func(t *testing.T, db *orm.DB) {
+		logs := logQueries(db)
+		const query = "select 1"
+		if _, err := db.Exec(context.Background(), query); err != nil {
+			t.Fatalf("Exec: %v", err)
+		}
+		if len(logs.records) < 1 {
+			t.Fatalf("Wrong number of records (expected at least 1, got %d).", len(logs.records))
+		}
+		record := logs.records[len(logs.records)-1]
+		attrs := map[string]slog.Value{}
+		record.Attrs(func(a slog.Attr) bool {
+			attrs[a.Key] = a.Value
+			return true
+		})
+		djangotest.AssertEqual(t, record.Level, slog.LevelDebug)
+		djangotest.AssertEqual(t, len(attrs), 4)
+		// Duration is hard to test without mocking time, expect under 1 second.
+		duration := attrs["duration"].Float64()
+		if duration >= 1 {
+			t.Errorf("duration %v, want under 1 second", duration)
+		}
+		djangotest.AssertEqual(t, record.Message, fmt.Sprintf("(%.3f) %s; args=None; alias=default", duration, query))
+		djangotest.AssertEqual(t, attrs["sql"].String(), query)
+		djangotest.AssertEqual(t, attrs["params"].Any(), nil)
+		djangotest.AssertEqual(t, attrs["alias"].String(), db.Alias())
+	})
+}
 
 // Ported from Django: tests/backends/tests.py::BackendTestCase.test_queries_bare_where
 func TestBackendsQueriesBareWhere(t *testing.T) {

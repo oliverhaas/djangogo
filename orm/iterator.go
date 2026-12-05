@@ -8,6 +8,7 @@ import (
 	"iter"
 	"reflect"
 	"sync/atomic"
+	"time"
 )
 
 // defaultChunkSize is the number of rows that Iterator fetches at a time
@@ -216,6 +217,7 @@ func iterateRows[R any](ctx context.Context, q *query, query string, args []any,
 	// The wrappers and hooks see the query once, as Django's see the one
 	// execute of a cursor and none of its fetches.
 	declared := false
+	start := time.Now()
 	err = q.db.execute(ctx, Execution{SQL: query, Args: args, DB: q.db}, func(ctx context.Context, x Execution) error {
 		q.db.notify(ctx, x.SQL, x.Args)
 		if _, err := conn.ExecContext(ctx, declare+"FOR "+x.SQL, x.Args...); err != nil {
@@ -224,6 +226,9 @@ func iterateRows[R any](ctx context.Context, q *query, query string, args []any,
 		declared = true
 		return nil
 	})
+	if q.db.QueriesLogged() {
+		q.db.debugSQL(ctx, start, query, args, nil, false)
+	}
 	if declared {
 		defer func() { _, _ = conn.ExecContext(context.WithoutCancel(ctx), "CLOSE "+name) }()
 	}

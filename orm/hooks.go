@@ -4,7 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"log/slog"
 	"sync"
+	"sync/atomic"
+	"time"
 )
 
 // QueryHook observes one SQL statement just before the DB sends it to the
@@ -23,6 +26,11 @@ type queryHooks struct {
 	// wrappers holds the execute wrappers in the order they were added. It is
 	// replaced, not changed in place, when one is removed.
 	wrappers []executeWrapper
+	// logged switches the debug log of the statements on (see
+	// SetQueriesLogged).
+	logged atomic.Bool
+	// logger receives the debug log, or nil for slog.Default().
+	logger atomic.Pointer[slog.Logger]
 }
 
 // AddQueryHook registers h to observe every statement db executes and returns a
@@ -82,6 +90,9 @@ func (h hookedQuerier) ExecContext(ctx context.Context, query string, args ...an
 			return nil, err
 		}
 	}
+	if h.db.QueriesLogged() {
+		defer h.db.debugSQL(ctx, time.Now(), query, args, nil, false)
+	}
 	var result sql.Result = driver.RowsAffected(0)
 	err := h.db.execute(ctx, Execution{SQL: query, Args: args, DB: h.db}, func(ctx context.Context, x Execution) error {
 		h.db.notify(ctx, x.SQL, x.Args)
@@ -105,6 +116,9 @@ func (h hookedQuerier) QueryContext(ctx context.Context, query string, args ...a
 		if err := h.st.brokenErr(); err != nil {
 			return nil, err
 		}
+	}
+	if h.db.QueriesLogged() {
+		defer h.db.debugSQL(ctx, time.Now(), query, args, nil, false)
 	}
 	var rows *sql.Rows
 	err := h.db.execute(ctx, Execution{SQL: query, Args: args, DB: h.db}, func(ctx context.Context, x Execution) error {
@@ -135,6 +149,9 @@ func (h hookedQuerier) execMany(ctx context.Context, query string, argsList [][]
 		if err := h.st.brokenErr(); err != nil {
 			return 0, err
 		}
+	}
+	if h.db.QueriesLogged() {
+		defer h.db.debugSQL(ctx, time.Now(), query, nil, argsList, true)
 	}
 	var total int64
 	err := h.db.execute(ctx, Execution{SQL: query, ArgsList: argsList, Many: true, DB: h.db}, func(ctx context.Context, x Execution) error {

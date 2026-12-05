@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 
@@ -52,8 +53,13 @@ func (e *SchemaEditor) Collecting() bool { return e.collecting }
 func (e *SchemaEditor) CollectedSQL() []string { return e.collected }
 
 // Execute runs one statement in the migration transaction, or records it in
-// collect mode. Custom operations use it for their own SQL.
+// collect mode. Custom operations use it for their own SQL. It first logs
+// the statement at the level Debug, as Django's django.db.backends.schema
+// logger does: "sql; (params args)", with the attributes sql and params, to
+// the query logger of the database (orm.DB.QueryLogger), or to
+// slog.Default() in collect mode without a database.
 func (e *SchemaEditor) Execute(ctx context.Context, query string, args ...any) error {
+	e.logStatement(ctx, query, args)
 	if e.collecting {
 		stmt := strings.TrimRight(strings.TrimSpace(query), ";")
 		e.collected = append(e.collected, stmt+";")
@@ -63,6 +69,23 @@ func (e *SchemaEditor) Execute(ctx context.Context, query string, args ...any) e
 		return fmt.Errorf("%w (statement: %s)", err, query)
 	}
 	return nil
+}
+
+// logStatement writes the debug record of a statement that Execute runs.
+func (e *SchemaEditor) logStatement(ctx context.Context, query string, args []any) {
+	logger := slog.Default()
+	if e.base != nil {
+		logger = e.base.QueryLogger()
+	}
+	if !logger.Enabled(ctx, slog.LevelDebug) {
+		return
+	}
+	params := "None"
+	if args != nil {
+		params = fmt.Sprint(args)
+	}
+	logger.LogAttrs(ctx, slog.LevelDebug, query+"; (params "+params+")",
+		slog.String("sql", query), slog.Any("params", args))
 }
 
 // DB returns a database handle bound to the migration transaction, for data

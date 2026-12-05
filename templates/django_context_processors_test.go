@@ -8,7 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/middleware"
+	"github.com/oliverhaas/djangogo/orm"
 	"github.com/oliverhaas/djangogo/templates"
 	"github.com/oliverhaas/djangogo/urls"
 )
@@ -173,10 +175,55 @@ func TestRequestProcessorBehindProxy(t *testing.T) {
 	}
 }
 
-// No Go counterpart: tests/context_processors/tests.py::DebugContextProcessorTests.test_sql_queries
-// reads sql_queries, the query log of Django's connections. djangogo
-// connections keep no query log, so the debug processor provides no
-// sql_queries.
+// debugQueries is Django's context_processors/debug.html.
+const debugQueries = `{% if debug == true %}
+Have debug
+First query list: {{ sql_queries|length }}
+{% for obj in debug_objects %}{{ obj }}{% endfor %}
+Second query list: {{ sql_queries|length }}
+{% for obj in debug_objects %}{{ obj }}{% endfor %}
+Third query list: {{ sql_queries|length }}
+{% for obj in other_debug_objects %}{{ obj }}{% endfor %}
+Fourth query list: {{ sql_queries|length }}
+{% endif %}`
+
+// debugObject is Django's context_processors.models.DebugObject.
+type debugObject struct {
+	ID int64
+}
+
+// Ported from Django: tests/context_processors/tests.py::DebugContextProcessorTests.test_sql_queries
+// Go: sql_queries holds the statements of the orm.QueryLog of the request,
+// which the Application starts with Settings.Debug and this test starts
+// itself. debug_objects and other_debug_objects run the query of the
+// manager of Django's DebugObject on the two databases.
+func TestDebugSQLQueries(t *testing.T) {
+	models := []any{djangotest.App("context_processors", &debugObject{})}
+	r := httptest.NewRequest(http.MethodGet, "/debug/", nil)
+	r.RemoteAddr = "127.0.0.1:4711"
+	r = r.WithContext(orm.WithQueryLog(r.Context()))
+	objects := func(db *orm.DB) func() ([]debugObject, error) {
+		db.SetQueriesLogged(true)
+		return func() ([]debugObject, error) { return orm.Query[debugObject](db).All(r.Context()) }
+	}
+	engine := templates.New(templates.MapSource("app", map[string]string{"debug.html": debugQueries}))
+	engine.AddContextProcessor(templates.DebugProcessor(true, "127.0.0.1"))
+
+	out, err := engine.RenderRequest(r, "debug.html", map[string]any{
+		"debug_objects":       objects(djangotest.NewDB(t, models...)),
+		"other_debug_objects": objects(djangotest.NewDB(t, models...)),
+	})
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	for _, want := range []string{
+		"First query list: 0", "Second query list: 1", "Third query list: 2", "Fourth query list: 3",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("%q is not in %q", want, out)
+		}
+	}
+}
 
 // TestDebug checks the debug flag: set for an internal address while debug is
 // on, absent otherwise.

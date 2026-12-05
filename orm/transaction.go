@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"time"
 )
 
 // querier is the subset of *sql.DB and *sql.Tx that the executor needs. Routing
@@ -278,11 +279,13 @@ func (db *DB) AtomicDurable(ctx context.Context, fn func(ctx context.Context) er
 func (db *DB) atomicBegin(ctx context.Context, fn func(ctx context.Context) error) error {
 	var tx *sql.Tx
 	var err error
+	start := time.Now()
 	if c := db.heldConn(ctx); c != nil {
 		tx, err = c.BeginTx(ctx, nil)
 	} else {
 		tx, err = db.sqlDB().BeginTx(ctx, nil)
 	}
+	db.logTransaction(ctx, start, "BEGIN")
 	if err != nil {
 		return fmt.Errorf("orm: begin transaction: %w", err)
 	}
@@ -291,19 +294,29 @@ func (db *DB) atomicBegin(ctx context.Context, fn func(ctx context.Context) erro
 	defer func() {
 		// fn panicked.
 		if !done {
-			_ = tx.Rollback()
+			db.rollback(ctx, tx)
 		}
 	}()
 	err = fn(context.WithValue(ctx, txKey{db.sqlDB()}, st))
 	done = true
 	if err != nil || st.rollbackFlag() {
-		_ = tx.Rollback()
+		db.rollback(ctx, tx)
 		return err
 	}
-	if err := tx.Commit(); err != nil {
+	start = time.Now()
+	err = tx.Commit()
+	db.logTransaction(ctx, start, "COMMIT")
+	if err != nil {
 		return fmt.Errorf("orm: commit transaction: %w", db.classify(err))
 	}
 	return runCommitHooks(ctx, st.takeHooks())
+}
+
+// rollback rolls tx back and logs the ROLLBACK.
+func (db *DB) rollback(ctx context.Context, tx *sql.Tx) {
+	start := time.Now()
+	_ = tx.Rollback()
+	db.logTransaction(ctx, start, "ROLLBACK")
 }
 
 // atomicNested runs fn inside the transaction st, with a savepoint unless

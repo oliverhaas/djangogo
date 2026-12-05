@@ -260,7 +260,7 @@ func New(settings conf.Settings, appConfigs ...apps.Config) (*Application, error
 	if err != nil {
 		return nil, fmt.Errorf("djangogo: Settings.DatabaseRouters: %w", err)
 	}
-	db, err := openDatabase(conf.DefaultDatabaseAlias, s.DefaultDatabase(), modelReg, router)
+	db, err := openDatabase(conf.DefaultDatabaseAlias, s.DefaultDatabase(), modelReg, router, s.Debug)
 	if err != nil {
 		return nil, err
 	}
@@ -360,7 +360,7 @@ func (a *Application) openDatabases(reg *orm.Registry, router *orm.ConnectionRou
 		if alias == conf.DefaultDatabaseAlias {
 			continue
 		}
-		db, err := openDatabase(alias, a.Settings.Databases[alias], reg, router)
+		db, err := openDatabase(alias, a.Settings.Databases[alias], reg, router, a.Settings.Debug)
 		if err != nil {
 			return err
 		}
@@ -377,8 +377,9 @@ func (a *Application) openDatabases(reg *orm.Registry, router *orm.ConnectionRou
 
 // openDatabase opens the database of alias, or returns nil when it has no
 // DSN. The driver names "postgres", "postgresql" and "pgx" select
-// PostgreSQL, "sqlite" and "sqlite3" SQLite. The handle asks router.
-func openDatabase(alias string, db conf.Database, reg *orm.Registry, router *orm.ConnectionRouter) (*orm.DB, error) {
+// PostgreSQL, "sqlite" and "sqlite3" SQLite. The handle asks router, and
+// logs its statements when debug is set, as Django does with DEBUG.
+func openDatabase(alias string, db conf.Database, reg *orm.Registry, router *orm.ConnectionRouter, debug bool) (*orm.DB, error) {
 	if db.DSN == "" {
 		return nil, nil
 	}
@@ -399,7 +400,9 @@ func openDatabase(alias string, db conf.Database, reg *orm.Registry, router *orm
 		return nil, fmt.Errorf("djangogo: open %s database %q: %w", driver, alias, err)
 	}
 	configurePool(sqlDB, db)
-	return orm.NewDB(sqlDB, dialect, reg, orm.WithAlias(alias), orm.WithRouter(router)), nil
+	handle := orm.NewDB(sqlDB, dialect, reg, orm.WithAlias(alias), orm.WithRouter(router))
+	handle.SetQueriesLogged(debug)
+	return handle, nil
 }
 
 // configurePool applies the pool settings of db to sqlDB. A zero setting

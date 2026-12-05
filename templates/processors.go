@@ -7,6 +7,7 @@ import (
 
 	"github.com/oliverhaas/djangogo/files"
 	"github.com/oliverhaas/djangogo/middleware"
+	"github.com/oliverhaas/djangogo/orm"
 	"github.com/oliverhaas/djangogo/timezone"
 	"github.com/oliverhaas/djangogo/urls"
 )
@@ -148,14 +149,28 @@ func MediaProcessor(mediaURL string) ContextProcessor {
 // DebugProcessor returns Django's context processor "debug". It adds
 // debug = true when debug is on and the request comes from one of
 // internalIPs (Django's INTERNAL_IPS), and nothing otherwise, so a template
-// can show diagnostics to developers only. Django's sql_queries is not
-// provided.
+// can show diagnostics to developers only. It also adds sql_queries, the
+// statements of the orm.QueryLog of the request so far, each a map with
+// "sql" and "time" as in Django. The template reads them each time it
+// uses the variable, so a later use sees the statements that ran in
+// between.
 func DebugProcessor(debug bool, internalIPs ...string) ContextProcessor {
 	return func(r *http.Request) map[string]any {
 		if !debug || !slices.Contains(internalIPs, remoteIP(r)) {
 			return nil
 		}
-		return map[string]any{"debug": true}
+		log := orm.QueryLogFrom(r.Context())
+		return map[string]any{"debug": true, "sql_queries": func() []map[string]any {
+			if log == nil {
+				return nil
+			}
+			queries := log.Queries()
+			out := make([]map[string]any, len(queries))
+			for i, q := range queries {
+				out[i] = map[string]any{"sql": q.SQL, "time": q.Time}
+			}
+			return out
+		}}
 	}
 }
 

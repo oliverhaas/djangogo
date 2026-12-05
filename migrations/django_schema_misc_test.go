@@ -3,6 +3,7 @@ package migrations_test
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 
@@ -161,6 +162,48 @@ func TestSchemaAlterSmallintPKToSmallAutoFieldPK(t *testing.T) {
 //
 // Go: djangogo has no ArrayField.
 
-// No Go counterpart: tests/schema/test_logging.py::SchemaLoggerTests.test_extra_args:
-// the schema editor logs no statements to a logger, and so there is no
-// django.db.backends.schema record with sql and params.
+// schemaLogs collects the records of the default slog logger.
+type schemaLogs struct{ records []slog.Record }
+
+func (*schemaLogs) Enabled(context.Context, slog.Level) bool { return true }
+
+func (l *schemaLogs) Handle(_ context.Context, r slog.Record) error {
+	l.records = append(l.records, r.Clone())
+	return nil
+}
+
+func (l *schemaLogs) WithAttrs([]slog.Attr) slog.Handler { return l }
+
+func (l *schemaLogs) WithGroup(string) slog.Handler { return l }
+
+// Ported from Django: tests/schema/test_logging.py::SchemaLoggerTests.test_extra_args
+// Go: an editor that collects SQL has no database and logs to
+// slog.Default(). The parameters print with %v, and neither backend
+// binds them on the client.
+func TestSchemaLoggerExtraArgs(t *testing.T) {
+	djangotest.EachDB(t, nil, func(t *testing.T, db *orm.DB) {
+		logs := &schemaLogs{}
+		previous := slog.Default()
+		slog.SetDefault(slog.New(logs))
+		t.Cleanup(func() { slog.SetDefault(previous) })
+		const sql = "SELECT * FROM foo WHERE id in (%s, %s)"
+		params := []any{42, 1337}
+		_, err := migrations.CollectSQL(db.Dialect(), func(e *migrations.SchemaEditor) error {
+			return e.Execute(context.Background(), sql, params...)
+		})
+		if err != nil {
+			t.Fatalf("CollectSQL: %v", err)
+		}
+		if len(logs.records) == 0 {
+			t.Fatal("no record")
+		}
+		attrs := map[string]any{}
+		logs.records[0].Attrs(func(a slog.Attr) bool {
+			attrs[a.Key] = a.Value.Any()
+			return true
+		})
+		djangotest.AssertEqual(t, attrs["sql"], any(sql))
+		djangotest.AssertEqual(t, attrs["params"], any(params))
+		djangotest.AssertEqual(t, logs.records[0].Message, sql+"; (params [42 1337])")
+	})
+}

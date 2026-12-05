@@ -53,9 +53,10 @@ const DefaultDatabaseAlias = "default"
 
 // Settings is the typed configuration of a project.
 type Settings struct {
-	// Debug turns on the technical error pages, static file serving and the
-	// localhost host defaults (DEBUG, default false). Without it, the errors of
-	// requests are mailed to Admins.
+	// Debug turns on the technical error pages, static file serving, the
+	// localhost host defaults and the debug log of the SQL statements
+	// (DEBUG, default false). Without it, the errors of requests are mailed
+	// to Admins.
 	Debug bool `env:"DEBUG"`
 	// InternalIPs are the addresses of the developers' machines (INTERNAL_IPS):
 	// the debug context processor sets debug for their requests, and the mail

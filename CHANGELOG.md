@@ -2631,9 +2631,16 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `makemigrations` skips it. A custom `Questioner` can decline the initial
   migration of an app through `migrations.InitialAsker`.
 - `staticfiles.Serve(root, staticfiles.ShowIndexes(engine))` answers a
-  request for a directory with a page that lists its files, Django's
-  `show_indexes`. The page is the template `static/directory_index.html` of
-  the engine, or Django's built-in page.
+  request for a directory with a page that lists its files (Django's
+  `show_indexes`), from the engine's `static/directory_index.html` if it
+  has one.
+- With `Settings.Debug`, every SQL statement, and the BEGIN, COMMIT and
+  ROLLBACK of a transaction, is logged at the level Debug, as Django's
+  `django.db.backends` logger does: "(0.001) SELECT ...; args=[1];
+  alias=default". `orm.DB.SetQueriesLogged` and `SetQueryLogger` control
+  it. The schema editor logs its statements too.
+- `templates.DebugProcessor` adds `sql_queries`, the statements of the
+  request so far, each with `sql` and `time` (Django's `sql_queries`).
 
 ### Changed
 
