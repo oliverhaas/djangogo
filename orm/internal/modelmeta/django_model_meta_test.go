@@ -94,8 +94,8 @@ func TestGetFieldsIsImmutable(t *testing.T) {
 	}
 }
 
-// No Go counterpart: tests/model_meta/tests.py::LabelTests.test_label and
-// tests/model_meta/tests.py::LabelTests.test_label_lower are ported in orm/django_model_meta_test.go.
+// Go: tests/model_meta/tests.py::LabelTests.test_label is TestModelMetaLabel in orm/django_model_meta_test.go.
+// Go: tests/model_meta/tests.py::LabelTests.test_label_lower is TestModelMetaLabelLower in orm/django_model_meta_test.go.
 
 // Go: the abstract base AbstractPerson is no registered model, so it has no
 // metadata. The ForeignObject fields are left out (see the package doc).

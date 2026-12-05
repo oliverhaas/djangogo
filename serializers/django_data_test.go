@@ -105,8 +105,9 @@ var pkObj = dataTestHelper{
 	compareObject: pkCompare,
 }
 
-// inheritedObj creates and compares an InheritAbstractModel or InheritBaseModel
-// instance, like Django's inherited_obj helper.
+// inheritedObj creates and compares an InheritAbstractModel,
+// ExplicitInheritBaseModel, or InheritBaseModel instance, like Django's
+// inherited_obj helper.
 var inheritedObj = dataTestHelper{
 	name:          "inherited_obj",
 	createObject:  inheritedCreate,
@@ -501,21 +502,34 @@ func pkCompare(ctx context.Context, t *testing.T, db *orm.DB, pk int64, proto an
 	assertDataValueEqual(t, pk, data, got)
 }
 
-// inheritedData holds parent_data and child_data for InheritAbstractModel
-// and InheritBaseModel.
+// inheritedData holds parent_data and child_data for InheritAbstractModel,
+// ExplicitInheritBaseModel, and InheritBaseModel.
 type inheritedData struct {
 	childData  int64
 	parentData int64
 }
 
-// inheritedCreate saves an InheritAbstractModel or InheritBaseModel row with
-// ID=pk, as proto names, and returns it with the rows of its parents. The
-// save is not raw, so that saving a child under multi-table inheritance
-// creates the row of its parent.
+// inheritedCreate saves an InheritAbstractModel, ExplicitInheritBaseModel, or
+// InheritBaseModel row with ID=pk, as proto names, and returns it with the
+// rows of its parents. The save is not raw, so that saving a child under
+// multi-table inheritance creates the row of its parent.
 func inheritedCreate(ctx context.Context, t *testing.T, db *orm.DB, pk int64, proto any, data any) []any {
 	t.Helper()
 	d := data.(inheritedData)
 	switch proto.(type) {
+	case *ExplicitInheritBaseModel:
+		instance := &ExplicitInheritBaseModel{
+			BaseModel: BaseModel{ID: pk, ParentData: d.parentData},
+			ChildData: d.childData,
+		}
+		if err := orm.Query[ExplicitInheritBaseModel](db).Save(ctx, instance); err != nil {
+			t.Fatalf("Save(ExplicitInheritBaseModel pk=%d): %v", pk, err)
+		}
+		parent, err := orm.Query[BaseModel](db).Get(ctx, "id", pk)
+		if err != nil {
+			t.Fatalf("Get(BaseModel id=%d): %v", pk, err)
+		}
+		return []any{instance, &parent}
 	case *InheritBaseModel:
 		instance := &InheritBaseModel{
 			BaseModel: BaseModel{ID: pk, ParentData: d.parentData},
@@ -542,14 +556,20 @@ func inheritedCreate(ctx context.Context, t *testing.T, db *orm.DB, pk int64, pr
 	}
 }
 
-// inheritedCompare fetches the InheritAbstractModel or InheritBaseModel row
-// with id=pk, as proto names, and compares its ChildData and ParentData
-// fields.
+// inheritedCompare fetches the InheritAbstractModel, ExplicitInheritBaseModel,
+// or InheritBaseModel row with id=pk, as proto names, and compares its
+// ChildData and ParentData fields.
 func inheritedCompare(ctx context.Context, t *testing.T, db *orm.DB, pk int64, proto any, data any) {
 	t.Helper()
 	d := data.(inheritedData)
 	var childData, parentData int64
 	switch proto.(type) {
+	case *ExplicitInheritBaseModel:
+		instance, err := orm.Query[ExplicitInheritBaseModel](db).Get(ctx, "id", pk)
+		if err != nil {
+			t.Fatalf("Get(ExplicitInheritBaseModel id=%d): %v", pk, err)
+		}
+		childData, parentData = instance.ChildData, instance.ParentData
 	case *InheritBaseModel:
 		instance, err := orm.Query[InheritBaseModel](db).Get(ctx, "id", pk)
 		if err != nil {
@@ -693,7 +713,7 @@ var serializerTestData = []dataTestRow{
 	{dataObj, 800, &AutoNowDateTimeData{}, time.Date(2006, time.June, 16, 10, 42, 37, 0, time.UTC)},
 	{dataObj, 810, &ModifyingSaveData{}, int64(42)},
 	{inheritedObj, 900, &InheritAbstractModel{}, inheritedData{childData: 37, parentData: 42}},
-	// No Go counterpart: (inherited_obj, 910, ExplicitInheritBaseModel, ...): a parent link declared as a field with parent_link=True; the parent link of a Go child is always the embedded struct.
+	{inheritedObj, 910, &ExplicitInheritBaseModel{}, inheritedData{childData: 37, parentData: 42}},
 	{inheritedObj, 920, &InheritBaseModel{}, inheritedData{childData: 37, parentData: 42}},
 	{dataObj, 1000, &BigIntegerData{}, int64(9223372036854775807)},
 	{dataObj, 1001, &BigIntegerData{}, int64(-9223372036854775808)},

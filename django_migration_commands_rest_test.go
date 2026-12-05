@@ -96,7 +96,7 @@ func TestSqlmigrateTransactionKeywordsNotColorized(t *testing.T) {
 	})
 }
 
-// No Go counterpart: tests/migrations/test_commands.py::MigrateTests.test_sqlmigrate_system_checks_colorized: the commands write no terminal colors
+// No Go counterpart: tests/migrations/test_commands.py::MigrateTests.test_sqlmigrate_system_checks_colorized: the system check report has no colors.
 
 // noChangesDetector finds no changes, Django's CustomAutodetector of
 // CustomMigrationCommandTests.

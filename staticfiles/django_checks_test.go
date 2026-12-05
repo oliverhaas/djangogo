@@ -17,8 +17,8 @@ import (
 // the other two findings are not errors here.
 //
 // No Go counterpart: tests/staticfiles_tests/test_checks.py::FindersCheckTests.test_base_finder_check_not_implemented: there is no finder base class whose check a subclass overrides.
-// No Go counterpart: tests/staticfiles_tests/test_checks.py::FindersCheckTests.test_check_finders: there is no system check framework that collects the checks of the finders.
-// No Go counterpart: tests/staticfiles_tests/test_checks.py::FindersCheckTests.test_no_errors_with_test_settings: there is no system check framework to run.
+// No Go counterpart: tests/staticfiles_tests/test_checks.py::FindersCheckTests.test_check_finders: staticfiles has one Finder over []Source rather than pluggable finders with check methods, and checks reads conf.Settings.StaticFilesDirs directly instead of collecting checks from finders.
+// Go: tests/staticfiles_tests/test_checks.py::FindersCheckTests.test_no_errors_with_test_settings is TestNoErrorsWithTestSettings in checks/django_settings_test.go.
 // No Go counterpart: tests/staticfiles_tests/test_checks.py::FindersCheckTests.test_dirs_not_tuple_or_list: it sets STATICFILES_DIRS to a string, a wrong Python type that a []Source cannot hold.
 // No Go counterpart: tests/staticfiles_tests/test_checks.py::StoragesCheckTests.test_error_empty_storages: there is no STORAGES map; conf.Settings.StaticFilesStorage names one storage, has a default, and conf.Validate rejects an empty name.
 // No Go counterpart: tests/staticfiles_tests/test_checks.py::StoragesCheckTests.test_error_missing_staticfiles: there is no STORAGES map whose "staticfiles" entry could be missing; conf.Settings.StaticFilesStorage always names one.

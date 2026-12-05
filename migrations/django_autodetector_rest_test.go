@@ -410,6 +410,45 @@ func TestAddModelWithFieldRemovedFromBaseModel(t *testing.T) {
 	djangotest.AssertEqual(t, operationAt[migrations.CreateModel](t, changes, "app", 0, 1).Name, "Book")
 }
 
+// Inheriting models doesn't move *_ptr fields into AddField operations.
+//
+// Ported from Django: tests/migrations/test_autodetector.py::AutodetectorTests.test_multiple_bases
+func TestMultipleBases(t *testing.T) {
+	type A struct {
+		AID int64 `orm:"pk"`
+	}
+	type B struct {
+		BID int64 `orm:"pk"`
+	}
+	type C struct {
+		A
+		B
+	}
+	type D struct {
+		A
+		B
+	}
+	type E struct {
+		A
+		B
+	}
+	after := registryModels(t,
+		appModel{"app", &A{}},
+		appModel{"app", &B{}},
+		appModel{"app", &C{}},
+		appModel{"app", &D{}},
+		appModel{"app", &E{}},
+	)
+	changes := getChanges(t, nil, after, nil)
+	assertNumberMigrations(t, changes, "app", 1)
+	assertOperationTypes(t, changes, "app", 0, "CreateModel", "CreateModel", "CreateModel", "CreateModel", "CreateModel")
+	djangotest.AssertEqual(t, operationAt[migrations.CreateModel](t, changes, "app", 0, 0).Name, "A")
+	djangotest.AssertEqual(t, operationAt[migrations.CreateModel](t, changes, "app", 0, 1).Name, "B")
+	djangotest.AssertEqual(t, operationAt[migrations.CreateModel](t, changes, "app", 0, 2).Name, "C")
+	djangotest.AssertEqual(t, operationAt[migrations.CreateModel](t, changes, "app", 0, 3).Name, "D")
+	djangotest.AssertEqual(t, operationAt[migrations.CreateModel](t, changes, "app", 0, 4).Name, "E")
+}
+
 // No Go counterpart: tests/migrations/test_autodetector.py::AutodetectorTests.test_supports_functools_partial: upload_to is a Go function in Meta.UploadTo outside the migration state, and Go has no functools.partial.
 // No Go counterpart: tests/migrations/test_autodetector.py::AutodetectorTests.test_foreign_object_from_to_fields_list: the ORM has no ForeignObject with from_fields and to_fields.
 // No Go counterpart: tests/migrations/test_autodetector.py::AutodetectorTests.test_rename_foreign_object_fields: the ORM has no ForeignObject with from_fields and to_fields.
@@ -432,7 +471,6 @@ func TestAddModelWithFieldRemovedFromBaseModel(t *testing.T) {
 // No Go counterpart: tests/migrations/test_autodetector.py::AutodetectorTests.test_alter_model_options: the migration state records no permissions or verbose_name; Unmanaged, the one option of the Go AlterModelOptions, is covered by test_managed_to_unmanaged.
 // No Go counterpart: tests/migrations/test_autodetector.py::AutodetectorTests.test_alter_model_managers: the migration state records no managers, so there is no AlterModelManagers.
 // No Go counterpart: tests/migrations/test_autodetector.py::AutodetectorTests.test_default_related_name_option: the migration state records no default_related_name; it names reverse accessors in Go only.
-// No Go counterpart: tests/migrations/test_autodetector.py::AutodetectorTests.test_multiple_bases: the ORM supports multi-table inheritance from one parent only.
 // No Go counterpart: tests/migrations/test_autodetector.py::AutodetectorTests.test_add_custom_fk_with_hardcoded_to: a Go field state always names its target in RelTo; there is no field class that fixes to= and leaves it out of deconstruct().
 // No Go counterpart: tests/migrations/test_autodetector.py::AutodetectorTests.test_add_composite_pk: composite primary keys are out of scope.
 // No Go counterpart: tests/migrations/test_autodetector.py::AutodetectorTests.test_remove_composite_pk: composite primary keys are out of scope.

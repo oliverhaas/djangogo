@@ -20,11 +20,6 @@ import (
 // attribute that a property could replace, and a type cannot declare a
 // method with the name of one of its fields (models.E025).
 
-// No Go counterpart: tests/invalid_models_tests/test_models.py::OtherModelTests.test_onetoone_with_explicit_parent_link_parent_model
-//
-// Go: the embedded parent struct is the parent link; djangogo has no
-// parent_link tag.
-
 // Ported from Django: tests/invalid_models_tests/test_models.py::OtherModelTests.test_unique_primary_key
 //
 // Go: Code is the primary key, so ID is a plain field named id.
@@ -163,6 +158,19 @@ func TestOtherModelOneToOneWithParentModel(t *testing.T) {
 	}
 	type ParkingLot struct {
 		Place
+		OtherPlace orm.O2O[Place] `orm:"on_delete=cascade;related_name=other_parking"`
+	}
+	reg := modelRegistry(t, invalidModelsApp, &Place{}, &ParkingLot{})
+	assertMessages(t, modelMessages(reg))
+}
+
+// Ported from Django: tests/invalid_models_tests/test_models.py::OtherModelTests.test_onetoone_with_explicit_parent_link_parent_model
+func TestOtherModelOneToOneWithExplicitParentLinkParentModel(t *testing.T) {
+	type Place struct {
+		ID int64
+	}
+	type ParkingLot struct {
+		Place      `orm:"parent_link=place"`
 		OtherPlace orm.O2O[Place] `orm:"on_delete=cascade;related_name=other_parking"`
 	}
 	reg := modelRegistry(t, invalidModelsApp, &Place{}, &ParkingLot{})

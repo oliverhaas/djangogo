@@ -350,6 +350,13 @@ type InheritBaseModel struct {
 	ChildData int64
 }
 
+// ExplicitInheritBaseModel is Django's serializers.ExplicitInheritBaseModel,
+// a child of BaseModel with an explicit parent_link.
+type ExplicitInheritBaseModel struct {
+	BaseModel `orm:"parent_link=parent"`
+	ChildData int64
+}
+
 // serializerDataModels returns the data-test models registered in serializerModels.
 func serializerDataModels() []any {
 	return []any{
@@ -407,6 +414,7 @@ func serializerDataModels() []any {
 		&AutoNowDateTimeData{},
 		&ModifyingSaveData{},
 		&InheritAbstractModel{},
+		&ExplicitInheritBaseModel{},
 		&InheritBaseModel{},
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/oliverhaas/djangogo/contenttypes"
 	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/forms"
+	"github.com/oliverhaas/djangogo/mail"
 	"github.com/oliverhaas/djangogo/messages"
 	"github.com/oliverhaas/djangogo/orm"
 )
@@ -49,6 +50,7 @@ type permUsers struct {
 // sample rows in db.
 func setupPermFixture(t *testing.T, db *orm.DB, env *adminTestEnv) *permUsers {
 	t.Helper()
+	djangotest.LocmemMail(t)
 	ctx := context.Background()
 	u := &permUsers{
 		super:      createTestUser(t, db, "super", "secret", true, true),
@@ -91,19 +93,9 @@ func setupPermFixture(t *testing.T, db *orm.DB, env *adminTestEnv) *permUsers {
 }
 
 // registerPermModels registers the models used by AdminViewPermissionsTest,
-// including RowLevelChangePermissionModel with per-object permission hooks,
-// and drops the mails of ArticleAdmin.
+// including ArticleAdmin with its save_model and delete_model mail hooks and
+// RowLevelChangePermissionModel with per-object permission hooks.
 func registerPermModels(site *admin.AdminSite) {
-	registerPermModelsMail(site, new([]string))
-}
-
-// registerPermModelsMail is registerPermModels with the mails of ArticleAdmin
-// going to outbox.
-//
-// No Go counterpart: Django's EmailMessage. The save_model and delete_model
-// of ArticleAdmin send a mail, and these hooks append its subject to outbox,
-// the Go stand-in for mail.outbox.
-func registerPermModelsMail(site *admin.AdminSite, outbox *[]string) {
 	// The fieldsets of ArticleAdmin in tests/admin_views/admin.py over the
 	// fields of the Go Article.
 	admin.Register[Article](site, admin.ModelAdmin{
@@ -113,11 +105,27 @@ func registerPermModelsMail(site *admin.AdminSite, outbox *[]string) {
 			{Name: "이름", Fields: []any{"published"}},
 		},
 		SaveModel: func(r *http.Request, sc *admin.SaveContext) error {
-			*outbox = append(*outbox, "Greetings from a created object")
+			msg := &mail.Message{
+				Subject: "Greetings from a created object",
+				Body:    "I hereby inform you that some user created me",
+				From:    "from@example.com",
+				To:      []string{"to@example.com"},
+			}
+			if _, err := msg.Send(); err != nil {
+				return err
+			}
 			return sc.Save(r.Context())
 		},
 		DeleteModel: func(r *http.Request, dc *admin.DeleteContext) error {
-			*outbox = append(*outbox, "Greetings from a deleted object")
+			msg := &mail.Message{
+				Subject: "Greetings from a deleted object",
+				Body:    "I hereby inform you that some user deleted me",
+				From:    "from@example.com",
+				To:      []string{"to@example.com"},
+			}
+			if _, err := msg.Send(); err != nil {
+				return err
+			}
 			return dc.Delete(r.Context())
 		},
 	})
@@ -372,8 +380,7 @@ func TestLoginPageNoticeForNonStaffUsers(t *testing.T) {
 // Ported from Django: tests/admin_views/tests.py::AdminViewPermissionsTest.test_add_view
 func TestAddViewPermissions(t *testing.T) {
 	djangotest.EachDB(t, adminViewsModels(), func(t *testing.T, db *orm.DB) {
-		var outbox []string
-		env := newAdminTestEnv(t, db, func(site *admin.AdminSite) { registerPermModelsMail(site, &outbox) })
+		env := newAdminTestEnv(t, db, registerPermModels)
 		u := setupPermFixture(t, db, env)
 		ctx := context.Background()
 
@@ -435,8 +442,11 @@ func TestAddViewPermissions(t *testing.T) {
 		djangotest.AssertRedirects(t, post, indexURL)
 		count, _ = orm.Query[Article](db).Count(ctx)
 		djangotest.AssertEqual(t, count, int64(4))
-		djangotest.AssertEqual(t, len(outbox), 2)
-		djangotest.AssertEqual(t, outbox[0], "Greetings from a created object")
+		outbox := mail.Outbox()
+		if len(outbox) != 2 {
+			t.Fatalf("outbox has %d messages, want 2", len(outbox))
+		}
+		djangotest.AssertEqual(t, outbox[0].Subject, "Greetings from a created object")
 		env.client.Post(logoutURL, nil)
 
 		// The addition was logged correctly.
@@ -628,8 +638,7 @@ func TestChangeViewWithoutObjectChangePermission(t *testing.T) {
 // Ported from Django: tests/admin_views/tests.py::AdminViewPermissionsTest.test_delete_view
 func TestDeleteViewPermissions(t *testing.T) {
 	djangotest.EachDB(t, adminViewsModels(), func(t *testing.T, db *orm.DB) {
-		var outbox []string
-		env := newAdminTestEnv(t, db, func(site *admin.AdminSite) { registerPermModelsMail(site, &outbox) })
+		env := newAdminTestEnv(t, db, registerPermModels)
 		u := setupPermFixture(t, db, env)
 		ctx := context.Background()
 
@@ -662,8 +671,11 @@ func TestDeleteViewPermissions(t *testing.T) {
 		djangotest.AssertRedirects(t, post, indexURL)
 		count, _ = orm.Query[Article](db).Count(ctx)
 		djangotest.AssertEqual(t, count, int64(2))
-		djangotest.AssertEqual(t, len(outbox), 1)
-		djangotest.AssertEqual(t, outbox[0], "Greetings from a deleted object")
+		outbox := mail.Outbox()
+		if len(outbox) != 1 {
+			t.Fatalf("outbox has %d messages, want 1", len(outbox))
+		}
+		djangotest.AssertEqual(t, outbox[0].Subject, "Greetings from a deleted object")
 		articleCT := contentTypeOf(t, db, &Article{})
 		logged, err := orm.Query[admin.LogEntry](db).Get(ctx, "content_type", articleCT.ID, "action_flag", admin.Deletion)
 		if err != nil {
