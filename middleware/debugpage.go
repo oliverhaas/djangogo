@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/oliverhaas/djangogo/files"
 )
 
 // cleansedSubstitute is what the technical 500 page shows in the place of a
@@ -124,8 +126,8 @@ func recordBody(r *http.Request) (*http.Request, *bodyRecorder) {
 // content type; its content is never shown.
 func (rep *debugReport) formData() (values url.Values, uploads map[string][]string) {
 	r := rep.request
-	if r.PostForm != nil {
-		return r.PostForm, uploadedFiles(r.MultipartForm)
+	if values, uploads, ok := files.ParsedForm(r); ok {
+		return values, uploadedFiles(uploads)
 	}
 	if rep.body == nil {
 		return nil, nil
@@ -147,18 +149,18 @@ func (rep *debugReport) formData() (values url.Values, uploads map[string][]stri
 	return nil, nil
 }
 
-// uploadedFiles describes the files of a parsed multipart form.
-func uploadedFiles(form *multipart.Form) map[string][]string {
-	if form == nil || len(form.File) == 0 {
+// uploadedFiles describes the uploaded files of a parsed form.
+func uploadedFiles(uploads files.UploadedFiles) map[string][]string {
+	if len(uploads) == 0 {
 		return nil
 	}
-	uploads := make(map[string][]string, len(form.File))
-	for name, headers := range form.File {
-		for _, h := range headers {
-			uploads[name] = append(uploads[name], uploadedFileRepr(h.Filename, h.Header.Get("Content-Type")))
+	described := make(map[string][]string, len(uploads))
+	for name, list := range uploads {
+		for _, f := range list {
+			described[name] = append(described[name], uploadedFileRepr(f.Name, f.ContentType))
 		}
 	}
-	return uploads
+	return described
 }
 
 // parseMultipart parses a recorded multipart body into its values and the

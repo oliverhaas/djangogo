@@ -155,7 +155,7 @@ go run . startproject --template https://example.com/blog_template.tgz blog
 | `messages`        | One-time messages for the next page, in a signed cookie or the session.    |
 | `mail`            | Email messages and the SMTP, console, file, locmem and dummy backends.     |
 | `tasks`           | Background tasks, their results, and the immediate and dummy backends.     |
-| `files`           | File storages on disk or in memory, uploaded files and `STORAGES` aliases. |
+| `files`           | File storages, uploaded files, upload handlers and `STORAGES` aliases.     |
 | `middleware`      | Host validation, security headers, X-Frame-Options, gzip, error pages.     |
 | `httpcache`       | Cache-Control, Vary and ETag headers, conditional GET and its decorators.  |
 | `staticfiles`     | Static file finders, `collectstatic` with hashed names and a manifest, `findstatic` and debug serving. |
@@ -341,11 +341,10 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
   HTML does not allow on it. The widget options of `ModelChoiceField` and `ModelMultipleChoiceField` do
   not carry the model instance, and a `limit_choices_to` function runs on each
   query of the options, where Django runs it once per form.
-- **File uploads:** net/http parses multipart bodies. A request keeps up to
-  32 MiB of files in memory and writes the rest to temporary files; there is
-  no `FILE_UPLOAD_MAX_MEMORY_SIZE` and there are no upload handlers. A part
-  with `Content-Transfer-Encoding: base64` is not decoded, and the headers
-  of the parts are limited to 10 MiB together, not to 1024 bytes per part.
+- **File uploads:** a body of unknown length (chunked transfer encoding) is
+  parsed, and its files go to temporary files; Django reads no data from
+  such a body. After a parse error a later `files.ParseForm` returns the
+  error again, where Django returns empty data.
 - **Admin:** an
   inline cannot edit the auto-created through model of a many-to-many field.
   The `FormClass` of `FormfieldOverrides` does not apply to a relation, which

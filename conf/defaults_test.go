@@ -47,6 +47,7 @@ var djangoDefaults = map[string]any{
 	"FILE_UPLOAD_PERMISSIONS":           fs.FileMode(0o644),
 	"FILE_UPLOAD_DIRECTORY_PERMISSIONS": fs.FileMode(0),
 	"FILE_UPLOAD_TEMP_DIR":              "",
+	"FILE_UPLOAD_MAX_MEMORY_SIZE":       int64(2621440),
 	"DATA_UPLOAD_MAX_MEMORY_SIZE":       int64(2621440),
 	"DATA_UPLOAD_MAX_NUMBER_FIELDS":     1000,
 	"DATA_UPLOAD_MAX_NUMBER_FILES":      100,

@@ -52,6 +52,7 @@ func Defaults() Settings {
 		StaticURL:                 "/static/",
 		StaticFilesStorage:        StaticFilesStorageStatic,
 		FileUploadPermissions:     0o644,
+		FileUploadMaxMemorySize:   2621440,
 		DataUploadMaxMemorySize:   2621440,
 		DataUploadMaxNumberFields: 1000,
 		DataUploadMaxNumberFiles:  100,

@@ -161,6 +161,11 @@ type Settings struct {
 	// FileUploadTempDir is the directory of the temporary files of uploads
 	// (FILE_UPLOAD_TEMP_DIR). Empty means the directory of os.TempDir.
 	FileUploadTempDir string `env:"FILE_UPLOAD_TEMP_DIR"`
+	// FileUploadMaxMemorySize is the longest request body, in bytes, whose
+	// uploaded files stay in memory; the files of a longer body go to
+	// temporary files (FILE_UPLOAD_MAX_MEMORY_SIZE, default 2621440). Zero,
+	// set on the result of Defaults, keeps no file in memory.
+	FileUploadMaxMemorySize int64 `env:"FILE_UPLOAD_MAX_MEMORY_SIZE"`
 	// DataUploadMaxMemorySize is the most bytes of form data, without the
 	// uploaded files, that files.ParseForm and files.ReadBody accept
 	// (DATA_UPLOAD_MAX_MEMORY_SIZE, default 2621440). Zero, set on the

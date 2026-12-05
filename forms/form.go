@@ -222,7 +222,7 @@ func (f *Form) Bind(data url.Values) *Form {
 
 // BindFiles is Bind with the uploaded files of the submission, the files
 // argument of a Django form, which the file fields read. A view gets them
-// from files.NewUploadedFiles(r.MultipartForm).
+// from files.ParseForm.
 func (f *Form) BindFiles(data url.Values, uploaded files.UploadedFiles) *Form {
 	c := f.clone()
 	if data == nil {

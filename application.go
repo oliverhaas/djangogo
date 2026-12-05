@@ -719,7 +719,9 @@ func (a *Application) compose() {
 	if atomic := a.atomicViews(); atomic != nil {
 		root = atomic(root)
 	}
-	h := a.requestSignals(middleware.Chain(mws...)(root))
+	// The uploaded files are closed once the response is written, before the
+	// request_finished signal, as Django closes them with the response.
+	h := a.requestSignals(files.CloseUploads(middleware.Chain(mws...)(root)))
 	if !a.Settings.Debug && len(a.Settings.Admins) > 0 {
 		h = middleware.LogHandler(&middleware.AdminEmailHandler{InternalIPs: a.Settings.InternalIPs})(h)
 	}

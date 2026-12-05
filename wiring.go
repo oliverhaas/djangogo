@@ -155,6 +155,7 @@ func (a *Application) configureFiles() {
 	cfg.FileUploadPermissions = s.FileUploadPermissions
 	cfg.FileUploadDirectoryPermissions = s.FileUploadDirectoryPermissions
 	cfg.FileUploadTempDir = s.FileUploadTempDir
+	cfg.FileUploadMaxMemorySize = s.FileUploadMaxMemorySize
 	cfg.DataUploadMaxMemorySize = s.DataUploadMaxMemorySize
 	cfg.DataUploadMaxNumberFields = s.DataUploadMaxNumberFields
 	cfg.DataUploadMaxNumberFiles = s.DataUploadMaxNumberFiles

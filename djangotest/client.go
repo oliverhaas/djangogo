@@ -17,6 +17,7 @@ import (
 
 	"github.com/oliverhaas/djangogo/auth"
 	"github.com/oliverhaas/djangogo/csrf"
+	"github.com/oliverhaas/djangogo/files"
 	"github.com/oliverhaas/djangogo/orm"
 	"github.com/oliverhaas/djangogo/sessions"
 	"github.com/oliverhaas/djangogo/templates"
@@ -325,6 +326,10 @@ func (c *Client) send(method, path string, body []byte, contentType string, rc *
 	if !c.enforceCSRF {
 		ctx = csrf.WithoutEnforcement(ctx)
 	}
+	// The files that the handler parses are closed after the request, as
+	// the Application closes them.
+	ctx, closeUploads := files.TrackUploads(ctx)
+	defer closeUploads()
 
 	// The match is recorded by a view hook, so it is the one of the Router
 	// that served the view, whichever URL configuration that is. Django
@@ -348,8 +353,8 @@ func (c *Client) send(method, path string, body []byte, contentType string, rc *
 		rec = httptest.NewRecorder()
 		http.Error(rec, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 	}
-	// The server of net/http removes the temporary files of a parsed multipart
-	// form after the request; do the same.
+	// The server of net/http removes the temporary files of a multipart form
+	// that net/http parsed after the request; do the same.
 	if req.MultipartForm != nil {
 		_ = req.MultipartForm.RemoveAll()
 	}

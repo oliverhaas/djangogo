@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha1" //nolint:gosec // Django's tests hash with SHA-1
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -11,10 +12,12 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -65,7 +68,188 @@ func newUploadClient(t *testing.T, db *orm.DB) *djangotest.Client {
 	mux.HandleFunc("/echo_content/", fileUploadEchoContent)
 	mux.HandleFunc("/getlist_count/", fileUploadGetlistCount)
 	mux.HandleFunc("/filename_case/", func(w http.ResponseWriter, r *http.Request) { fileUploadFilenameCaseView(w, r, db) })
+	mux.HandleFunc("/quota/", fileUploadQuota)
+	mux.HandleFunc("/quota/broken/", fileUploadQuotaBroken)
+	mux.HandleFunc("/upload_errors/", fileUploadErrors)
+	mux.HandleFunc("/temp_file/stop_upload/", tempFileView(func() tempFileHandler { return &stopUploadTemporaryFileHandler{} }))
+	mux.HandleFunc("/temp_file/upload_interrupted/", tempFileView(func() tempFileHandler { return &files.TemporaryFileUploadHandler{} }))
+	mux.HandleFunc("/fd_closing/{access}/", fileUploadFdClosing)
+	mux.HandleFunc("/upload_traversal/", fileUploadTraversalView)
 	return djangotest.NewClient(t, mux)
+}
+
+// quotaUploadHandler is QuotaUploadHandler of Django's file upload tests:
+// it ends the upload, with a reset connection, when 5 MiB came.
+type quotaUploadHandler struct {
+	files.FileUploadHandler
+	totalUpload int64
+}
+
+func (h *quotaUploadHandler) ReceiveDataChunk(data []byte, _ int64) ([]byte, error) {
+	h.totalUpload += int64(len(data))
+	if h.totalUpload >= 5<<20 {
+		return nil, &files.StopUpload{ConnectionReset: true}
+	}
+	return data, nil
+}
+
+func (*quotaUploadHandler) FileComplete(int64) (*files.UploadedFile, error) { return nil, nil }
+
+// stopUploadTemporaryFileHandler is StopUploadTemporaryFileHandler of
+// Django's file upload tests: it stops the upload at the first chunk.
+type stopUploadTemporaryFileHandler struct {
+	files.TemporaryFileUploadHandler
+}
+
+func (*stopUploadTemporaryFileHandler) ReceiveDataChunk([]byte, int64) ([]byte, error) {
+	return nil, &files.StopUpload{}
+}
+
+// errCustomUpload is CustomUploadError of Django's file upload tests.
+var errCustomUpload = errors.New("Oops!") //nolint:revive,staticcheck // Django's message
+
+// erroringUploadHandler is ErroringUploadHandler of Django's file upload
+// tests: it fails at the first chunk.
+type erroringUploadHandler struct {
+	files.FileUploadHandler
+}
+
+func (*erroringUploadHandler) ReceiveDataChunk([]byte, int64) ([]byte, error) {
+	return nil, errCustomUpload
+}
+
+func (*erroringUploadHandler) FileComplete(int64) (*files.UploadedFile, error) { return nil, nil }
+
+// traversalUploadHandler is TraversalUploadHandler of Django's file upload
+// tests: it writes each file to the folder under the name that the parse
+// gives it, which is safe only when the name holds no directory.
+//
+// Go: the handler holds the content in memory, where Django's writes it to
+// a temporary file in the folder first.
+type traversalUploadHandler struct {
+	files.FileUploadHandler
+	uploadDir string
+	content   bytes.Buffer
+}
+
+func (h *traversalUploadHandler) NewFile(info files.FileInfo) error {
+	h.content.Reset()
+	return h.FileUploadHandler.NewFile(info)
+}
+
+func (h *traversalUploadHandler) ReceiveDataChunk(data []byte, _ int64) ([]byte, error) {
+	h.content.Write(data)
+	return nil, nil
+}
+
+func (h *traversalUploadHandler) FileComplete(int64) (*files.UploadedFile, error) {
+	if err := os.WriteFile(filepath.Join(h.uploadDir, h.FileName), h.content.Bytes(), 0o600); err != nil {
+		return nil, err
+	}
+	return files.NewSimpleUploadedFile(h.FileName, h.content.Bytes(), h.ContentType), nil
+}
+
+// insertUploadHandler returns r with handler before its upload handlers,
+// as Django's views call request.upload_handlers.insert(0, handler).
+func insertUploadHandler(r *http.Request, handler files.UploadHandler) (*http.Request, error) {
+	return files.WithUploadHandlers(r, append([]files.UploadHandler{handler}, files.UploadHandlers(r)...)...)
+}
+
+// fileUploadQuota is Django's file_upload_quota: it adds a handler and
+// echoes the names of the files.
+func fileUploadQuota(w http.ResponseWriter, r *http.Request) {
+	r, err := insertUploadHandler(r, &quotaUploadHandler{})
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	fileUploadEcho(w, r)
+}
+
+// fileUploadQuotaBroken is Django's file_upload_quota_broken: a handler
+// cannot be added after the parse.
+//
+// Go: the view answers the error with a status of 500, where Django's view
+// raises it.
+func fileUploadQuotaBroken(w http.ResponseWriter, r *http.Request) {
+	echo := httptest.NewRecorder()
+	fileUploadEcho(echo, r)
+	if _, err := insertUploadHandler(r, &quotaUploadHandler{}); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	_, _ = w.Write(echo.Body.Bytes())
+}
+
+// fileUploadErrors is Django's file_upload_errors with the
+// POSTAccessingHandler of test_file_error_blocking: after the error of the
+// parse it reads the form again, as that handler reads request.POST while
+// it handles the exception.
+func fileUploadErrors(w http.ResponseWriter, r *http.Request) {
+	r, err := insertUploadHandler(r, &erroringUploadHandler{})
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if _, _, err := files.ParseForm(r); err != nil {
+		_, _, again := files.ParseForm(r)
+		http.Error(w, fmt.Sprintf("%v; again: %v", err, again), http.StatusInternalServerError)
+		return
+	}
+	fileUploadEcho(w, r)
+}
+
+// tempFileHandler is an upload handler that keeps its temporary file.
+type tempFileHandler interface {
+	files.UploadHandler
+	File() *files.UploadedFile
+}
+
+// tempFileView is Django's file_stop_upload_temporary_file and
+// file_upload_interrupted_temporary_file: a new handler takes the place of
+// the TemporaryFileUploadHandler, before the MemoryFileUploadHandler, and
+// the view answers with the path of the temporary file of the handler.
+func tempFileView(newHandler func() tempFileHandler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		handler := newHandler()
+		handlers := append([]files.UploadHandler{handler}, files.UploadHandlers(r)...)
+		r, err := files.WithUploadHandlers(r, slices.Delete(handlers, 2, 3)...)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if _, _, ok := parseUpload(w, r); !ok {
+			return
+		}
+		if handler.File() == nil {
+			http.Error(w, "no file", http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, map[string]string{"temp_path": handler.File().TemporaryFilePath()})
+	}
+}
+
+// fileUploadFdClosing is Django's file_upload_fd_closing: it parses the
+// body only when access is "t".
+func fileUploadFdClosing(w http.ResponseWriter, r *http.Request) {
+	if r.PathValue("access") == "t" {
+		parseUpload(w, r)
+	}
+}
+
+// fileUploadTraversalView is Django's file_upload_traversal_view: it adds
+// a TraversalUploadHandler and answers with the name of its file.
+func fileUploadTraversalView(w http.ResponseWriter, r *http.Request) {
+	handler := &traversalUploadHandler{uploadDir: filepath.Join(fuStorage.Location, uploadFolder)}
+	r, err := insertUploadHandler(r, handler)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if _, _, ok := parseUpload(w, r); !ok {
+		return
+	}
+	writeJSON(w, map[string]string{"file_name": handler.FileName})
 }
 
 // parseUpload returns the form values and files of r, or answers 400 when
@@ -349,12 +533,60 @@ func TestLargeUpload(t *testing.T) {
 	})
 }
 
-// No Go counterpart: tests/file_uploads/tests.py::FileUploadTests.test_base64_upload,
-// tests/file_uploads/tests.py::FileUploadTests.test_big_base64_upload,
-// tests/file_uploads/tests.py::FileUploadTests.test_big_base64_newlines_upload,
-// tests/file_uploads/tests.py::FileUploadTests.test_base64_invalid_upload:
-// RFC 7578 forbids Content-Transfer-Encoding in multipart/form-data, and the
-// multipart reader of Go does not decode it.
+// base64Payload is the body of _test_base64_upload of Django's file upload
+// tests: a file with the content encoded.
+func base64Payload(encoded string) string {
+	return strings.Join([]string{
+		"--" + djangotest.Boundary,
+		`Content-Disposition: form-data; name="file"; filename="test.txt"`,
+		"Content-Type: application/octet-stream",
+		"Content-Transfer-Encoding: base64",
+		"",
+	}, "\r\n") + "\r\n" + encoded + "\r\n--" + djangotest.Boundary + "--\r\n"
+}
+
+// encodebytes is Python's base64.encodebytes: base64 in lines of 76
+// characters, each ending with a newline.
+func encodebytes(b []byte) string {
+	s := base64.StdEncoding.EncodeToString(b)
+	var out strings.Builder
+	for len(s) > 76 {
+		out.WriteString(s[:76] + "\n")
+		s = s[76:]
+	}
+	out.WriteString(s + "\n")
+	return out.String()
+}
+
+// Ported from Django: tests/file_uploads/tests.py::FileUploadTests.test_base64_upload
+// Ported from Django: tests/file_uploads/tests.py::FileUploadTests.test_big_base64_upload
+// Ported from Django: tests/file_uploads/tests.py::FileUploadTests.test_big_base64_newlines_upload
+func TestUploadBase64(t *testing.T) {
+	cases := []struct {
+		name, content string
+		encode        func([]byte) string
+	}{
+		{"base64_upload", "This data will be transmitted base64-encoded.", base64.StdEncoding.EncodeToString},
+		{"big_base64_upload", strings.Repeat("Big data", 68000), base64.StdEncoding.EncodeToString}, // > 512Kb
+		{"big_base64_newlines_upload", strings.Repeat("Big data", 68000), encodebytes},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			resp := postMultipart(newUploadClient(t, nil), "/echo_content/", base64Payload(tc.encode([]byte(tc.content))))
+			if got := jsonOf[map[string]string](t, resp)["file"]; got != tc.content {
+				t.Errorf("file has %d bytes, want the %d bytes of the content", len(got), len(tc.content))
+			}
+		})
+	}
+}
+
+// Ported from Django: tests/file_uploads/tests.py::FileUploadTests.test_base64_invalid_upload
+func TestUploadBase64Invalid(t *testing.T) {
+	resp := postMultipart(newUploadClient(t, nil), "/echo_content/", base64Payload("!"))
+	if got, ok := jsonOf[map[string]string](t, resp)["file"]; !ok || got != "" {
+		t.Errorf("file = %q (%v), want an empty file", got, ok)
+	}
+}
 
 // Ported from Django: tests/file_uploads/tests.py::FileUploadTests.test_unicode_file_name
 func TestUploadUnicodeFileName(t *testing.T) {
@@ -488,19 +720,77 @@ func TestUploadEmptyMultipartHandledGracefully(t *testing.T) {
 	}
 }
 
-// No Go counterpart: tests/file_uploads/tests.py::FileUploadTests.test_custom_upload_handler,
-// tests/file_uploads/tests.py::FileUploadTests.test_broken_custom_upload_handler,
-// tests/file_uploads/tests.py::FileUploadTests.test_stop_upload_temporary_file_handler,
-// tests/file_uploads/tests.py::FileUploadTests.test_upload_interrupted_temporary_file_handler:
-// Go has no upload handlers: net/http parses the multipart body.
+// Ported from Django: tests/file_uploads/tests.py::FileUploadTests.test_custom_upload_handler
+func TestUploadCustomUploadHandler(t *testing.T) {
+	c := newUploadClient(t, nil)
+	// A small file (under the 5M quota)
+	smallfile := tempUpload(t, "smallfile", bytes.Repeat([]byte("a"), 1<<21), "")
+	// A big file (over the quota)
+	bigfile := tempUpload(t, "bigfile", bytes.Repeat([]byte("a"), 10<<20), "")
+	// Small file posting works.
+	resp := c.Post("/quota/", djangotest.Multipart{Files: files.UploadedFiles{"f": {smallfile}}})
+	if _, ok := jsonOf[map[string]string](t, resp)["f"]; !ok {
+		t.Errorf("the small file did not come through: %s", resp.Body)
+	}
+	// Large files don't go through.
+	resp = c.Post("/quota/", djangotest.Multipart{Files: files.UploadedFiles{"f": {bigfile}}})
+	if _, ok := jsonOf[map[string]string](t, resp)["f"]; ok {
+		t.Errorf("the big file came through: %s", resp.Body)
+	}
+}
+
+// Go: the view answers the error with a status of 500, where Django's test
+// client raises the AttributeError of the view.
+//
+// Ported from Django: tests/file_uploads/tests.py::FileUploadTests.test_broken_custom_upload_handler
+func TestUploadBrokenCustomUploadHandler(t *testing.T) {
+	file := tempUpload(t, "file", bytes.Repeat([]byte("a"), 1<<21), "")
+	resp := newUploadClient(t, nil).Post("/quota/broken/", djangotest.Multipart{Files: files.UploadedFiles{"f": {file}}})
+	msg := "You cannot alter upload handlers after the upload has been processed."
+	if resp.StatusCode != http.StatusInternalServerError || strings.TrimSpace(resp.Content()) != msg {
+		t.Errorf("status = %d: %s, want 500: %s", resp.StatusCode, resp.Body, msg)
+	}
+}
+
+// Ported from Django: tests/file_uploads/tests.py::FileUploadTests.test_stop_upload_temporary_file_handler
+func TestUploadStopUploadTemporaryFileHandler(t *testing.T) {
+	tempFile := tempUpload(t, "temp_file", []byte("a"), "")
+	resp := newUploadClient(t, nil).Post("/temp_file/stop_upload/", djangotest.Multipart{Files: files.UploadedFiles{"file": {tempFile}}})
+	tempPath := jsonOf[map[string]string](t, resp)["temp_path"]
+	if _, err := os.Stat(tempPath); tempPath == "" || !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("temporary file %q: %v, want it removed", tempPath, err)
+	}
+}
+
+// Go: the body leaves out the closing boundary, where Django's test stops
+// its Parser after the file part.
+//
+// Ported from Django: tests/file_uploads/tests.py::FileUploadTests.test_upload_interrupted_temporary_file_handler
+func TestUploadInterruptedTemporaryFileHandler(t *testing.T) {
+	// Simulate an interrupted upload by omitting the closing boundary.
+	payload := strings.Join([]string{
+		"--" + djangotest.Boundary,
+		`Content-Disposition: form-data; name="file"; filename="temp_file"`,
+		"Content-Type: application/octet-stream",
+		"",
+		"a",
+	}, "\r\n")
+	resp := postMultipart(newUploadClient(t, nil), "/temp_file/upload_interrupted/", payload)
+	tempPath := jsonOf[map[string]string](t, resp)["temp_path"]
+	if _, err := os.Stat(tempPath); tempPath == "" || !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("temporary file %q: %v, want it removed", tempPath, err)
+	}
+}
 
 // Ported from Django: tests/file_uploads/tests.py::FileUploadTests.test_filename_traversal_upload
-// Go: Go has no upload handlers, so the echo view stands in for Django's
-// TraversalUploadHandler and shows the name that the parse gives the file.
-// The name keeps no directory, so a storage saves the file in its own folder.
 func TestUploadFilenameTraversal(t *testing.T) {
 	for _, fileName := range []string{"..&#x2F;test.txt", "..&sol;test.txt"} {
 		t.Run(fileName, func(t *testing.T) {
+			c := newUploadClient(t, nil)
+			uploadTo := filepath.Join(fuStorage.Location, uploadFolder)
+			if err := os.MkdirAll(uploadTo, 0o750); err != nil {
+				t.Fatal(err)
+			}
 			payload := strings.Join([]string{
 				"--" + djangotest.Boundary,
 				`Content-Disposition: form-data; name="my_file"; filename="` + fileName + `";`,
@@ -509,11 +799,17 @@ func TestUploadFilenameTraversal(t *testing.T) {
 				"file contents.\r\n",
 				"\r\n--" + djangotest.Boundary + "--\r\n",
 			}, "\r\n")
-			resp := postMultipart(newUploadClient(t, nil), "/echo/", payload)
+			resp := postMultipart(c, "/upload_traversal/", payload)
 			if resp.StatusCode != http.StatusOK {
 				t.Fatalf("status = %d: %s", resp.StatusCode, resp.Body)
 			}
-			djangotest.AssertEqual(t, jsonOf[map[string]string](t, resp)["my_file"], "test.txt")
+			djangotest.AssertEqual(t, jsonOf[map[string]string](t, resp)["file_name"], "test.txt")
+			if _, err := os.Stat(filepath.Join(fuStorage.Location, "test.txt")); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("test.txt is in MEDIA_ROOT: %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(uploadTo, "test.txt")); err != nil {
+				t.Errorf("test.txt is not in UPLOAD_TO: %v", err)
+			}
 		})
 	}
 }
@@ -538,10 +834,22 @@ func TestUploadLargeHeaderFields(t *testing.T) {
 	}
 }
 
-// No Go counterpart: tests/file_uploads/tests.py::FileUploadTests.test_upload_header_fields_too_large.
-// The multipart reader of Go limits the headers of all parts to 10 MiB
-// together, not those of one part to Django's MAX_TOTAL_HEADER_SIZE of
-// 1024 bytes.
+// Ported from Django: tests/file_uploads/tests.py::FileUploadTests.test_upload_header_fields_too_large
+func TestUploadHeaderFieldsTooLarge(t *testing.T) {
+	payload := strings.Join([]string{
+		"--" + djangotest.Boundary,
+		`Content-Disposition: form-data; name="my_file"; filename="test.txt"`,
+		"Content-Type: text/plain",
+		"X-Long-Header: " + strings.Repeat("-", 1024+1),
+		"",
+		"file contents",
+		"--" + djangotest.Boundary + "--\r\n",
+	}, "\r\n")
+	resp := postMultipart(newUploadClient(t, nil), "/echo_content/", payload)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("status = %d: %s, want 400", resp.StatusCode, resp.Body)
+	}
+}
 
 // Ported from Django: tests/file_uploads/tests.py::FileUploadTests.test_fileupload_getlist
 func TestUploadGetlist(t *testing.T) {
@@ -567,14 +875,69 @@ func TestUploadGetlist(t *testing.T) {
 	}
 }
 
-// No Go counterpart: tests/file_uploads/tests.py::FileUploadTests.test_fileuploads_closed_at_request_end,
-// tests/file_uploads/tests.py::FileUploadTests.test_no_parsing_triggered_by_fd_closing:
-// an UploadedFile holds no open file between reads; the client removes the
-// temporary files of a parsed form after the request, as the server of
-// net/http does.
+// fdClosingFiles are the files that Django's fd closing tests post.
+func fdClosingFiles(t *testing.T) djangotest.Multipart {
+	t.Helper()
+	return djangotest.Multipart{Files: files.UploadedFiles{
+		"file":  {tempUpload(t, "f1", nil, "")},
+		"file2": {tempUpload(t, "f2a", nil, ""), tempUpload(t, "f2b", nil, "")},
+	}}
+}
 
-// No Go counterpart: tests/file_uploads/tests.py::FileUploadTests.test_file_error_blocking.
-// Go has no upload handlers that raise during the parse.
+// Go: a file in memory holds nothing to close, so a
+// FILE_UPLOAD_MAX_MEMORY_SIZE of 0 puts the files in temporary files, and
+// the test checks that these are removed after the request.
+//
+// Ported from Django: tests/file_uploads/tests.py::FileUploadTests.test_fileuploads_closed_at_request_end
+func TestUploadFileuploadsClosedAtRequestEnd(t *testing.T) {
+	cfg := files.CurrentConfig()
+	cfg.FileUploadMaxMemorySize = 0
+	t.Cleanup(files.Configure(cfg))
+	resp := newUploadClient(t, nil).Post("/fd_closing/t/", fdClosingFiles(t))
+	// The files were parsed.
+	_, uploads, ok := files.ParsedForm(resp.Request)
+	if !ok {
+		t.Fatal("the body was not parsed")
+	}
+	if len(uploads["file"]) != 1 || len(uploads["file2"]) != 2 {
+		t.Fatalf("files = %v", uploads)
+	}
+	for _, f := range append(uploads["file"], uploads["file2"]...) {
+		path := f.TemporaryFilePath()
+		if _, err := os.Stat(path); path == "" || !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s: temporary file %q: %v, want it removed", f.Name, path, err)
+		}
+	}
+}
+
+// Ported from Django: tests/file_uploads/tests.py::FileUploadTests.test_no_parsing_triggered_by_fd_closing
+func TestUploadNoParsingTriggeredByFdClosing(t *testing.T) {
+	resp := newUploadClient(t, nil).Post("/fd_closing/f/", fdClosingFiles(t))
+	// The fd closing logic doesn't trigger parsing of the stream.
+	if _, _, ok := files.ParsedForm(resp.Request); ok {
+		t.Error("the body was parsed")
+	}
+}
+
+// The server does not block when there are upload errors (bug #8622): a
+// view that reads the form again after the error of the parse gets the
+// error again.
+//
+// Ported from Django: tests/file_uploads/tests.py::FileUploadTests.test_file_error_blocking
+func TestUploadFileErrorBlocking(t *testing.T) {
+	content, err := os.ReadFile("django_file_uploads_client_test.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp := newUploadClient(t, nil).Post("/upload_errors/", djangotest.Multipart{
+		Values: url.Values{"name": {"Ringo"}},
+		Files:  files.UploadedFiles{"file_field": {tempUpload(t, "django_file_uploads_client_test.go", content, "")}},
+	})
+	want := errCustomUpload.Error() + "; again: " + errCustomUpload.Error()
+	if resp.StatusCode != http.StatusInternalServerError || strings.TrimSpace(resp.Content()) != want {
+		t.Errorf("status = %d: %s, want 500: %s", resp.StatusCode, resp.Body, want)
+	}
+}
 
 // Ported from Django: tests/file_uploads/tests.py::FileUploadTests.test_filename_case_preservation
 func TestUploadFilenameCasePreservation(t *testing.T) {
@@ -651,8 +1014,42 @@ func TestUploadNotADirectory(t *testing.T) {
 	}
 }
 
-// No Go counterpart: tests/file_uploads/tests.py::MultiParserTests.test_empty_upload_handlers,
-// tests/file_uploads/tests.py::MultiParserTests.test_invalid_content_type,
-// tests/file_uploads/tests.py::MultiParserTests.test_negative_content_length,
+// Go: there is no MultiPartParser to build, so the test parses a body with
+// no upload handlers: the values come through, and the files are left out.
+//
+// Ported from Django: tests/file_uploads/tests.py::MultiParserTests.test_empty_upload_handlers
+func TestMultiParserEmptyUploadHandlers(t *testing.T) {
+	r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(strings.Join([]string{
+		"--_foo",
+		`Content-Disposition: form-data; name="name"`,
+		"",
+		"value",
+		"--_foo",
+		`Content-Disposition: form-data; name="file"; filename="test.txt"`,
+		"",
+		"file contents",
+		"--_foo--",
+	}, "\r\n")))
+	r.Header.Set("Content-Type", "multipart/form-data; boundary=_foo")
+	r, err := files.WithUploadHandlers(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	values, uploads, err := files.ParseForm(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if values.Get("name") != "value" || len(uploads) != 0 {
+		t.Errorf("values = %v, files = %v, want name=value and no files", values, uploads)
+	}
+}
+
+// No Go counterpart: tests/file_uploads/tests.py::MultiParserTests.test_invalid_content_type:
+// there is no MultiPartParser to build, and ParseForm parses only a body of
+// multipart/form-data as a multipart body.
+
+// No Go counterpart: tests/file_uploads/tests.py::MultiParserTests.test_negative_content_length,
 // tests/file_uploads/tests.py::MultiParserTests.test_bad_type_content_length:
-// net/http parses the multipart body, and Go has no MultiPartParser.
+// the server of net/http answers 400 to a request with such a
+// Content-Length, and a request.ContentLength of -1 means a body of unknown
+// length.

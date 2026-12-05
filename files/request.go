@@ -11,10 +11,6 @@ import (
 	"strings"
 )
 
-// maxFormMemory is the part of a multipart body that ParseForm keeps in
-// memory, the default of net/http that FormValue and PostFormValue use too.
-const maxFormMemory = 32 << 20
-
 // The errors of a request over the limits of Config, which the views package
 // answers with 400, as Django answers its SuspiciousOperation.
 var (
@@ -42,9 +38,9 @@ var (
 	// ParseForm wrap the error of the read in it.
 	ErrUnreadablePost = errors.New("unreadable request body")
 	// ErrMultiPartParser is Django's MultiPartParserError: a multipart body
-	// cannot be parsed, as when its Content-Type has no boundary. ParseForm
-	// wraps the error of net/http in it, and the views package answers it
-	// with 400.
+	// cannot be parsed, as when its Content-Type has no boundary. The errors
+	// of ParseForm with Django's messages match it, and the views package
+	// answers them with 400.
 	ErrMultiPartParser = errors.New("unable to parse the multipart body")
 )
 
@@ -75,15 +71,27 @@ func (u unreadable) Read(p []byte) (int, error) {
 
 // ParseForm parses the form data in the body of r and returns the values and
 // the uploaded files, Django's request.POST and request.FILES. A url-encoded
-// body gives values only. A multipart body is parsed with
-// r.ParseMultipartForm, which keeps up to 32 MiB of files in memory and
-// writes the rest to temporary files; such a file is an UploadedFile with a
-// TemporaryFilePath, which a FileSystemStorage moves into place. An empty or
-// truncated multipart body gives no values and no files, as Django's
-// MultiPartParser handles it gracefully; another multipart body that cannot
-// be parsed gives an error that wraps ErrMultiPartParser. Files whose names are empty once cleaned are left out, as
-// NewUploadedFiles leaves them out. Other bodies, such as JSON, give no
-// values and stay readable with ReadBody.
+// body gives values only. Other bodies, such as JSON, give no values and stay
+// readable with ReadBody.
+//
+// A multipart body is parsed as Django's MultiPartParser parses it: the
+// values are read into memory, and each file is streamed to the upload
+// handlers of the request (UploadHandlers). With the default handlers a
+// request of at most FileUploadMaxMemorySize bytes keeps its files in
+// memory, and a larger one writes them to temporary files, which a
+// FileSystemStorage moves into place (TemporaryFilePath). A part whose
+// Content-Transfer-Encoding is base64 is decoded. A file whose name is empty
+// once cleaned is left out. An empty multipart body gives no values and no
+// files, and a body that ends within a part gives the values and files
+// before the part, as Django handles such bodies gracefully. A Content-Type
+// without a valid boundary, or a part with more than 1024 bytes of headers,
+// gives an error that wraps ErrMultiPartParser.
+//
+// The result is kept on r: r.PostForm holds the values, a later ParseForm
+// returns the same values, files or error, and ParsedForm returns them
+// without parsing. Once the body is parsed, WithUploadHandlers fails. The
+// files are closed at the end of the request by CloseUploads, which the
+// Application uses; a server without it closes them itself.
 //
 // A url-encoded body is read with ReadBody, so ReadBody still returns it
 // afterwards, as Django keeps request.body. Its Content-Type must not name a
@@ -100,14 +108,29 @@ func (u unreadable) Read(p []byte) (int, error) {
 // each field name and value plus 2, without the files.
 //
 // Go: the body of a POST, PUT or PATCH request is parsed, as net/http parses
-// it; Django parses the body of a POST request only. net/http parses a
-// multipart body within its own limit of 1000 parts, and the limits are
-// checked on the result. A body that net/http parsed before, as with
+// it; Django parses the body of a POST request only. A multipart body without
+// a Content-Length is parsed too, where Django gives no values; it keeps no
+// file in memory. After an error a later ParseForm gives the error again,
+// where Django gives empty data. A body that net/http parsed before, as with
 // r.PostFormValue, is not parsed again but is held to the limits too.
 func ParseForm(r *http.Request) (url.Values, UploadedFiles, error) {
+	if p, ok := r.Body.(*parsedBody); ok {
+		if p.err != nil {
+			return nil, nil, p.err
+		}
+		return p.values, p.files, nil
+	}
 	cfg := CurrentConfig()
-	mediaType, params, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	contentType := r.Header.Get("Content-Type")
+	mediaType, params, _ := mime.ParseMediaType(contentType)
 	hasBody := formMethod(r.Method)
+	if hasBody && mediaType == "multipart/form-data" && r.MultipartForm == nil {
+		values, uploads, err := parseMultipartForm(r, contentType, params)
+		if err != nil {
+			return nil, nil, err
+		}
+		return values, uploads, nil
+	}
 	urlEncoded := hasBody && mediaType == "application/x-www-form-urlencoded"
 	if urlEncoded {
 		if charset, ok := params["charset"]; ok && !strings.EqualFold(charset, "utf-8") {
@@ -124,46 +147,18 @@ func ParseForm(r *http.Request) (url.Values, UploadedFiles, error) {
 		// Parse from the start of the body, however much of it a handler
 		// read.
 		r.Body = newCachedBody(cached.data)
-	} else if r.Body != nil {
-		r.Body = unreadable{r.Body}
 	}
-	// ParseMultipartForm reports http.ErrNotMultipart in place of the error
-	// of a url-encoded body.
 	err := r.ParseForm()
-	if err == nil && hasBody {
-		err = r.ParseMultipartForm(maxFormMemory)
-	}
-	if hasBody && mediaType == "multipart/form-data" {
-		err = multipartError(err)
-	}
 	if cached != nil {
 		r.Body = newCachedBody(cached.data)
-	} else if u, ok := r.Body.(unreadable); ok {
-		r.Body = u.ReadCloser
 	}
-	switch {
-	case err == nil, errors.Is(err, http.ErrNotMultipart),
-		errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
-	default:
+	if err != nil {
 		return nil, nil, err
 	}
 	if err := checkFormLimits(cfg, r, urlEncoded); err != nil {
 		return nil, nil, err
 	}
 	return r.PostForm, NewUploadedFiles(r.MultipartForm), nil
-}
-
-// multipartError wraps an error of parsing a multipart body in
-// ErrMultiPartParser. It keeps the errors that are not about the content of
-// the body: http.ErrNotMultipart, the end of a truncated body, which ParseForm
-// accepts, and a failed read (ErrUnreadablePost).
-func multipartError(err error) error {
-	switch {
-	case err == nil, errors.Is(err, http.ErrNotMultipart), errors.Is(err, io.EOF),
-		errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, ErrUnreadablePost):
-		return err
-	}
-	return fmt.Errorf("%w: %w", ErrMultiPartParser, err)
 }
 
 // formMethod reports whether net/http parses a form body of a request with
@@ -222,6 +217,12 @@ func checkFormLimits(cfg Config, r *http.Request, urlEncoded bool) error {
 func ReadBody(r *http.Request) ([]byte, error) {
 	if cached, ok := r.Body.(*cachedBody); ok {
 		return cached.data, nil
+	}
+	if p, ok := r.Body.(*parsedBody); ok {
+		if cached, ok := p.ReadCloser.(*cachedBody); ok {
+			return cached.data, nil
+		}
+		return nil, ErrRawPostData
 	}
 	if r.MultipartForm != nil || r.PostForm != nil && formMethod(r.Method) && isURLEncoded(r) {
 		return nil, ErrRawPostData

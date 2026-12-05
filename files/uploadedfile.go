@@ -200,14 +200,7 @@ func NewUploadedFile(h *multipart.FileHeader) *UploadedFile {
 		}
 		_ = file.Close()
 	}
-	if header := h.Header.Get("Content-Type"); header != "" {
-		mediaType, params, err := mime.ParseMediaType(header)
-		if err == nil {
-			f.ContentType, f.Charset, f.ContentTypeExtra = mediaType, params["charset"], params
-		} else {
-			f.ContentType = strings.TrimSpace(strings.Split(header, ";")[0])
-		}
-	}
+	f.ContentType, f.Charset, f.ContentTypeExtra = parseContentType(h.Header.Get("Content-Type"))
 	return f
 }
 

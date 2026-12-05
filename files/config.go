@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/http"
 	"sync/atomic"
 	"time"
 )
@@ -33,9 +34,18 @@ type Config struct {
 	// means 0o777 less the umask.
 	FileUploadDirectoryPermissions fs.FileMode
 	// FileUploadTempDir is the directory of the temporary files of
-	// NewTemporaryUploadedFile (FILE_UPLOAD_TEMP_DIR). Empty means
-	// os.TempDir.
+	// NewTemporaryUploadedFile and TemporaryFileUploadHandler
+	// (FILE_UPLOAD_TEMP_DIR). Empty means os.TempDir.
 	FileUploadTempDir string
+	// FileUploadMaxMemorySize is the longest request body, in bytes, whose
+	// files MemoryFileUploadHandler keeps in memory
+	// (FILE_UPLOAD_MAX_MEMORY_SIZE). The files of a longer body go to
+	// TemporaryFileUploadHandler. Zero keeps no file in memory.
+	FileUploadMaxMemorySize int64
+	// FileUploadHandlers build the upload handlers of a request, in order
+	// (FILE_UPLOAD_HANDLERS). Without handlers, ParseForm parses the values
+	// of a multipart body and leaves its files out.
+	FileUploadHandlers []func(*http.Request) UploadHandler
 	// DataUploadMaxMemorySize is the most bytes of form data, without the
 	// uploaded files, that ParseForm and ReadBody accept
 	// (DATA_UPLOAD_MAX_MEMORY_SIZE). Zero sets no limit.
@@ -64,7 +74,11 @@ var defaultStorage = &FileSystemStorage{}
 // FileSystemStorage as the default storage.
 func DefaultConfig() Config {
 	return Config{
-		FileUploadPermissions:     0o644,
+		FileUploadPermissions:   0o644,
+		FileUploadMaxMemorySize: 2621440,
+		FileUploadHandlers: []func(*http.Request) UploadHandler{
+			NewMemoryFileUploadHandler, NewTemporaryFileUploadHandler,
+		},
 		DataUploadMaxMemorySize:   2621440,
 		DataUploadMaxNumberFields: 1000,
 		DataUploadMaxNumberFiles:  100,

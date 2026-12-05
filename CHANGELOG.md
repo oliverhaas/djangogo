@@ -2764,6 +2764,16 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `auth.PasswordChangeForm` and `auth.AdminPasswordChangeForm` validates the
   form and sets the fields and the password, and the caller saves the
   instance (and then calls `SaveM2M`).
+- An upload kept up to 32 MiB of files in memory, whatever the setting, a
+  part with `Content-Transfer-Encoding: base64` was not decoded, and the
+  headers of a part were not limited to 1 KiB. `files.ParseForm` now
+  parses multipart bodies with upload handlers, as Django's
+  `MultiPartParser` does. `FILE_UPLOAD_MAX_MEMORY_SIZE` (default 2.5 MiB)
+  keeps a short body in memory, `files.Config.FileUploadHandlers` and
+  `files.WithUploadHandlers` set the handlers (`MemoryFileUploadHandler`,
+  `TemporaryFileUploadHandler` or your own), a handler can return
+  `StopUpload`, `ErrSkipFile` or `ErrStopFutureHandlers`, and the temporary
+  files of a request are removed after the response.
 
 ### Changed
 

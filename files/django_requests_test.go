@@ -145,21 +145,24 @@ func TestRequestBodyAfterPostMultipartFormData(t *testing.T) {
 }
 
 // Ported from Django: tests/requests_tests/tests.py::RequestsTests.test_malformed_multipart_header
-//
-// Go: mime/multipart reads a part header with a space before the colon,
-// such as "Content-Disposition : form-data", as a header of another name,
-// so that part has no field name and gives no value. RFC 9112 forbids the
-// space, and only the header without spaces is ported.
 func TestRequestMalformedMultipartHeader(t *testing.T) {
-	r := postRequest(multipartType, multipartBody(
-		"--boundary",
+	for _, header := range []string{
+		`Content-Disposition : form-data; name="name"`,
 		`Content-Disposition:form-data; name="name"`,
-		"",
-		"value",
-		"--boundary--",
-	))
-	values, _ := parseForm(t, r)
-	assertValues(t, values, url.Values{"name": {"value"}})
+		`Content-Disposition :form-data; name="name"`,
+	} {
+		t.Run(header, func(t *testing.T) {
+			r := postRequest(multipartType, multipartBody(
+				"--boundary",
+				header,
+				"",
+				"value",
+				"--boundary--",
+			))
+			values, _ := parseForm(t, r)
+			assertValues(t, values, url.Values{"name": {"value"}})
+		})
+	}
 }
 
 // Ported from Django: tests/requests_tests/tests.py::RequestsTests.test_body_after_POST_multipart_related
@@ -192,11 +195,74 @@ func TestRequestPostMultipartWithContentLengthZero(t *testing.T) {
 	assertValues(t, values, url.Values{})
 }
 
-// No Go counterpart: tests/requests_tests/tests.py::RequestsTests.test_POST_multipart_handler_error:
-// Go has no upload handlers; net/http parses the multipart body.
+// errRawInput is the error of errorUploadHandler.
+var errRawInput = errors.New("raw input")
 
-// No Go counterpart: tests/requests_tests/tests.py::RequestsTests.test_POST_multipart_handler_parses_input:
-// see test_POST_multipart_handler_error.
+// errorUploadHandler is ErrorFileUploadHandler of Django's requests tests:
+// its HandleRawInput fails.
+type errorUploadHandler struct {
+	files.MemoryFileUploadHandler
+}
+
+func (*errorUploadHandler) HandleRawInput(*http.Request, io.Reader, int64, string) (url.Values, files.UploadedFiles, error) {
+	return nil, nil, errRawInput
+}
+
+// customUploadHandler is CustomFileUploadHandler of Django's requests
+// tests: its HandleRawInput parses the body itself.
+type customUploadHandler struct {
+	files.MemoryFileUploadHandler
+}
+
+func (*customUploadHandler) HandleRawInput(*http.Request, io.Reader, int64, string) (url.Values, files.UploadedFiles, error) {
+	return url.Values{"_POST": {""}}, files.UploadedFiles{"_FILES": nil}, nil
+}
+
+// useUploadHandler sets FILE_UPLOAD_HANDLERS to the handler for the test.
+func useUploadHandler(t *testing.T, handler func() files.UploadHandler) {
+	t.Helper()
+	cfg := files.CurrentConfig()
+	cfg.FileUploadHandlers = []func(*http.Request) files.UploadHandler{
+		func(*http.Request) files.UploadHandler { return handler() },
+	}
+	t.Cleanup(files.Configure(cfg))
+}
+
+// Ported from Django: tests/requests_tests/tests.py::RequestsTests.test_POST_multipart_handler_error
+func TestRequestPostMultipartHandlerError(t *testing.T) {
+	useUploadHandler(t, func() files.UploadHandler { return &errorUploadHandler{} })
+	r := postRequest(requestMultipartType, multipartBody(
+		"--"+requestBoundary,
+		`Content-Disposition: form-data; name="name"`,
+		"",
+		"value",
+		"--"+requestBoundary+"--",
+	))
+	if _, _, err := files.ParseForm(r); !errors.Is(err, errRawInput) {
+		t.Fatalf("ParseForm: error %v, want that of the handler", err)
+	}
+}
+
+// Ported from Django: tests/requests_tests/tests.py::RequestsTests.test_POST_multipart_handler_parses_input
+//
+// Go: HandleRawInput returns url.Values and UploadedFiles, where Django's
+// handle_raw_input can return any two values, so the handler returns a
+// field and a file name that the body does not have.
+func TestRequestPostMultipartHandlerParsesInput(t *testing.T) {
+	useUploadHandler(t, func() files.UploadHandler { return &customUploadHandler{} })
+	r := postRequest(requestMultipartType, multipartBody(
+		"--"+requestBoundary,
+		`Content-Disposition: form-data; name="name"`,
+		"",
+		"value",
+		"--"+requestBoundary+"--",
+	))
+	values, uploads := parseForm(t, r)
+	assertValues(t, values, url.Values{"_POST": {""}})
+	if _, ok := uploads["_FILES"]; !ok || len(uploads) != 1 {
+		t.Fatalf("files = %v, want those of the handler", uploads)
+	}
+}
 
 // Ported from Django: tests/requests_tests/tests.py::RequestsTests.test_request_methods_with_content
 //
@@ -308,15 +374,41 @@ func TestRequestPostMultipartWithFile(t *testing.T) {
 	}
 }
 
-// No Go counterpart: tests/requests_tests/tests.py::RequestsTests.test_base64_invalid_encoding,
-// tests/requests_tests/tests.py::RequestsTests.test_multipart_post_field_with_base64: RFC 7578 forbids
-// Content-Transfer-Encoding in multipart/form-data, and mime/multipart does
-// not decode it (see test_base64_upload in tests/file_uploads).
+// Ported from Django: tests/requests_tests/tests.py::RequestsTests.test_base64_invalid_encoding
+func TestRequestBase64InvalidEncoding(t *testing.T) {
+	r := postRequest(requestMultipartType, multipartBody(
+		"--"+requestBoundary,
+		`Content-Disposition: form-data; name="file"; filename="test.txt"`,
+		"Content-Type: application/octet-stream",
+		"Content-Transfer-Encoding: base64",
+		"",
+		"\r\nZsg£\r\n--"+requestBoundary+"--",
+	))
+	_, _, err := files.ParseForm(r)
+	if !errors.Is(err, files.ErrMultiPartParser) || err.Error() != "Could not decode base64 data." {
+		t.Fatalf("ParseForm: error %v, want ErrMultiPartParser %q", err, "Could not decode base64 data.")
+	}
+}
+
+// Ported from Django: tests/requests_tests/tests.py::RequestsTests.test_multipart_post_field_with_base64
+func TestRequestMultipartPostFieldWithBase64(t *testing.T) {
+	r := postRequest(requestMultipartType, multipartBody(
+		"--"+requestBoundary,
+		`Content-Disposition: form-data; name="name"`,
+		"Content-Transfer-Encoding: base64",
+		"",
+		"dmFsdWU=",
+		"--"+requestBoundary+"--",
+		"",
+	))
+	if _, err := files.ReadBody(r); err != nil {
+		t.Fatal(err)
+	}
+	values, _ := parseForm(t, r)
+	assertValues(t, values, url.Values{"name": {"value"}})
+}
 
 // Ported from Django: tests/requests_tests/tests.py::RequestsTests.test_multipart_post_field_with_invalid_base64
-//
-// Go: the value stays as it is sent, as Django keeps a value that is not
-// valid base64.
 func TestRequestMultipartPostFieldWithInvalidBase64(t *testing.T) {
 	r := postRequest(requestMultipartType, multipartBody(
 		"--"+requestBoundary,
@@ -405,29 +497,38 @@ func TestRequestPostAfterBodyReadAndStreamReadMultipart(t *testing.T) {
 // No Go counterpart: tests/requests_tests/tests.py::RequestsTests.test_POST_immutable_for_multipart:
 // url.Values is a map without a read-only mode.
 
-// Ported from Django: tests/requests_tests/tests.py::RequestsTests.test_multipart_without_boundary
-//
-// Go: the error wraps net/http's http.ErrMissingBoundary.
-func TestRequestMultipartWithoutBoundary(t *testing.T) {
-	r := postRequest("multipart/form-data;", "")
-	if _, _, err := files.ParseForm(r); !errors.Is(err, files.ErrMultiPartParser) || !errors.Is(err, http.ErrMissingBoundary) {
-		t.Fatalf("ParseForm: error %v, want ErrMultiPartParser wrapping http.ErrMissingBoundary", err)
+// assertMultiPartParserError fails the test when ParseForm of r does not
+// fail with ErrMultiPartParser and the message.
+func assertMultiPartParserError(t *testing.T, r *http.Request, msg string) {
+	t.Helper()
+	if _, _, err := files.ParseForm(r); !errors.Is(err, files.ErrMultiPartParser) || err.Error() != msg {
+		t.Fatalf("ParseForm: error %v, want ErrMultiPartParser %q", err, msg)
 	}
+}
+
+// Ported from Django: tests/requests_tests/tests.py::RequestsTests.test_multipart_without_boundary
+func TestRequestMultipartWithoutBoundary(t *testing.T) {
+	assertMultiPartParserError(t, postRequest("multipart/form-data;", ""), "Invalid boundary in multipart: None")
 }
 
 // Ported from Django: tests/requests_tests/tests.py::RequestsTests.test_multipart_non_ascii_content_type
-//
-// Go: the error wraps that of mime.ParseMediaType.
 func TestRequestMultipartNonASCIIContentType(t *testing.T) {
-	r := postRequest("multipart/form-data; boundary = \xe0", "")
-	if _, _, err := files.ParseForm(r); !errors.Is(err, files.ErrMultiPartParser) {
-		t.Fatalf("ParseForm: error %v, want ErrMultiPartParser", err)
-	}
+	assertMultiPartParserError(t, postRequest("multipart/form-data; boundary = \xe0", ""),
+		"Invalid non-ASCII Content-Type in multipart: multipart/form-data; boundary = à")
 }
 
-// No Go counterpart: tests/requests_tests/tests.py::RequestsTests.test_multipart_with_header_fields_too_large:
-// mime/multipart holds the headers of a part to its own limit of 10 MiB, not
-// to Django's MAX_TOTAL_HEADER_SIZE of 1 KiB.
+// Ported from Django: tests/requests_tests/tests.py::RequestsTests.test_multipart_with_header_fields_too_large
+func TestRequestMultipartWithHeaderFieldsTooLarge(t *testing.T) {
+	r := postRequest(multipartType, multipartBody(
+		"--boundary",
+		`Content-Disposition: form-data; name="name"`,
+		"X-Long-Header: "+strings.Repeat("-", 1024+1),
+		"",
+		"value",
+		"--boundary--",
+	))
+	assertMultiPartParserError(t, r, "Request max total header size exceeded.")
+}
 
 // Ported from Django: tests/requests_tests/tests.py::RequestsTests.test_POST_connection_error
 func TestRequestPostConnectionError(t *testing.T) {
