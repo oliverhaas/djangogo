@@ -2630,6 +2630,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   migrations are ignored, `migrate --run-syncdb` creates its tables, and
   `makemigrations` skips it. A custom `Questioner` can decline the initial
   migration of an app through `migrations.InitialAsker`.
+- `staticfiles.Serve(root, staticfiles.ShowIndexes(engine))` answers a
+  request for a directory with a page that lists its files, Django's
+  `show_indexes`. The page is the template `static/directory_index.html` of
+  the engine, or Django's built-in page.
 
 ### Changed
 

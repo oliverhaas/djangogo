@@ -2,6 +2,7 @@ package staticfiles
 
 import (
 	"bytes"
+	"embed"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +12,9 @@ import (
 	"net/url"
 	"path"
 	"strings"
+	"sync"
+
+	"github.com/oliverhaas/djangogo/templates"
 )
 
 // Handler serves the files of the finder under urlPrefix, as Django's serve
@@ -63,9 +67,32 @@ func Middleware(urlPrefix string, finder *Finder) func(http.Handler) http.Handle
 //
 //	urls.RePath(`^media/(?P<path>.*)$`, staticfiles.Serve(mediaRoot), "")
 //
-// urls.Static builds that route. A request is answered as Handler answers it.
-func Serve(documentRoot string) http.Handler {
-	return serveView{&handler{finder: NewFinder(DirSource(documentRoot))}}
+// urls.Static builds that route. A request is answered as Handler answers it;
+// with ShowIndexes, a request for a directory gets a page that lists it.
+func Serve(documentRoot string, opts ...ServeOption) http.Handler {
+	src := DirSource(documentRoot)
+	h := &handler{finder: NewFinder(src)}
+	for _, opt := range opts {
+		opt(h, src.FS)
+	}
+	return serveView{h}
+}
+
+// ServeOption is an option of Serve.
+type ServeOption func(h *handler, fsys fs.FS)
+
+// ShowIndexes makes Serve answer a request for a directory with a page that
+// lists its files, Django's show_indexes. The page is the template
+// "static/directory_index.html" or "static/directory_index" of engine,
+// rendered without a request, or Django's built-in page when engine is nil
+// or has neither. Its context holds "directory", the path of the directory
+// with a slash at the end ("./" for the document root), and "file_list", the
+// names in the directory in name order, without the ones that start with a
+// dot, a directory with a slash at the end.
+func ShowIndexes(engine *templates.Engine) ServeOption {
+	return func(h *handler, fsys fs.FS) {
+		h.index = &directoryIndex{fsys: fsys, engine: engine}
+	}
 }
 
 // serveView is the handler of Serve.
@@ -85,6 +112,8 @@ type handler struct {
 	// or "" when nothing is served.
 	prefix string
 	finder *Finder
+	// index lists a directory, nil when directories are not listed.
+	index *directoryIndex
 }
 
 // servedPrefix returns the URL path under which files are served, with a
@@ -145,6 +174,10 @@ func (h *handler) serve(w http.ResponseWriter, r *http.Request, rel string) {
 		return
 	}
 	match, info, ok := h.finder.find(name)
+	if ok && info.IsDir() && h.index != nil {
+		h.index.serve(w, name)
+		return
+	}
 	if !ok || !info.Mode().IsRegular() {
 		// Django has two messages: one for a request that names a directory,
 		// found or not, and one for a missing file.
@@ -206,4 +239,68 @@ func openStatus(err error) int {
 // httpError answers with a status and its standard text.
 func httpError(w http.ResponseWriter, status int) {
 	http.Error(w, http.StatusText(status), status)
+}
+
+// directoryIndex renders the page of ShowIndexes, Django's directory_index.
+type directoryIndex struct {
+	fsys   fs.FS
+	engine *templates.Engine
+}
+
+//go:embed templates/directory_index.html
+var indexTemplate embed.FS
+
+// builtinIndex is the engine of Django's built-in directory index page.
+var builtinIndex = sync.OnceValues(func() (*templates.Engine, error) {
+	sub, err := fs.Sub(indexTemplate, "templates")
+	if err != nil {
+		return nil, err
+	}
+	return templates.NewEngineFS(sub)
+})
+
+// serve writes the page that lists the directory name.
+func (d *directoryIndex) serve(w http.ResponseWriter, name string) {
+	entries, err := fs.ReadDir(d.fsys, name)
+	if err != nil {
+		httpError(w, openStatus(err))
+		return
+	}
+	files := []string{}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		file := e.Name()
+		if info, err := fs.Stat(d.fsys, path.Join(name, file)); err == nil && info.IsDir() {
+			file += "/"
+		}
+		files = append(files, file)
+	}
+	engine, tpl, err := d.template()
+	if err != nil {
+		httpError(w, http.StatusInternalServerError)
+		return
+	}
+	page, err := engine.Render(tpl, map[string]any{"directory": name + "/", "file_list": files})
+	if err != nil {
+		httpError(w, http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = io.WriteString(w, page)
+}
+
+// template returns the engine and the name of the template of the page: the
+// one of the engine of ShowIndexes, or Django's built-in page.
+func (d *directoryIndex) template() (*templates.Engine, string, error) {
+	if d.engine != nil {
+		name, err := d.engine.SelectTemplate("static/directory_index.html", "static/directory_index")
+		var missing *templates.TemplateDoesNotExist
+		if !errors.As(err, &missing) {
+			return d.engine, name, err
+		}
+	}
+	engine, err := builtinIndex()
+	return engine, "directory_index.html", err
 }
