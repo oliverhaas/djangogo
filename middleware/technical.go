@@ -34,11 +34,13 @@ type technicalState struct {
 	// debug is RecoverOptions.Debug, which shows the values that
 	// SensitivePostParameters marks.
 	debug bool
-	// sensitivePost is the mark of SensitivePostParameters of a view inside
-	// Recover.
-	sensitivePost *sensitivePost
+	// request is what the handlers inside Recover set for the report of
+	// the request.
+	request requestReport
 	// filter is RecoverOptions.Filter, or the default filter.
 	filter ExceptionReporterFilter
+	// reporter is RecoverOptions.Reporter.
+	reporter ExceptionReporter
 	// settings is RecoverOptions.Settings.
 	settings func() map[string]any
 }
@@ -109,7 +111,9 @@ type TemplateSourceLine struct {
 // hides the POST values that SensitivePostParameters marks, unless it is
 // written inside Recover with Debug.
 //
-// A client that prefers text/plain to text/html gets the plain text page, as
+// The page comes from the reporter of WithExceptionReporter, else of
+// RecoverOptions.Reporter inside Recover, else the built-in one. A client
+// that prefers text/plain to text/html gets the plain text page, as
 // does one that accepts neither.
 func TechnicalErrorPage(w http.ResponseWriter, r *http.Request, te TechnicalError) {
 	report := &panicReport{what: "error", typ: te.Type}
@@ -139,20 +143,40 @@ func TechnicalErrorPage(w http.ResponseWriter, r *http.Request, te TechnicalErro
 }
 
 // useState fills in what Recover knows about the request r of rep: the
-// recorded body, the session cookie, the proxy settings, the filter and the
-// settings. Without Debug, or outside Recover, it also takes the mark of
-// SensitivePostParameters. It returns the state of Recover, or nil.
+// recorded body, the session cookie, the proxy settings, Debug, the filter,
+// the reporter and the settings, and what the handlers set for the report of
+// r. It returns the state of Recover, or nil.
 func (rep *debugReport) useState(r *http.Request) *technicalState {
 	state, _ := r.Context().Value(technicalKey{}).(*technicalState)
-	if state == nil || !state.debug {
-		rep.sensitivePost = sensitivePostOf(r)
-	}
 	if state != nil {
 		rep.body, rep.sessionCookieName = state.body, state.sessionCookieName
-		rep.useXForwardedHost = state.useXForwardedHost
-		rep.filter, rep.settings = state.filter, state.settings
+		rep.useXForwardedHost, rep.debug = state.useXForwardedHost, state.debug
+		rep.filter, rep.reporter, rep.settings = state.filter, state.reporter, state.settings
 	}
+	rep.useRequest(requestReportOf(r))
 	return state
+}
+
+// useRequest takes what the handlers set for the report of the request: the
+// mark of SensitivePostParameters, the reporter, the filter and the user.
+func (rep *debugReport) useRequest(rr *requestReport) {
+	if rr == nil {
+		return
+	}
+	rep.sensitivePost, rep.requestReporter, rep.user = rr.sensitivePost, rr.reporter, rr.user
+	if rr.filter != nil {
+		rep.filter = *rr.filter
+	}
+}
+
+// filterActive reports whether the filter hides the POST values that
+// SensitivePostParameters marks (Django's is_active): its IsActive, else
+// without Debug.
+func (rep *debugReport) filterActive() bool {
+	if rep.filter.IsActive != nil {
+		return rep.filter.IsActive(rep.request)
+	}
+	return !rep.debug
 }
 
 // writeTechnical500 writes the technical 500 page with status: the HTML page,
@@ -164,9 +188,16 @@ func writeTechnical500(w http.ResponseWriter, rep *debugReport, status int) {
 	// styles and scripts of the page run.
 	w.Header().Del(csp.HeaderEnforce)
 	w.Header().Del(csp.HeaderReportOnly)
-	page, contentType := renderDebugText(rep), plainTextContentType
+	reporter := rep.reporter
+	if rep.requestReporter != nil {
+		reporter = *rep.requestReporter
+	}
+	var page string
+	contentType := plainTextContentType
 	if preferred, _ := PreferredType(rep.request, []string{"text/html", "text/plain"}); preferred == "text/html" {
-		page, contentType = renderDebugPage(rep), htmlContentType
+		page, contentType = reporter.html(rep), htmlContentType
+	} else {
+		page = reporter.text(rep)
 	}
 	w.Header().Set("Content-Type", contentType)
 	w.WriteHeader(status)
@@ -241,6 +272,9 @@ func renderDebugText(rep *debugReport) string {
 		b.WriteString("\nRequest data not supplied\n")
 	} else {
 		b.WriteString("\nRequest information:\n")
+		if user := rep.userString(); user != "" {
+			b.WriteString("USER: " + user + "\n")
+		}
 		writeVarsText(&b, "GET", "No GET data", rep.formVars(query))
 		post, uploads := rep.formData()
 		writeVarsText(&b, "POST", "No POST data", rep.postVars(post))

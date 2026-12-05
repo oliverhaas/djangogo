@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/oliverhaas/djangogo/csrf"
+	"github.com/oliverhaas/djangogo/middleware"
 	"github.com/oliverhaas/djangogo/orm"
 	"github.com/oliverhaas/djangogo/sessions"
 )
@@ -356,6 +357,26 @@ func (st *requestState) get(ctx context.Context) (BaseUser, error) {
 	return st.user, st.err
 }
 
+// reportUser returns the user of the request for the line "USER" of its
+// technical 500 report (Django's str(request.user)): the user of WithUser in
+// ctx, else the one of the session. ctx is the context of the request of the
+// report, which carries the transaction of a view for the query.
+func (st *requestState) reportUser(ctx context.Context) (string, error) {
+	var u BaseUser
+	if o, ok := ctx.Value(userContextKey{}).(userOverride); ok {
+		u = o.user
+	} else {
+		var err error
+		if u, err = st.get(ctx); err != nil {
+			return "", err
+		}
+	}
+	if u == nil {
+		u = AnonymousUser{}
+	}
+	return fmt.Sprint(u), nil
+}
+
 // set makes u the user of the request; nil makes the request anonymous.
 func (st *requestState) set(u BaseUser) {
 	st.mu.Lock()
@@ -432,7 +453,8 @@ func GetUser(r *http.Request) (*User, error) {
 //
 // The user is loaded when a handler first asks for it. The load checks the
 // auth hash of the session against the password of the user and empties a
-// session that no longer matches.
+// session that no longer matches. The technical 500 report of the request
+// shows the user in its line "USER" (see middleware.WithReportUser).
 func Middleware(db *orm.DB) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -440,7 +462,8 @@ func Middleware(db *orm.DB) func(http.Handler) http.Handler {
 			if sess, ok := sessions.FromContext(r.Context()); ok {
 				st.sess = sess
 			}
-			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), stateKey{}, st)))
+			r = r.WithContext(context.WithValue(r.Context(), stateKey{}, st))
+			next.ServeHTTP(w, middleware.WithReportUser(r, st.reportUser))
 		})
 	}
 }

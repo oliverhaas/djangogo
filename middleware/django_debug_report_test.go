@@ -1,6 +1,7 @@
 package middleware_test
 
 import (
+	"context"
 	"errors"
 	"io"
 	"log/slog"
@@ -87,6 +88,7 @@ func TestNoRequest(t *testing.T) {
 	}, []string{
 		`<th scope="row">Request Method:</th>`,
 		`<th scope="row">Request URL:</th>`,
+		`<h3 id="user-info">USER</h3>`,
 	})
 }
 
@@ -101,7 +103,7 @@ func TestPlainTextNoRequest(t *testing.T) {
 		"*errors.errorString",
 		"Can't find my keys",
 		"Request data not supplied",
-	}, []string{"Request Method:", "Request URL:"})
+	}, []string{"Request Method:", "Request URL:", "USER:"})
 }
 
 // Go: TechnicalErrorPage without an error stands for ExceptionReporter
@@ -271,10 +273,33 @@ func TestUnprintableValuesHandling(t *testing.T) {
 // No Go counterpart: tests/view_tests/tests/test_debug.py::ExceptionReporterTests.test_encoding_error: the page has no Unicode error hint, as UnicodeError has no counterpart.
 // No Go counterpart: tests/view_tests/tests/test_debug.py::ExceptionReporterTests.test_unfrozen_importlib: Python import machinery.
 // No Go counterpart: tests/view_tests/tests/test_debug.py::ExceptionReporterTests.test_ignore_traceback_evaluation_exceptions: Go has no lazy frame values to evaluate.
-// No Go counterpart: tests/view_tests/tests/test_debug.py::ExceptionReporterTests.test_exception_fetching_user: the page has no USER section; this package does not know about users.
-// No Go counterpart: tests/view_tests/tests/test_debug.py::ExceptionReporterTests.test_template_encoding: the page is built in Go code, not read from a template file.
+// No Go counterpart: tests/view_tests/tests/test_debug.py::ExceptionReporterTests.test_template_encoding: the built-in page is built in Go code, not read from a template file; an ExceptionReporter that renders templates reads them through its template engine.
 // No Go counterpart: tests/view_tests/tests/test_debug.py::CallableSettingWrapperTests.test_repr: the page shows a function setting by its type and never calls it, without a wrapper.
 // No Go counterpart: tests/view_tests/tests/test_debug.py::ExceptionReporterFilterTests.test_callable_settings_forbidding_to_set_attributes: Python __slots__.
+
+// Go: the user function of the request returns an error, where the str of
+// Django's request.user raises. The test reads the HTML and the plain text
+// page of TechnicalErrorPage, where Django's reads the reporter.
+//
+// Ported from Django: tests/view_tests/tests/test_debug.py::ExceptionReporterTests.test_exception_fetching_user
+func TestExceptionFetchingUser(t *testing.T) {
+	view := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r = middleware.WithReportUser(r, func(context.Context) (string, error) {
+			return "", errors.New("the database is unavailable")
+		})
+		middleware.TechnicalErrorPage(w, r, middleware.TechnicalError{Err: errors.New("Oops")})
+	})
+	c := djangotest.NewClient(t, view)
+	html := c.Get("/test_view/").Content()
+	djangotest.AssertInHTML(t, "<h1>*errors.errorString at /test_view/</h1>", html)
+	assertReport(t, html, []string{
+		`<pre class="exception_value">Oops</pre>`,
+		`<h3 id="user-info">USER</h3>`,
+		"<p>[unable to retrieve the current user]</p>",
+	}, nil)
+	text := c.Get("/test_view/", djangotest.Header("Accept", "text/plain")).Content()
+	assertReport(t, text, []string{"USER: [unable to retrieve the current user]"}, nil)
+}
 
 // The port of PlainTextReportTests.test_template_exception is
 // TestPlainTextTemplateException in the views package, which fills the

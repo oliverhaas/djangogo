@@ -1,6 +1,7 @@
 package middleware_test
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -28,6 +29,14 @@ const cleansedSubstitute = "********************"
 func raises500(value any) http.Handler {
 	return http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		panic(value)
+	})
+}
+
+// withJacob gives the requests of view the user "jacob" for the report, the
+// User of Django's ExceptionReporterTests.
+func withJacob(view http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		view.ServeHTTP(w, middleware.WithReportUser(r, func(context.Context) (string, error) { return "jacob", nil }))
 	})
 }
 
@@ -158,12 +167,11 @@ func TestSafestringInException(t *testing.T) {
 }
 
 // TestRequestAndException checks that a simple exception report can be
-// generated. The Go type of an errors.New value stands for ValueError. The USER
-// section has no counterpart: this package does not know about users.
+// generated. The Go type of an errors.New value stands for ValueError.
 //
 // Ported from Django: tests/view_tests/tests/test_debug.py::ExceptionReporterTests.test_request_and_exception
 func TestRequestAndException(t *testing.T) {
-	resp := djangotest.NewClient(t, technical500(raises500(errors.New("Can't find my keys")))).Get("/test_view/")
+	resp := djangotest.NewClient(t, technical500(withJacob(raises500(errors.New("Can't find my keys"))))).Get("/test_view/")
 	djangotest.AssertStatus(t, resp, http.StatusInternalServerError)
 	html := resp.Content()
 	djangotest.AssertInHTML(t, "<h1>*errors.errorString at /test_view/</h1>", html)
@@ -171,6 +179,8 @@ func TestRequestAndException(t *testing.T) {
 		`<pre class="exception_value">Can&#x27;t find my keys</pre>`,
 		`<th scope="row">Request Method:</th>`,
 		`<th scope="row">Request URL:</th>`,
+		`<h3 id="user-info">USER</h3>`,
+		"<p>jacob</p>",
 		`<th scope="row">Exception Type:</th>`,
 		`<th scope="row">Exception Value:</th>`,
 		"<h2>Traceback ",
@@ -346,12 +356,11 @@ func TestCleanseSessionCookieValue(t *testing.T) {
 // page.
 var plainText = djangotest.Header("Accept", "text/plain")
 
-// Go: the traceback is a Go stack, most recent call first. The USER line has
-// no counterpart: this package does not know about users.
+// Go: the traceback is a Go stack, most recent call first.
 //
 // Ported from Django: tests/view_tests/tests/test_debug.py::PlainTextReportTests.test_request_and_exception
 func TestPlainTextRequestAndException(t *testing.T) {
-	resp := djangotest.NewClient(t, technical500(raises500(errors.New("Can't find my keys")))).Get("/test_view/", plainText)
+	resp := djangotest.NewClient(t, technical500(withJacob(raises500(errors.New("Can't find my keys"))))).Get("/test_view/", plainText)
 	djangotest.AssertStatus(t, resp, http.StatusInternalServerError)
 	text := resp.Content()
 	for _, want := range []string{
@@ -359,6 +368,7 @@ func TestPlainTextRequestAndException(t *testing.T) {
 		"Can't find my keys",
 		"Request Method:",
 		"Request URL:",
+		"USER: jacob",
 		"Exception Type:",
 		"Exception Value:",
 		"Traceback (most recent call first):",

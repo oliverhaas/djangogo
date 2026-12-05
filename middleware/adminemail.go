@@ -68,7 +68,8 @@ type AdminEmailHandler struct {
 	EmailBackend string
 	// Report returns the plain text and the HTML of the report of a record
 	// (Django's reporter_class). r is nil for a record without a request.
-	// Nil means the technical 500 report.
+	// Nil means the technical 500 report, rendered by the
+	// RecoverOptions.Reporter of a request inside Recover.
 	Report func(ctx context.Context, r *http.Request, rec slog.Record) (text, html string)
 	// SendMail sends the mail (Django's send_mail method). The options
 	// carry the connection of EmailBackend, which ignores errors
@@ -158,7 +159,7 @@ func (h *AdminEmailHandler) technicalReport(ctx context.Context, r *http.Request
 	}
 	email := *rep
 	email.isEmail = true
-	return renderDebugText(&email), renderDebugPage(&email)
+	return rep.reporter.text(&email), rep.reporter.html(&email)
 }
 
 // recordReport describes a record that does not come from Recover: its

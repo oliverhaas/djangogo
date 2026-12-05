@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"fmt"
+	"net/http"
 	"reflect"
 	"regexp"
 )
@@ -19,7 +20,8 @@ const maxCleanseDepth = 16
 // place of the value of each setting, GET or POST parameter, cookie and
 // request header whose name HiddenSettings matches. The zero value is
 // Django's default filter. Set RecoverOptions.Filter to use another one, as
-// Django's DEFAULT_EXCEPTION_REPORTER_FILTER setting names a subclass.
+// Django's DEFAULT_EXCEPTION_REPORTER_FILTER setting names a subclass, or
+// WithExceptionReporterFilter for the report of one request.
 type ExceptionReporterFilter struct {
 	// CleansedSubstitute replaces a hidden value (cleansed_substitute).
 	// Empty means "********************".
@@ -28,6 +30,11 @@ type ExceptionReporterFilter struct {
 	// (hidden_settings). Nil means the names that contain API, AUTH, TOKEN,
 	// KEY, SECRET, PASS, SIGNATURE or HTTP_COOKIE in any case.
 	HiddenSettings *regexp.Regexp
+	// IsActive reports whether the report of the request r hides the POST
+	// values that SensitivePostParameters marks (is_active). Nil means
+	// active without the Debug option of Recover, as Django's filter is
+	// active while DEBUG is False.
+	IsActive func(r *http.Request) bool
 }
 
 // hidden reports whether the value of name is hidden. The empty name, of an

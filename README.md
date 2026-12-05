@@ -396,6 +396,13 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
   some long headers with encoded words differently, and raises an
   `IndexError` for an address such as `to@`. A header of a parsed message
   that holds 8-bit bytes keeps its lines, where Python encodes it.
+- **Error reports:** the technical 500 page and the error mail show the
+  Go stack trace as text, without the local variables and source lines of
+  each frame that Django's traceback shows. Set
+  `Application.ExceptionReporter` (Django's `DEFAULT_EXCEPTION_REPORTER`) or
+  call `middleware.WithExceptionReporter` in a view to render your own
+  report, for example from a template; `Application.ExceptionReporterFilter`
+  and `middleware.WithExceptionReporterFilter` change what it hides.
 - **Tasks:** a task function has the signature `tasks.Func`: it takes its
   arguments as JSON values and reads its task context with
   `tasks.FromContext`, where Django passes the context as the first argument

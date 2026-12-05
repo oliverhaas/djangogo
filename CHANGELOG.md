@@ -2732,6 +2732,13 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   glob such as `**/*.toml`. Such a change restarts the server without a
   build.
 
+- A project can render its own technical 500 page and error mail, as with
+  Django's `DEFAULT_EXCEPTION_REPORTER`: set `Application.ExceptionReporter`,
+  or call `middleware.WithExceptionReporter` for one request.
+  `Application.ExceptionReporterFilter`, `WithExceptionReporterFilter` and
+  `ExceptionReporterFilter.IsActive` change what the report hides. The
+  report shows the user of the request (USER).
+
 ### Changed
 
 - With database routers, the related managers (`RelatedSet`, `Many`,

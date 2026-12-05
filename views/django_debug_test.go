@@ -3,6 +3,7 @@ package views_test
 import (
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/oliverhaas/djangogo/djangotest"
+	"github.com/oliverhaas/djangogo/middleware"
 	"github.com/oliverhaas/djangogo/templates"
 	"github.com/oliverhaas/djangogo/urls"
 	"github.com/oliverhaas/djangogo/views"
@@ -339,9 +341,99 @@ func TestDebug400BadRequest(t *testing.T) {
 }
 
 // No Go counterpart: tests/view_tests/tests/test_debug.py::DebugViewTests.test_non_l10ned_numeric_ids: the page has no source context blocks of frames, whose ids Django must not localize, and Go does not localize numbers.
-// No Go counterpart: tests/view_tests/tests/test_debug.py::DebugViewTests.test_exception_reporter_from_request: there is no reporter class to set on the request; AdminEmailHandler.Report replaces the report of the mail.
-// No Go counterpart: tests/view_tests/tests/test_debug.py::DebugViewTests.test_exception_reporter_from_settings: there is no DEFAULT_EXCEPTION_REPORTER dotted path; AdminEmailHandler.Report replaces the report of the mail.
-// No Go counterpart: tests/view_tests/tests/test_debug.py::DebugViewTests.test_template_override_exception_reporter: the page is built in Go code, not from templates that a reporter subclass replaces.
+// customExceptionReporter is the CustomExceptionReporter of Django's
+// view_tests: its HTML page is "custom traceback text".
+var customExceptionReporter = middleware.ExceptionReporter{
+	HTML: func(*middleware.ExceptionReport) string { return "custom traceback text" },
+}
+
+// customReporterClassView is the custom_reporter_class_view of Django's
+// view_tests: it sets the reporter of its request and writes the technical
+// 500 page of an error.
+func customReporterClassView(w http.ResponseWriter, r *http.Request) {
+	r = middleware.WithExceptionReporter(r, customExceptionReporter)
+	middleware.TechnicalErrorPage(w, r, middleware.TechnicalError{Err: errors.New("")})
+}
+
+// templateReporter returns a reporter that renders the report with the
+// templates html and text of e, as Django's ExceptionReporter renders its
+// html_template_path and text_template_path, the TemplateOverrideExceptionReporter
+// of Django's view_tests.
+func templateReporter(t *testing.T, e *templates.Engine, html, text string) middleware.ExceptionReporter {
+	render := func(name string) func(*middleware.ExceptionReport) string {
+		return func(rep *middleware.ExceptionReport) string {
+			out, err := e.Render(name, map[string]any{"report": rep})
+			if err != nil {
+				t.Errorf("render %s: %v", name, err)
+			}
+			return out
+		}
+	}
+	return middleware.ExceptionReporter{HTML: render(html), Text: render(text)}
+}
+
+// reporterClient returns a client of the routes of Django's view_tests URLconf
+// that the reporter tests request, inside LogResponses and Recover with Debug
+// and reporter, the DEFAULT_EXCEPTION_REPORTER setting.
+func reporterClient(t *testing.T, reporter middleware.ExceptionReporter) *djangotest.Client {
+	t.Helper()
+	t.Cleanup(views.Configure(views.Config{Debug: true}))
+	rt := urls.NewRouter(
+		urls.Path("raises500/", views.Handler(nil, raises500), ""),
+		urls.PathFunc("custom_reporter_class_view/", customReporterClassView, ""),
+	)
+	rt.Debug = true
+	h := middleware.Recover(middleware.RecoverOptions{Debug: true, Reporter: reporter, Log: io.Discard})(rt)
+	return djangotest.NewClient(t, middleware.LogResponses()(h))
+}
+
+// assertErrorLogged checks that the error of one request to path was logged,
+// Django's assertLogs("django.request", "ERROR").
+func assertErrorLogged(t *testing.T, logs *logRecords, path string) {
+	t.Helper()
+	want := []string{"Internal Server Error: " + path}
+	if got := logs.messages(slog.LevelError); !slices.Equal(got, want) {
+		t.Errorf("error log = %q, want %q", got, want)
+	}
+	logs.reset()
+}
+
+// Ported from Django: tests/view_tests/tests/test_debug.py::DebugViewTests.test_exception_reporter_from_request
+func TestExceptionReporterFromRequest(t *testing.T) {
+	logs := captureLogs(t)
+	resp := reporterClient(t, middleware.ExceptionReporter{}).Get("/custom_reporter_class_view/")
+	djangotest.AssertContains(t, resp, "custom traceback text", djangotest.StatusCode(http.StatusInternalServerError))
+	assertErrorLogged(t, logs, "/custom_reporter_class_view/")
+}
+
+// Go: the reporter is the Reporter option of Recover, which the Application
+// sets from its ExceptionReporter field.
+//
+// Ported from Django: tests/view_tests/tests/test_debug.py::DebugViewTests.test_exception_reporter_from_settings
+func TestExceptionReporterFromSettings(t *testing.T) {
+	logs := captureLogs(t)
+	resp := reporterClient(t, customExceptionReporter).Get("/raises500/")
+	djangotest.AssertContains(t, resp, "custom traceback text", djangotest.StatusCode(http.StatusInternalServerError))
+	assertErrorLogged(t, logs, "/raises500/")
+}
+
+// Ported from Django: tests/view_tests/tests/test_debug.py::DebugViewTests.test_template_override_exception_reporter
+func TestTemplateOverrideExceptionReporter(t *testing.T) {
+	logs := captureLogs(t)
+	e := memEngine(t, map[string]string{
+		"my_technical_500.html": "<h1>Oh no, an error occurred!</h1>\n",
+		"my_technical_500.txt":  "Oh dear, an error occurred!\n",
+	})
+	c := reporterClient(t, templateReporter(t, e, "my_technical_500.html", "my_technical_500.txt"))
+	serverError := djangotest.StatusCode(http.StatusInternalServerError)
+	resp := c.Get("/raises500/")
+	djangotest.AssertContains(t, resp, "<h1>Oh no, an error occurred!</h1>", serverError, djangotest.HTML())
+	assertErrorLogged(t, logs, "/raises500/")
+
+	resp = c.Get("/raises500/", djangotest.Header("Accept", "text/plain"))
+	djangotest.AssertContains(t, resp, "Oh dear, an error occurred!", serverError)
+	assertErrorLogged(t, logs, "/raises500/")
+}
 
 // Go: Django's test client raises the error of the view again, and the
 // test finds the raise of the tag in the last frame of the traceback. A Go

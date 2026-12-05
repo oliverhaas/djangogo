@@ -2,6 +2,7 @@ package middleware_test
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -130,6 +131,29 @@ func TestNonHTMLParanoidRequest(t *testing.T) {
 	verifyBreakfast(t, paranoidView, "application/json", "sausage-field", "baked-beans-field", "hash-brown-field", "bacon-field")
 }
 
+// customExceptionReporterFilterView is the port of
+// custom_exception_reporter_filter_view: a paranoid view that sets a filter
+// on its request that shows the POST values. Go: the filter is not active,
+// where Django's UnsafeExceptionReporterFilter returns the POST data
+// without filtering it.
+var customExceptionReporterFilterView = middleware.SensitivePostParameters()(
+	http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r = middleware.WithExceptionReporterFilter(r, middleware.ExceptionReporterFilter{
+			IsActive: func(*http.Request) bool { return false },
+		})
+		nonSensitiveView.ServeHTTP(w, r)
+	}))
+
+// Ported from Django: tests/view_tests/tests/test_debug.py::ExceptionReporterFilterTests.test_custom_exception_reporter_filter
+func TestCustomExceptionReporterFilter(t *testing.T) {
+	verifyBreakfast(t, customExceptionReporterFilterView, "")
+}
+
+// Ported from Django: tests/view_tests/tests/test_debug.py::NonHTMLResponseExceptionReporterFilter.test_custom_exception_reporter_filter
+func TestNonHTMLCustomExceptionReporterFilter(t *testing.T) {
+	verifyBreakfast(t, customExceptionReporterFilterView, "application/json")
+}
+
 // No Django test exists: a panic inside Recover without Debug hides the
 // marked values in the mail, and the mark of a view inside reaches the
 // report of Recover.
@@ -147,6 +171,45 @@ func TestSensitivePostParametersPanic(t *testing.T) {
 		"sausage-field", "bacon-field")
 }
 
+// No Django test exists: inside Recover the page of a panic comes from the
+// reporter that the view set with WithExceptionReporter, and the mail from
+// the Reporter option with IsEmail, as Django's AdminEmailHandler keeps its
+// reporter_class.
+func TestExceptionReporterPanic(t *testing.T) {
+	report := func(name string) func(*middleware.ExceptionReport) string {
+		return func(rep *middleware.ExceptionReport) string {
+			return fmt.Sprintf("%s: %s %s %v %s", name, rep.Type, rep.Value, rep.IsEmail, rep.Request.URL.Path)
+		}
+	}
+	view := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		// Recover keeps the reporter for the one request, as Django's view
+		// sets an attribute of its request object.
+		middleware.WithExceptionReporter(r, middleware.ExceptionReporter{HTML: report("request")})
+		panic("breakfast")
+	})
+	mailTo(t, []string{"admin@example.com"}, nil, "")
+	h := middleware.LogHandler(&middleware.AdminEmailHandler{IncludeHTML: true})(
+		middleware.Recover(middleware.RecoverOptions{
+			Debug:    true,
+			Log:      io.Discard,
+			Reporter: middleware.ExceptionReporter{HTML: report("html"), Text: report("text")},
+		})(view))
+	r := httptest.NewRequest(http.MethodGet, "/some_url/", nil)
+	r.Header.Set("Accept", "text/html")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if want := "request: string breakfast false /some_url/"; w.Body.String() != want {
+		t.Errorf("page = %q, want %q", w.Body.String(), want)
+	}
+	m := outbox(t)
+	if want := "Internal Server Error: /some_url/\n\ntext: string breakfast true /some_url/"; m.Body != want {
+		t.Errorf("mail = %q, want %q", m.Body, want)
+	}
+	if want := "html: string breakfast true /some_url/"; m.Alternatives[0].Content != want {
+		t.Errorf("HTML mail = %q, want %q", m.Alternatives[0].Content, want)
+	}
+}
+
 // No Go counterpart: tests/view_tests/tests/test_debug.py::ExceptionReporterFilterTests.test_multivalue_dict_key_error: the reports show no frame variables, so sensitive_variables has no counterpart.
 // No Go counterpart: tests/view_tests/tests/test_debug.py::ExceptionReporterFilterTests.test_sensitive_method: the reports show no frame variables, so sensitive_variables has no counterpart.
 // No Go counterpart: tests/view_tests/tests/test_debug.py::ExceptionReporterFilterTests.test_sensitive_function_arguments: the reports show no frame variables, so sensitive_variables has no counterpart.
@@ -157,8 +220,6 @@ func TestSensitivePostParametersPanic(t *testing.T) {
 // No Go counterpart: tests/view_tests/tests/test_debug.py::ExceptionReporterFilterTests.test_async_sensitive_method_nested: there are no async views.
 // No Go counterpart: tests/view_tests/tests/test_debug.py::NonHTMLResponseExceptionReporterFilter.test_async_sensitive_request: there are no async views.
 // No Go counterpart: tests/view_tests/tests/test_debug.py::NonHTMLResponseExceptionReporterFilter.test_async_sensitive_request_nested: there are no async views.
-// No Go counterpart: tests/view_tests/tests/test_debug.py::ExceptionReporterFilterTests.test_custom_exception_reporter_filter: the filter is the Filter option of Recover, not an attribute of the request, and it has no is_active switch.
-// No Go counterpart: tests/view_tests/tests/test_debug.py::NonHTMLResponseExceptionReporterFilter.test_custom_exception_reporter_filter: the filter is the Filter option of Recover, not an attribute of the request, and it has no is_active switch.
 // No Go counterpart: tests/view_tests/tests/test_debug.py::DecoratorsTests.test_sensitive_variables_not_called: Go has no frame variables, so sensitive_variables has no counterpart.
 // No Go counterpart: tests/view_tests/tests/test_debug.py::DecoratorsTests.test_sensitive_post_parameters_not_called: the Go types reject SensitivePostParameters without a call at compile time.
 // No Go counterpart: tests/view_tests/tests/test_debug.py::DecoratorsTests.test_sensitive_post_parameters_http_request: the Go types reject a view without an *http.Request at compile time.

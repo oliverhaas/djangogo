@@ -57,6 +57,11 @@ type RecoverOptions struct {
 	// SafeExceptionReporterFilter. TechnicalErrorPage and AdminEmailHandler
 	// use it for the requests inside Recover.
 	Filter *ExceptionReporterFilter
+	// Reporter renders the technical 500 report: the page with Debug and the
+	// mail of AdminEmailHandler, Django's DEFAULT_EXCEPTION_REPORTER
+	// setting. The zero value renders the built-in report.
+	// WithExceptionReporter replaces it for the page of one request.
+	Reporter ExceptionReporter
 	// Settings returns the settings that the technical 500 page shows in its
 	// section "Settings", by their names, with the sensitive values cleansed
 	// (see ExceptionReporterFilter.SafeSettings). It is called for each page,
@@ -190,7 +195,9 @@ func (rc *recoverer) wrap(next http.Handler) http.Handler {
 					useXForwardedHost: rc.opts.UseXForwardedHost,
 					isSecure:          rc.isSecure,
 					debug:             rc.opts.Debug,
+					request:           rc.requestReport(r),
 					filter:            rc.filter(),
+					reporter:          rc.opts.Reporter,
 					settings:          rc.opts.Settings,
 				}))
 		}
@@ -214,12 +221,12 @@ func (rc *recoverer) wrap(next http.Handler) http.Handler {
 				secure:            rc.isSecure(inner),
 				useXForwardedHost: rc.opts.UseXForwardedHost,
 				now:               time.Now(),
+				debug:             rc.opts.Debug,
 				filter:            rc.filter(),
+				reporter:          rc.opts.Reporter,
 				settings:          rc.opts.Settings,
 			}
-			if !rc.opts.Debug {
-				rep.sensitivePost = sensitivePostOf(inner)
-			}
+			rep.useRequest(requestReportOf(inner))
 			reqlog.Notify(context.WithValue(inner.Context(), reportKey{}, rep), inner, slog.LevelError,
 				"Internal Server Error: "+reqlog.Escape(requestPath(r)),
 				"status", http.StatusInternalServerError, "method", r.Method, "panic", report.value)
@@ -249,6 +256,15 @@ func (rc *recoverer) filter() ExceptionReporterFilter {
 		return ExceptionReporterFilter{}
 	}
 	return *rc.opts.Filter
+}
+
+// requestReport returns what the handlers outside Recover set for the report
+// of r, the start of what the handlers inside set.
+func (rc *recoverer) requestReport(r *http.Request) requestReport {
+	if rr := requestReportOf(r); rr != nil {
+		return *rr
+	}
+	return requestReport{}
 }
 
 // isSecure reports whether r reached the site over HTTPS, for the URL of the

@@ -8,6 +8,7 @@ import (
 
 	"github.com/oliverhaas/djangogo/conf"
 	"github.com/oliverhaas/djangogo/djangotest"
+	"github.com/oliverhaas/djangogo/middleware"
 	"github.com/oliverhaas/djangogo/urls"
 	"github.com/oliverhaas/djangogo/views"
 )
@@ -54,4 +55,30 @@ func TestDebugErrorShowsTheTechnical500Page(t *testing.T) {
 			t.Errorf("the page of /malformed/ lacks %q:\n%s", want, body)
 		}
 	}
+}
+
+// No Django test exists: Application.ExceptionReporterFilter hides the values
+// of the technical 500 page, as Django's DEFAULT_EXCEPTION_REPORTER_FILTER
+// names the filter class, and Application.ExceptionReporter renders the
+// page, as DEFAULT_EXCEPTION_REPORTER names the reporter class. The project
+// sets both after New.
+func TestApplicationExceptionReporter(t *testing.T) {
+	app := newWiredApp(t, conf.Settings{Debug: true}, routeApp{[]urls.Route{
+		urls.PathFunc("explode/", explodingPoll, "explode"),
+	}})
+	app.Err = io.Discard
+
+	app.ExceptionReporterFilter = middleware.ExceptionReporterFilter{CleansedSubstitute: "XXXXXXXXXXXXXXXXXXXX"}
+	body := request(app, http.MethodGet, "/explode/?api_token=s3cr3t").Body.String()
+	if !strings.Contains(body, "XXXXXXXXXXXXXXXXXXXX") || strings.Contains(body, "s3cr3t") {
+		t.Errorf("the page does not hide api_token with the substitute of the filter:\n%s", body)
+	}
+
+	app.ExceptionReporter = middleware.ExceptionReporter{HTML: func(rep *middleware.ExceptionReport) string {
+		return "custom " + rep.Type + ": " + rep.Value + " in " + rep.ViewName
+	}}
+	rec := request(app, http.MethodGet, "/explode/")
+	djangotest.AssertEqual(t, rec.Code, http.StatusInternalServerError)
+	djangotest.AssertEqual(t, rec.Body.String(),
+		"custom string: poll exploded in github.com/oliverhaas/djangogo.explodingPoll")
 }

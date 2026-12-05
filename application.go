@@ -76,6 +76,14 @@ type Application struct {
 	// means views.CSRFFailurePage, which renders the 403_csrf.html of the
 	// project or Django's built-in page without one. Set it before serving.
 	CSRFFailureView func(w http.ResponseWriter, r *http.Request, reason string)
+	// ExceptionReporter renders the technical 500 report: the page with
+	// Debug and the mail to the admins (Django's DEFAULT_EXCEPTION_REPORTER).
+	// The zero value renders the built-in report. Set it before serving.
+	ExceptionReporter middleware.ExceptionReporter
+	// ExceptionReporterFilter hides the sensitive values of the technical
+	// 500 report (Django's DEFAULT_EXCEPTION_REPORTER_FILTER). The zero
+	// value is Django's SafeExceptionReporterFilter. Set it before serving.
+	ExceptionReporterFilter middleware.ExceptionReporterFilter
 	// Checks holds the system checks of the project: the built-in ones of
 	// checks.Default and those the apps contribute.
 	Checks *checks.Registry
@@ -754,7 +762,24 @@ func (a *Application) defaultMiddleware() ([]func(http.Handler) http.Handler, er
 			ViewName:          a.viewName,
 			IsSecure:          a.isSecure,
 			UseXForwardedHost: s.UseXForwardedHost,
-			Settings:          s.Values,
+			// The report reads the fields of a, which the project sets
+			// after New.
+			Filter: &a.ExceptionReporterFilter,
+			Reporter: middleware.ExceptionReporter{
+				HTML: func(rep *middleware.ExceptionReport) string {
+					if a.ExceptionReporter.HTML == nil {
+						return rep.HTML()
+					}
+					return a.ExceptionReporter.HTML(rep)
+				},
+				Text: func(rep *middleware.ExceptionReport) string {
+					if a.ExceptionReporter.Text == nil {
+						return rep.Text()
+					}
+					return a.ExceptionReporter.Text(rep)
+				},
+			},
+			Settings: s.Values,
 		}),
 		middleware.AllowedHosts(middleware.AllowedHostsOptions{
 			AllowedHosts:      s.AllowedHosts,

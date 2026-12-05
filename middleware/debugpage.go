@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"maps"
 	"mime"
@@ -48,10 +49,21 @@ type debugReport struct {
 	// isEmail leaves out the explanation of Debug, for the report that
 	// AdminEmailHandler mails (Django's is_email).
 	isEmail bool
-	// sensitivePost is the mark of SensitivePostParameters, nil with Debug.
+	// debug is the Debug option of Recover, under which the default filter
+	// is not active.
+	debug bool
+	// sensitivePost is the mark of SensitivePostParameters.
 	sensitivePost *sensitivePost
 	// filter hides the sensitive values.
 	filter ExceptionReporterFilter
+	// reporter renders the report: RecoverOptions.Reporter.
+	reporter ExceptionReporter
+	// requestReporter is the reporter of WithExceptionReporter, which renders
+	// the page in the place of reporter.
+	requestReporter *ExceptionReporter
+	// user returns the user of the request, the line "USER". Nil leaves the
+	// line out.
+	user func(ctx context.Context) (string, error)
 	// settings returns the settings of the section "Settings". Nil leaves the
 	// section out.
 	settings func() map[string]any
@@ -388,6 +400,9 @@ func renderDebugPage(rep *debugReport) string {
 
 	b.WriteString("<div id=\"requestinfo\">\n  <h2>Request information</h2>\n\n")
 	if r != nil {
+		if user := rep.userString(); user != "" {
+			b.WriteString("  <h3 id=\"user-info\">USER</h3>\n  <p>" + escapeHTML(user) + "</p>\n\n")
+		}
 		writeVarsSection(&b, "get-info", "GET", "No GET data", rep.formVars(query))
 		post, uploads := rep.formData()
 		writeVarsSection(&b, "post-info", "POST", "No POST data", rep.postVars(post))

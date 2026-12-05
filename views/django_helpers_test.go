@@ -52,6 +52,13 @@ func (l *logRecords) WithAttrs([]slog.Attr) slog.Handler { return l }
 
 func (l *logRecords) WithGroup(string) slog.Handler { return l }
 
+// reset forgets the records.
+func (l *logRecords) reset() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.records = nil
+}
+
 // messages returns the logged messages at the given level.
 func (l *logRecords) messages(level slog.Level) []string {
 	l.mu.Lock()
