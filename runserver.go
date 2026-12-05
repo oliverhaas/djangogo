@@ -75,6 +75,9 @@ type runserverCommand struct {
 	// style colors the request log by status; the registry sets it from
 	// --no-color, --force-color and the terminal check of its output.
 	style manage.Style
+	// shutdownMessage is written to the output when the server stops on a
+	// signal, Django's shutdown_message, which testserver passes.
+	shutdownMessage string
 
 	// ctx, when set, stops the server when it is done, as a signal does.
 	ctx context.Context
@@ -175,11 +178,15 @@ func (c *runserverCommand) Run(args []string) error {
 	}
 	c.printBanner(host, ln.Addr())
 	ln = httpsNoticeListener{Listener: ln, notice: c.httpsNotice}
-	return serve(ctx, srv, ln, func() {
+	err = serve(ctx, srv, ln, func() {
 		if c.ready != nil {
 			c.ready(ln.Addr())
 		}
 	})
+	if err == nil && c.shutdownMessage != "" {
+		_, _ = io.WriteString(a.out(), c.shutdownMessage+"\n")
+	}
+	return err
 }
 
 // reload runs the server under the auto-reloader until ctx is done and

@@ -284,6 +284,7 @@ func New(settings conf.Settings, appConfigs ...apps.Config) (*Application, error
 	// Built-in commands. Registration cannot collide here, so ignore the error.
 	_ = app.Commands.Register(&versionCommand{app: app})
 	_ = app.Commands.Register(&runserverCommand{app: app})
+	_ = app.Commands.Register(&testserverCommand{app: app})
 	_ = app.Commands.Register(&makemigrationsCommand{app: app})
 	_ = app.Commands.Register(&migrateCommand{app: app})
 	_ = app.Commands.Register(&showmigrationsCommand{app: app})

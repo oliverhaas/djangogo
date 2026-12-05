@@ -429,6 +429,11 @@ type Database struct {
 	// succeeds and rolls back when it returns an error or panics. A failed
 	// commit answers with a 500. orm.NonAtomicRequests exempts a view.
 	AtomicRequests bool
+	// TestName names the test database that the testserver command creates
+	// (TEST NAME): a database name on PostgreSQL, a file name on SQLite.
+	// Empty selects Django's default: "test_" and the database name on
+	// PostgreSQL, a database in memory on SQLite.
+	TestName string
 }
 
 // Templates configures the template engine (an entry of Django's TEMPLATES).
