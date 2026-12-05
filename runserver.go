@@ -189,6 +189,16 @@ func (c *runserverCommand) Run(args []string) error {
 	return err
 }
 
+// Reloader is the auto-reloader of runserver, which AutoreloadStarted gives
+// to its receivers (Django's BaseReloader).
+type Reloader interface {
+	// WatchDir watches the files below dir that match pattern, a glob such
+	// as "**/*.toml" whose "**" part stands for any number of directories
+	// (Django's watch_dir). A change of one restarts the server, without a
+	// build unless it is a source file of the program.
+	WatchDir(dir, pattern string)
+}
+
 // reload runs the server under the auto-reloader until ctx is done and
 // reports whether it did (Django's run_with_reloader). It returns false after
 // a notice when the program cannot be built again here; the caller then
@@ -203,6 +213,9 @@ func (c *runserverCommand) reload(ctx context.Context) (bool, error) {
 	s, err := newSupervisor()
 	if err == nil {
 		s.Out = c.app.errOut()
+		s.Started = func(ctx context.Context, r *autoreload.StatReloader) error {
+			return c.app.AutoreloadStarted.Send(ctx, r)
+		}
 		err = s.Run(ctx)
 	}
 	switch {

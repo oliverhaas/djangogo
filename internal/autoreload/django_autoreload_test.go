@@ -23,10 +23,11 @@ import (
 // binary (TestRestartWithReloaderManagePy). "server thread": Django serves in
 // a thread of the reloader process, steps a generator and waits for the app
 // registry there; the Go server is a child process of the supervisor.
-// "no Watchman reloader": djangogo has only the StatReloader. "no
-// watch_dir": watch_dir with glob patterns serves the autoreload_started
-// signal of Python apps; the Go reloader watches the .go files of the
-// program.
+// "no Watchman reloader": djangogo has only the StatReloader. Django's
+// WatchmanReloader saves the stat calls on every imported module, the
+// standard library and site-packages with it; the supervisor stats only the
+// sources of the local modules, which stays cheap without the Watchman
+// service.
 //
 // No Go counterpart: tests/utils_tests/test_autoreload.py::TestIterModulesAndFiles.test_paths_are_pathlib_instances: Python module files
 // No Go counterpart: tests/utils_tests/test_autoreload.py::TestIterModulesAndFiles.test_zip_reload: Python module files
@@ -85,28 +86,28 @@ import (
 // No Go counterpart: tests/utils_tests/test_autoreload.py::BaseReloaderTests.test_run_loop_stop_and_return: server thread
 // No Go counterpart: tests/utils_tests/test_autoreload.py::BaseReloaderTests.test_wait_for_apps_ready_checks_for_exception: server thread
 // No Go counterpart: tests/utils_tests/test_autoreload.py::BaseReloaderTests.test_wait_for_apps_ready_without_exception: server thread
-// No Go counterpart: tests/utils_tests/test_autoreload.py::IntegrationTests.test_glob: no watch_dir
-// No Go counterpart: tests/utils_tests/test_autoreload.py::IntegrationTests.test_multiple_globs: no watch_dir
-// No Go counterpart: tests/utils_tests/test_autoreload.py::IntegrationTests.test_overlapping_globs: no watch_dir
-// No Go counterpart: tests/utils_tests/test_autoreload.py::IntegrationTests.test_glob_recursive: no watch_dir
-// No Go counterpart: tests/utils_tests/test_autoreload.py::IntegrationTests.test_multiple_recursive_globs: no watch_dir
-// No Go counterpart: tests/utils_tests/test_autoreload.py::IntegrationTests.test_nested_glob_recursive: no watch_dir
-// No Go counterpart: tests/utils_tests/test_autoreload.py::IntegrationTests.test_overlapping_glob_recursive: no watch_dir
-// No Go counterpart: tests/utils_tests/test_autoreload.py::BaseReloaderTests.test_watch_dir_with_unresolvable_path: no watch_dir
-// No Go counterpart: tests/utils_tests/test_autoreload.py::BaseReloaderTests.test_watch_with_glob: no watch_dir
-// No Go counterpart: tests/utils_tests/test_autoreload.py::BaseReloaderTests.test_watch_files_with_recursive_glob: no watch_dir
 
 // reloaderFiles returns a file that exists, with the current time as its
-// modification time, and one that does not (the setUp of ReloaderTests).
+// modification time, and one that does not (the setUp of ReloaderTests). Both
+// are in a new directory. Django names them test.py and does_not_exist.py.
 func reloaderFiles(t *testing.T) (existing, nonexistent string) {
 	t.Helper()
 	dir := t.TempDir()
-	existing = filepath.Join(dir, "test.go")
-	if err := os.WriteFile(existing, nil, 0o600); err != nil {
+	return ensureFile(t, filepath.Join(dir, "test.go")), filepath.Join(dir, "does_not_exist.go")
+}
+
+// ensureFile creates name and its directory, with the current time as its
+// modification time, and returns name (Django's ensure_file).
+func ensureFile(t *testing.T, name string) string {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(name), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	setMtime(t, existing, time.Now())
-	return existing, filepath.Join(dir, "does_not_exist.go")
+	if err := os.WriteFile(name, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	setMtime(t, name, time.Now())
+	return name
 }
 
 // setMtime sets the modification time of name.
@@ -190,6 +191,194 @@ func TestStatReloaderTickSeesNewFile(t *testing.T) {
 	incrementMtime(t, nonexistent)
 	if changed := reloader.Tick(); !slices.Equal(changed, []string{nonexistent}) {
 		t.Errorf("changed = %v, want [%s]", changed, nonexistent)
+	}
+}
+
+// tickTwice checks the files of reloader, runs change and returns the files
+// that the next check finds changed (Django's tick_twice).
+func tickTwice(reloader *autoreload.StatReloader, change func()) []string {
+	reloader.Tick()
+	change()
+	return reloader.Tick()
+}
+
+// assertChanged checks the changed files, in any order.
+func assertChanged(t *testing.T, changed []string, want ...string) {
+	t.Helper()
+	slices.Sort(want)
+	if !slices.Equal(changed, want) {
+		t.Errorf("changed = %q, want %q", changed, want)
+	}
+}
+
+// The IntegrationTests of Django watch test.py with "*.py"; the file of
+// reloaderFiles is test.go, so the patterns here match .go files. The
+// reloader has no Files, as Django's tests mock the module files away.
+
+// Ported from Django: tests/utils_tests/test_autoreload.py::IntegrationTests.test_glob
+func TestReloaderGlob(t *testing.T) {
+	existing, _ := reloaderFiles(t)
+	tempdir := filepath.Dir(existing)
+	nonPyFile := ensureFile(t, filepath.Join(tempdir, "non_py_file"))
+	reloader := &autoreload.StatReloader{}
+	reloader.WatchDir(tempdir, "*.go")
+	changed := tickTwice(reloader, func() {
+		incrementMtime(t, nonPyFile)
+		incrementMtime(t, existing)
+	})
+	assertChanged(t, changed, existing)
+}
+
+// Ported from Django: tests/utils_tests/test_autoreload.py::IntegrationTests.test_multiple_globs
+func TestReloaderMultipleGlobs(t *testing.T) {
+	existing, _ := reloaderFiles(t)
+	tempdir := filepath.Dir(existing)
+	ensureFile(t, filepath.Join(tempdir, "x.test"))
+	reloader := &autoreload.StatReloader{}
+	reloader.WatchDir(tempdir, "*.go")
+	reloader.WatchDir(tempdir, "*.test")
+	changed := tickTwice(reloader, func() { incrementMtime(t, existing) })
+	assertChanged(t, changed, existing)
+}
+
+// Ported from Django: tests/utils_tests/test_autoreload.py::IntegrationTests.test_overlapping_globs
+func TestReloaderOverlappingGlobs(t *testing.T) {
+	existing, _ := reloaderFiles(t)
+	tempdir := filepath.Dir(existing)
+	reloader := &autoreload.StatReloader{}
+	reloader.WatchDir(tempdir, "*.go")
+	reloader.WatchDir(tempdir, "*.g*")
+	changed := tickTwice(reloader, func() { incrementMtime(t, existing) })
+	assertChanged(t, changed, existing)
+}
+
+// Ported from Django: tests/utils_tests/test_autoreload.py::IntegrationTests.test_glob_recursive
+func TestReloaderGlobRecursive(t *testing.T) {
+	tempdir := t.TempDir()
+	nonPyFile := ensureFile(t, filepath.Join(tempdir, "dir", "non_py_file"))
+	pyFile := ensureFile(t, filepath.Join(tempdir, "dir", "file.go"))
+	reloader := &autoreload.StatReloader{}
+	reloader.WatchDir(tempdir, "**/*.go")
+	changed := tickTwice(reloader, func() {
+		incrementMtime(t, nonPyFile)
+		incrementMtime(t, pyFile)
+	})
+	assertChanged(t, changed, pyFile)
+}
+
+// Ported from Django: tests/utils_tests/test_autoreload.py::IntegrationTests.test_multiple_recursive_globs
+func TestReloaderMultipleRecursiveGlobs(t *testing.T) {
+	tempdir := t.TempDir()
+	nonPyFile := ensureFile(t, filepath.Join(tempdir, "dir", "test.txt"))
+	pyFile := ensureFile(t, filepath.Join(tempdir, "dir", "file.go"))
+	reloader := &autoreload.StatReloader{}
+	reloader.WatchDir(tempdir, "**/*.txt")
+	reloader.WatchDir(tempdir, "**/*.go")
+	changed := tickTwice(reloader, func() {
+		incrementMtime(t, nonPyFile)
+		incrementMtime(t, pyFile)
+	})
+	assertChanged(t, changed, pyFile, nonPyFile)
+}
+
+// Ported from Django: tests/utils_tests/test_autoreload.py::IntegrationTests.test_nested_glob_recursive
+func TestReloaderNestedGlobRecursive(t *testing.T) {
+	tempdir := t.TempDir()
+	innerPyFile := ensureFile(t, filepath.Join(tempdir, "dir", "file.go"))
+	reloader := &autoreload.StatReloader{}
+	reloader.WatchDir(tempdir, "**/*.go")
+	reloader.WatchDir(filepath.Dir(innerPyFile), "**/*.go")
+	changed := tickTwice(reloader, func() { incrementMtime(t, innerPyFile) })
+	assertChanged(t, changed, innerPyFile)
+}
+
+// Ported from Django: tests/utils_tests/test_autoreload.py::IntegrationTests.test_overlapping_glob_recursive
+func TestReloaderOverlappingGlobRecursive(t *testing.T) {
+	tempdir := t.TempDir()
+	pyFile := ensureFile(t, filepath.Join(tempdir, "dir", "file.go"))
+	reloader := &autoreload.StatReloader{}
+	reloader.WatchDir(tempdir, "**/*.g*")
+	reloader.WatchDir(tempdir, "**/*.go*")
+	changed := tickTwice(reloader, func() { incrementMtime(t, pyFile) })
+	assertChanged(t, changed, pyFile)
+}
+
+// Ported from Django: tests/utils_tests/test_autoreload.py::BaseReloaderTests.test_watch_dir_with_unresolvable_path
+func TestReloaderWatchDirWithUnresolvablePath(t *testing.T) {
+	// Django's test makes Path.absolute raise FileNotFoundError. Here the
+	// working directory is removed, so that filepath.Abs cannot find it.
+	cwd := filepath.Join(t.TempDir(), "cwd")
+	if err := os.Mkdir(cwd, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(cwd)
+	if err := os.Remove(cwd); err != nil {
+		t.Skipf("the working directory cannot be removed here: %v", err)
+	}
+	if _, err := filepath.Abs("unresolvable_directory"); err == nil {
+		t.Skip("filepath.Abs finds a removed working directory here")
+	}
+	reloader := &autoreload.StatReloader{}
+	reloader.WatchDir("unresolvable_directory", "**/*.mo")
+	if globs := autoreload.DirectoryGlobs(reloader); len(globs) != 0 {
+		t.Errorf("directory globs = %v, want none", globs)
+	}
+}
+
+// Ported from Django: tests/utils_tests/test_autoreload.py::BaseReloaderTests.test_watch_with_glob
+func TestReloaderWatchWithGlob(t *testing.T) {
+	existing, _ := reloaderFiles(t)
+	reloader := &autoreload.StatReloader{}
+	reloader.WatchDir(filepath.Dir(existing), "*.go")
+	if watched := reloader.WatchedFiles(); !slices.Contains(watched, existing) {
+		t.Errorf("watched files = %q, want %s in them", watched, existing)
+	}
+}
+
+// Ported from Django: tests/utils_tests/test_autoreload.py::BaseReloaderTests.test_watch_files_with_recursive_glob
+func TestReloaderWatchFilesWithRecursiveGlob(t *testing.T) {
+	existing, _ := reloaderFiles(t)
+	tempdir := filepath.Dir(existing)
+	innerFile := ensureFile(t, filepath.Join(tempdir, "test", "test.go"))
+	reloader := &autoreload.StatReloader{}
+	reloader.WatchDir(tempdir, "**/*.go")
+	watched := reloader.WatchedFiles()
+	for _, want := range []string{existing, innerFile} {
+		if !slices.Contains(watched, want) {
+			t.Errorf("watched files = %q, want %s in them", watched, want)
+		}
+	}
+}
+
+// TestReloaderGlobSyntax checks the parts of Python's Path.glob that the
+// Django tests do not use: a negated class, a hidden file, a literal
+// directory and a pattern that ends in "**", which matches directories. No
+// Django test exists: Django gets the syntax from pathlib.
+func TestReloaderGlobSyntax(t *testing.T) {
+	tempdir := t.TempDir()
+	a := ensureFile(t, filepath.Join(tempdir, "conf", "a.toml"))
+	b := ensureFile(t, filepath.Join(tempdir, "conf", "b.toml"))
+	hidden := ensureFile(t, filepath.Join(tempdir, "conf", ".c.toml"))
+	nested := ensureFile(t, filepath.Join(tempdir, "conf", "sub", "d.toml"))
+	cases := []struct {
+		pattern string
+		want    []string
+	}{
+		{"conf/[!a]*.toml", []string{hidden, b}},
+		{"conf/*.toml", []string{hidden, a, b}},
+		{"conf/**/d.toml", []string{nested}},
+		{"conf/**", []string{filepath.Join(tempdir, "conf"), filepath.Dir(nested)}},
+		{"missing/*.toml", nil},
+	}
+	for _, c := range cases {
+		reloader := &autoreload.StatReloader{}
+		reloader.WatchDir(tempdir, c.pattern)
+		got := reloader.WatchedFiles()
+		slices.Sort(got)
+		slices.Sort(c.want)
+		if !slices.Equal(got, c.want) {
+			t.Errorf("WatchedFiles of %q = %q, want %q", c.pattern, got, c.want)
+		}
 	}
 }
 

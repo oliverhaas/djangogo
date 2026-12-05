@@ -137,6 +137,11 @@ type Application struct {
 	// receiver connected after New sees every connection. The error of a
 	// receiver closes the connection and fails the query that needed it.
 	ConnectionCreated dispatch.Signal[ConnectionEvent]
+	// AutoreloadStarted goes out in the process of runserver that watches
+	// the files, with its reloader, before the server starts (Django's
+	// autoreload_started signal). A receiver can watch more files with
+	// Reloader.WatchDir. The error of a receiver ends runserver.
+	AutoreloadStarted dispatch.Signal[Reloader]
 
 	// cmdCtx is the context of the command that ExecuteContext runs.
 	cmdCtx context.Context

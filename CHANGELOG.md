@@ -2726,6 +2726,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `uri_to_iri`: it decodes the escapes of letters, `-._~` and UTF-8 text,
   and keeps `%20`, `%2F`, other reserved escapes and broken UTF-8 escaped.
   `urls.IRIToURI` is Django's `iri_to_uri`.
+- `runserver` can restart the server when a file other than a Go source
+  changes, such as a config file, Django's `watch_dir`: a receiver of
+  `Application.AutoreloadStarted` calls `WatchDir` with a directory and a
+  glob such as `**/*.toml`. Such a change restarts the server without a
+  build.
 
 ### Changed
 

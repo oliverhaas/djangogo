@@ -118,8 +118,9 @@ const waitTimeout = 30 * time.Second
 // supervise starts a Supervisor for the binary site.exe. modes maps the base
 // name of a binary to the helper mode of its child, "serve" when missing. The
 // nth build fails with fail(n) when fail returns an error, and writes an
-// empty binary otherwise.
-func supervise(t *testing.T, modes map[string]string, fail func(n int) error) *harness {
+// empty binary otherwise. The configure functions change the Supervisor
+// before it runs.
+func supervise(t *testing.T, modes map[string]string, fail func(n int) error, configure ...func(*autoreload.Supervisor)) *harness {
 	t.Helper()
 	dir := t.TempDir()
 	h := &harness{
@@ -162,6 +163,9 @@ func supervise(t *testing.T, modes map[string]string, fail func(n int) error) *h
 			cmd.Stderr = os.Stderr
 			return cmd
 		},
+	}
+	for _, f := range configure {
+		f(s)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	h.cancel = cancel
@@ -234,6 +238,62 @@ func (h *harness) interrupt() error {
 
 // watchingLine is the line the supervisor prints for each child.
 const watchingLine = "Watching for file changes with StatReloader\n"
+
+// TestSupervisorRestartsWithoutBuild restarts the server with the binary it
+// runs after a change of a file that Started watches with WatchDir, and
+// builds after a change of a source file. No Django test exists: Django
+// restarts the Python process for every change.
+func TestSupervisorRestartsWithoutBuild(t *testing.T) {
+	config := ensureFile(t, filepath.Join(t.TempDir(), "site.toml"))
+	started := 0
+	h := supervise(t, nil, nil, func(s *autoreload.Supervisor) {
+		s.Started = func(_ context.Context, r *autoreload.StatReloader) error {
+			started++
+			r.WatchDir(filepath.Dir(config), "*.toml")
+			return nil
+		}
+	})
+	h.expect("started site.exe")
+
+	incrementMtime(t, config)
+	h.expect("interrupted site.exe")
+	h.expect("started site.exe")
+	select {
+	case out := <-h.builds:
+		t.Errorf("build of %s after a change of %s, want none", out, config)
+	default:
+	}
+
+	h.touch()
+	h.expectBuild("site-1.exe")
+	h.expect("interrupted site.exe")
+	h.expect("started site-1.exe")
+	if err := h.interrupt(); err != nil {
+		t.Fatalf("Run = %v, want nil", err)
+	}
+	if started != 1 {
+		t.Errorf("Started was called %d times, want 1", started)
+	}
+	if want := config + " changed, reloading.\n"; !strings.Contains(h.out.String(), want) {
+		t.Errorf("Out = %q, want %q in it", h.out.String(), want)
+	}
+}
+
+// TestSupervisorStartedError ends Run with the error of Started before a
+// child starts. No Django test exists: a receiver of Django's
+// autoreload_started that raises ends the reloader thread.
+func TestSupervisorStartedError(t *testing.T) {
+	want := errors.New("cannot watch")
+	h := supervise(t, nil, nil, func(s *autoreload.Supervisor) {
+		s.Started = func(context.Context, *autoreload.StatReloader) error { return want }
+	})
+	if err := h.wait(); !errors.Is(err, want) {
+		t.Errorf("Run = %v, want %v", err, want)
+	}
+	if strings.Contains(h.out.String(), watchingLine) {
+		t.Errorf("Out = %q, want no child", h.out.String())
+	}
+}
 
 // TestSupervisorRestartsOnChange builds the program after a change, stops the
 // old server and starts the new binary. No Django test exists: Django's tests

@@ -1,5 +1,7 @@
 package autoreload
 
+import "maps"
+
 // ChildCommand exposes Supervisor.command to the tests.
 var ChildCommand = (*Supervisor).command
 
@@ -11,4 +13,11 @@ var GoFiles = goFiles
 func PollSources(dirs ...string) func() []string {
 	w := &sources{dirs: dirs}
 	return w.poll
+}
+
+// DirectoryGlobs returns the patterns of each directory of r.WatchDir.
+func DirectoryGlobs(r *StatReloader) map[string][]string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return maps.Clone(r.directoryGlobs)
 }

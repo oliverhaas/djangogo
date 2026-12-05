@@ -7,7 +7,8 @@
 // process, the same program with the same arguments and RUN_MAIN=true in the
 // environment, checks the source files once per second, and on a change runs
 // go build and restarts the child with the new binary. When the build fails,
-// the old server keeps running and the build errors are printed.
+// the old server keeps running and the build errors are printed. Other files,
+// which StatReloader.WatchDir adds, restart the child without a build.
 package autoreload
 
 import (
@@ -17,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,6 +26,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -52,18 +55,125 @@ const Interval = time.Second
 // StatReloader). Files returns the watched files on every check, so that a
 // file that appears later is watched from then on.
 type StatReloader struct {
-	// Files returns the paths of the watched files.
+	// Files returns the paths of the watched files. Nil watches only the
+	// files of WatchDir.
 	Files func() []string
 
+	// mu guards directoryGlobs.
+	mu sync.Mutex
+	// directoryGlobs holds the patterns of each directory of WatchDir.
+	directoryGlobs map[string][]string
 	// mtimes holds the last modification time seen for each file.
 	mtimes map[string]time.Time
+}
+
+// WatchDir watches the files below dir whose path relative to dir matches
+// pattern, such as "**/*.toml" (Django's watch_dir). The pattern has the
+// syntax of Python's Path.glob, which Django uses: "/" separates its parts, a
+// "**" part stands for dir and every directory below it, and another part
+// matches one name with the syntax of filepath.Match, where "[!" starts a
+// negated class as "[^" does. The matches are listed again on every check,
+// so that a file that appears later is watched from then on. A relative dir
+// is taken from the working directory now; when that cannot be found,
+// nothing is watched, as in Django.
+func (r *StatReloader) WatchDir(dir, pattern string) {
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if slices.Contains(r.directoryGlobs[dir], pattern) {
+		return
+	}
+	if r.directoryGlobs == nil {
+		r.directoryGlobs = make(map[string][]string)
+	}
+	r.directoryGlobs[dir] = append(r.directoryGlobs[dir], pattern)
+}
+
+// WatchedFiles returns the files of Files and the paths that the patterns of
+// WatchDir match now (Django's watched_files). A path can appear more than
+// once.
+func (r *StatReloader) WatchedFiles() []string {
+	var files []string
+	if r.Files != nil {
+		files = r.Files()
+	}
+	r.mu.Lock()
+	dirs := slices.Sorted(maps.Keys(r.directoryGlobs))
+	globs := make([][]string, len(dirs))
+	for i, dir := range dirs {
+		globs[i] = slices.Clone(r.directoryGlobs[dir])
+	}
+	r.mu.Unlock()
+	for i, dir := range dirs {
+		for _, pattern := range globs[i] {
+			files = append(files, glob(dir, pattern)...)
+		}
+	}
+	return files
+}
+
+// sourceChanged reports whether a file of Files is among changed.
+func (r *StatReloader) sourceChanged(changed []string) bool {
+	if r.Files == nil || len(changed) == 0 {
+		return false
+	}
+	files := r.Files()
+	return slices.ContainsFunc(changed, func(name string) bool { return slices.Contains(files, name) })
+}
+
+// glob returns the paths below dir that match pattern (see
+// StatReloader.WatchDir).
+func glob(dir, pattern string) []string {
+	var paths []string
+	globParts(dir, strings.Split(filepath.ToSlash(pattern), "/"), &paths)
+	return paths
+}
+
+// globParts appends the paths below dir that match the pattern parts to
+// paths. A "**" part takes dir and then each directory in it, without
+// following links, with the same parts.
+func globParts(dir string, parts []string, paths *[]string) {
+	if len(parts) == 0 {
+		*paths = append(*paths, dir)
+		return
+	}
+	part, rest := parts[0], parts[1:]
+	switch part {
+	case "", ".":
+		globParts(dir, rest, paths)
+	case "**":
+		globParts(dir, rest, paths)
+		entries, _ := os.ReadDir(dir)
+		for _, e := range entries {
+			if e.IsDir() {
+				globParts(filepath.Join(dir, e.Name()), parts, paths)
+			}
+		}
+	default:
+		entries, _ := os.ReadDir(dir)
+		part = strings.ReplaceAll(part, "[!", "[^")
+		for _, e := range entries {
+			if ok, _ := filepath.Match(part, e.Name()); !ok {
+				continue
+			}
+			name := filepath.Join(dir, e.Name())
+			if len(rest) == 0 {
+				*paths = append(*paths, name)
+			} else if info, err := os.Stat(name); err == nil && info.IsDir() {
+				globParts(name, rest, paths)
+			}
+		}
+	}
 }
 
 // Snapshot returns the modification time of each watched file, once per path
 // (Django's snapshot_files). A file that does not exist is left out.
 func (r *StatReloader) Snapshot() map[string]time.Time {
 	snapshot := make(map[string]time.Time)
-	for _, name := range r.Files() {
+	for _, name := range r.WatchedFiles() {
 		if _, seen := snapshot[name]; seen {
 			continue
 		}
@@ -319,7 +429,11 @@ func (stopError) Quiet() bool { return true }
 
 // Supervisor runs the server in a child process and restarts it when a
 // source file changes (Django's restart_with_reloader; the reloader that
-// Django runs in the child runs here in the parent, which also builds).
+// Django runs in the child runs here in the parent, which also builds). A
+// change of a file that Reloader.Files lists, or a .go file added to or
+// removed from a package, builds the program before the restart. A change of
+// another file that Reloader.WatchDir watches restarts the server with the
+// binary it runs.
 type Supervisor struct {
 	// Program builds the new binary and names the sources.
 	Program Program
@@ -341,6 +455,10 @@ type Supervisor struct {
 	// Reloader finds the changed files. Nil watches the sources of Program,
 	// listed again after each build.
 	Reloader *StatReloader
+	// Started is called with the reloader before its first check, so that
+	// it can watch more files with WatchDir (Django's autoreload_started
+	// signal). Its error ends Run before a child starts.
+	Started func(ctx context.Context, r *StatReloader) error
 }
 
 // NewSupervisor returns a Supervisor for the running program: it builds the
@@ -392,6 +510,11 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		reloader = &StatReloader{Files: src.list}
 		src.poll()
 	}
+	if s.Started != nil {
+		if err := s.Started(ctx, reloader); err != nil {
+			return err
+		}
+	}
 	reloader.Tick()
 
 	dir, err := os.MkdirTemp("", "djangogo-autoreload-")
@@ -431,29 +554,36 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		case <-ticker.C:
 		}
 		changed := reloader.Tick()
+		build := reloader.sourceChanged(changed)
 		if src != nil {
-			changed = append(changed, src.poll()...)
+			if polled := src.poll(); len(polled) > 0 {
+				changed = append(changed, polled...)
+				build = true
+			}
 		}
 		if len(changed) == 0 {
 			continue
 		}
 		_, _ = fmt.Fprintf(s.Out, "%s changed, reloading.\n", changed[0])
-		builds++
-		next := filepath.Join(dir, binaryName(s.Exe, builds))
-		if err := s.build(ctx, next); err != nil {
-			if ctx.Err() != nil {
-				c.stop()
-				return nil
+		next := exe
+		if build {
+			builds++
+			next = filepath.Join(dir, binaryName(s.Exe, builds))
+			if err := s.build(ctx, next); err != nil {
+				if ctx.Err() != nil {
+					c.stop()
+					return nil
+				}
+				_, _ = fmt.Fprintf(s.Out, "%v\nThe build failed. Waiting for file changes.\n", err)
+				continue
 			}
-			_, _ = fmt.Fprintf(s.Out, "%v\nThe build failed. Waiting for file changes.\n", err)
-			continue
-		}
-		if src != nil {
-			// A failed listing keeps the sources of the last one.
-			_ = src.update(ctx, s.Program)
+			if src != nil {
+				// A failed listing keeps the sources of the last one.
+				_ = src.update(ctx, s.Program)
+			}
 		}
 		c.stop()
-		if exe != s.Exe {
+		if next != exe && exe != s.Exe {
 			_ = os.Remove(exe)
 		}
 		exe = next

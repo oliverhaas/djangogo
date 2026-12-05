@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"net"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -57,6 +60,65 @@ func TestRunserverUsesTheReloader(t *testing.T) {
 	}
 	if want := "Watching for file changes with StatReloader\n"; errOut.String() != want {
 		t.Errorf("Err = %q, want %q", errOut.String(), want)
+	}
+}
+
+// TestRunserverAutoreloadStarted sends AutoreloadStarted with the reloader
+// before the server process starts, so that a receiver can watch more files.
+// No Django test exists: Django's tests call the receivers of
+// autoreload_started with a mock reloader.
+func TestRunserverAutoreloadStarted(t *testing.T) {
+	trueCmd, err := exec.LookPath("true")
+	if err != nil {
+		t.Skip("there is no true command")
+	}
+	app, _, _ := runserverApp(t, conf.Settings{Debug: true})
+	dir := t.TempDir()
+	config := filepath.Join(dir, "site.toml")
+	if err := os.WriteFile(config, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	children := 0
+	var reloaders []djangogo.Reloader
+	app.AutoreloadStarted.Connect(func(_ context.Context, r djangogo.Reloader) error {
+		if children != 0 {
+			t.Error("AutoreloadStarted went out after the server process started")
+		}
+		reloaders = append(reloaders, r)
+		r.WatchDir(dir, "*.toml")
+		return nil
+	})
+	reloader := &autoreload.StatReloader{}
+	djangogo.SetRunserverSupervisor(app, func() (*autoreload.Supervisor, error) {
+		return &autoreload.Supervisor{
+			Exe:      "site",
+			Reloader: reloader,
+			Command: func(string) *exec.Cmd {
+				children++
+				return exec.Command(trueCmd)
+			},
+		}, nil
+	})
+	if err := app.Execute([]string{"runserver", "127.0.0.1:0"}); err != nil {
+		t.Fatalf("runserver = %v, want nil", err)
+	}
+	if len(reloaders) != 1 || reloaders[0] != djangogo.Reloader(reloader) {
+		t.Errorf("AutoreloadStarted got %v, want the reloader once", reloaders)
+	}
+	if watched := reloader.WatchedFiles(); !slices.Equal(watched, []string{config}) {
+		t.Errorf("watched files = %q, want [%s]", watched, config)
+	}
+
+	// The error of a receiver ends runserver before the server process
+	// starts.
+	want := errors.New("cannot watch")
+	app.AutoreloadStarted.Connect(func(context.Context, djangogo.Reloader) error { return want })
+	children = 0
+	if err := app.Execute([]string{"runserver", "127.0.0.1:0"}); !errors.Is(err, want) {
+		t.Errorf("runserver = %v, want %v", err, want)
+	}
+	if children != 0 {
+		t.Errorf("%d server processes started, want none", children)
 	}
 }
 

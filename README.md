@@ -404,7 +404,13 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
   `tasks.BaseBackend` and finds a task function by its path with
   `tasks.Lookup`.
 - **Commands:** the auto-reloader of `runserver` needs the `go` command and
-  the source of the program; it rebuilds the whole program on each change.
+  the source of the program; it rebuilds the whole program when a source
+  file changes. A receiver of `Application.AutoreloadStarted` (Django's
+  `autoreload_started`) can watch more files with `Reloader.WatchDir` and a
+  glob such as `**/*.toml`; a change of one restarts the server without a
+  build. There is no Watchman reloader: the reloader polls only the sources
+  in the local modules, not the standard library or the module cache, where
+  Django's polls every imported module.
   `shell` is a query shell over the models, not a Go REPL. `collectstatic` has no post-processing (manifest
   or hashed names), and `collectstatic --link` copies the embedded static
   files of the apps, which have no path to link to. A `startproject` or `startapp`
