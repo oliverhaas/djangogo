@@ -2646,6 +2646,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   fails `djangogo.New` with Django's message. `orm.WithIsolationLevel`,
   `postgres.AssumeRole` and `sqlite.TransactionMode` set them without an
   Application.
+- `views.TemplateResponse`, Django's lazily rendered `TemplateResponse` and
+  `SimpleTemplateResponse`, with post-render callbacks. The hooks of
+  `views.ProcessTemplateResponse` (`process_template_response`) can change
+  its templates and context before it renders. The generic views answer
+  with one.
 
 ### Changed
 

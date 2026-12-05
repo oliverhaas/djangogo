@@ -11,6 +11,7 @@ import (
 
 	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/middleware"
+	"github.com/oliverhaas/djangogo/templates"
 	"github.com/oliverhaas/djangogo/urls"
 	"github.com/oliverhaas/djangogo/views"
 )
@@ -35,8 +36,21 @@ func mxRouter() *urls.Router {
 		urls.Path("middleware_exceptions/kwargs/<int:pk>/", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = io.WriteString(w, "OK")
 		}), "kwargs_view"),
+		urls.Path("middleware_exceptions/template_response/", views.Handler(nil, func(w http.ResponseWriter, r *http.Request) error {
+			return views.NewTemplateResponse(r, mxEngine, "template_response", map[string]any{"mw": []string{}}).Respond(w, r)
+		}), "template_response"),
+		urls.Path("middleware_exceptions/exception_in_render/", views.Handler(nil, func(w http.ResponseWriter, r *http.Request) error {
+			return views.NewTemplateResponse(r, mxEngine, "missing", nil).Respond(w, r)
+		}), "exception_in_render"),
 	)
 }
+
+// mxEngine holds the templates that the views and middleware of
+// tests/middleware_exceptions build from strings.
+var mxEngine = templates.New(templates.MapSource("locmem", map[string]string{
+	"template_response": "template_response OK{% for m in mw %}\n{{ m }}{% endfor %}",
+	"process_view":      "Processed view {{ view }}{% for m in mw %}\n{{ m }}{% endfor %}",
+}))
 
 // mxGet serves a GET of path through mws, outermost first, and the router.
 func mxGet(path string, mws ...func(http.Handler) http.Handler) *httptest.ResponseRecorder {
@@ -74,6 +88,36 @@ func processViewNoneMiddleware(log *[]string) func(http.Handler) http.Handler {
 	return urls.ProcessView(func(_ http.ResponseWriter, _ *http.Request, m *urls.ResolverMatch) bool {
 		*log = append(*log, "processed view "+m.URLName)
 		return false
+	})
+}
+
+// processViewTemplateResponseMiddleware is
+// ProcessViewTemplateResponseMiddleware: its view hook answers with a
+// TemplateResponse.
+func processViewTemplateResponseMiddleware() func(http.Handler) http.Handler {
+	return urls.ProcessView(func(w http.ResponseWriter, r *http.Request, m *urls.ResolverMatch) bool {
+		views.NewTemplateResponse(r, mxEngine, "process_view", map[string]any{
+			"mw": []string{"ProcessViewTemplateResponseMiddleware"}, "view": m.URLName,
+		}).ServeHTTP(w, r)
+		return true
+	})
+}
+
+// templateResponseMiddleware is TemplateResponseMiddleware: it adds its name
+// to the "mw" list of the context.
+func templateResponseMiddleware() func(http.Handler) http.Handler {
+	return views.ProcessTemplateResponse(func(_ *http.Request, resp *views.TemplateResponse) *views.TemplateResponse {
+		mw, _ := resp.Context["mw"].([]string)
+		resp.Context["mw"] = append(mw, "TemplateResponseMiddleware")
+		return resp
+	})
+}
+
+// noTemplateResponseMiddleware is NoTemplateResponseMiddleware: its hook
+// returns no response.
+func noTemplateResponseMiddleware() func(http.Handler) http.Handler {
+	return views.ProcessTemplateResponse(func(*http.Request, *views.TemplateResponse) *views.TemplateResponse {
+		return nil
 	})
 }
 
@@ -141,14 +185,51 @@ func TestMiddlewareProcessViewReturnResponse(t *testing.T) {
 	djangotest.AssertEqual(t, response.Body.String(), "Processed view normal_view")
 }
 
-// A Go view renders its template when it runs. There is no TemplateResponse
-// whose context a middleware changes before the render:
-//
-// No Go counterpart: tests/middleware_exceptions/tests.py::MiddlewareTests.test_templateresponse_from_process_view_rendered
-// No Go counterpart: tests/middleware_exceptions/tests.py::MiddlewareTests.test_templateresponse_from_process_view_passed_to_process_template_response
-// No Go counterpart: tests/middleware_exceptions/tests.py::MiddlewareTests.test_process_template_response
-// No Go counterpart: tests/middleware_exceptions/tests.py::MiddlewareTests.test_process_template_response_returns_none
-// No Go counterpart: tests/middleware_exceptions/tests.py::MiddlewareTests.test_exception_in_render_passed_to_process_exception
+// Ported from Django: tests/middleware_exceptions/tests.py::MiddlewareTests.test_templateresponse_from_process_view_rendered
+// Go: the log also shows the rendered content that LogMiddleware got.
+func TestMiddlewareTemplateResponseFromProcessViewRendered(t *testing.T) {
+	var log []mxResponse
+	response := mxGet("/middleware_exceptions/view/", processViewTemplateResponseMiddleware(), logMiddleware(&log))
+	want := "Processed view normal_view\nProcessViewTemplateResponseMiddleware"
+	djangotest.AssertEqual(t, response.Body.String(), want)
+	djangotest.AssertEqual(t, log, []mxResponse{{http.StatusOK, want}})
+}
+
+// Ported from Django: tests/middleware_exceptions/tests.py::MiddlewareTests.test_templateresponse_from_process_view_passed_to_process_template_response
+func TestMiddlewareTemplateResponseFromProcessViewPassedToProcessTemplateResponse(t *testing.T) {
+	response := mxGet("/middleware_exceptions/view/", processViewTemplateResponseMiddleware(), templateResponseMiddleware())
+	djangotest.AssertEqual(t, response.Body.String(),
+		"Processed view normal_view\nProcessViewTemplateResponseMiddleware\nTemplateResponseMiddleware")
+}
+
+// Ported from Django: tests/middleware_exceptions/tests.py::MiddlewareTests.test_process_template_response
+func TestMiddlewareProcessTemplateResponse(t *testing.T) {
+	response := mxGet("/middleware_exceptions/template_response/", templateResponseMiddleware())
+	djangotest.AssertEqual(t, response.Body.String(), "template_response OK\nTemplateResponseMiddleware")
+}
+
+// Ported from Django: tests/middleware_exceptions/tests.py::MiddlewareTests.test_process_template_response_returns_none
+// Go: the message names the function of the hook; the view gets the error
+// and answers with a 500.
+func TestMiddlewareProcessTemplateResponseReturnsNone(t *testing.T) {
+	var err error
+	view := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		err = views.NewTemplateResponse(r, mxEngine, "template_response", map[string]any{"mw": []string{}}).Respond(w, r)
+	})
+	rec := httptest.NewRecorder()
+	noTemplateResponseMiddleware()(view).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/middleware_exceptions/template_response/", nil))
+	djangotest.AssertErrorContains(t, err, "noTemplateResponseMiddleware.func")
+	djangotest.AssertErrorContains(t, err, " didn't return a TemplateResponse. It returned nil instead.")
+	djangotest.AssertEqual(t, rec.Code, http.StatusInternalServerError)
+}
+
+// Ported from Django: tests/middleware_exceptions/tests.py::MiddlewareTests.test_exception_in_render_passed_to_process_exception
+// Go: the view answers with a TemplateResponse of a missing template, so
+// its render fails.
+func TestMiddlewareExceptionInRenderPassedToProcessException(t *testing.T) {
+	response := mxGet("/middleware_exceptions/exception_in_render/", processExceptionMiddleware())
+	djangotest.AssertEqual(t, response.Body.String(), "Exception caught")
+}
 
 // Ported from Django: tests/middleware_exceptions/tests.py::MiddlewareTests.test_view_exception_converted_before_middleware
 func TestMiddlewareViewExceptionConvertedBeforeMiddleware(t *testing.T) {

@@ -185,7 +185,7 @@ func (v ListView[T]) get(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return renderResponse(w, r, v.Engine, names, modelContext[T](v.DB, data), contentTypeOption(v.ContentType))
+	return respondTemplate(w, r, v.Engine, names, modelContext[T](v.DB, data), contentTypeOption(v.ContentType)...)
 }
 
 // listContext builds the context of the list, Django's

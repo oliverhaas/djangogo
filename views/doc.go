@@ -40,6 +40,8 @@
 //	render(..., status=, content_type=) Render(..., WithStatus(n), WithContentType(s))
 //	render(request, [names], context)   RenderFirst(w, r, engine, names, ctx)
 //	render_to_string(name, context)     RenderToString(r, engine, name, ctx)
+//	TemplateResponse(request, name, c)  NewTemplateResponse(r, engine, name, ctx).Respond(w, r)
+//	process_template_response           ProcessTemplateResponse(hook)
 //	redirect(to, *args)                 RedirectTo(w, r, to, args...)
 //	redirect(to, permanent=True)        RedirectPermanent(w, r, to, args...)
 //	redirect(to, preserve_request=True) Redirector{PreserveRequest: true}.To(w, r, to)

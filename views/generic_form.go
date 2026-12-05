@@ -265,5 +265,5 @@ func (v FormView) render(w http.ResponseWriter, r *http.Request, form *forms.For
 	if err != nil {
 		return err
 	}
-	return renderResponse(w, r, v.Engine, names, ctx, contentTypeOption(v.ContentType))
+	return respondTemplate(w, r, v.Engine, names, ctx, contentTypeOption(v.ContentType)...)
 }

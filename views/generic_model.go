@@ -320,5 +320,5 @@ func (o objectView[T]) render(
 		return err
 	}
 	opts = append(contentTypeOption(o.contentType), opts...)
-	return renderResponse(w, r, o.engine, names, modelContext[T](o.db, data), opts)
+	return respondTemplate(w, r, o.engine, names, modelContext[T](o.db, data), opts...)
 }

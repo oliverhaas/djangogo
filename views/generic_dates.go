@@ -1162,7 +1162,7 @@ func (c *dateListCore[T]) render(
 	if err != nil {
 		return err
 	}
-	return renderResponse(w, r, c.engine, names, modelContext[T](c.db, data), contentTypeOption(c.contentType))
+	return respondTemplate(w, r, c.engine, names, modelContext[T](c.db, data), contentTypeOption(c.contentType)...)
 }
 
 // templateNames returns the template candidates, Django's

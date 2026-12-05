@@ -90,9 +90,10 @@ func newResponseConfig(contentType string, opts []ResponseOption) responseConfig
 }
 
 // renderCandidates renders the first template of names that exists, Django's
-// select_template, for the request r. It returns an ErrTemplateDoesNotExist
-// naming all candidates when none exists. An error inside an existing template
-// is returned as it is and ends the search.
+// select_template, for the request r, or with ctx alone when r is nil. It
+// returns an ErrTemplateDoesNotExist naming all candidates when none exists.
+// An error inside an existing template is returned as it is and ends the
+// search.
 //
 // The message lists the places the engine searched, so the technical 500 page
 // shows them as Django's template-loader postmortem does. The error does not
@@ -105,7 +106,13 @@ func renderCandidates(r *http.Request, e *templates.Engine, names []string, ctx 
 	data := templateContext(ctx)
 	var tried []string
 	for _, name := range names {
-		out, err := e.RenderRequest(r, name, data)
+		var out string
+		var err error
+		if r == nil {
+			out, err = e.Render(name, data)
+		} else {
+			out, err = e.RenderRequest(r, name, data)
+		}
 		if err == nil {
 			return out, nil
 		}

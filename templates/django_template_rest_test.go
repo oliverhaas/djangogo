@@ -121,30 +121,15 @@ import (
 // No Go counterpart: tests/template_tests/test_partials.py::FindPartialSourceTests.test_find_partial_source_supports_nested_partials_and_mixed_end_tags_2: see FindPartialSourceTests.test_find_partial_source_success.
 // No Go counterpart: tests/template_tests/test_partials.py::FindPartialSourceTests.test_partial_source_uses_offsets_in_debug: see FindPartialSourceTests.test_find_partial_source_success.
 // No Go counterpart: tests/template_tests/test_partials.py::FindPartialSourceTests.test_partial_template_embedded_in_named_verbatim: see FindPartialSourceTests.test_find_partial_source_success.
-// No Go counterpart: tests/template_tests/test_response.py::SimpleTemplateResponseTest.test_explicit_baking: the SimpleTemplateResponseTest and TemplateResponseTest tests check Django's lazily rendered TemplateResponse (render, is_rendered, content, iteration, post-render callbacks, headers, pickling); a view renders with Engine.RenderRequest and writes the result.
-// No Go counterpart: tests/template_tests/test_response.py::SimpleTemplateResponseTest.test_render: see SimpleTemplateResponseTest.test_explicit_baking.
-// No Go counterpart: tests/template_tests/test_response.py::SimpleTemplateResponseTest.test_iteration_unrendered: see SimpleTemplateResponseTest.test_explicit_baking.
-// No Go counterpart: tests/template_tests/test_response.py::SimpleTemplateResponseTest.test_iteration_rendered: see SimpleTemplateResponseTest.test_explicit_baking.
-// No Go counterpart: tests/template_tests/test_response.py::SimpleTemplateResponseTest.test_content_access_unrendered: see SimpleTemplateResponseTest.test_explicit_baking.
-// No Go counterpart: tests/template_tests/test_response.py::SimpleTemplateResponseTest.test_content_access_rendered: see SimpleTemplateResponseTest.test_explicit_baking.
-// No Go counterpart: tests/template_tests/test_response.py::SimpleTemplateResponseTest.test_set_content: see SimpleTemplateResponseTest.test_explicit_baking.
-// No Go counterpart: tests/template_tests/test_response.py::SimpleTemplateResponseTest.test_dict_context: see SimpleTemplateResponseTest.test_explicit_baking.
-// No Go counterpart: tests/template_tests/test_response.py::SimpleTemplateResponseTest.test_kwargs: see SimpleTemplateResponseTest.test_explicit_baking.
-// No Go counterpart: tests/template_tests/test_response.py::SimpleTemplateResponseTest.test_args: see SimpleTemplateResponseTest.test_explicit_baking.
-// No Go counterpart: tests/template_tests/test_response.py::SimpleTemplateResponseTest.test_using: there is one template engine, see the multiple engines in the brief scope.
-// No Go counterpart: tests/template_tests/test_response.py::SimpleTemplateResponseTest.test_post_callbacks: see SimpleTemplateResponseTest.test_explicit_baking.
+// No Go counterpart: tests/template_tests/test_response.py::SimpleTemplateResponseTest.test_using: there is one template engine.
 // No Go counterpart: tests/template_tests/test_response.py::SimpleTemplateResponseTest.test_pickling: pickling is out of scope.
 // No Go counterpart: tests/template_tests/test_response.py::SimpleTemplateResponseTest.test_repickling: pickling is out of scope.
 // No Go counterpart: tests/template_tests/test_response.py::SimpleTemplateResponseTest.test_pickling_cookie: pickling is out of scope.
-// No Go counterpart: tests/template_tests/test_response.py::SimpleTemplateResponseTest.test_headers: see SimpleTemplateResponseTest.test_explicit_baking.
-// No Go counterpart: tests/template_tests/test_response.py::TemplateResponseTest.test_kwargs: see SimpleTemplateResponseTest.test_explicit_baking.
-// No Go counterpart: tests/template_tests/test_response.py::TemplateResponseTest.test_args: see SimpleTemplateResponseTest.test_explicit_baking.
 // No Go counterpart: tests/template_tests/test_response.py::TemplateResponseTest.test_using: there is one template engine.
 // No Go counterpart: tests/template_tests/test_response.py::TemplateResponseTest.test_pickling: pickling is out of scope.
 // No Go counterpart: tests/template_tests/test_response.py::TemplateResponseTest.test_repickling: pickling is out of scope.
-// No Go counterpart: tests/template_tests/test_response.py::TemplateResponseTest.test_headers: see SimpleTemplateResponseTest.test_explicit_baking.
 // No Go counterpart: tests/template_tests/test_response.py::CustomURLConfTest.test_custom_urlconf: there is no per-request urlconf; Engine.SetResolver sets the routes of an engine.
-// No Go counterpart: tests/template_tests/test_response.py::CacheMiddlewareTest.test_middleware_caching: the test runs a TemplateResponse view behind the cache middleware; there is no TemplateResponse.
+// No Go counterpart: tests/template_tests/test_response.py::CacheMiddlewareTest.test_middleware_caching: the test runs a TemplateResponse view behind the cache middleware; caching backends and the cache middleware are out of scope.
 // No Go counterpart: tests/template_tests/tests.py::TemplateTestMixin.test_string_origin: there is no Template object with an origin.
 // No Go counterpart: tests/template_tests/tests.py::TemplateTestMixin.test_url_reverse_view_name: the test counts the frames of the Python traceback.
 // No Go counterpart: tests/template_tests/tests.py::TemplateTestMixin.test_compile_tag_extra_data: there is no Parser.extra_data.

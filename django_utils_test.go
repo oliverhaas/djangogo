@@ -159,13 +159,12 @@ package djangogo_test
 // django.utils.decorators: decorator_from_middleware turns a middleware class
 // into a view decorator. A Go middleware is a func(http.Handler)
 // http.Handler, which wraps one view the same way it wraps the whole site,
-// so there is nothing to adapt. There is no TemplateResponse that renders
-// after the middleware.
+// so there is nothing to adapt. test_full_dec_templateresponse is ported in
+// views/django_template_response_test.go.
 //
 // No Go counterpart: tests/utils_tests/test_decorators.py::DecoratorFromMiddlewareTests.test_process_view_middleware: a Go middleware wraps a view directly
 // No Go counterpart: tests/utils_tests/test_decorators.py::DecoratorFromMiddlewareTests.test_callable_process_view_middleware: a Go middleware wraps a view directly
 // No Go counterpart: tests/utils_tests/test_decorators.py::DecoratorFromMiddlewareTests.test_full_dec_normal: a Go middleware wraps a view directly
-// No Go counterpart: tests/utils_tests/test_decorators.py::DecoratorFromMiddlewareTests.test_full_dec_templateresponse: no deferred TemplateResponse rendering
 //
 // django.utils.numberformat: format() places the decimal separator and the
 // thousands groups of a locale. Localization is out of scope; the filters

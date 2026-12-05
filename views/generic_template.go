@@ -56,7 +56,7 @@ func (v TemplateView) get(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return renderResponse(w, r, v.Engine, names, ctx, contentTypeOption(v.ContentType))
+	return respondTemplate(w, r, v.Engine, names, ctx, contentTypeOption(v.ContentType)...)
 }
 
 // RedirectView redirects every GET, HEAD, POST, PUT, PATCH, DELETE and OPTIONS
