@@ -111,7 +111,9 @@
 // with the defaults of the model, and a field with a default that the data
 // leaves out keeps it, as in Django's construct_instance. A name in WithFields
 // that the model does not have makes the form fail (Form.Err) with Django's
-// FieldError message.
+// FieldError message. SaveCommit with commit false returns the instance
+// without writing it, Django's save(commit=False): the caller sets more
+// fields, saves it and then calls SaveM2M.
 //
 // # Formsets
 //

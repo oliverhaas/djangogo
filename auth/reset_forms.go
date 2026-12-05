@@ -70,10 +70,22 @@ func (f *SetPasswordForm) TemplateValue() any {
 // the user that were logged in with the old password end. For a form that is
 // not valid it returns an error and changes nothing.
 func (f *SetPasswordForm) Save(ctx context.Context, db *orm.DB) (BaseUser, error) {
+	return f.SaveCommit(ctx, db, true)
+}
+
+// SaveCommit is Save with Django's commit argument. With commit false it
+// sets the password of User and does not store it.
+func (f *SetPasswordForm) SaveCommit(ctx context.Context, db *orm.DB, commit bool) (BaseUser, error) {
 	if !f.IsValid() {
 		return nil, errFormInvalid
 	}
 	password, _ := f.CleanedData()["new_password1"].(string)
+	if !commit {
+		if err := f.User.SetPassword(password); err != nil {
+			return nil, err
+		}
+		return f.User, nil
+	}
 	if err := ChangePassword(ctx, db, f.User, password); err != nil {
 		return nil, err
 	}

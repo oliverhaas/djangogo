@@ -232,13 +232,13 @@ func TestModelFormFileFieldFullClear(t *testing.T) {
 		form = allFieldsForm[Document](db).
 			BindFiles(nil, uploads("myfile", files.NewSimpleUploadedFile("something.txt", []byte("content"), "")))
 		djangotest.AssertEqual(t, form.IsValid(), true)
-		doc := form.Instance()
+		doc := unsaved(t, form)
 		djangotest.AssertEqual(t, doc.Myfile.Name, "something.txt")
 		form = allFieldsForm[Document](db).WithInstance(doc)
 		djangotest.AssertEqual(t, strings.Contains(form.String(), "myfile-clear"), true)
 		form = allFieldsForm[Document](db).WithInstance(doc).Bind(vals("myfile-clear", "true"))
 		djangotest.AssertEqual(t, form.IsValid(), true)
-		doc = form.Instance()
+		doc = unsaved(t, form)
 		djangotest.AssertEqual(t, doc.Myfile.IsZero(), true)
 	})
 }
@@ -253,7 +253,7 @@ func TestModelFormFileFieldClearAndFileContradiction(t *testing.T) {
 		form := allFieldsForm[Document](db).
 			BindFiles(nil, uploads("myfile", files.NewSimpleUploadedFile("something.txt", []byte("content"), "")))
 		djangotest.AssertEqual(t, form.IsValid(), true)
-		doc := form.Instance()
+		doc := unsaved(t, form)
 		form = allFieldsForm[Document](db).WithInstance(doc).BindFiles(
 			vals("myfile-clear", "true"),
 			uploads("myfile", files.NewSimpleUploadedFile("something.txt", []byte("content"), "")),

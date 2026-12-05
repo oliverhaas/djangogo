@@ -40,13 +40,11 @@ func TestModelFormDefaultSplitdatetimeField(t *testing.T) {
 
 		mf2 := newForm().Bind(vals("datetime_published_0", "2010-01-01", "datetime_published_1", "0:00:00"))
 		equal(t, mf2.Errors().Len(), 0)
-		equal(t, mf2.Instance().DatetimePublished.Format(time.DateTime), "2010-01-01 00:00:00")
+		equal(t, unsaved(t, mf2).DatetimePublished.Format(time.DateTime), "2010-01-01 00:00:00")
 	})
 }
 
 // Ported from Django: tests/model_forms/tests.py::ModelFormBaseTest.test_default_filefield
-// Go: the instance of the form after validation is the counterpart of
-// save(commit=False).
 func TestModelFormDefaultFilefield(t *testing.T) {
 	eachMF(t, func(t *testing.T, db *orm.DB) {
 		newForm := func() *forms.ModelForm[PublicationDefaults] {
@@ -54,11 +52,11 @@ func TestModelFormDefaultFilefield(t *testing.T) {
 		}
 		mf1 := newForm().Bind(vals())
 		equal(t, mf1.Errors().Len(), 0)
-		equal(t, mf1.Instance().File.Name, "default.txt")
+		equal(t, unsaved(t, mf1).File.Name, "default.txt")
 
 		mf2 := newForm().BindFiles(vals(), uploads("file", files.NewSimpleUploadedFile("name", []byte("foo"), "")))
 		equal(t, mf2.Errors().Len(), 0)
-		equal(t, mf2.Instance().File.Name, "name")
+		equal(t, unsaved(t, mf2).File.Name, "name")
 	})
 }
 
@@ -87,7 +85,7 @@ func TestModelFormDefaultSelectdatewidget(t *testing.T) {
 			"date_published_day", "1",
 		))
 		equal(t, mf2.Errors().Len(), 0)
-		equal(t, mf2.Instance().DatePublished, orm.NewDate(2010, 1, 1))
+		equal(t, unsaved(t, mf2).DatePublished, orm.NewDate(2010, 1, 1))
 	})
 }
 

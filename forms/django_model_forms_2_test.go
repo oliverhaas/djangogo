@@ -31,9 +31,6 @@ func modelDefault(t *testing.T, db *orm.DB, obj any, attr string) any {
 }
 
 // Ported from Django: tests/model_forms/tests.py::ModelFormBaseTest.test_default_populated_on_optional_field
-//
-// The ORM has no commit=False: the instance of the form after validation is
-// the counterpart of save(commit=False).
 func TestModelFormDefaultPopulatedOnOptionalField(t *testing.T) {
 	eachMF(t, func(t *testing.T, db *orm.DB) {
 		newForm := func() *forms.ModelForm[PublicationDefaults] {
@@ -43,13 +40,13 @@ func TestModelFormDefaultPopulatedOnOptionalField(t *testing.T) {
 		// Blank data doesn't use the model field default.
 		mf2 := newForm().Bind(vals("mode", ""))
 		djangotest.AssertEqual(t, mf2.IsValid(), true)
-		djangotest.AssertEqual(t, mf2.Instance().Mode, "")
+		djangotest.AssertEqual(t, unsaved(t, mf2).Mode, "")
 
 		// Empty data uses the model field default.
 		mf1 := newForm().Bind(vals())
 		djangotest.AssertEqual(t, mf1.IsValid(), true)
 		djangotest.AssertEqual(t, modelDefault(t, db, &PublicationDefaults{}, "mode"), any("di"))
-		djangotest.AssertEqual(t, mf1.Instance().Mode, "di")
+		djangotest.AssertEqual(t, unsaved(t, mf1).Mode, "di")
 	})
 }
 
@@ -64,15 +61,11 @@ func TestModelFormDefaultNotPopulatedOnNonEmptyValueInCleanedData(t *testing.T) 
 			})
 			return f.Bind(vals())
 		}
-		pub := newForm("de")
-		pub.IsValid()
-		djangotest.AssertEqual(t, pub.Instance().Mode, "de")
+		djangotest.AssertEqual(t, unsaved(t, newForm("de")).Mode, "de")
 
 		// Default should be populated on an empty value in cleaned_data.
 		for _, empty := range []any{nil, "", []any{}} {
-			pub = newForm(empty)
-			pub.IsValid()
-			if got := pub.Instance().Mode; got != "di" {
+			if got := unsaved(t, newForm(empty)).Mode; got != "di" {
 				t.Errorf("empty value %#v: mode = %q, want the default %q", empty, got, "di")
 			}
 		}
@@ -87,7 +80,7 @@ func TestModelFormDefaultNotPopulatedOnOptionalCheckboxInput(t *testing.T) {
 		mf1 := forms.NewModelForm[PublicationDefaults](db, forms.WithFields("active")).Bind(vals())
 		djangotest.AssertEqual(t, mf1.Errors().Len(), 0)
 		djangotest.AssertEqual(t, mf1.IsValid(), true)
-		djangotest.AssertEqual(t, mf1.Instance().Active, false)
+		djangotest.AssertEqual(t, unsaved(t, mf1).Active, false)
 		field, _ := mf1.FieldDef("active")
 		if _, ok := field.Base().Widget.(forms.CheckboxInput); !ok {
 			t.Errorf("widget of active is %T, want a CheckboxInput", field.Base().Widget)
@@ -104,7 +97,7 @@ func TestModelFormDefaultNotPopulatedOnCheckboxSelectMultiple(t *testing.T) {
 		mf1 := pubFormMode(db, forms.NewCharField(forms.Required(false), forms.UseWidget(forms.CheckboxSelectMultiple{}))).Bind(vals())
 		djangotest.AssertEqual(t, mf1.Errors().Len(), 0)
 		djangotest.AssertEqual(t, mf1.IsValid(), true)
-		djangotest.AssertEqual(t, mf1.Instance().Mode, "")
+		djangotest.AssertEqual(t, unsaved(t, mf1).Mode, "")
 		djangotest.AssertEqual(t, modelDefault(t, db, &PublicationDefaults{}, "mode"), any("di"))
 	})
 }
@@ -117,7 +110,7 @@ func TestModelFormDefaultNotPopulatedOnSelectMultiple(t *testing.T) {
 		mf1 := pubFormMode(db, forms.NewCharField(forms.Required(false), forms.UseWidget(forms.SelectMultiple{}))).Bind(vals())
 		djangotest.AssertEqual(t, mf1.Errors().Len(), 0)
 		djangotest.AssertEqual(t, mf1.IsValid(), true)
-		djangotest.AssertEqual(t, mf1.Instance().Mode, "")
+		djangotest.AssertEqual(t, unsaved(t, mf1).Mode, "")
 		djangotest.AssertEqual(t, modelDefault(t, db, &PublicationDefaults{}, "mode"), any("di"))
 	})
 }
@@ -134,7 +127,7 @@ func TestModelFormPrefixedFormWithDefaultField(t *testing.T) {
 		mf1 := form.Bind(vals("form-prefix-mode", mode))
 		djangotest.AssertEqual(t, mf1.Errors().Len(), 0)
 		djangotest.AssertEqual(t, mf1.IsValid(), true)
-		djangotest.AssertEqual(t, mf1.Instance().Mode, mode)
+		djangotest.AssertEqual(t, unsaved(t, mf1).Mode, mode)
 	})
 }
 

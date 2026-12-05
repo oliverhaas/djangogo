@@ -498,6 +498,13 @@ func (f *BaseUserCreationForm[T]) BindFiles(data url.Values, uploaded files.Uplo
 // that embeds AbstractUser, that the form gives no value for is_active and
 // date_joined is active and joins now, Django's defaults of these fields.
 func (f *BaseUserCreationForm[T]) Save(ctx context.Context) (*T, error) {
+	return f.SaveCommit(ctx, true)
+}
+
+// SaveCommit is Save with Django's commit argument. With commit false it
+// readies the user as Save does, the defaults and the password, and writes
+// nothing: the caller saves the user and then calls SaveM2M.
+func (f *BaseUserCreationForm[T]) SaveCommit(ctx context.Context, commit bool) (*T, error) {
 	f.SetContext(ctx)
 	if f.IsValid() {
 		user, ok := any(f.Instance()).(BaseUser)
@@ -511,7 +518,7 @@ func (f *BaseUserCreationForm[T]) Save(ctx context.Context) (*T, error) {
 			return nil, err
 		}
 	}
-	return f.ModelForm.Save(ctx)
+	return f.ModelForm.SaveCommit(ctx, commit)
 }
 
 // PrepareNewUser readies user, filled from a valid form of the options of
@@ -641,6 +648,12 @@ func (f *AdminPasswordChangeForm) ChangedData() []string {
 // UpdateSessionAuthHash keeps the current one. For a form that is not valid
 // it returns an error and changes nothing.
 func (f *AdminPasswordChangeForm) Save(ctx context.Context, db *orm.DB) (BaseUser, error) {
+	return f.SaveCommit(ctx, db, true)
+}
+
+// SaveCommit is Save with Django's commit argument. With commit false it
+// sets the password of User and does not store it.
+func (f *AdminPasswordChangeForm) SaveCommit(ctx context.Context, db *orm.DB, commit bool) (BaseUser, error) {
 	if !f.IsValid() {
 		return nil, errors.New("auth: the password could not be changed because the data didn't validate")
 	}
@@ -649,6 +662,9 @@ func (f *AdminPasswordChangeForm) Save(ctx context.Context, db *orm.DB) (BaseUse
 	}
 	if err := SetPasswordFromForm(f.User, f.Form); err != nil {
 		return nil, err
+	}
+	if !commit {
+		return f.User, nil
 	}
 	if err := storePassword(ctx, db, f.User); err != nil {
 		return nil, err

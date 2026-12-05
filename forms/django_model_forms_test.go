@@ -359,9 +359,10 @@ func TestModelFormExcludeAndValidation(t *testing.T) {
 
 		// The form should still have an instance of a model that is not
 		// complete and not saved into a DB yet.
-		djangotest.AssertEqual(t, form.Instance().Price, orm.MustDecimal("6.00"))
-		djangotest.AssertEqual(t, form.Instance().Quantity, 0)
-		djangotest.AssertEqual(t, form.Instance().ID, int64(0))
+		price := unsaved(t, form)
+		djangotest.AssertEqual(t, price.Price, orm.MustDecimal("6.00"))
+		djangotest.AssertEqual(t, price.Quantity, 0)
+		djangotest.AssertEqual(t, price.ID, int64(0))
 
 		// An excluded required string field is still caught by direct FullClean.
 		catForm := forms.NewModelForm[Category](db, forms.WithFields("name")).Bind(vals("name", "Books"))

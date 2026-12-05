@@ -59,8 +59,6 @@ func vfArticleForm(db *orm.DB, instance *vfArticle, data url.Values) *forms.Mode
 	return form.Bind(data)
 }
 
-// Go: the instance of a valid form is the counterpart of save(commit=False).
-//
 // Ported from Django: tests/validation/tests.py::ModelFormsTests.test_partial_validation
 func TestValidationModelFormsPartialValidation(t *testing.T) {
 	eachValidationForms(t, func(t *testing.T, db *orm.DB, author *vfAuthor) {
@@ -71,7 +69,7 @@ func TestValidationModelFormsPartialValidation(t *testing.T) {
 			"pub_date", "2010-1-10 14:49:00",
 		))
 		djangotest.AssertEqual(t, form.Errors().Fields(), []string(nil))
-		article := form.Instance()
+		article := unsaved(t, form)
 		article.Author.SetKey(author.ID)
 		if err := orm.Query[vfArticle](db).Save(context.Background(), article); err != nil {
 			t.Fatal(err)

@@ -1,6 +1,7 @@
 package forms_test
 
 import (
+	"context"
 	"net/url"
 	"reflect"
 	"testing"
@@ -25,6 +26,17 @@ func vals(pairs ...string) url.Values {
 		data.Add(pairs[i], pairs[i+1])
 	}
 	return data
+}
+
+// unsaved returns the instance of f from SaveCommit with commit false, as
+// Django's save(commit=False) does.
+func unsaved[T any](t *testing.T, f *forms.ModelForm[T]) *T {
+	t.Helper()
+	obj, err := f.SaveCommit(context.Background(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return obj
 }
 
 // date returns midnight UTC of a day, the cleaned value of a DateField.

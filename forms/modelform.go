@@ -757,6 +757,14 @@ func (mf *modelSide) postClean(f *Form, instance any, adding func() bool) {
 // saved instance. For a form that is not valid it returns an error wrapping
 // ErrInvalid and writes nothing.
 func (mf *ModelForm[T]) Save(ctx context.Context) (*T, error) {
+	return mf.SaveCommit(ctx, true)
+}
+
+// SaveCommit is Save with Django's commit argument. With commit false it
+// validates the form as Save does and returns the instance, filled from the
+// cleaned data, without writing it: the caller saves the instance and then
+// calls SaveM2M, as after Django's save(commit=False).
+func (mf *ModelForm[T]) SaveCommit(ctx context.Context, commit bool) (*T, error) {
 	if mf.model == nil {
 		return nil, mf.Err()
 	}
@@ -774,6 +782,9 @@ func (mf *ModelForm[T]) Save(ctx context.Context) (*T, error) {
 		}
 		return nil, invalidSaveError(fmt.Sprintf("forms: The %s could not be %s because the data didn't validate.",
 			mf.model.Name(), verb))
+	}
+	if !commit {
+		return mf.instance, nil
 	}
 	if err := mf.saveInstance(ctx, adding); err != nil {
 		return nil, err
@@ -808,8 +819,8 @@ func (mf *ModelForm[T]) create(ctx context.Context) error {
 // SaveM2M writes the many-to-many fields of a valid form for its saved
 // instance, Django's save_m2m: the related rows of each field become those of
 // its cleaned value, a list of primary keys or of related objects. Save calls
-// it after it writes the instance. A caller that saves Instance() itself, the
-// counterpart of Django's save(commit=False), calls it afterwards. A
+// it after it writes the instance. A caller that saves the instance itself,
+// after SaveCommit with commit false, calls it afterwards. A
 // many-to-many field that WithFields or WithExclude leaves out is not written.
 func (mf *ModelForm[T]) SaveM2M(ctx context.Context) error {
 	if mf.model == nil {

@@ -261,8 +261,9 @@ func TestModelFormBasicCreation(t *testing.T) {
 
 // Ported from Django: tests/model_forms/tests.py::ModelFormBasicTests.test_save_commit_false
 //
-// The ORM has no commit=False: the instance of a validated form that is not
-// saved yet is the counterpart, and the caller creates the row itself.
+// If you call SaveCommit with commit false, then it will return an object
+// that hasn't yet been saved to the database. In this case, it's up to you
+// to save the resulting model instance.
 func TestModelFormBasicSaveCommitFalse(t *testing.T) {
 	eachMF(t, func(t *testing.T, db *orm.DB) {
 		ctx := context.Background()
@@ -276,7 +277,7 @@ func TestModelFormBasicSaveCommitFalse(t *testing.T) {
 		f := forms.NewModelForm[Category](db, categoryOptions()...).
 			Bind(vals("name", "Third test", "slug", "third-test", "url", "third"))
 		djangotest.AssertEqual(t, f.IsValid(), true)
-		c1 := f.Instance()
+		c1 := unsaved(t, f)
 		djangotest.AssertEqual(t, c1.Name, "Third test")
 		djangotest.AssertEqual(t, count(), int64(0))
 		if err := orm.Query[Category](db).Create(ctx, c1); err != nil {
@@ -409,9 +410,6 @@ func TestModelFormBasicSubsetFields(t *testing.T) {
 }
 
 // Ported from Django: tests/model_forms/tests.py::ModelFormBasicTests.test_m2m_editing
-//
-// The ORM has no commit=False: the caller creates the instance of the
-// validated form itself and then calls SaveM2M, Django's save_m2m().
 func TestModelFormBasicM2MEditing(t *testing.T) {
 	eachMF(t, func(t *testing.T, db *orm.DB) {
 		ctx := context.Background()
@@ -467,12 +465,11 @@ func TestModelFormBasicM2MEditing(t *testing.T) {
 		djangotest.AssertEqual(t, len(categoriesOf(newArt)), 0)
 
 		// Create a new article, with categories, via the form, but use
-		// commit=False. The m2m data won't be saved until save_m2m() is
-		// invoked on the form.
+		// commit false. The m2m data won't be saved until SaveM2M is invoked
+		// on the form.
 		formData["categories"] = []string{fmt.Sprint(d.c1.ID), fmt.Sprint(d.c2.ID)}
 		f := articleForm(db, false).Bind(formData)
-		djangotest.AssertEqual(t, f.IsValid(), true)
-		newArt = f.Instance()
+		newArt = unsaved(t, f)
 
 		// Manually save the instance
 		if err := orm.Query[Article](db).Create(ctx, newArt); err != nil {
