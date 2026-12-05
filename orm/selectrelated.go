@@ -95,6 +95,13 @@ func (c *compiler) resolveSelectRelated(mask selectMask) ([]relPlan, error) {
 				// The object of a reverse one-to-one relation gets the owner
 				// on its foreign key, which is loaded then.
 				fields, deferred := loadedFields(rel.target, sub, keep)
+				if rev != nil && fields != nil && rel.target.hasParentLink(rev.Field) {
+					from, _ := loadedFields(c.q.model, mask, c.q.keep...)
+					if parent >= 0 {
+						from = plans[parent].fields
+					}
+					fields, deferred = withParentLoaded(rel.target, fields, model, from)
+				}
 				if err := checkDeferrable(rel.target, deferred); err != nil {
 					return nil, err
 				}
@@ -114,6 +121,39 @@ func (c *compiler) resolveSelectRelated(mask selectMask) ([]relPlan, error) {
 		}
 	}
 	return plans, nil
+}
+
+// withParentLoaded returns the fields of child, a multi-table child that
+// select_related reaches from parent through a parent link, to load: fields
+// and the fields of child that are the fields from, which the query loads of
+// parent, as Django's get_select_from_parent gives the child the columns
+// that the query selects of its parent. It returns the attnames of the other
+// fields as well. from is nil when the query loads every field of parent.
+func withParentLoaded(child *Model, fields []*Field, parent *Model, from []*Field) ([]*Field, []string) {
+	if from == nil {
+		from = parent.fields
+	}
+	declaring := func(m *Model, f *Field) *Model {
+		if f.inheritedFrom != nil {
+			return f.inheritedFrom
+		}
+		return m.ConcreteModel()
+	}
+	var loaded []*Field
+	var deferred []string
+	for _, f := range child.fields {
+		if slices.Contains(fields, f) || f.inheritedFrom != nil && slices.ContainsFunc(from, func(g *Field) bool {
+			return g.Column == f.Column && declaring(parent, g) == f.inheritedFrom
+		}) {
+			loaded = append(loaded, f)
+		} else {
+			deferred = append(deferred, attname(f))
+		}
+	}
+	if len(deferred) == 0 {
+		return nil, nil
+	}
+	return loaded, deferred
 }
 
 // relColumn returns the column of the field f of the model that r loads.
