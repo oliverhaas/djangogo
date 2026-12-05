@@ -137,11 +137,40 @@ func TestQueriesFieldErrorValuesList(t *testing.T) {
 
 // No Go counterpart: tests/queries/tests.py::ValuesQuerysetTests.test_named_values_list_flat,
 // tests/queries/tests.py::ValuesQuerysetTests.test_named_values_list_bad_field_name, tests/queries/tests.py::ValuesQuerysetTests.test_named_values_list_with_fields,
-// tests/queries/tests.py::ValuesQuerysetTests.test_named_values_list_without_fields,
-// tests/queries/tests.py::ValuesQuerysetTests.test_named_values_list_expression_with_default_alias,
-// tests/queries/tests.py::ValuesQuerysetTests.test_named_values_list_expression and tests/queries/tests.py::ValuesQuerysetTests.test_named_values_pickle: a row of
-// ValuesList is a []any, Go has no named tuples, and ValuesList takes keys,
-// so an expression is annotated under a name of its own first.
+// tests/queries/tests.py::ValuesQuerysetTests.test_named_values_list_without_fields
+// and tests/queries/tests.py::ValuesQuerysetTests.test_named_values_pickle: a row of
+// ValuesList is a []any, and Go has no named tuples.
+
+// Ported from Django: tests/queries/tests.py::ValuesQuerysetTests.test_named_values_list_expression_with_default_alias
+//
+// Go: a row of ValuesList has no names, so Values reads the values under
+// the names that ValuesList gave them, Django's _fields.
+func TestQueriesNamedValuesListExpressionWithDefaultAlias(t *testing.T) {
+	qvEach(t, func(t *testing.T, numbers *orm.QuerySet[qNumber]) {
+		expr := orm.Count("id")
+		values, err := numbers.Annotate("id__count1", expr).ValuesList(expr, "id__count1").
+			Values("id__count2", "id__count1").First(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, values, map[string]any{"id__count2": int64(1), "id__count1": int64(1)})
+	})
+}
+
+// Ported from Django: tests/queries/tests.py::ValuesQuerysetTests.test_named_values_list_expression
+//
+// Go: Values reads the values under the names that ValuesList gave them.
+func TestQueriesNamedValuesListExpression(t *testing.T) {
+	qvEach(t, func(t *testing.T, numbers *orm.QuerySet[qNumber]) {
+		expr := orm.F("num").Add(1)
+		values, err := numbers.Annotate("combinedexpression1", expr).ValuesList(expr, "combinedexpression1").
+			Values("combinedexpression2", "combinedexpression1").First(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, values, map[string]any{"combinedexpression2": int64(73), "combinedexpression1": int64(73)})
+	})
+}
 
 // No Go counterpart: tests/model_utils/tests.py::NamedTupleClassTests.test_immutability:
 // create_namedtuple_class builds the named tuples of named=True, and Go has

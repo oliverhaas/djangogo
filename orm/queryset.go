@@ -459,8 +459,16 @@ func (qs *QuerySet[T]) Values(keys ...string) *ValuesQuerySet {
 	return &ValuesQuerySet{q: qs.q.withValues(keys)}
 }
 
-// ValuesList returns a queryset of rows as slices of values, in key order,
-// instead of model structs. The keys are those of Values.
-func (qs *QuerySet[T]) ValuesList(keys ...string) *ValuesListQuerySet {
-	return &ValuesListQuerySet{q: qs.q.withValues(keys)}
+// ValuesList returns a queryset of rows as slices of values, in the order of
+// fields, instead of model structs, Django's values_list(). A field is a key
+// of Values or an expression (an Expr or a Cond), which is selected without
+// a separate Annotate:
+//
+//	orm.Query[Company](db).ValuesList("name", orm.F("ceo__salary"))
+//
+// An expression is annotated under the name that Django gives it: its
+// default alias or the name of its kind, followed by a counter, such as
+// "id__count1" for orm.Count("id") or "f1" for an F.
+func (qs *QuerySet[T]) ValuesList(fields ...any) *ValuesListQuerySet {
+	return &ValuesListQuerySet{q: qs.q.withValuesList(fields)}
 }

@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"iter"
 	"reflect"
 	"slices"
+	"strconv"
+	"strings"
 )
 
 // valuesItems returns the SELECT list of a Values or ValuesList query and the
@@ -229,11 +232,12 @@ func (vs *ValuesQuerySet) Values(keys ...string) *ValuesQuerySet {
 	return &ValuesQuerySet{q: vs.q.withValues(keys)}
 }
 
-// ValuesList returns a clone whose rows are slices of the given keys,
-// Django's values_list() on a values() queryset. An aggregate annotation
-// keeps the rows grouped by the keys of the earlier Values; see Values.
-func (vs *ValuesQuerySet) ValuesList(keys ...string) *ValuesListQuerySet {
-	return &ValuesListQuerySet{q: vs.q.withValues(keys)}
+// ValuesList returns a clone whose rows are slices of the values of fields,
+// keys and expressions, Django's values_list() on a values() queryset; see
+// QuerySet.ValuesList. An aggregate annotation keeps the rows grouped by the
+// keys of the earlier Values; see Values.
+func (vs *ValuesQuerySet) ValuesList(fields ...any) *ValuesListQuerySet {
+	return &ValuesListQuerySet{q: vs.q.withValuesList(fields)}
 }
 
 // Ordered reports whether the rows come in a defined order; see
@@ -375,10 +379,10 @@ func (vl *ValuesListQuerySet) Values(keys ...string) *ValuesQuerySet {
 	return &ValuesQuerySet{q: vl.q.withValues(keys)}
 }
 
-// ValuesList returns a clone that selects the given keys instead; see
-// ValuesQuerySet.Values.
-func (vl *ValuesListQuerySet) ValuesList(keys ...string) *ValuesListQuerySet {
-	return &ValuesListQuerySet{q: vl.q.withValues(keys)}
+// ValuesList returns a clone that selects fields, keys and expressions,
+// instead; see QuerySet.ValuesList.
+func (vl *ValuesListQuerySet) ValuesList(fields ...any) *ValuesListQuerySet {
+	return &ValuesListQuerySet{q: vl.q.withValuesList(fields)}
 }
 
 // Ordered reports whether the rows come in a defined order; see
@@ -418,8 +422,8 @@ func (vl *ValuesListQuerySet) All(ctx context.Context) ([][]any, error) {
 // Django's values_list(flat=True). It is an error when ValuesList was called
 // with more than one key.
 func (vl *ValuesListQuerySet) Flat(ctx context.Context) ([]any, error) {
-	if vl.q.values != nil && len(vl.q.values.keys) > 1 {
-		return nil, errors.New("orm: Flat is not valid when ValuesList is called with more than one field")
+	if err := vl.flatErr(); err != nil {
+		return nil, err
 	}
 	_, rows, err := vl.q.valuesRows(ctx)
 	if err != nil {
@@ -430,6 +434,130 @@ func (vl *ValuesListQuerySet) Flat(ctx context.Context) ([]any, error) {
 		out[i] = row[0]
 	}
 	return out, nil
+}
+
+// FlatIterator returns the first selected value of each row one at a time,
+// Django's values_list(flat=True).iterator(); see Flat and Iterator.
+func (vl *ValuesListQuerySet) FlatIterator(ctx context.Context, chunkSize int) iter.Seq2[any, error] {
+	return func(yield func(any, error) bool) {
+		if err := vl.flatErr(); err != nil {
+			yield(nil, err)
+			return
+		}
+		for row, err := range vl.Iterator(ctx, chunkSize) {
+			if err != nil {
+				yield(nil, err)
+				return
+			}
+			if !yield(row[0], nil) {
+				return
+			}
+		}
+	}
+}
+
+// flatErr returns the error of Flat when ValuesList was called with more
+// than one key.
+func (vl *ValuesListQuerySet) flatErr() error {
+	if vl.q.values != nil && len(vl.q.values.keys) > 1 {
+		return errors.New("orm: Flat is not valid when ValuesList is called with more than one field")
+	}
+	return nil
+}
+
+// withValuesList is withValues for the fields of ValuesList, keys and
+// expressions, Django's values_list(*fields). An expression is annotated
+// under its default alias followed by a counter, such as "id__count1", or
+// under the name of its kind with the counter, such as "f1" for an F, and
+// a key given twice is selected again under such a name. The counter skips
+// the names of the keys.
+func (q *query) withValuesList(fields []any) *query {
+	names := map[string]bool{}
+	for _, field := range fields {
+		if key, ok := field.(string); ok {
+			names[key] = false
+		}
+	}
+	keys := make([]string, 0, len(fields))
+	var annotations []any
+	counter := 1
+	for _, field := range fields {
+		var name string
+		var expr any
+		seen := false
+		switch v := field.(type) {
+		case string:
+			name, seen = v, names[v]
+			if seen {
+				expr = F(v)
+			}
+		case Expr:
+			name, expr, seen = v.valuesListName(), v, true
+		case Cond:
+			name, expr, seen = "q", v, true
+		default:
+			cp := q.clone()
+			cp.setErr(fmt.Errorf("orm: ValuesList takes keys and expressions, got %T", field))
+			return cp
+		}
+		if seen {
+			prefix := name
+			for {
+				name = prefix + strconv.Itoa(counter)
+				if _, taken := names[name]; !taken {
+					break
+				}
+				counter++
+			}
+		}
+		if expr != nil {
+			annotations = append(annotations, name, expr)
+		}
+		names[name] = true
+		keys = append(keys, name)
+	}
+	if len(annotations) > 0 {
+		q = q.annotate(annotations)
+	}
+	return q.withValues(keys)
+}
+
+// valuesListName returns the name that ValuesList gives e before the
+// counter: the default alias of an aggregate, as Django's default_alias, or
+// the lowercased name of the Django class of e. Go: an aggregate without a
+// default alias is named after its function, where Django refuses it with
+// "Complex expressions require an alias."
+func (e Expr) valuesListName() string {
+	if name, ok := e.defaultAlias(); ok {
+		return name
+	}
+	switch e.kind {
+	case exprAggregate:
+		return strings.ToLower(aggregateName(e.fn))
+	case exprField:
+		return "f"
+	case exprValue:
+		return "value"
+	case exprBinary:
+		return "combinedexpression"
+	case exprFunc, exprCall, exprWindowFunc:
+		if e.fn != "" {
+			return strings.ToLower(e.fn)
+		}
+	case exprCast:
+		return "cast"
+	case exprCase:
+		return "case"
+	case exprSubquery:
+		return "subquery"
+	case exprWindow:
+		return "window"
+	case exprRawSQL:
+		return "rawsql"
+	case exprCond:
+		return "q"
+	}
+	return "expression"
 }
 
 // Get returns the single row matching the queryset, with any arguments

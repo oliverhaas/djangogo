@@ -229,8 +229,21 @@ func TestServerSideCursorValuesList(t *testing.T) {
 	})
 }
 
-// No Go counterpart: tests/backends/postgresql/test_server_side_cursors.py::ServerSideCursorsPostgres.test_values_list_flat: ValuesList has no flat iterator.
-// No Go counterpart: tests/backends/postgresql/test_server_side_cursors.py::ServerSideCursorsPostgres.test_values_list_fields_not_equal_to_names: ValuesList takes no expressions.
+// Ported from Django: tests/backends/postgresql/test_server_side_cursors.py::ServerSideCursorsPostgres.test_values_list_flat
+func TestServerSideCursorValuesListFlat(t *testing.T) {
+	ssEachPostgres(t, func(t *testing.T, ctx context.Context, db *orm.DB, _, _ *itPerson) {
+		ssAssertUsesCursor(ctx, t, db, orm.Query[itPerson](db).ValuesList("first_name").FlatIterator(ctx, 0), 1)
+	})
+}
+
+// Ported from Django: tests/backends/postgresql/test_server_side_cursors.py::ServerSideCursorsPostgres.test_values_list_fields_not_equal_to_names
+func TestServerSideCursorValuesListFieldsNotEqualToNames(t *testing.T) {
+	ssEachPostgres(t, func(t *testing.T, ctx context.Context, db *orm.DB, _, _ *itPerson) {
+		expr := orm.Count("id")
+		qs := orm.Query[itPerson](db).Annotate("id__count", expr).ValuesList(expr, "id__count")
+		ssAssertUsesCursor(ctx, t, db, qs.Iterator(ctx, 0), 1)
+	})
+}
 
 // Ported from Django: tests/backends/postgresql/test_server_side_cursors.py::ServerSideCursorsPostgres.test_server_side_cursor_many_cursors
 func TestServerSideCursorManyCursors(t *testing.T) {

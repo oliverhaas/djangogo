@@ -674,7 +674,7 @@ func TestLookupValuesList(t *testing.T) {
 		}
 		assertValuesList(t, plusOne.ValuesList("id_plus_one", "id"), plusOneFirst)
 		assertValuesList(t, plusOne.ValuesList("id", "id_plus_one"), plusOneLast)
-		args := []string{"name", "article__headline", "article__tag__name"}
+		args := []any{"name", "article__headline", "article__tag__name"}
 		row := func(au *lkAuthor, a *lkArticle, tg *lkTag) []any {
 			return []any{au.Name, a.Headline, tg.Name}
 		}

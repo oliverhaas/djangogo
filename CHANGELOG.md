@@ -2782,6 +2782,12 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `CheckboxSelectMultiple` escaped every label. `forms.Choice.SafeLabel`
   marks a label as HTML that the widgets and the `choice_label` of a
   template write without escaping, Django's `mark_safe()` label.
+- `ValuesList` took only keys, so an expression had to be annotated first,
+  and there was no flat iterator. `ValuesList` now takes keys and
+  expressions and names an expression as Django does, such as `id__count1`.
+  `ValuesListQuerySet.FlatIterator` yields one value a row, Django's
+  `values_list(flat=True).iterator()`. **BREAKING**: a call that spreads a
+  `[]string` into `ValuesList` must convert it to `[]any`.
 
 ### Changed
 

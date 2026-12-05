@@ -100,8 +100,7 @@ func TestChainedValuesWithExpression(t *testing.T) {
 func TestValuesListExpression(t *testing.T) {
 	djangotest.EachDB(t, expModels(), func(t *testing.T, db *orm.DB) {
 		expSetUpBasic(t, db)
-		vl := orm.Query[expCompany](db).Annotate("ceo_salary", orm.F("ceo__salary")).
-			ValuesList("name", "ceo_salary").OrderBy("name")
+		vl := orm.Query[expCompany](db).ValuesList("name", orm.F("ceo__salary")).OrderBy("name")
 		assertValuesList(t, vl, [][]any{
 			{"Example Inc.", int64(10)}, {"Foobar Ltd.", int64(20)}, {"Test GmbH", int64(30)},
 		})
@@ -112,8 +111,7 @@ func TestValuesListExpression(t *testing.T) {
 func TestValuesListExpressionFlat(t *testing.T) {
 	djangotest.EachDB(t, expModels(), func(t *testing.T, db *orm.DB) {
 		expSetUpBasic(t, db)
-		vl := orm.Query[expCompany](db).Annotate("ceo_salary", orm.F("ceo__salary")).
-			ValuesList("ceo_salary").OrderBy("ceo_salary")
+		vl := orm.Query[expCompany](db).ValuesList(orm.F("ceo__salary")).OrderBy("ceo__salary")
 		assertFlat(t, vl, []any{int64(10), int64(20), int64(30)})
 	})
 }
