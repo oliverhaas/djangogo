@@ -66,7 +66,18 @@ func TestAssertQuerySetEqualReprTransform(t *testing.T) {
 	})
 }
 
-// TODO-PORT: tests/test_utils/tests.py::AssertQuerySetEqualTests.test_undefined_order: AssertQuerySetEqual does not refuse an unordered queryset compared in order with more than one value. The check itself is a few lines with QuerySet.Ordered, but of the 907 callers in the module a static sweep cannot settle the ordering of 590 (Meta ordering, default managers, querysets built by helpers), so turning it on needs a test run that lists the callers it fails, each to get OrderBy or Unordered.
+// Ported from Django: tests/test_utils/tests.py::AssertQuerySetEqualTests.test_undefined_order
+// Go: Django raises ValueError; the assertion fails with its message.
+func TestAssertQuerySetEqualUndefinedOrder(t *testing.T) {
+	eachPersonDB(t, func(t *testing.T, db *orm.DB, p1, p2 Person) {
+		msgs := failures(func(ft djangotest.TB) {
+			djangotest.AssertQuerySetEqual(ft, orm.Query[Person](db), []Person{p1, p2}, nil)
+		})
+		djangotest.AssertEqual(t, msgs, []string{"Trying to compare non-ordered queryset against more than one ordered value."})
+		// No error for one value.
+		djangotest.AssertQuerySetEqual(t, orm.Query[Person](db).Filter("name", "p1"), []Person{p1}, nil)
+	})
+}
 
 // TestAssertQuerySetEqualMaxDiff checks that the failure shows every value.
 //

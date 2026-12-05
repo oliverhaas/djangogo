@@ -99,8 +99,21 @@ func Unordered() QuerySetOption {
 // Django's transform argument; map each row to the value the Django test
 // compares, for example its name or its primary key. A nil transform compares
 // the rows themselves, so want must then be a slice of the model type.
+//
+// Compared in order with more than one value, the queryset must be ordered,
+// by OrderBy or the default ordering of its model, as in Django: the
+// assertion fails otherwise, because the database does not fix the order of
+// the rows.
 func AssertQuerySetEqual[T, V any](t TB, qs *orm.QuerySet[T], want []V, transform func(T) V, opts ...QuerySetOption) {
 	t.Helper()
+	c := &querySetConfig{}
+	for _, opt := range opts {
+		opt(c)
+	}
+	if !c.unordered && len(want) > 1 && !qs.Ordered() {
+		t.Errorf("Trying to compare non-ordered queryset against more than one ordered value.")
+		return
+	}
 	rows, err := qs.All(context.Background())
 	if err != nil {
 		t.Errorf("AssertQuerySetEqual: run queryset: %v", err)
