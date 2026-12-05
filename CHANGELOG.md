@@ -2572,8 +2572,20 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `Media.RenderWithAttrs` (for example for a CSP nonce), and values with an
   `HTML()` method as media assets. These come from Django's main branch,
   after 6.0.3.
+- Multi-table inheritance from several concrete parents. A model struct that
+  embeds two or more registered models is a child of each. The first parent
+  link is the primary key, and each further parent gets a one-to-one
+  `<parent>_ptr` link. In a diamond, a common ancestor's fields come once
+  and its table is saved once. `Model.ParentLinks` lists the links in the
+  order of Django's `Options.parents`. Checks report `models.E005` when
+  fields of two parents clash, and `models.E006` when a parent link clashes
+  with an inherited field.
 
 ### Changed
+
+- `Model.Parents` lists the ancestors in the order of Django's
+  `Options.all_parents`: the parents first, then the ancestors of each. For
+  a model with one parent the result does not change.
 
 - **BREAKING**: `Application.OnPostMigrate` is removed. Connect a receiver to
   `Application.PostMigrate` instead. It runs once for every installed app with
@@ -3129,6 +3141,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 
 ### Fixed
 
+- With `Only`, a multi-table child that `SelectRelated` reaches from its
+  parent returned the fields it inherits from that parent as deferred. It
+  now loads the fields that the query loads of the parent, as Django does.
 - A handler of `orm.OnM2MChanged` on a many-to-many field of a parent model
   did not hear the children that inherit the field by multi-table
   inheritance. It hears them now, as Django's receivers of the shared

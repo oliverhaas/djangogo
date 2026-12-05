@@ -236,9 +236,11 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
   table, the Go operation carries `Unmanaged` alone. Of two fields
   of the same name in a diamond of abstract bases, the one nearest to the
   model struct wins, as Go's selector rules decide, where Django resolves
-  the bases depth-first. A model has one concrete parent at most and always
-  the automatic parent link `<parent>_ptr`: there is no `parent_link=True`
-  field. The reverse one-to-one relation from a parent to its child is
+  the bases depth-first. A model can embed several concrete parents. The
+  first parent link is the primary key, and each further parent gets the
+  one-to-one link `<parent>_ptr`; the tag `parent_link=<name>` on the
+  embedded struct names a link. In a diamond, the ORM reads and writes the
+  copy of a common ancestor that Go promotes, and saves its table once. The reverse one-to-one relation from a parent to its child is
   named after the Go type of the child. Deleting a child deletes the rows of
   its parents unless `orm.KeepParents()` is given. The serializers write
   the fields a child declares itself, as Django's do. An inline formset
