@@ -434,7 +434,11 @@ func (o AddIndex) Describe() string {
 	}
 	attrs := make([]string, len(o.Index.Fields))
 	for i, f := range o.Index.Fields {
-		attrs[i] = naming.SnakeCase(strings.TrimPrefix(f, "-"))
+		name, desc := strings.CutPrefix(f, "-")
+		attrs[i] = naming.SnakeCase(name)
+		if desc {
+			attrs[i] = "-" + attrs[i]
+		}
 	}
 	return fmt.Sprintf("Create index %s on field(s) %s of model %s",
 		o.Index.Name, strings.Join(attrs, ", "), lowerName(o.Model))

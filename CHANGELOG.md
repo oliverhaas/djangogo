@@ -3170,6 +3170,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 
 ### Fixed
 
+- `makemigrations` and `migrate` described an index on a descending field
+  without its `-`, as `on field(s) published, created_at`. They now print
+  `published, -created_at`, as Django does.
 - With `Only`, a multi-table child that `SelectRelated` reaches from its
   parent returned the fields it inherits from that parent as deferred. It
   now loads the fields that the query loads of the parent, as Django does.

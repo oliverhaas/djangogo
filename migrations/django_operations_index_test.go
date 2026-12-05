@@ -169,6 +169,16 @@ func TestAlterUniqueTogetherRemove(t *testing.T) {
 	djangotest.AssertEqual(t, operation.Describe(), "Alter unique_together for pony (0 constraint(s))")
 }
 
+// No Django test exists: AddIndex.describe joins index.fields as they are,
+// so a descending field keeps its "-".
+func TestAddIndexDescribeDescendingField(t *testing.T) {
+	operation := migrations.AddIndex{Model: "Pony", Index: migrations.Index{
+		Name: "pony_pink_weight_idx", Fields: []string{"Pink", "-Weight"},
+	}}
+	djangotest.AssertEqual(t, operation.Describe(),
+		"Create index pony_pink_weight_idx on field(s) pink, -weight of model pony")
+}
+
 // Ported from Django: tests/migrations/test_operations.py::OperationTests.test_add_index
 func TestAddIndex(t *testing.T) {
 	djangotest.EachDB(t, nil, func(t *testing.T, db *orm.DB) {
