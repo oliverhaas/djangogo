@@ -2807,6 +2807,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - `{% url %}` reversed against the routes of the engine even when a
   middleware gave the request other routes with `urls.WithURLconf`. It now
   reverses with the router that serves the request, Django's `request.urlconf`.
+- There was no file lock for code outside the storages. `files.Lock` takes a
+  shared or exclusive `flock` lock, also without waiting, and `files.Unlock`
+  releases it, Django's `django.core.files.locks`.
 
 ### Changed
 

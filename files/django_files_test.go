@@ -28,7 +28,6 @@ import (
 // No Go counterpart: tests/files/tests.py::FileTests.test_writable: same reason
 // No Go counterpart: tests/files/tests.py::FileTests.test_seekable: same reason
 // No Go counterpart: tests/files/tests.py::FileTests.test_io_wrapper: Go has no TextIOWrapper; a Go reader gives bytes, and UTF-8 text needs no decoding layer
-// No Go counterpart: tests/files/tests.py::FileTests.test_shared_lock: djangogo has no locks module; FileSystemStorage and MoveSafe take only the exclusive lock of TestExclusiveLock
 // No Go counterpart: tests/files/tests.py::FileTests.test_open_supports_full_signature: Go has no File.open with an opener argument; os.OpenFile takes the flags
 // No Go counterpart: tests/files/tests.py::NoNameFileTestCase.test_noname_file_default_name: a Go reader has no name attribute; the empty name of a ContentFile is checked by TestContentFileDefaultName
 

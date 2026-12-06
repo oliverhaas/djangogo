@@ -4,6 +4,13 @@ package files
 
 import "os"
 
+// Lock takes no lock on this system and reports false, as Django's lock
+// does without fcntl.
+func Lock(*os.File, LockFlags) (bool, error) { return false, nil }
+
+// Unlock releases nothing on this system.
+func Unlock(*os.File) error { return nil }
+
 // lockFile takes no lock on this system.
 func lockFile(*os.File) error { return nil }
 
