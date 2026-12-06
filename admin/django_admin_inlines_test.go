@@ -1578,8 +1578,9 @@ func TestInlineMediaAll(t *testing.T) {
 
 // No Go counterpart: tests/admin_inlines/tests.py::TestInlineAdminForm.test_immutable_content_type
 // builds an InlineAdminForm by hand to check that it leaves the content type
-// of a generic relation alone; the Go admin has neither the helper class nor
-// generic relations.
+// of a generic relation alone. The Go admin builds its inline forms inside the
+// change view and has no InlineAdminForm type to construct; the tests in
+// django_generic_inline_admin_test.go cover generic inlines.
 
 // Ported from Django: tests/admin_inlines/tests.py::TestInlineProtectedOnDelete.test_deleting_inline_with_protected_delete_does_not_validate
 func TestInlineProtectedOnDeleteDoesNotValidate(t *testing.T) {
