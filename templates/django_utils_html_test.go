@@ -1,6 +1,7 @@
 package templates
 
 import (
+	"encoding/json"
 	"html/template"
 	"os"
 	"path/filepath"
@@ -232,6 +233,24 @@ func TestUtilsHTMLJSONScriptWithoutID(t *testing.T) {
 	checkOutput(t, "without id", got, `<script type="application/json">{"key": "value"}</script>`)
 }
 
+// helloWorldJSON is Django's CustomDjangoJSONEncoder of
+// test_json_script_custom_encoder as a type with its own encoding.
+type helloWorldJSON map[string]any
+
+// MarshalJSON returns the fixed JSON of the custom encoder.
+func (helloWorldJSON) MarshalJSON() ([]byte, error) { return []byte(`{"hello": "world"}`), nil }
+
+// Ported from Django: tests/utils_tests/test_html.py::TestUtilsHtml.test_json_script_custom_encoder
+//
+// Go: the value implements json.Marshaler where Django passes an encoder.
+func TestUtilsHTMLJSONScriptCustomEncoder(t *testing.T) {
+	got := filterText(t, filterJSONScript, pongo2.AsValue(helloWorldJSON{}), pongo2.AsValue(nil))
+	checkOutput(t, "custom encoder", got, `<script type="application/json">{"hello": "world"}</script>`)
+	// Go: a json.RawMessage is a slice of bytes that keeps its JSON.
+	got = filterText(t, filterJSONScript, pongo2.AsValue(json.RawMessage(`[1, "<a>"]`)), pongo2.AsValue(nil))
+	checkOutput(t, "raw message", got, `<script type="application/json">[1, "`+js("003C")+"a"+js("003E")+`"]</script>`)
+}
+
 // Ported from Django: tests/utils_tests/test_html.py::TestUtilsHtml.test_conditional_escape
 func TestUtilsHTMLConditionalEscape(t *testing.T) {
 	s := "<h1>interop</h1>"
@@ -410,7 +429,6 @@ func TestFormatHTMLVerbsAndSafeValues(t *testing.T) {
 	}
 }
 
-// No Go counterpart: tests/utils_tests/test_html.py::TestUtilsHtml.test_json_script_custom_encoder: json_script takes no encoder; it writes the JSON of Python's json.dumps
 // No Go counterpart: tests/utils_tests/test_html.py::TestUtilsHtml.test_html_safe: a Go type implements the HTMLer interface; there is no class decorator
 // No Go counterpart: tests/utils_tests/test_html.py::TestUtilsHtml.test_html_safe_subclass: a Go type implements the HTMLer interface; there is no class decorator
 // No Go counterpart: tests/utils_tests/test_html.py::TestUtilsHtml.test_html_safe_defines_html_error: a Go type implements the HTMLer interface; there is no class decorator

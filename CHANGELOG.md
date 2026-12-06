@@ -3978,6 +3978,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   error, and the key `""` read from the database was unset. The key `""`
   of an object of `SetObject` or of a loaded row now stays a key, as in
   Django. `SetKey("")` still unsets the relation.
+- `json_script` ignored the `MarshalJSON` method of a map or slice type and
+  wrote its elements instead, so a `json.RawMessage` came out as a list of
+  numbers. It now writes what `MarshalJSON` returns, still with `<`, `>` and
+  `&` escaped, as Django's `json_script` writes the JSON of a custom
+  encoder.
 
 ### Security
 

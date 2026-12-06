@@ -62,6 +62,19 @@ func pyJSON(b *strings.Builder, v any) error {
 		return nil
 	case *pongo2.Value:
 		return pyJSON(b, x.Interface())
+	case json.Marshaler:
+		// The type's own encoding, as Django's json_script with a custom
+		// encoder writes what the encoder returns.
+		if rv := reflect.ValueOf(x); rv.Kind() == reflect.Pointer && rv.IsNil() {
+			b.WriteString("null")
+			return nil
+		}
+		raw, err := x.MarshalJSON()
+		if err != nil {
+			return fmt.Errorf("json_script: %w", err)
+		}
+		b.Write(raw)
+		return nil
 	}
 	rv := reflect.ValueOf(v)
 	switch rv.Kind() {
