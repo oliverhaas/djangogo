@@ -1213,7 +1213,9 @@ func syncRelationsOf(reg *Registry, m *Model, v reflect.Value, operation string,
 		if err != nil {
 			return err
 		}
-		if zero {
+		// Django checks for a pk of None: the text key "" of a key field
+		// without a default is a key of its own.
+		if zero && pkUnset(f.Rel.Target.PrimaryKey(), res[0].Elem().FieldByIndex(f.Rel.Target.PrimaryKey().Index)) {
 			return unsavedRelatedError(operation, f.Attr)
 		}
 		if f.Rel.targetKey == nil {

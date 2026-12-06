@@ -52,9 +52,10 @@ func (o *O2O[T]) SetKey(key any) {
 }
 
 // resetKey sets the related primary key and clears any loaded object, also
-// for the same key.
+// for the same key. The ORM passes the key of a row, so "" stays a key;
+// SetKey normalizes it to unset first.
 func (o *O2O[T]) resetKey(key any) {
-	o.key = normalizeKeyValue(key)
+	o.key = rowKeyValue(key)
 	o.obj = nil
 	o.loaded = false
 }
@@ -63,7 +64,7 @@ func (o *O2O[T]) resetKey(key any) {
 // as for SetKey.
 func (o *O2O[T]) SetObject(obj *T, key any) {
 	o.obj = obj
-	o.key = normalizeKeyValue(key)
+	o.key = objectKeyValue(obj != nil, key)
 	o.loaded = true
 }
 
@@ -71,7 +72,7 @@ func (o *O2O[T]) SetObject(obj *T, key any) {
 // any type.
 func (o *O2O[T]) setLoadedObject(obj any, key any) {
 	o.obj, _ = obj.(*T)
-	o.key = normalizeKeyValue(key)
+	o.key = objectKeyValue(o.obj != nil, key)
 	o.loaded = true
 }
 

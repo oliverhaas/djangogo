@@ -264,7 +264,8 @@ func (f *FK[T]) SetPK(pk int64) { f.SetKey(pk) }
 func (f FK[T]) Key() any { return f.key }
 
 // SetKey sets the related primary key. A nil or zero-valued key (0, "", zero
-// UUID) marks the relation as unset. A nil key or a key other than the
+// UUID) marks the relation as unset; SetObject refers to an object whose
+// text primary key is "". A nil key or a key other than the
 // current one clears the loaded object; the current key keeps it, as
 // Django's assignment of the same value to the _id attribute keeps the
 // cached instance.
@@ -275,18 +276,20 @@ func (f *FK[T]) SetKey(key any) {
 }
 
 // resetKey sets the related primary key and clears any loaded object, also
-// for the same key.
+// for the same key. The ORM passes the key of a row, so "" stays a key;
+// SetKey normalizes it to unset first.
 func (f *FK[T]) resetKey(key any) {
-	f.key = normalizeKeyValue(key)
+	f.key = rowKeyValue(key)
 	f.obj = nil
 	f.loaded = false
 }
 
 // SetObject records both a loaded object and its primary key, of any type
-// as for SetKey.
+// as for SetKey. With an object, the key "" refers to it, as Django's empty
+// text primary key.
 func (f *FK[T]) SetObject(obj *T, key any) {
 	f.obj = obj
-	f.key = normalizeKeyValue(key)
+	f.key = objectKeyValue(obj != nil, key)
 	f.loaded = true
 }
 
@@ -294,7 +297,7 @@ func (f *FK[T]) SetObject(obj *T, key any) {
 // any type.
 func (f *FK[T]) setLoadedObject(obj any, key any) {
 	f.obj, _ = obj.(*T)
-	f.key = normalizeKeyValue(key)
+	f.key = objectKeyValue(f.obj != nil, key)
 	f.loaded = true
 }
 
@@ -467,9 +470,33 @@ func normalizeKeyValue(v any) any {
 	}
 }
 
+// rowKeyValue normalizes key as normalizeKeyValue does, but keeps the empty
+// text key "": the key of a row or of an object, as Django's text primary
+// key "" is a key of its own. SetKey, SetPK and SetObject without an object
+// take "" for unset.
+func rowKeyValue(key any) any {
+	if s, ok := key.(string); ok && s == "" {
+		return ""
+	}
+	return normalizeKeyValue(key)
+}
+
+// objectKeyValue is rowKeyValue for a relation with an object (hasObj) and
+// normalizeKeyValue for one without.
+func objectKeyValue(hasObj bool, key any) any {
+	if hasObj {
+		return rowKeyValue(key)
+	}
+	return normalizeKeyValue(key)
+}
+
 // relationDriverValue converts a relation key to a driver.Value, returning nil
-// when the key is unset and calling driver.Valuer when implemented.
+// when the key is unset and calling driver.Valuer when implemented. The key
+// "" of SetObject or of a loaded row stays "".
 func relationDriverValue(key any) (driver.Value, error) {
+	if s, ok := key.(string); ok && s == "" {
+		return "", nil
+	}
 	key = normalizeKeyValue(key)
 	if key == nil {
 		return nil, nil
@@ -482,7 +509,8 @@ func relationDriverValue(key any) (driver.Value, error) {
 
 // scanRelationKey converts a database/sql scan source into a relation key for a
 // relation targeting targetType. Integer sources and non-text targets keep
-// int64 parsing; text targets store a string for []byte and string sources.
+// int64 parsing; text targets store a string for []byte and string sources,
+// also the empty text key "", which only NULL leaves unset.
 func scanRelationKey(targetType reflect.Type, typeName string, src any) (any, error) {
 	switch v := src.(type) {
 	case nil:
@@ -497,7 +525,7 @@ func scanRelationKey(targetType reflect.Type, typeName string, src any) (any, er
 		return normalizeKeyValue(v), nil
 	case []byte:
 		if targetKeyIsText(targetType) {
-			return normalizeKeyValue(string(v)), nil
+			return string(v), nil
 		}
 		n, err := strconv.ParseInt(string(v), 10, 64)
 		if err != nil {
@@ -506,7 +534,7 @@ func scanRelationKey(targetType reflect.Type, typeName string, src any) (any, er
 		return normalizeKeyValue(n), nil
 	case string:
 		if targetKeyIsText(targetType) {
-			return normalizeKeyValue(v), nil
+			return v, nil
 		}
 		n, err := strconv.ParseInt(v, 10, 64)
 		if err != nil {

@@ -3967,6 +3967,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   bool and Go's notation for a slice. They now show `True` and `False`, and
   the items of a slice separated by commas, as Django does; an empty slice
   or map shows the empty value.
+- A foreign key or one-to-one key could not refer to a row whose text
+  primary key is `""`: the save failed with the unsaved related object
+  error, and the key `""` read from the database was unset. The key `""`
+  of an object of `SetObject` or of a loaded row now stays a key, as in
+  Django. `SetKey("")` still unsets the relation.
 
 ### Security
 

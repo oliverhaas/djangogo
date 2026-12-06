@@ -42,9 +42,21 @@ func (fkfBar) Meta() orm.Meta {
 	return orm.Meta{DefaultFunc: map[string]orm.ValueFunc{"a": fkfGetFoo}}
 }
 
+// fkfPrimaryKeyCharModel is Django's PrimaryKeyCharModel.
+type fkfPrimaryKeyCharModel struct {
+	String string `orm:"pk;max_length=10"`
+}
+
+// fkfFkToChar is Django's FkToChar: model with FK to a model with a
+// CharField primary key, #19299.
+type fkfFkToChar struct {
+	ID  int64
+	Out orm.FK[fkfPrimaryKeyCharModel] `orm:"on_delete=cascade"`
+}
+
 // fkfModels returns the models of ForeignKeyTests.
 func fkfModels() []any {
-	return []any{djangotest.App("model_fields", &fkfFoo{}, &fkfBar{})}
+	return []any{djangotest.App("model_fields", &fkfFoo{}, &fkfBar{}, &fkfPrimaryKeyCharModel{}, &fkfFkToChar{})}
 }
 
 // Ported from Django: tests/model_fields/test_foreignkey.py::ForeignKeyTests.test_callable_default
@@ -57,10 +69,38 @@ func TestForeignKeyCallableDefault(t *testing.T) {
 	})
 }
 
-// No Go counterpart: tests/model_fields/test_foreignkey.py::ForeignKeyTests.test_empty_string_fk
-// keeps a foreign key to a row whose primary key is "". A zero-valued key
-// ("", 0, the zero UUID) marks an orm.FK as unset, so such a row cannot be
-// referred to.
+// Ported from Django: tests/model_fields/test_foreignkey.py::ForeignKeyTests.test_empty_string_fk
+//
+// Empty strings foreign key values don't get converted to None (#19299).
+func TestForeignKeyEmptyStringFK(t *testing.T) {
+	djangotest.EachDB(t, fkfModels(), func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		charModelEmpty := create(t, db, &fkfPrimaryKeyCharModel{String: ""})
+		fkModelEmpty := &fkfFkToChar{}
+		fkModelEmpty.Out.SetObject(charModelEmpty, charModelEmpty.String)
+		create(t, db, fkModelEmpty)
+		got, err := orm.Query[fkfFkToChar](db).SelectRelated("out").Get(ctx, "id", fkModelEmpty.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, ok := got.Out.Object()
+		if !ok || out == nil {
+			t.Fatal("the select_related object is not loaded")
+		}
+		djangotest.AssertEqual(t, *out, *charModelEmpty)
+		// Go: the key of a row read without the object is "" too.
+		got, err = orm.Query[fkfFkToChar](db).Get(ctx, "id", fkModelEmpty.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, got.Out.Key(), any(""))
+		fetched, err := got.Out.Fetch(ctx, db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, *fetched, *charModelEmpty)
+	})
+}
 
 // No Go counterpart: tests/model_fields/test_foreignkey.py::ForeignKeyTests.test_related_name_converted_to_text
 // checks that a lazy translation string becomes a str; a related_name tag
