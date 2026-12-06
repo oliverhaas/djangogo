@@ -309,8 +309,10 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
   value until `RefreshFromDB` loads it, where Django loads it when read, and
   the model must embed `orm.RelCache`. `Raw` leaves the fields missing from a
   result at their zero value.
-  There is no manual transaction management: no `set_autocommit`, and no
-  `commit` or `rollback` outside `Atomic`. `Pow` returns a float.
+  A manual transaction is bound to a context: `DB.Begin` stands for
+  `set_autocommit(False)`, and after `DB.Commit` or `DB.Rollback` the context
+  runs no queries until the next `Begin`. There is no `AUTOCOMMIT` setting.
+  `Pow` returns a float.
 - **Migrations:** generated migration files register through `init()`. A
   separate `migrate` process sees them only after each `migrations/<app>` package
   is blank-imported in the main package and the binary is rebuilt;

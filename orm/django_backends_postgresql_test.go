@@ -19,7 +19,6 @@ import (
 // No Go counterpart: tests/backends/postgresql/tests.py::Tests.test_service_name: the driver reads a service of the DSN itself.
 // No Go counterpart: tests/backends/postgresql/tests.py::Tests.test_service_name_default_db: the driver reads a service of the DSN itself.
 // Go: tests/backends/postgresql/tests.py::Tests.test_connect_and_rollback is TestConnectAndRollback in django_backends_options_test.go, with conf.Database.TimeZone.
-// No Go counterpart: tests/backends/postgresql/tests.py::Tests.test_connect_non_autocommit: database/sql has no AUTOCOMMIT setting; outside of Atomic every statement commits.
 // Go: tests/backends/postgresql/tests.py::Tests.test_connect_pool is TestConnectPool in django_backends_pool_test.go, with the pool settings of conf.Database.
 // No Go counterpart: tests/backends/postgresql/tests.py::Tests.test_connect_pool_set_to_true: database/sql always pools the connections; conf.Database holds its limits, so there is no pool switch.
 // Go: tests/backends/postgresql/tests.py::Tests.test_connect_pool_with_timezone is TestConnectPoolWithTimezone in django_backends_options_test.go, with conf.Database.TimeZone.
@@ -31,6 +30,34 @@ import (
 // No Go counterpart: tests/backends/postgresql/tests.py::Tests.test_connect_custom_cursor_factory: Go has no cursor objects.
 // No Go counterpart: tests/backends/postgresql/tests.py::Tests.test_connect_no_is_usable_checks: database/sql checks the connections of its pool.
 // No Go counterpart: tests/backends/postgresql/tests.py::Tests.test_client_encoding_utf8_enforce: pgx always uses UTF-8 as the client encoding.
+
+// Ported from Django: tests/backends/postgresql/tests.py::Tests.test_connect_non_autocommit
+//
+// The connection wrapper shouldn't believe that autocommit is enabled after
+// setting the time zone when AUTOCOMMIT is False (#21452). Go: there is no
+// AUTOCOMMIT setting, as a pool hands out connections in autocommit mode;
+// Begin binds a context to a transaction on one of them.
+func TestBackendsPostgreSQLConnectNonAutocommit(t *testing.T) {
+	db := djangotest.NewPostgresDB(t)
+	ctx, err := db.Begin(context.Background())
+	if err != nil {
+		t.Fatalf("Begin: %v", err)
+	}
+	defer func() {
+		if err := db.Rollback(ctx); err != nil {
+			t.Errorf("Rollback: %v", err)
+		}
+	}()
+	// Open a database connection.
+	rows, err := db.QueryRows(ctx, "SHOW TIME ZONE")
+	if err != nil {
+		t.Fatalf("SHOW TIME ZONE: %v", err)
+	}
+	if err := rows.Close(); err != nil {
+		t.Fatal(err)
+	}
+	djangotest.AssertEqual(t, db.GetAutocommit(ctx), false)
+}
 
 // Ported from Django: tests/backends/postgresql/tests.py::Tests.test_select_ascii_array
 // Go: database/sql scans no arrays, so the query selects the first element.

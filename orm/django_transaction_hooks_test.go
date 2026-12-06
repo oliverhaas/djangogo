@@ -487,8 +487,37 @@ func TestTransactionHooksHookInHook(t *testing.T) {
 }
 
 // Ported from Django: tests/transaction_hooks/tests.py::TestConnectionOnCommit.test_raises_exception_non_autocommit_mode
+//
+// Go: Begin stands for set_autocommit(False). Django's on_commit fails there;
+// Go's OnCommit registers the callback, which runs after Commit and not after
+// Rollback.
 func TestTransactionHooksRaisesExceptionNonAutocommitMode(t *testing.T) {
-	t.Skip("needs set_autocommit, which the ORM does not have")
+	thRun(t, func(ctx context.Context, c *thCase) {
+		txCtx, err := c.db.Begin(ctx)
+		if err != nil {
+			c.t.Fatalf("Begin: %v", err)
+		}
+		err = c.db.OnCommit(txCtx, func(context.Context) error {
+			c.t.Error("this function should never be called")
+			return nil
+		})
+		if err != nil {
+			c.t.Fatalf("OnCommit: %v", err)
+		}
+		if err := c.db.Rollback(txCtx); err != nil {
+			c.t.Fatalf("Rollback: %v", err)
+		}
+		txCtx, err = c.db.Begin(ctx)
+		if err != nil {
+			c.t.Fatalf("Begin: %v", err)
+		}
+		c.do(txCtx, 1)
+		c.assertNotified()
+		if err := c.db.Commit(txCtx); err != nil {
+			c.t.Fatalf("Commit: %v", err)
+		}
+		c.assertDone(1)
+	})
 }
 
 // Ported from Django: tests/transaction_hooks/tests.py::TestConnectionOnCommit.test_raises_exception_non_callable

@@ -2799,6 +2799,11 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   ordering selected. `ModelAdmin.GetChangelistQueryset` now receives that
   queryset and returns the rows that the changelist pages through, Django's
   `ChangeList.get_queryset` of a `get_changelist` subclass.
+- There was no transaction that the caller ends. `DB.Begin` binds a context to
+  a transaction, `DB.Commit` and `DB.Rollback` end it, and `DB.GetAutocommit`
+  reports whether a context runs outside one: Django's `set_autocommit(False)`,
+  `commit()`, `rollback()` and `get_autocommit()`. Atomic blocks in it use
+  savepoints, and `OnCommit` callbacks wait for `Commit`.
 
 ### Changed
 

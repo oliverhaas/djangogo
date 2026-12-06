@@ -97,6 +97,26 @@ func trRunInside(t *testing.T, body trBody) {
 	})
 }
 
+// trRunWithoutAutocommit runs the body in a transaction of Begin, which rolls
+// back at the end (Django's AtomicWithoutAutocommitTests).
+func trRunWithoutAutocommit(t *testing.T, body trBody) {
+	t.Helper()
+	djangotest.EachDB(t, trModels(), func(t *testing.T, db *orm.DB) {
+		ctx, err := db.Begin(context.Background())
+		if err != nil {
+			t.Fatalf("Begin: %v", err)
+		}
+		// The tests access the database after exercising Atomic, so the
+		// transaction rolls back at the end.
+		defer func() {
+			if err := db.Rollback(ctx); err != nil {
+				t.Errorf("Rollback: %v", err)
+			}
+		}()
+		body(ctx, t, db)
+	})
+}
+
 // trBodyDecoratorSyntaxCommit is the body of AtomicTests.test_decorator_syntax_commit.
 // Go has no decorators: a named function run through Atomic stands in for a
 // function decorated with transaction.atomic.
@@ -634,109 +654,113 @@ func TestTransactionsInsideTransactionFailureOnExitTransaction(t *testing.T) {
 	t.Skip("needs access to the savepoint ids of the connection")
 }
 
+// AtomicWithoutAutocommitTests inherits every AtomicTests test and runs it
+// in a transaction of Begin, Django's set_autocommit(False), which rolls back
+// at the end.
+
 // Ported from Django: tests/transactions/tests.py::AtomicWithoutAutocommitTests.test_decorator_syntax_commit
 func TestTransactionsWithoutAutocommitDecoratorSyntaxCommit(t *testing.T) {
-	t.Skip("needs set_autocommit, which the ORM does not have")
+	trRunWithoutAutocommit(t, trBodyDecoratorSyntaxCommit)
 }
 
 // Ported from Django: tests/transactions/tests.py::AtomicWithoutAutocommitTests.test_decorator_syntax_rollback
 func TestTransactionsWithoutAutocommitDecoratorSyntaxRollback(t *testing.T) {
-	t.Skip("needs set_autocommit, which the ORM does not have")
+	trRunWithoutAutocommit(t, trBodyDecoratorSyntaxRollback)
 }
 
 // Ported from Django: tests/transactions/tests.py::AtomicWithoutAutocommitTests.test_alternate_decorator_syntax_commit
 func TestTransactionsWithoutAutocommitAlternateDecoratorSyntaxCommit(t *testing.T) {
-	t.Skip("needs set_autocommit, which the ORM does not have")
+	trRunWithoutAutocommit(t, trBodyDecoratorSyntaxCommit)
 }
 
 // Ported from Django: tests/transactions/tests.py::AtomicWithoutAutocommitTests.test_alternate_decorator_syntax_rollback
 func TestTransactionsWithoutAutocommitAlternateDecoratorSyntaxRollback(t *testing.T) {
-	t.Skip("needs set_autocommit, which the ORM does not have")
+	trRunWithoutAutocommit(t, trBodyDecoratorSyntaxRollback)
 }
 
 // Ported from Django: tests/transactions/tests.py::AtomicWithoutAutocommitTests.test_commit
 func TestTransactionsWithoutAutocommitCommit(t *testing.T) {
-	t.Skip("needs set_autocommit, which the ORM does not have")
+	trRunWithoutAutocommit(t, trBodyCommit)
 }
 
 // Ported from Django: tests/transactions/tests.py::AtomicWithoutAutocommitTests.test_rollback
 func TestTransactionsWithoutAutocommitRollback(t *testing.T) {
-	t.Skip("needs set_autocommit, which the ORM does not have")
+	trRunWithoutAutocommit(t, trBodyRollback)
 }
 
 // Ported from Django: tests/transactions/tests.py::AtomicWithoutAutocommitTests.test_nested_commit_commit
 func TestTransactionsWithoutAutocommitNestedCommitCommit(t *testing.T) {
-	t.Skip("needs set_autocommit, which the ORM does not have")
+	trRunWithoutAutocommit(t, trBodyNestedCommitCommit)
 }
 
 // Ported from Django: tests/transactions/tests.py::AtomicWithoutAutocommitTests.test_nested_commit_rollback
 func TestTransactionsWithoutAutocommitNestedCommitRollback(t *testing.T) {
-	t.Skip("needs set_autocommit, which the ORM does not have")
+	trRunWithoutAutocommit(t, trBodyNestedCommitRollback)
 }
 
 // Ported from Django: tests/transactions/tests.py::AtomicWithoutAutocommitTests.test_nested_rollback_commit
 func TestTransactionsWithoutAutocommitNestedRollbackCommit(t *testing.T) {
-	t.Skip("needs set_autocommit, which the ORM does not have")
+	trRunWithoutAutocommit(t, trBodyNestedRollbackCommit)
 }
 
 // Ported from Django: tests/transactions/tests.py::AtomicWithoutAutocommitTests.test_nested_rollback_rollback
 func TestTransactionsWithoutAutocommitNestedRollbackRollback(t *testing.T) {
-	t.Skip("needs set_autocommit, which the ORM does not have")
+	trRunWithoutAutocommit(t, trBodyNestedRollbackRollback)
 }
 
 // Ported from Django: tests/transactions/tests.py::AtomicWithoutAutocommitTests.test_reuse_commit_commit
 func TestTransactionsWithoutAutocommitReuseCommitCommit(t *testing.T) {
-	t.Skip("needs set_autocommit, which the ORM does not have")
+	trRunWithoutAutocommit(t, trBodyReuseCommitCommit)
 }
 
 // Ported from Django: tests/transactions/tests.py::AtomicWithoutAutocommitTests.test_reuse_commit_rollback
 func TestTransactionsWithoutAutocommitReuseCommitRollback(t *testing.T) {
-	t.Skip("needs set_autocommit, which the ORM does not have")
+	trRunWithoutAutocommit(t, trBodyReuseCommitRollback)
 }
 
 // Ported from Django: tests/transactions/tests.py::AtomicWithoutAutocommitTests.test_reuse_rollback_commit
 func TestTransactionsWithoutAutocommitReuseRollbackCommit(t *testing.T) {
-	t.Skip("needs set_autocommit, which the ORM does not have")
+	trRunWithoutAutocommit(t, trBodyReuseRollbackCommit)
 }
 
 // Ported from Django: tests/transactions/tests.py::AtomicWithoutAutocommitTests.test_reuse_rollback_rollback
 func TestTransactionsWithoutAutocommitReuseRollbackRollback(t *testing.T) {
-	t.Skip("needs set_autocommit, which the ORM does not have")
+	trRunWithoutAutocommit(t, trBodyReuseRollbackRollback)
 }
 
 // Ported from Django: tests/transactions/tests.py::AtomicWithoutAutocommitTests.test_merged_commit_commit
 func TestTransactionsWithoutAutocommitMergedCommitCommit(t *testing.T) {
-	t.Skip("needs set_autocommit, which the ORM does not have")
+	trRunWithoutAutocommit(t, trBodyMergedCommitCommit)
 }
 
 // Ported from Django: tests/transactions/tests.py::AtomicWithoutAutocommitTests.test_merged_commit_rollback
 func TestTransactionsWithoutAutocommitMergedCommitRollback(t *testing.T) {
-	t.Skip("needs set_autocommit, which the ORM does not have")
+	trRunWithoutAutocommit(t, trBodyMergedCommitRollback)
 }
 
 // Ported from Django: tests/transactions/tests.py::AtomicWithoutAutocommitTests.test_merged_rollback_commit
 func TestTransactionsWithoutAutocommitMergedRollbackCommit(t *testing.T) {
-	t.Skip("needs set_autocommit, which the ORM does not have")
+	trRunWithoutAutocommit(t, trBodyMergedRollbackCommit)
 }
 
 // Ported from Django: tests/transactions/tests.py::AtomicWithoutAutocommitTests.test_merged_rollback_rollback
 func TestTransactionsWithoutAutocommitMergedRollbackRollback(t *testing.T) {
-	t.Skip("needs set_autocommit, which the ORM does not have")
+	trRunWithoutAutocommit(t, trBodyMergedRollbackRollback)
 }
 
 // Ported from Django: tests/transactions/tests.py::AtomicWithoutAutocommitTests.test_force_rollback
 func TestTransactionsWithoutAutocommitForceRollback(t *testing.T) {
-	t.Skip("needs set_autocommit, which the ORM does not have")
+	trRunWithoutAutocommit(t, trBodyForceRollback)
 }
 
 // Ported from Django: tests/transactions/tests.py::AtomicWithoutAutocommitTests.test_prevent_rollback
 func TestTransactionsWithoutAutocommitPreventRollback(t *testing.T) {
-	t.Skip("needs set_autocommit, which the ORM does not have")
+	trRunWithoutAutocommit(t, trBodyPreventRollback)
 }
 
 // Ported from Django: tests/transactions/tests.py::AtomicWithoutAutocommitTests.test_failure_on_exit_transaction
 func TestTransactionsWithoutAutocommitFailureOnExitTransaction(t *testing.T) {
-	t.Skip("needs set_autocommit, which the ORM does not have")
+	t.Skip("needs access to the savepoint ids of the connection")
 }
 
 // trAssertCountWhileMarked checks that the table holds want reporters while
@@ -824,14 +848,57 @@ func TestTransactionsMergedInnerSavepointRollback(t *testing.T) {
 	})
 }
 
+const trForbiddenInAtomicMsg = "this is forbidden when an 'atomic' block is active."
+
 // Ported from Django: tests/transactions/tests.py::AtomicErrorsTests.test_atomic_prevents_setting_autocommit
+//
+// Go: Begin stands for set_autocommit(False).
 func TestTransactionsAtomicPreventsSettingAutocommit(t *testing.T) {
-	t.Skip("needs set_autocommit, which the ORM does not have")
+	trRun(t, func(ctx context.Context, t *testing.T, db *orm.DB) {
+		autocommit := db.GetAutocommit(ctx)
+		err := db.Atomic(ctx, func(ctx context.Context) error {
+			_, err := db.Begin(ctx)
+			djangotest.AssertErrorIs(t, err, orm.ErrTransactionManagement)
+			assertErrorContains(t, err, trForbiddenInAtomicMsg)
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("Atomic: %v", err)
+		}
+		// Make sure autocommit wasn't changed.
+		djangotest.AssertEqual(t, db.GetAutocommit(ctx), autocommit)
+	})
 }
 
 // Ported from Django: tests/transactions/tests.py::AtomicErrorsTests.test_atomic_prevents_calling_transaction_methods
+//
+// Go: the Atomic block also runs in a transaction of Begin, whose Commit and
+// Rollback are the transaction methods.
 func TestTransactionsAtomicPreventsCallingTransactionMethods(t *testing.T) {
-	t.Skip("needs the transaction commit and rollback functions, which the ORM does not have")
+	trRun(t, func(ctx context.Context, t *testing.T, db *orm.DB) {
+		check := func(ctx context.Context) error {
+			err := db.Commit(ctx)
+			djangotest.AssertErrorIs(t, err, orm.ErrTransactionManagement)
+			assertErrorContains(t, err, trForbiddenInAtomicMsg)
+			err = db.Rollback(ctx)
+			djangotest.AssertErrorIs(t, err, orm.ErrTransactionManagement)
+			assertErrorContains(t, err, trForbiddenInAtomicMsg)
+			return nil
+		}
+		if err := db.Atomic(ctx, check); err != nil {
+			t.Fatalf("Atomic: %v", err)
+		}
+		ctx, err := db.Begin(ctx)
+		if err != nil {
+			t.Fatalf("Begin: %v", err)
+		}
+		if err := db.Atomic(ctx, check); err != nil {
+			t.Fatalf("Atomic in Begin: %v", err)
+		}
+		if err := db.Rollback(ctx); err != nil {
+			t.Fatalf("Rollback: %v", err)
+		}
+	})
 }
 
 // Ported from Django: tests/transactions/tests.py::AtomicErrorsTests.test_atomic_prevents_queries_in_broken_transaction
@@ -977,13 +1044,144 @@ func TestTransactionsMarkForRollbackOnErrorInAutocommit(t *testing.T) {
 }
 
 // Ported from Django: tests/transactions/tests.py::NonAutocommitTests.test_orm_query_after_error_and_rollback
+//
+// ORM queries are allowed after an error and a rollback in non-autocommit
+// mode (#27504). Go: Rollback ends the transaction of Begin, so the query
+// after it runs in the next one.
 func TestTransactionsOrmQueryAfterErrorAndRollback(t *testing.T) {
-	t.Skip("needs set_autocommit, which the ORM does not have")
+	trRun(t, func(ctx context.Context, t *testing.T, db *orm.DB) {
+		txCtx, err := db.Begin(ctx)
+		if err != nil {
+			t.Fatalf("Begin: %v", err)
+		}
+		r1 := trCreate(txCtx, t, db, trReporter{FirstName: "Archibald", LastName: "Haddock"})
+		r2 := trReporter{ID: r1.ID, FirstName: "Cuthbert", LastName: "Calculus"}
+		djangotest.AssertErrorIs(t, orm.Query[trReporter](db).Create(txCtx, &r2), orm.ErrIntegrity)
+		if err := db.Rollback(txCtx); err != nil {
+			t.Fatalf("Rollback: %v", err)
+		}
+		txCtx, err = db.Begin(ctx)
+		if err != nil {
+			t.Fatalf("Begin: %v", err)
+		}
+		defer func() {
+			if err := db.Rollback(txCtx); err != nil {
+				t.Errorf("Rollback: %v", err)
+			}
+		}()
+		if _, err := orm.Query[trReporter](db).Last(txCtx); err != nil && !errors.Is(err, orm.ErrDoesNotExist) {
+			t.Errorf("Last: %v", err)
+		}
+	})
 }
 
 // Ported from Django: tests/transactions/tests.py::NonAutocommitTests.test_orm_query_without_autocommit
+//
+// #24921 -- ORM queries must be possible after set_autocommit(False). Go:
+// Begin stands for set_autocommit(False).
 func TestTransactionsOrmQueryWithoutAutocommit(t *testing.T) {
-	t.Skip("needs set_autocommit, which the ORM does not have")
+	trRun(t, func(ctx context.Context, t *testing.T, db *orm.DB) {
+		ctx, err := db.Begin(ctx)
+		if err != nil {
+			t.Fatalf("Begin: %v", err)
+		}
+		defer func() {
+			if err := db.Rollback(ctx); err != nil {
+				t.Errorf("Rollback: %v", err)
+			}
+		}()
+		trCreate(ctx, t, db, trReporter{FirstName: "Tintin"})
+	})
+}
+
+// No Django test exists for the end of a transaction of Begin: Commit stores
+// the writes and runs the OnCommit callbacks, Rollback drops both, and the
+// context of an ended transaction runs no queries.
+func TestTransactionsBeginCommitRollback(t *testing.T) {
+	trRun(t, func(ctx context.Context, t *testing.T, db *orm.DB) {
+		djangotest.AssertEqual(t, db.GetAutocommit(ctx), true)
+		txCtx, err := db.Begin(ctx)
+		if err != nil {
+			t.Fatalf("Begin: %v", err)
+		}
+		djangotest.AssertEqual(t, db.GetAutocommit(txCtx), false)
+		_, err = db.Begin(txCtx)
+		djangotest.AssertErrorIs(t, err, orm.ErrTransactionManagement)
+		_, err = db.GetRollback(txCtx)
+		djangotest.AssertErrorIs(t, err, orm.ErrTransactionManagement)
+		djangotest.AssertErrorIs(t, db.AtomicDurable(txCtx, func(context.Context) error { return nil }), orm.ErrDurableNested)
+		tintin := trCreate(txCtx, t, db, trReporter{FirstName: "Tintin"})
+		var ran []bool
+		err = db.OnCommit(txCtx, func(ctx context.Context) error {
+			// The callback runs outside the transaction.
+			ran = append(ran, db.GetAutocommit(ctx))
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("OnCommit: %v", err)
+		}
+		djangotest.AssertEqual(t, len(ran), 0)
+		if err := db.Commit(txCtx); err != nil {
+			t.Fatalf("Commit: %v", err)
+		}
+		djangotest.AssertEqual(t, ran, []bool{true})
+		trAssertAll(ctx, t, db, tintin)
+		// The context of the ended transaction runs no queries.
+		_, err = orm.Query[trReporter](db).Count(txCtx)
+		djangotest.AssertErrorIs(t, err, orm.ErrTransactionManagement)
+		assertErrorContains(t, err, "the transaction of Begin has ended")
+		djangotest.AssertErrorIs(t, db.Commit(txCtx), orm.ErrTransactionManagement)
+		err = db.Atomic(txCtx, func(context.Context) error {
+			t.Error("an Atomic block ran in an ended transaction")
+			return nil
+		})
+		djangotest.AssertErrorIs(t, err, orm.ErrTransactionManagement)
+		if err := db.Rollback(txCtx); err != nil {
+			t.Errorf("Rollback after Commit: %v", err)
+		}
+		djangotest.AssertErrorIs(t, db.Commit(ctx), orm.ErrTransactionManagement)
+
+		txCtx, err = db.Begin(ctx)
+		if err != nil {
+			t.Fatalf("Begin: %v", err)
+		}
+		trCreate(txCtx, t, db, trReporter{FirstName: "Archibald", LastName: "Haddock"})
+		err = db.OnCommit(txCtx, func(context.Context) error {
+			t.Error("the callback of a rolled back transaction ran")
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("OnCommit: %v", err)
+		}
+		if err := db.Rollback(txCtx); err != nil {
+			t.Fatalf("Rollback: %v", err)
+		}
+		trAssertAll(ctx, t, db, tintin)
+	})
+}
+
+// No Django test exists for Commit of a transaction of Begin that a failed
+// Atomic block without a savepoint marked for rollback: Django's commit()
+// keeps the mark until rollback(), Go's Commit rolls back and reports the
+// error of the block.
+func TestTransactionsBeginCommitMarkedForRollback(t *testing.T) {
+	trRun(t, func(ctx context.Context, t *testing.T, db *orm.DB) {
+		txCtx, err := db.Begin(ctx)
+		if err != nil {
+			t.Fatalf("Begin: %v", err)
+		}
+		trCreate(txCtx, t, db, trReporter{FirstName: "Tintin"})
+		oops := trOops("no savepoint")
+		err = db.Atomic(txCtx, func(context.Context) error { return oops }, orm.WithoutSavepoint())
+		djangotest.AssertErrorIs(t, err, oops)
+		_, err = orm.Query[trReporter](db).Count(txCtx)
+		djangotest.AssertErrorIs(t, err, orm.ErrTransactionManagement)
+		err = db.Commit(txCtx)
+		djangotest.AssertErrorIs(t, err, orm.ErrTransactionManagement)
+		assertErrorContains(t, err, "Commit rolled it back")
+		djangotest.AssertErrorIs(t, err, oops)
+		trAssertAll(ctx, t, db)
+	})
 }
 
 // The durable tests run the same way in Go for DurableTransactionTests and

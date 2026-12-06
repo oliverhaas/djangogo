@@ -48,10 +48,13 @@ func scanOne(ctx context.Context, q querier, query string, args []any, dest ...a
 type txKey struct{ pool *sql.DB }
 
 // txState is the state of one transaction, shared by the atomic blocks of one
-// outermost Atomic call. It holds what Django keeps on the database connection
-// during an atomic block.
+// outermost Atomic call or of one transaction of Begin. It holds what Django
+// keeps on the database connection during an atomic block.
 type txState struct {
 	tx *sql.Tx
+	// manual is set for the transaction of Begin, which Commit or Rollback
+	// ends; an Atomic block in it is a nested block.
+	manual bool
 
 	mu sync.Mutex
 	// needsRollback is Django's needs_rollback: the innermost enclosing block
@@ -66,6 +69,8 @@ type txState struct {
 	seq int
 	// hooks are the OnCommit callbacks, in the order of registration.
 	hooks []commitHook
+	// ended is set when Commit or Rollback ended the transaction of Begin.
+	ended bool
 }
 
 // commitHook is a callback registered with OnCommit inside a transaction.
@@ -88,6 +93,9 @@ func (db *DB) txState(ctx context.Context) *txState {
 func (st *txState) brokenErr() error {
 	st.mu.Lock()
 	defer st.mu.Unlock()
+	if st.ended {
+		return errTxEnded()
+	}
 	if !st.needsRollback {
 		return nil
 	}
@@ -124,6 +132,32 @@ func (st *txState) setRollbackFlag(rollback bool) {
 	if !rollback {
 		st.rollbackErr = nil
 	}
+}
+
+// inAtomicBlock reports whether an Atomic block of the transaction is open,
+// Django's in_atomic_block: always in the transaction of Atomic, and in the
+// transaction of Begin while a block in it is open.
+func (st *txState) inAtomicBlock() bool {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return !st.manual || len(st.savepoints) > 0
+}
+
+// isEnded reports whether Commit or Rollback ended the transaction of Begin.
+func (st *txState) isEnded() bool {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.ended
+}
+
+// end marks the transaction of Begin as ended and reports whether it was
+// open.
+func (st *txState) end() bool {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	open := !st.ended
+	st.ended = true
+	return open
 }
 
 // nextSavepoint returns a savepoint name not used before in the transaction.
@@ -194,10 +228,22 @@ func (e *transactionError) Unwrap() error { return e.cause }
 // Is reports whether target is ErrTransactionManagement.
 func (e *transactionError) Is(target error) bool { return target == ErrTransactionManagement }
 
-// errNoAtomicBlock is the error of the rollback flag API outside a
-// transaction.
+// errNoAtomicBlock is the error of the rollback flag API outside an Atomic
+// block.
 func errNoAtomicBlock() error {
 	return &transactionError{msg: "orm: the rollback flag doesn't work outside of an 'atomic' block."}
+}
+
+// errForbiddenInAtomic is the error of Begin, Commit and Rollback inside an
+// Atomic block, Django's validate_no_atomic_block.
+func errForbiddenInAtomic() error {
+	return &transactionError{msg: "orm: this is forbidden when an 'atomic' block is active."}
+}
+
+// errTxEnded is the error of a query with the context of a transaction of
+// Begin that Commit or Rollback ended.
+func errTxEnded() error {
+	return &transactionError{msg: "orm: the transaction of Begin has ended: start another with Begin."}
 }
 
 // conn returns the active transaction bound to ctx, or the underlying *sql.DB,
@@ -264,8 +310,9 @@ var ErrDurableNested = errors.New("orm: a durable atomic block cannot be nested 
 // AtomicDurable is Atomic for a block that must be the outermost one, like
 // Django's atomic(durable=True): when it returns nil, the writes of fn are
 // committed and not merely released to an enclosing transaction. Called
-// inside another atomic block it does not run fn and returns
-// ErrDurableNested. Atomic blocks nested in fn work as usual.
+// inside another atomic block or in the transaction of Begin, it does not
+// run fn and returns ErrDurableNested. Atomic blocks nested in fn work as
+// usual.
 func (db *DB) AtomicDurable(ctx context.Context, fn func(ctx context.Context) error) error {
 	if db.txState(ctx) != nil {
 		return ErrDurableNested
@@ -277,17 +324,9 @@ func (db *DB) AtomicDurable(ctx context.Context, fn func(ctx context.Context) er
 // or on the connection that ConstraintChecksDisabled holds for ctx, and runs
 // the OnCommit callbacks after the commit.
 func (db *DB) atomicBegin(ctx context.Context, fn func(ctx context.Context) error) error {
-	var tx *sql.Tx
-	var err error
-	start := time.Now()
-	if c := db.heldConn(ctx); c != nil {
-		tx, err = c.BeginTx(ctx, db.TxOptions())
-	} else {
-		tx, err = db.sqlDB().BeginTx(ctx, db.TxOptions())
-	}
-	db.logTransaction(ctx, start, "BEGIN")
+	tx, err := db.beginTx(ctx)
 	if err != nil {
-		return fmt.Errorf("orm: begin transaction: %w", err)
+		return err
 	}
 	st := &txState{tx: tx}
 	done := false
@@ -303,13 +342,138 @@ func (db *DB) atomicBegin(ctx context.Context, fn func(ctx context.Context) erro
 		db.rollback(ctx, tx)
 		return err
 	}
-	start = time.Now()
+	start := time.Now()
 	err = tx.Commit()
 	db.logTransaction(ctx, start, "COMMIT")
 	if err != nil {
 		return fmt.Errorf("orm: commit transaction: %w", db.classify(err))
 	}
 	return runCommitHooks(ctx, st.takeHooks())
+}
+
+// beginTx begins a transaction on the underlying pool, or on the connection
+// that ConstraintChecksDisabled holds for ctx, and logs the BEGIN.
+func (db *DB) beginTx(ctx context.Context) (*sql.Tx, error) {
+	var tx *sql.Tx
+	var err error
+	start := time.Now()
+	if c := db.heldConn(ctx); c != nil {
+		tx, err = c.BeginTx(ctx, db.TxOptions())
+	} else {
+		tx, err = db.sqlDB().BeginTx(ctx, db.TxOptions())
+	}
+	db.logTransaction(ctx, start, "BEGIN")
+	if err != nil {
+		return nil, fmt.Errorf("orm: begin transaction: %w", err)
+	}
+	return tx, nil
+}
+
+// Begin starts a transaction that the caller ends with Commit or Rollback,
+// Django's set_autocommit(False) with transaction.commit() and rollback().
+// Queries with the returned context run in the transaction, an Atomic block
+// in it is a nested block with a savepoint, and OnCommit callbacks wait for
+// Commit. The transaction holds a connection of the pool until it ends, and
+// it rolls back when ctx is canceled, as a transaction of database/sql does:
+// end it on every path, for example with a deferred Rollback, which does
+// nothing after Commit.
+//
+// Inside a transaction, of Atomic or of Begin, Begin returns ctx and an error
+// matched by ErrTransactionManagement, as Django's set_autocommit does in an
+// atomic block.
+func (db *DB) Begin(ctx context.Context) (context.Context, error) {
+	if st := db.txState(ctx); st != nil && !st.isEnded() {
+		if st.inAtomicBlock() {
+			return ctx, errForbiddenInAtomic()
+		}
+		return ctx, &transactionError{msg: "orm: a transaction of Begin is active: end it with Commit or Rollback first."}
+	}
+	tx, err := db.beginTx(ctx)
+	if err != nil {
+		return ctx, err
+	}
+	return context.WithValue(ctx, txKey{db.sqlDB()}, &txState{tx: tx, manual: true}), nil
+}
+
+// manualTx returns the transaction of Begin bound to ctx for Commit and
+// Rollback, nil outside one, or an error inside an Atomic block.
+func (db *DB) manualTx(ctx context.Context) (*txState, error) {
+	st := db.txState(ctx)
+	if st == nil {
+		return nil, nil
+	}
+	if st.inAtomicBlock() {
+		return nil, errForbiddenInAtomic()
+	}
+	return st, nil
+}
+
+// Commit commits the transaction that Begin bound to ctx, Django's
+// transaction.commit(), and then runs its OnCommit callbacks as Atomic does,
+// with a context outside the transaction. The context then runs no queries:
+// start the next transaction with Begin.
+//
+// A transaction marked for rollback, by a failed Atomic block without a
+// savepoint, rolls back instead, and Commit returns an error matched by
+// ErrTransactionManagement that wraps the error of the block, where Django
+// keeps the mark until rollback(). Inside an Atomic block, outside a
+// transaction of Begin and after the transaction ended, Commit returns an
+// error matched by ErrTransactionManagement.
+func (db *DB) Commit(ctx context.Context) error {
+	st, err := db.manualTx(ctx)
+	if err != nil {
+		return err
+	}
+	if st == nil {
+		return &transactionError{msg: "orm: there is no transaction of Begin to commit."}
+	}
+	if !st.end() {
+		return errTxEnded()
+	}
+	if st.rollbackFlag() {
+		db.rollback(ctx, st.tx)
+		st.mu.Lock()
+		cause := st.rollbackErr
+		st.mu.Unlock()
+		return &transactionError{msg: "orm: the transaction is marked for rollback: Commit rolled it back.", cause: cause}
+	}
+	start := time.Now()
+	err = st.tx.Commit()
+	db.logTransaction(ctx, start, "COMMIT")
+	if err != nil {
+		return fmt.Errorf("orm: commit transaction: %w", db.classify(err))
+	}
+	// The callbacks run outside the transaction.
+	return runCommitHooks(context.WithValue(ctx, txKey{db.sqlDB()}, (*txState)(nil)), st.takeHooks())
+}
+
+// Rollback rolls the transaction that Begin bound to ctx back and drops its
+// OnCommit callbacks, Django's transaction.rollback(). The context then runs
+// no queries: start the next transaction with Begin. Rollback does nothing
+// outside a transaction of Begin and after the transaction ended, so a
+// deferred Rollback is safe after Commit. Inside an Atomic block it returns
+// an error matched by ErrTransactionManagement.
+func (db *DB) Rollback(ctx context.Context) error {
+	st, err := db.manualTx(ctx)
+	if err != nil || st == nil || !st.end() {
+		return err
+	}
+	st.takeHooks()
+	start := time.Now()
+	err = st.tx.Rollback()
+	db.logTransaction(ctx, start, "ROLLBACK")
+	// A canceled ctx has rolled the transaction back already.
+	if err != nil && !errors.Is(err, sql.ErrTxDone) {
+		return fmt.Errorf("orm: roll back transaction: %w", err)
+	}
+	return nil
+}
+
+// GetAutocommit reports whether queries with ctx run outside a transaction of
+// db, each one committing on its own, Django's transaction.get_autocommit():
+// false inside Atomic and with the context of Begin.
+func (db *DB) GetAutocommit(ctx context.Context) bool {
+	return db.txState(ctx) == nil
 }
 
 // rollback rolls tx back and logs the ROLLBACK.
@@ -323,6 +487,9 @@ func (db *DB) rollback(ctx context.Context, tx *sql.Tx) {
 // savepoint is false or the transaction is already marked for rollback, as
 // Django's Atomic does.
 func (db *DB) atomicNested(ctx context.Context, st *txState, fn func(ctx context.Context) error, savepoint bool) error {
+	if st.isEnded() {
+		return errTxEnded()
+	}
 	sid := ""
 	if savepoint && !st.rollbackFlag() {
 		var err error
@@ -422,11 +589,12 @@ func (db *DB) SavepointCommit(ctx context.Context, sid string) error {
 }
 
 // GetRollback reports whether the transaction of ctx is marked for rollback,
-// like Django's transaction.get_rollback(). Outside a transaction it returns
-// an error matched by ErrTransactionManagement.
+// like Django's transaction.get_rollback(). Outside an Atomic block, also in
+// a transaction of Begin, it returns an error matched by
+// ErrTransactionManagement.
 func (db *DB) GetRollback(ctx context.Context) (bool, error) {
 	st := db.txState(ctx)
-	if st == nil {
+	if st == nil || !st.inAtomicBlock() {
 		return false, errNoAtomicBlock()
 	}
 	return st.rollbackFlag(), nil
@@ -436,20 +604,23 @@ func (db *DB) GetRollback(ctx context.Context) (bool, error) {
 // like Django's transaction.set_rollback(). With true, the innermost enclosing
 // Atomic block with a savepoint rolls back when it ends, without an error.
 // With false, it prevents that rollback: use it only after rolling back to a
-// known good state, for example with SavepointRollback. Outside a transaction
-// it returns an error matched by ErrTransactionManagement.
+// known good state, for example with SavepointRollback. Outside an Atomic
+// block, also in a transaction of Begin, it returns an error matched by
+// ErrTransactionManagement.
 func (db *DB) SetRollback(ctx context.Context, rollback bool) error {
 	st := db.txState(ctx)
-	if st == nil {
+	if st == nil || !st.inAtomicBlock() {
 		return errNoAtomicBlock()
 	}
 	st.setRollbackFlag(rollback)
 	return nil
 }
 
-// MarkForRollbackOnError runs fn and, when it returns an error inside a
-// transaction, marks the transaction for rollback, like Django's
-// transaction.mark_for_rollback_on_error(). It returns the error of fn.
+// MarkForRollbackOnError runs fn and, when it returns an error inside an
+// Atomic block, marks the transaction for rollback, like Django's
+// transaction.mark_for_rollback_on_error(). It returns the error of fn. In a
+// transaction of Begin outside a block, the mark is left to the database, as
+// in Django: PostgreSQL fails the later queries until Rollback.
 //
 // The ORM marks the transaction this way when a write fails: Save, Create,
 // Update, Delete, BulkCreate, BulkUpdate and the related managers. Later queries in the
@@ -469,7 +640,7 @@ func (db *DB) markForRollbackOnError(ctx context.Context, err error) {
 	if err == nil {
 		return
 	}
-	if st := db.txState(ctx); st != nil {
+	if st := db.txState(ctx); st != nil && st.inAtomicBlock() {
 		st.markForRollback(err)
 	}
 }
@@ -479,11 +650,13 @@ var errNilCallback = errors.New("orm: OnCommit's callback must not be nil")
 
 // OnCommit registers fn to run after the transaction of ctx commits, like
 // Django's transaction.on_commit(). fn gets the context passed to the
-// outermost Atomic, outside the transaction, and the callbacks run in the
-// order of registration. A callback registered inside a nested Atomic block
-// that rolls back does not run, and none runs when the transaction rolls
-// back. When a callback returns an error, Atomic returns it and the callbacks
-// after it do not run.
+// outermost Atomic or to Begin, outside the transaction, and the callbacks
+// run in the order of registration. A callback registered inside a nested
+// Atomic block that rolls back does not run, and none runs when the
+// transaction rolls back. When a callback returns an error, Atomic or Commit
+// returns it and the callbacks after it do not run. In a transaction of
+// Begin the callbacks wait for Commit, where Django's on_commit fails in
+// manual transaction management.
 //
 // Outside a transaction fn runs at once, and OnCommit returns its error.
 func (db *DB) OnCommit(ctx context.Context, fn func(ctx context.Context) error) error {
