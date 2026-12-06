@@ -164,6 +164,23 @@ func (ff FieldFile) Open() (io.ReadSeekCloser, error) {
 	return s.Open(ff.Name)
 }
 
+// Create opens the stored file for writing, Django's FieldFile.open("wb"):
+// it empties the file, and what is written replaces its content. The storage
+// of the field must be a files.Creator, as FileSystemStorage and
+// InMemoryStorage are.
+func (ff *FieldFile) Create() (io.WriteCloser, error) {
+	s, err := ff.requireFile()
+	if err != nil {
+		return nil, err
+	}
+	c, ok := s.(files.Creator)
+	if !ok {
+		return nil, fmt.Errorf("orm: the storage %T of %s opens files for reading only", s, ff.field.Attr)
+	}
+	ff.image = nil
+	return c.Create(ff.Name)
+}
+
 // Width returns the width in pixels of the image of the file: of the
 // content that a save stores, or of the stored file (Django's
 // ImageFieldFile.width). The result is cached.

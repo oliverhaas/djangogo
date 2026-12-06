@@ -2810,6 +2810,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - There was no file lock for code outside the storages. `files.Lock` takes a
   shared or exclusive `flock` lock, also without waiting, and `files.Unlock`
   releases it, Django's `django.core.files.locks`.
+- A stored file could not be written in place. `FieldFile.Create` opens it for
+  writing on a storage that implements `files.Creator`, as
+  `FileSystemStorage` and `InMemoryStorage` do, Django's
+  `FieldFile.open("wb")`.
 
 ### Changed
 

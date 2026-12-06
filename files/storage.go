@@ -58,6 +58,15 @@ type LocalStorage interface {
 	Path(name string) (string, error)
 }
 
+// Creator is a storage that opens a stored file for writing, Django's
+// Storage.open with the mode "w". FileSystemStorage and InMemoryStorage are
+// Creators.
+type Creator interface {
+	// Create opens the file of name for writing: it creates the file, or
+	// empties the file of a taken name.
+	Create(name string) (io.WriteCloser, error)
+}
+
 // Saver is a storage that the package function Save stores content on.
 type Saver interface {
 	// AvailableName is the method of Storage.

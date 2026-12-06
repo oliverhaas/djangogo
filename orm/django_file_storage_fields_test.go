@@ -271,9 +271,45 @@ func TestFileFieldStorageFilefieldRead(t *testing.T) {
 	})
 }
 
-// No Go counterpart: tests/file_storage/tests.py::FileFieldStorageTests.test_filefield_write
-// writes through the file of a FieldFile; a Go storage opens files for
-// reading only.
+// Ported from Django: tests/file_storage/tests.py::FileFieldStorageTests.test_filefield_write
+//
+// Files can be written to. Go: FieldFile.Create stands for
+// FieldFile.open("wb").
+func TestFileFieldStorageFilefieldWrite(t *testing.T) {
+	eachFS(t, func(t *testing.T, db *orm.DB) {
+		ctx := context.Background()
+		obj := &fsStorage{Normal: orm.FileUpload(files.NewSimpleUploadedFile("rewritten.txt", []byte("content"), ""))}
+		if err := orm.Query[fsStorage](db).Create(ctx, obj); err != nil {
+			t.Fatal(err)
+		}
+		w, err := obj.Normal.Create()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(w, "updated"); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		got, err := orm.Query[fsStorage](db).Get(ctx, "pk", obj.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := got.Normal.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		content, err := io.ReadAll(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, string(content), "updated")
+		if err := r.Close(); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
 
 // Ported from Django: tests/file_storage/tests.py::FileFieldStorageTests.test_filefield_reopen
 func TestFileFieldStorageFilefieldReopen(t *testing.T) {

@@ -86,6 +86,18 @@ func (s *FileSystemStorage) Open(name string) (io.ReadSeekCloser, error) {
 	return os.Open(p)
 }
 
+// Create opens the file of name for writing, as Django's open with the mode
+// "w" does: it creates the file, or empties the file of a taken name. Unlike
+// SaveFile, it creates no directories and keeps the permissions of a file
+// that exists.
+func (s *FileSystemStorage) Create(name string) (io.WriteCloser, error) {
+	p, err := s.Path(name)
+	if err != nil {
+		return nil, err
+	}
+	return os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o666)
+}
+
 // Save stores content and returns the name of the new file; see the package
 // function Save.
 func (s *FileSystemStorage) Save(name string, content io.Reader, maxLength int) (string, error) {
