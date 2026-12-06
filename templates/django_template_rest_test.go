@@ -124,7 +124,6 @@ import (
 // No Go counterpart: tests/template_tests/test_response.py::SimpleTemplateResponseTest.test_pickling_cookie: pickling is out of scope.
 // No Go counterpart: tests/template_tests/test_response.py::TemplateResponseTest.test_pickling: pickling is out of scope.
 // No Go counterpart: tests/template_tests/test_response.py::TemplateResponseTest.test_repickling: pickling is out of scope.
-// No Go counterpart: tests/template_tests/test_response.py::CustomURLConfTest.test_custom_urlconf: there is no per-request urlconf; Engine.SetResolver sets the routes of an engine.
 // No Go counterpart: tests/template_tests/test_response.py::CacheMiddlewareTest.test_middleware_caching: the test runs a TemplateResponse view behind the cache middleware; caching backends and the cache middleware are out of scope.
 // No Go counterpart: tests/template_tests/tests.py::TemplateTestMixin.test_string_origin: a Template has no origin and keeps no source; the Name of one given as a string is empty.
 // No Go counterpart: tests/template_tests/tests.py::TemplateTestMixin.test_url_reverse_view_name: the test counts the frames of the Python traceback.
@@ -482,6 +481,37 @@ func TestRenderRequestProcessors(t *testing.T) {
 			t.Errorf("%v: got %q, %v; want %q", tc.ctx, got, err, tc.want)
 		}
 	}
+}
+
+// Ported from Django: tests/template_tests/test_response.py::CustomURLConfTest.test_custom_urlconf
+//
+// Go: a middleware gives the request the router of alternate_urls with
+// urls.WithURLconf, Django's CustomURLConfMiddleware, and the view renders
+// with Engine.RenderRequest.
+func TestCustomURLconf(t *testing.T) {
+	engine := templates.New(templates.MapSource("locmem", map[string]string{
+		"response.html": `This is where you can find the snark: {% url "snark" %}`,
+	}))
+	// The routes of the engine, Django's ROOT_URLCONF, have no snark.
+	engine.SetResolver(urls.NewRouter().Reverse)
+	view := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		out, err := engine.RenderRequest(r, "response.html", nil)
+		if err != nil {
+			t.Error(err)
+		}
+		_, _ = w.Write([]byte(out))
+	})
+	snark := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("Found them!")) })
+	alternate := urls.NewRouter(
+		urls.Path("template_response_view/", view, ""),
+		urls.Path("snark/", snark, "snark"),
+	)
+	root := urls.NewRouter(urls.Path("template_response_view/", view, ""))
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		root.ServeHTTP(w, urls.WithURLconf(r, alternate))
+	})
+	client := djangotest.NewClient(t, handler)
+	djangotest.AssertContains(t, client.Get("/template_response_view/"), "This is where you can find the snark: /snark/")
 }
 
 // Ported from Django: tests/template_tests/test_smartif.py::SmartIfTests.test_not

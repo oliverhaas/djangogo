@@ -95,9 +95,17 @@ func currentApp(st *renderState) string {
 	return ""
 }
 
-// resolverFrom returns the per-render Resolver carried in the context, or the
-// process-global resolver (URLResolverFunc) when none is present.
+// resolverFrom returns the Resolver of {% url %}: the router that serves the
+// request of the render, urls.URLconf, which a middleware chooses with
+// urls.WithURLconf, Django's request.urlconf; else the per-render Resolver
+// carried in the context; else the process-global resolver
+// (URLResolverFunc).
 func resolverFrom(ctx *pongo2.ExecutionContext) Resolver {
+	if st := stateFrom(ctx); st != nil && st.request != nil {
+		if rt := urls.URLconf(st.request); rt != nil {
+			return rt.Reverse
+		}
+	}
 	if v, ok := ctx.Public[resolverContextKey]; ok {
 		if r, ok := v.(Resolver); ok && r != nil {
 			return r

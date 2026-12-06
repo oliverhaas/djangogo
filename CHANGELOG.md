@@ -2804,6 +2804,9 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   reports whether a context runs outside one: Django's `set_autocommit(False)`,
   `commit()`, `rollback()` and `get_autocommit()`. Atomic blocks in it use
   savepoints, and `OnCommit` callbacks wait for `Commit`.
+- `{% url %}` reversed against the routes of the engine even when a
+  middleware gave the request other routes with `urls.WithURLconf`. It now
+  reverses with the router that serves the request, Django's `request.urlconf`.
 
 ### Changed
 

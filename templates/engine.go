@@ -88,6 +88,8 @@ func stateFrom(ctx *pongo2.ExecutionContext) *renderState {
 // SetResolver sets the URL resolver injected into every render context, so this
 // engine's {% url %} tags reverse against the given route table rather than the
 // process-global resolver. Passing nil clears it (falling back to the global).
+// A render with a request that a Router serves reverses with that router,
+// urls.URLconf, also one that a middleware chose with urls.WithURLconf.
 func (e *Engine) SetResolver(r Resolver) { e.resolver = r }
 
 // SetDebug switches template caching off (true) or on (false, the default).
