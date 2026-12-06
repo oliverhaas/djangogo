@@ -97,6 +97,9 @@ type modelOps struct {
 	// get returns the row of spec with the given primary key as a *T, or
 	// orm.ErrDoesNotExist when no such row exists.
 	get func(ctx context.Context, spec querySpec, pk any) (any, error)
+	// querySet returns the queryset of spec, for
+	// ModelAdmin.GetChangelistQueryset.
+	querySet func(spec querySpec) orm.AnyQuerySet
 	// rootOrdering returns the OrderBy terms of the queryset that base, a
 	// result of ModelAdmin.GetQueryset, starts from, or of the default
 	// manager when base is nil: orm.QuerySet.ExplicitOrdering. It fails
@@ -258,6 +261,8 @@ func buildOps[T any](db *orm.DB, m *orm.Model) modelOps {
 			}
 			return &v, nil
 		},
+
+		querySet: func(spec querySpec) orm.AnyQuerySet { return start(spec) },
 
 		rootOrdering: func(base orm.AnyQuerySet) ([]any, error) {
 			switch qs := base.(type) {

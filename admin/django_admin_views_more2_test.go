@@ -60,11 +60,20 @@ type ReadOnlyPizza struct {
 // ReadOnlyPizza.Meta.default_permissions.
 func (ReadOnlyPizza) DefaultPermissions() []string { return []string{} }
 
+// Gadget stands in for tests/admin_views/models.py::Gadget.
+type Gadget struct {
+	ID   int64
+	Name string `orm:"max_length=255"`
+}
+
+// String returns the name.
+func (g Gadget) String() string { return g.Name }
+
 // moreViews2Models adds the models of this file to the admin_views app.
 func moreViews2Models() []any {
 	return append(adminViewsModels(),
 		djangotest.App("admin_views",
-			&MVArticle{}, &UnchangeableObject{}, &Report{}, &ReadOnlyPizza{}, &Color{}, &Thing{},
+			&MVArticle{}, &UnchangeableObject{}, &Report{}, &ReadOnlyPizza{}, &Color{}, &Thing{}, &Gadget{},
 		),
 	)
 }
@@ -94,6 +103,12 @@ func registerMoreViews2Admins(db *orm.DB) func(site *admin.AdminSite) {
 		admin.Register[Report](site, admin.ModelAdmin{
 			GetURLs: func(*admin.AdminSite, []urls.Route) []urls.Route {
 				return []urls.Route{urls.Path("extra/", http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}), "cable_extra")}
+			},
+		})
+		// GadgetAdmin, whose CustomChangeList shows no rows.
+		admin.Register[Gadget](site, admin.ModelAdmin{
+			GetChangelistQueryset: func(_ *http.Request, qs orm.AnyQuerySet) orm.AnyQuerySet {
+				return qs.(*orm.QuerySet[Gadget]).OrderBy("pk").Filter("pk", 9999) // Doesn't exist
 			},
 		})
 		// ReadOnlyPizzaAdmin
@@ -298,6 +313,31 @@ func TestChangelistWithNoChangeURL(t *testing.T) {
 	})
 }
 
+// Ported from Django: tests/admin_views/tests.py::TestCustomChangeList.test_custom_changelist
+//
+// Validate that a custom ChangeList class can be used (#9749). Go:
+// ModelAdmin.GetChangelistQueryset stands for the get_queryset of the
+// CustomChangeList that GadgetAdmin.get_changelist returns.
+func TestCustomChangelist(t *testing.T) {
+	djangotest.EachDB(t, moreViews2Models(), func(t *testing.T, db *orm.DB) {
+		env := moreViews2Env(t, db)
+		// Insert some data
+		resp := env.client.Post(mustReverse(t, env.router, "admin:admin_views_gadget_add"), url.Values{"name": {"First Gadget"}})
+		djangotest.AssertStatus(t, resp, http.StatusFound) // redirect somewhere
+		n, err := orm.Query[Gadget](db).Count(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		djangotest.AssertEqual(t, n, int64(1))
+		// Hit the page once to get messages out of the queue message list
+		env.client.Get(mustReverse(t, env.router, "admin:admin_views_gadget_changelist"))
+		// Data is still not visible on the page
+		resp = env.client.Get(mustReverse(t, env.router, "admin:admin_views_gadget_changelist"))
+		djangotest.AssertStatus(t, resp, http.StatusOK)
+		djangotest.AssertNotContains(t, resp, "First Gadget")
+	})
+}
+
 // Go: the port also opens the index as the superuser, whose index lists
 // Report without its standard URLs.
 //
@@ -491,7 +531,6 @@ func TestPwdChangeCustomTemplate(t *testing.T) {
 // No Go counterpart: tests/admin_views/test_actions.py::AdminActionsTest.test_popup_template_escaping: Python json.dumps output rendered with render_to_string; the Go popup response builds its JSON itself
 // No Go counterpart: tests/admin_views/test_nav_sidebar.py::AdminSidebarTests.test_sidebar_aria_current_page_missing_without_request_context_processor: an AdminSite builds its own template engine, which always has the request context processor (SetTemplateSources), so a site cannot render without it
 // No Go counterpart: tests/admin_views/test_nav_sidebar.py::AdminSidebarTests.test_included_app_list_template_context_fully_set: assertNoLogs on the template variable resolution of DTL
-// No Go counterpart: tests/admin_views/tests.py::TestCustomChangeList.test_custom_changelist: get_changelist returns a ChangeList subclass, and the Go changelist is an unexported type with no methods to override; ModelAdmin.GetQueryset and GetQuerysetFilter restrict its rows
 // No Go counterpart: tests/admin_views/tests.py::AdminViewBasicTest.test_render_views_no_subtitle: assertNoLogs on DTL variable resolution; the Go engine logs no missing variables
 // No Go counterpart: tests/admin_views/tests.py::AdminViewBasicTest.test_render_delete_selected_confirmation_no_subtitle: assertNoLogs on DTL variable resolution; the Go engine logs no missing variables
 

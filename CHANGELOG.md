@@ -2795,6 +2795,10 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 - A changelist could not filter `__in` values that hold a comma.
   `admin.FieldFilter.ListSeparator` sets the separator of the `<field>__in`
   parameter, Django's `FieldListFilter.list_separator`.
+- A changelist could only show the rows that its filters, search and
+  ordering selected. `ModelAdmin.GetChangelistQueryset` now receives that
+  queryset and returns the rows that the changelist pages through, Django's
+  `ChangeList.get_queryset` of a `get_changelist` subclass.
 
 ### Changed
 

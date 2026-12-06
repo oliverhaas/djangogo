@@ -411,6 +411,14 @@ func (s *AdminSite) buildChangeList(r *http.Request, e *entry, actions []Action)
 
 	// Apply ordering: ?o= -> ModelAdmin.GetOrdering/Ordering -> Model.Ordering -> -pk.
 	spec.ordering = cl.resolveOrdering(r)
+	if e.admin.GetChangelistQueryset != nil {
+		qs := e.admin.GetChangelistQueryset(r, e.ops.querySet(spec))
+		// A queryset of another model fails here.
+		if _, err := e.ops.rootOrdering(qs); err != nil {
+			return nil, err
+		}
+		spec = querySpec{base: qs}
+	}
 	cl.filteredSpec = spec
 
 	return cl, nil
