@@ -3,6 +3,7 @@ package templates
 import (
 	"fmt"
 	"html/template"
+	"io"
 	"reflect"
 	"strings"
 
@@ -136,3 +137,60 @@ func filterSafe(in, _ *pongo2.Value) (*pongo2.Value, *pongo2.Error) {
 // this way, and the template prints it without the safe filter. Never mark a
 // string safe that contains unescaped user input.
 func MarkSafe(s string) any { return pongo2.AsSafeValue(s) }
+
+// FormatHTML formats args like fmt.Sprintf and returns the result as safe
+// HTML, Django's format_html. Each argument is escaped unless it is safe
+// already: a template.HTML, an HTMLer or a value of MarkSafe. Use it for a
+// small piece of markup, such as a column of an admin list.
+//
+// FormatHTML panics without args, as format_html raises TypeError: a value
+// built into the format string is not escaped. Convert a constant string to
+// template.HTML instead.
+func FormatHTML(format string, args ...any) template.HTML {
+	if len(args) == 0 {
+		panic("templates: FormatHTML needs args; convert a constant string to template.HTML")
+	}
+	escaped := make([]any, len(args))
+	for i, a := range args {
+		escaped[i] = htmlArg{a}
+	}
+	return template.HTML(fmt.Sprintf(format, escaped...)) //nolint:gosec // the args are escaped
+}
+
+// FormatHTMLJoin formats each list of args with FormatHTML and joins the
+// results with sep, Django's format_html_join. sep is escaped unless it is
+// safe, as an argument is.
+func FormatHTMLJoin(sep any, format string, args [][]any) template.HTML {
+	parts := make([]string, len(args))
+	for i, a := range args {
+		parts[i] = string(FormatHTML(format, a...))
+	}
+	return template.HTML(strings.Join(parts, fmt.Sprint(htmlArg{sep}))) //nolint:gosec // sep is escaped
+}
+
+// htmlArg is an argument of FormatHTML. It formats its value with the verb
+// and the flags of its directive and escapes the result, unless the value is
+// safe HTML.
+type htmlArg struct{ v any }
+
+// Format implements fmt.Formatter.
+func (a htmlArg) Format(f fmt.State, verb rune) {
+	v, safe := a.v, false
+	switch x := v.(type) {
+	case *pongo2.Value:
+		if safe = isSafe(x); safe {
+			v = text(x)
+		} else {
+			v = x.Interface()
+		}
+	case HTMLer:
+		v, safe = x.HTML(), true
+	case template.HTML:
+		v, safe = string(x), true
+	}
+	s := fmt.Sprintf(fmt.FormatString(f, verb), v)
+	if !safe {
+		s = escapeHTML(s)
+	}
+	_, _ = io.WriteString(f, s)
+}

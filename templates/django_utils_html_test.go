@@ -1,6 +1,7 @@
 package templates
 
 import (
+	"html/template"
 	"os"
 	"path/filepath"
 	"strings"
@@ -346,14 +347,69 @@ func TestUtilsHTMLUrlizeUnchangedInputs(t *testing.T) {
 	}
 }
 
-// format_html and format_html_join build markup from a format string. Go code
-// builds markup with html/template, or escapes each value and marks the result
-// with MarkSafe.
+// Ported from Django: tests/utils_tests/test_html.py::TestUtilsHtml.test_format_html
 //
-// No Go counterpart: tests/utils_tests/test_html.py::TestUtilsHtml.test_format_html: no format_html; html/template builds markup in Go
-// No Go counterpart: tests/utils_tests/test_html.py::TestUtilsHtml.test_format_html_no_params: no format_html; html/template builds markup in Go
-// No Go counterpart: tests/utils_tests/test_html.py::TestUtilsHtml.test_format_html_join_with_positional_arguments: no format_html_join; html/template builds markup in Go
-// No Go counterpart: tests/utils_tests/test_html.py::TestUtilsHtml.test_format_html_join_with_keyword_arguments: no format_html_join; html/template builds markup in Go
+// Go: FormatHTML takes the verbs of fmt, and keyword arguments are positional.
+func TestFormatHTML(t *testing.T) {
+	got := FormatHTML(
+		"%s %s %s %s",
+		"< Dangerous >",
+		MarkSafe("<b>safe</b>"),
+		"< dangerous again",
+		MarkSafe("<i>safe again</i>"),
+	)
+	want := template.HTML("&lt; Dangerous &gt; <b>safe</b> &lt; dangerous again <i>safe again</i>")
+	if got != want {
+		t.Errorf("FormatHTML = %q, want %q", got, want)
+	}
+}
+
+// Ported from Django: tests/utils_tests/test_html.py::TestUtilsHtml.test_format_html_no_params
+//
+// Go: FormatHTML panics where format_html raises TypeError.
+func TestFormatHTMLNoParams(t *testing.T) {
+	defer func() {
+		msg, _ := recover().(string)
+		if !strings.Contains(msg, "FormatHTML needs args") {
+			t.Errorf("panic = %q, want the message about args", msg)
+		}
+	}()
+	name := "Adam"
+	_ = FormatHTML("<i>" + name + "</i>")
+	t.Error("FormatHTML without args did not panic")
+}
+
+// Ported from Django: tests/utils_tests/test_html.py::TestUtilsHtml.test_format_html_join_with_positional_arguments
+func TestFormatHTMLJoinWithPositionalArguments(t *testing.T) {
+	got := FormatHTMLJoin("\n", "<li>%d) %s</li>", [][]any{{1, "Emma"}, {2, "Matilda"}})
+	want := template.HTML("<li>1) Emma</li>\n<li>2) Matilda</li>")
+	if got != want {
+		t.Errorf("FormatHTMLJoin = %q, want %q", got, want)
+	}
+}
+
+// No Go counterpart: tests/utils_tests/test_html.py::TestUtilsHtml.test_format_html_join_with_keyword_arguments: Go has no keyword arguments; a directive such as %[2]s picks an argument by position
+
+// No Django test exists for the verbs and safe values of FormatHTML beyond
+// strings, nor for the escaped separator of FormatHTMLJoin.
+func TestFormatHTMLVerbsAndSafeValues(t *testing.T) {
+	cases := []struct {
+		got, want template.HTML
+	}{
+		{FormatHTML("<td>%5.2f</td>", 3.14159), "<td> 3.14</td>"},
+		{FormatHTML("%[2]s & %[1]s", "<a>", "<b>"), "&lt;b&gt; & &lt;a&gt;"},
+		{FormatHTML("%v|%s", template.HTML("<i>x</i>"), pongo2.AsValue("<q>")), "<i>x</i>|&lt;q&gt;"},
+		{FormatHTML("%q", `"x"`), "&quot;\\&quot;x\\&quot;&quot;"},
+		{FormatHTMLJoin("<br>", "%s", [][]any{{"a"}, {"b"}}), "a&lt;br&gt;b"},
+		{FormatHTMLJoin(template.HTML("<br>"), "%s", [][]any{{"a"}, {"b"}}), "a<br>b"},
+	}
+	for _, c := range cases {
+		if c.got != c.want {
+			t.Errorf("got %q, want %q", c.got, c.want)
+		}
+	}
+}
+
 // No Go counterpart: tests/utils_tests/test_html.py::TestUtilsHtml.test_json_script_custom_encoder: json_script takes no encoder; it writes the JSON of Python's json.dumps
 // No Go counterpart: tests/utils_tests/test_html.py::TestUtilsHtml.test_html_safe: a Go type implements the HTMLer interface; there is no class decorator
 // No Go counterpart: tests/utils_tests/test_html.py::TestUtilsHtml.test_html_safe_subclass: a Go type implements the HTMLer interface; there is no class decorator

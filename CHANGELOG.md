@@ -2814,6 +2814,12 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   writing on a storage that implements `files.Creator`, as
   `FileSystemStorage` and `InMemoryStorage` do, Django's
   `FieldFile.open("wb")`.
+- Small pieces of markup, such as a column of an admin list, had to be
+  escaped by hand. `templates.FormatHTML` formats its args like
+  `fmt.Sprintf` and escapes each one unless it is safe (`template.HTML`, an
+  `HTMLer`, `MarkSafe`), and `templates.FormatHTMLJoin` joins a list of
+  them, Django's `format_html` and `format_html_join`. Like Django,
+  `FormatHTML` without args is an error: it panics.
 
 ### Changed
 

@@ -336,6 +336,8 @@ listed one by one in [`fidelity/divergences.md`](fidelity/divergences.md).
   and `Settings.ExtraTemplates` runs the Django template language; there is
   no Jinja2 backend. A view renders with the engine it is given, so
   `Engines.FindTemplate` takes the place of Django's search of every engine.
+  `templates.FormatHTML` takes the verbs of `fmt` (`%s`, `%[2]d`) where
+  `format_html` takes `{}` and keyword placeholders.
 - **Forms:** no localization; `SelectDateWidget.DateFormat` and
   `InputFormat` take the place of the date formats of a locale. A
   `forms.Renderer` renders forms, fields, labels, error lists and formsets
