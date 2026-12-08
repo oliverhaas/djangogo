@@ -23,6 +23,7 @@ import (
 	"github.com/oliverhaas/djangogo/csrf"
 	"github.com/oliverhaas/djangogo/files"
 	"github.com/oliverhaas/djangogo/mail"
+	"github.com/oliverhaas/djangogo/manage/commands"
 	"github.com/oliverhaas/djangogo/middleware"
 	"github.com/oliverhaas/djangogo/migrations"
 	"github.com/oliverhaas/djangogo/tasks"
@@ -558,7 +559,7 @@ func (a *Application) contextProcessors(names []string) ([]templates.ContextProc
 // before the plan runs when the applied migrations created the ContentType
 // model, or when the contenttypes app has no migrations, as Django's
 // migration state holds the models of the apps without migrations.
-func (a *Application) injectRenameContentTypes(_ context.Context, ev MigrateEvent) error {
+func (a *Application) injectRenameContentTypes(_ context.Context, ev commands.MigrateEvent) error {
 	ct := contenttypes.App{}.Name()
 	if ev.AppConfig.Name() != ct || ev.DB == nil || len(ev.Plan) == 0 {
 		return nil
@@ -579,7 +580,7 @@ func (a *Application) injectRenameContentTypes(_ context.Context, ev MigrateEven
 // every model (Django's create_contenttypes and create_permissions
 // receivers, which run for one app at a time). As in Django it does nothing
 // until the migrations of these apps are applied.
-func (a *Application) syncContentTypes(ctx context.Context, ev MigrateEvent) error {
+func (a *Application) syncContentTypes(ctx context.Context, ev commands.MigrateEvent) error {
 	ct, au := contenttypes.App{}.Name(), auth.App{}.Name()
 	if ev.AppConfig.Name() != ct {
 		return nil
@@ -612,7 +613,7 @@ func (a *Application) syncContentTypes(ctx context.Context, ev MigrateEvent) err
 // signal for the sites app it creates the example.com site in an empty
 // django_site table (Django's create_default_site receiver). It does nothing
 // until the migrations of the sites app are applied.
-func (a *Application) createDefaultSite(ctx context.Context, ev MigrateEvent) error {
+func (a *Application) createDefaultSite(ctx context.Context, ev commands.MigrateEvent) error {
 	label := sites.App{}.Name()
 	if ev.AppConfig.Name() != label {
 		return nil

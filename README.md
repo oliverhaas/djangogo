@@ -131,6 +131,7 @@ The packages of the framework sit at the top level. The apps of Django's
 | `conf` | Typed application settings and boot-time validation. |
 | `apps` | The app registry and the `Config`/`ModelProvider` app contracts. |
 | `manage` | The CLI command dispatcher and its shell completion. |
+| `manage/commands` | The built-in management commands: `migrate`, `runserver`, `createsuperuser`, `collectstatic` and the others. |
 | `orm` | Model metadata, the registry, and the generic `Query[T]` builder. |
 | `orm/backends` | Dialect implementations: `sqlite` and `postgres`. |
 | `migrations` | Autodetection, generated migration files, the runner, and the recorder. |

@@ -26,6 +26,7 @@ import (
 	"github.com/oliverhaas/djangogo/csrf"
 	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/files"
+	"github.com/oliverhaas/djangogo/manage/commands"
 	"github.com/oliverhaas/djangogo/migrations"
 	"github.com/oliverhaas/djangogo/orm"
 	"github.com/oliverhaas/djangogo/tasks"
@@ -467,7 +468,7 @@ func TestPostMigrateCreatesPermissions(t *testing.T) {
 	app := newWiredApp(t, conf.Settings{Database: memoryDB(t)}, contenttypes.App{}, auth.App{})
 	ctx := context.Background()
 	send := func() error {
-		return app.PostMigrate.Send(ctx, MigrateEvent{AppConfig: contenttypes.App{}, DB: app.DB})
+		return app.PostMigrate.Send(ctx, commands.MigrateEvent{AppConfig: contenttypes.App{}, DB: app.DB})
 	}
 
 	// Before the migrations are applied the tables are missing and the
@@ -508,7 +509,7 @@ func TestPostMigrateCreatesDefaultSite(t *testing.T) {
 	app := newWiredApp(t, conf.Settings{Database: memoryDB(t), SiteID: 7}, sites.App{})
 	ctx := context.Background()
 	send := func() error {
-		return app.PostMigrate.Send(ctx, MigrateEvent{AppConfig: sites.App{}, DB: app.DB})
+		return app.PostMigrate.Send(ctx, commands.MigrateEvent{AppConfig: sites.App{}, DB: app.DB})
 	}
 
 	// Before the migrations are applied the table is missing and the

@@ -6,6 +6,8 @@ package mimetypes
 import (
 	"mime"
 	"strings"
+
+	"github.com/oliverhaas/djangogo/internal/pypath"
 )
 
 // suffixAliases are the extensions that Python's mimetypes reads as two,
@@ -27,17 +29,17 @@ var encodings = map[string]string{
 // "" when the extension is unknown. "notes.txt.gz" is "text/plain" with the
 // encoding "gzip".
 func GuessType(filename string) (mediaType, encoding string) {
-	base, ext := splitExt(filename)
+	base, ext := pypath.SplitExt(filename)
 	for {
 		alias, ok := suffixAliases[strings.ToLower(ext)]
 		if !ok {
 			break
 		}
-		base, ext = splitExt(base + alias)
+		base, ext = pypath.SplitExt(base + alias)
 	}
 	if enc, ok := encodings[ext]; ok {
 		encoding = enc
-		_, ext = splitExt(base)
+		_, ext = pypath.SplitExt(base)
 	}
 	if ext == "" {
 		return "", encoding
@@ -51,21 +53,4 @@ func GuessType(filename string) (mediaType, encoding string) {
 		return "", encoding
 	}
 	return media, encoding
-}
-
-// splitExt splits a path before the extension of its last element, as
-// Python's posixpath.splitext does: dots that start the name are no
-// extension.
-func splitExt(path string) (string, string) {
-	dot := strings.LastIndex(path, ".")
-	slash := strings.LastIndex(path, "/")
-	if dot <= slash {
-		return path, ""
-	}
-	for i := slash + 1; i < dot; i++ {
-		if path[i] != '.' {
-			return path[:dot], path[dot:]
-		}
-	}
-	return path, ""
 }

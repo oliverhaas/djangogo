@@ -33,6 +33,7 @@ import (
 	"github.com/oliverhaas/djangogo/files"
 	"github.com/oliverhaas/djangogo/forms"
 	"github.com/oliverhaas/djangogo/manage"
+	"github.com/oliverhaas/djangogo/manage/commands"
 	"github.com/oliverhaas/djangogo/middleware"
 	"github.com/oliverhaas/djangogo/migrations"
 	"github.com/oliverhaas/djangogo/orm"
@@ -131,13 +132,13 @@ type Application struct {
 	// for every installed app with models (Django's pre_migrate signal).
 	// The receiver of contenttypes connects in New: it puts a
 	// contenttypes.RenameContentType after every RenameModel of the plan.
-	PreMigrate dispatch.Signal[MigrateEvent]
+	PreMigrate dispatch.Signal[commands.MigrateEvent]
 	// PostMigrate goes out after the migrate command brought the database to
 	// its target and after flush emptied the tables, once for every
 	// installed app with models (Django's post_migrate signal). The
 	// receivers of contenttypes, auth and sites connect in New, so they run
 	// before the receivers of the project.
-	PostMigrate dispatch.Signal[MigrateEvent]
+	PostMigrate dispatch.Signal[commands.MigrateEvent]
 	// RequestStarted goes out before Handler serves a request, with the
 	// request (Django's request_started signal). The error of a receiver
 	// answers the request with a 500; the request is not served.
@@ -157,7 +158,7 @@ type Application struct {
 	// the files, with its reloader, before the server starts (Django's
 	// autoreload_started signal). A receiver can watch more files with
 	// Reloader.WatchDir. The error of a receiver ends runserver.
-	AutoreloadStarted dispatch.Signal[Reloader]
+	AutoreloadStarted dispatch.Signal[commands.Reloader]
 
 	// cmdCtx is the context of the command that ExecuteContext runs.
 	cmdCtx context.Context
@@ -202,24 +203,6 @@ func (a *Application) Database(alias string) *orm.DB {
 		return a.DB.Using(alias)
 	}
 	return a.databases[alias]
-}
-
-// commandDB returns the database of the --database option of a command. It
-// returns the usage error of an unknown alias, and an error for an alias
-// whose database has no DSN.
-func (a *Application) commandDB(alias string) (*orm.DB, error) {
-	if err := checkDatabaseAliases(a.Settings, []string{alias}); err != nil {
-		return nil, err
-	}
-	db := a.Database(alias)
-	switch {
-	case db != nil:
-		return db, nil
-	case alias == conf.DefaultDatabaseAlias:
-		return nil, errNoDatabase
-	default:
-		return nil, fmt.Errorf("djangogo: no database configured for the alias %q (set its DSN in Settings.Databases)", alias)
-	}
 }
 
 // New configures the settings, registers the apps, builds the model registry,
@@ -344,33 +327,7 @@ func New(settings conf.Settings, appConfigs ...apps.Config) (*Application, error
 		return nil, err
 	}
 
-	// Built-in commands. Registration cannot collide here, so ignore the error.
-	_ = app.Commands.Register(&versionCommand{app: app})
-	_ = app.Commands.Register(&runserverCommand{app: app})
-	_ = app.Commands.Register(&testserverCommand{app: app})
-	_ = app.Commands.Register(&makemigrationsCommand{app: app})
-	_ = app.Commands.Register(&migrateCommand{app: app})
-	_ = app.Commands.Register(&showmigrationsCommand{app: app})
-	_ = app.Commands.Register(&sqlmigrateCommand{app: app})
-	_ = app.Commands.Register(&squashmigrationsCommand{app: app})
-	_ = app.Commands.Register(&optimizemigrationCommand{app: app})
-	_ = app.Commands.Register(&createsuperuserCommand{app: app})
-	_ = app.Commands.Register(&changepasswordCommand{app: app})
-	_ = app.Commands.Register(&clearsessionsCommand{app: app, store: app.sessions})
-	_ = app.Commands.Register(&sendtestemailCommand{app: app})
-	_ = app.Commands.Register(&loaddataCommand{app: app})
-	_ = app.Commands.Register(&dumpdataCommand{app: app})
-	_ = app.Commands.Register(&flushCommand{app: app})
-	_ = app.Commands.Register(&sqlflushCommand{app: app})
-	_ = app.Commands.Register(&sqlsequenceresetCommand{app: app})
-	_ = app.Commands.Register(&diffsettingsCommand{app: app})
-	_ = app.Commands.Register(&InspectDBCommand{app: app})
-	_ = app.Commands.Register(&startprojectCommand{app: app})
-	_ = app.Commands.Register(&startappCommand{app: app})
-	if appReg.IsInstalled(contenttypes.App{}.Name()) {
-		_ = app.Commands.Register(&removeStaleContentTypesCommand{app: app})
-	}
-	app.registerCoreCommands()
+	app.registerCommands()
 
 	return app, nil
 }
@@ -1129,4 +1086,16 @@ func (a *Application) prog() string {
 		return ""
 	}
 	return filepath.Base(os.Args[0])
+}
+
+// defaultHandler is the root handler of a project without routes. It answers
+// GET / with a liveness line, so a new project shows it is running, and any
+// other path with 404.
+func defaultHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = fmt.Fprintf(w, "Djan-Go-Go %s is running.\n", Version)
+	})
+	return mux
 }

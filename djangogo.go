@@ -8,6 +8,7 @@
 // This is an early proof-of-concept; APIs are unstable.
 package djangogo
 
-// Version is the current Djan-Go-Go version (pre-release while the
-// proof-of-concept is built out).
-const Version = "0.0.1-dev"
+import "github.com/oliverhaas/djangogo/internal/version"
+
+// Version is the current Djan-Go-Go version.
+const Version = version.Version

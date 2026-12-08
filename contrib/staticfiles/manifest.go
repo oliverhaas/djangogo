@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/oliverhaas/djangogo/internal/pyjson"
+	"github.com/oliverhaas/djangogo/internal/pypath"
 )
 
 const (
@@ -417,7 +418,7 @@ func (m *Manifest) hashedPath(name string, content io.Reader) (string, error) {
 		return "", err
 	}
 	dir, file := splitName(name)
-	root, ext := splitExt(file)
+	root, ext := pypath.SplitExt(file)
 	if hash != "" {
 		hash = "." + hash
 	}
@@ -940,15 +941,4 @@ func joinName(dir, name string) string {
 		return dir + name
 	}
 	return dir + "/" + name
-}
-
-// splitExt is Python's os.path.splitext of a file name: the extension starts
-// at the last dot, and leading dots do not start one, so ".hidden" has
-// none.
-func splitExt(file string) (root, ext string) {
-	dot := strings.LastIndexByte(file, '.')
-	if dot < 0 || strings.Trim(file[:dot], ".") == "" {
-		return file, ""
-	}
-	return file[:dot], file[dot:]
 }

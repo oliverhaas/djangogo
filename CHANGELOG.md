@@ -2823,6 +2823,14 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 
 ### Changed
 
+- **BREAKING**: the built-in management commands moved from the root
+  package to `manage/commands`, which cuts the root package from 102
+  files to 34. `djangogo.MigrateEvent`, `djangogo.Reloader` and
+  `djangogo.InspectDBCommand` are now `commands.MigrateEvent`,
+  `commands.Reloader` and `commands.InspectDBCommand`. Change the type of
+  the receivers of `Application.PreMigrate`, `Application.PostMigrate` and
+  `Application.AutoreloadStarted` accordingly. The commands and their
+  behavior do not change.
 - **BREAKING**: the apps of Django's `django.contrib` moved under
   `contrib/`: `admin`, `admindocs`, `auth`, `contenttypes`, `flatpages`,
   `messages`, `redirects`, `sessions`, `sitemaps`, `sites`, `staticfiles`

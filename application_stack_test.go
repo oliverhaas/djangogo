@@ -293,3 +293,11 @@ func TestRunPrintsErrorsAndExitCodes(t *testing.T) {
 	djangotest.AssertEqual(t, app.Run([]string{"nosuchcommand"}), 1)
 	checkContains(t, errOut.String(), "Unknown command: 'nosuchcommand'")
 }
+
+// checkContains fails the test when text does not contain want.
+func checkContains(t *testing.T, text, want string) {
+	t.Helper()
+	if !strings.Contains(text, want) {
+		t.Errorf("%q does not contain %q", text, want)
+	}
+}
