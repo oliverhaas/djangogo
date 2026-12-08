@@ -14,8 +14,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/oliverhaas/djangogo/contrib/sessions"
 	"github.com/oliverhaas/djangogo/csrf"
-	"github.com/oliverhaas/djangogo/sessions"
 )
 
 // Secrets of Django's test suite: one secret and two masked forms of it.

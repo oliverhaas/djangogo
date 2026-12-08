@@ -12,10 +12,10 @@ import (
 	"os"
 
 	"github.com/oliverhaas/djangogo"
-	"github.com/oliverhaas/djangogo/admin"
-	"github.com/oliverhaas/djangogo/auth"
-	"github.com/oliverhaas/djangogo/contenttypes"
-	"github.com/oliverhaas/djangogo/sessions"
+	"github.com/oliverhaas/djangogo/contrib/admin"
+	"github.com/oliverhaas/djangogo/contrib/auth"
+	"github.com/oliverhaas/djangogo/contrib/contenttypes"
+	"github.com/oliverhaas/djangogo/contrib/sessions"
 
 	"github.com/oliverhaas/djangogo/examples/benchmark/djangogo/blog"
 

@@ -3,7 +3,7 @@ package djangotest
 import (
 	"testing"
 
-	"github.com/oliverhaas/djangogo/auth"
+	"github.com/oliverhaas/djangogo/contrib/auth"
 )
 
 // init makes the salted MD5 hasher the preferred password hasher of every test

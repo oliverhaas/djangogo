@@ -9,9 +9,9 @@ import (
 	"testing"
 
 	"github.com/oliverhaas/djangogo"
-	"github.com/oliverhaas/djangogo/auth"
 	"github.com/oliverhaas/djangogo/conf"
-	"github.com/oliverhaas/djangogo/contenttypes"
+	"github.com/oliverhaas/djangogo/contrib/auth"
+	"github.com/oliverhaas/djangogo/contrib/contenttypes"
 	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/orm"
 )

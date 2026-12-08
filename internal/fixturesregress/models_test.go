@@ -10,7 +10,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/oliverhaas/djangogo/auth"
+	"github.com/oliverhaas/djangogo/contrib/auth"
 	"github.com/oliverhaas/djangogo/orm"
 )
 

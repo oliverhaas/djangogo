@@ -7,10 +7,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oliverhaas/djangogo/contrib/sessions"
 	"github.com/oliverhaas/djangogo/files"
 	"github.com/oliverhaas/djangogo/httpcache"
 	"github.com/oliverhaas/djangogo/internal/reqlog"
-	"github.com/oliverhaas/djangogo/sessions"
 	"github.com/oliverhaas/djangogo/urls"
 )
 

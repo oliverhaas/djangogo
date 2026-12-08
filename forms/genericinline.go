@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/oliverhaas/djangogo/contenttypes"
+	"github.com/oliverhaas/djangogo/contrib/contenttypes"
 	"github.com/oliverhaas/djangogo/files"
 	"github.com/oliverhaas/djangogo/orm"
 )

@@ -2823,6 +2823,13 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
 
 ### Changed
 
+- **BREAKING**: the apps of Django's `django.contrib` moved under
+  `contrib/`: `admin`, `admindocs`, `auth`, `contenttypes`, `flatpages`,
+  `messages`, `redirects`, `sessions`, `sitemaps`, `sites`, `staticfiles`
+  and `syndication`. Change the imports, for example
+  `github.com/oliverhaas/djangogo/auth` to
+  `github.com/oliverhaas/djangogo/contrib/auth`. The package names stay the
+  same.
 - With database routers, the related managers (`RelatedSet`, `Many`,
   `GenericSet`) now ask the routers for each queryset and each write, as
   Django does. Before, a manager asked once, for a write of the owner's

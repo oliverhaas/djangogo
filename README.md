@@ -122,46 +122,53 @@ go run . startproject --template https://example.com/blog_template.tgz blog
 
 ## Package map
 
-| Package           | Responsibility                                                              |
-| ----------------- | -------------------------------------------------------------------------- |
-| `conf`            | Typed application settings and boot-time validation.                       |
-| `apps`            | The app registry and the `Config`/`ModelProvider` app contracts.           |
-| `manage`          | The CLI command dispatcher and its shell completion.                       |
-| `orm`             | Model metadata, the registry, and the generic `Query[T]` builder.          |
-| `orm/backends`    | Dialect implementations: `sqlite` and `postgres`.                          |
-| `migrations`      | Autodetection, generated migration files, the runner, and the recorder.    |
-| `auth`            | Users, groups, permissions, password hashing, auth middleware and signals. |
-| `dispatch`        | `Signal`, the receivers that code calls when an event happens.             |
-| `sessions`        | Per-request sessions with signed-cookie, database and file stores.         |
-| `csrf`            | CSRF token middleware.                                                      |
-| `csp`             | Content Security Policy headers, their nonce, and per-view policy overrides. |
-| `signing`         | Signed values, `Dumps`/`Loads` and signed cookies with Django's signatures. |
-| `urls`            | Route declaration, a `ServeMux` router, named-route reverse, and IRI/URI conversion. |
-| `views`           | Request/response helpers, generic `ListView`/`DetailView`, the date-based archive views and the contenttypes `shortcut` view. |
-| `templates`       | A pongo2 engine with Django's tags and filters, humanize's among them.     |
-| `forms`           | Form fields, widgets, file uploads, and `ModelForm` from model metadata.   |
-| `validators`      | Django's validators and `ValidationError`, shared by models and forms.     |
-| `timezone`        | The default time zone of the settings and the current one of a request.  |
-| `admin`           | The admin site: changelist, actions, add/change/delete, history, permissions. |
-| `admindocs`       | Admin pages that document the models, views and template tags of a project. |
-| `scaffold`        | Project and app scaffolding used by `startproject`/`startapp`.             |
-| `contenttypes`    | Content types of the installed models.                                     |
-| `sites`           | The `Site` model and the current site of a request (Django's sites framework). |
-| `sitemaps`        | XML sitemaps of the URLs of a site and the sitemap index views.            |
-| `feedgenerator`   | RSS 2.0, RSS 0.91 and Atom 1.0 feed documents.                             |
-| `syndication`     | Views that serve the RSS or Atom feed of a channel and its items.          |
-| `redirects`       | Redirects of the old paths of a site, for the pages that are not found.    |
-| `flatpages`       | Simple HTML pages of a site, stored in the database.                       |
-| `messages`        | One-time messages for the next page, in a signed cookie or the session.    |
-| `mail`            | Email messages and the SMTP, console, file, locmem and dummy backends.     |
-| `tasks`           | Background tasks, their results, and the immediate and dummy backends.     |
-| `files`           | File storages, uploaded files, upload handlers and `STORAGES` aliases.     |
-| `middleware`      | Host validation, security headers, X-Frame-Options, gzip, error pages.     |
-| `httpcache`       | Cache-Control, Vary and ETag headers, conditional GET and its decorators.  |
-| `staticfiles`     | Static file finders, `collectstatic` with hashed names and a manifest, `findstatic` and debug serving. |
-| `checks`          | The system check framework behind the `check` command.                     |
-| `djangotest`      | Django's test client, assertions and per-test databases.                   |
-| `fidelity`        | Django-as-oracle harnesses for templates, query SQL and migration SQL.     |
+The packages of the framework sit at the top level. The apps of Django's
+`django.contrib` sit under `contrib/`, for example
+`github.com/oliverhaas/djangogo/contrib/admin`.
+
+| Package | Responsibility |
+| --- | --- |
+| `conf` | Typed application settings and boot-time validation. |
+| `apps` | The app registry and the `Config`/`ModelProvider` app contracts. |
+| `manage` | The CLI command dispatcher and its shell completion. |
+| `orm` | Model metadata, the registry, and the generic `Query[T]` builder. |
+| `orm/backends` | Dialect implementations: `sqlite` and `postgres`. |
+| `migrations` | Autodetection, generated migration files, the runner, and the recorder. |
+| `dispatch` | `Signal`, the receivers that code calls when an event happens. |
+| `csrf` | CSRF token middleware. |
+| `csp` | Content Security Policy headers, their nonce, and per-view policy overrides. |
+| `signing` | Signed values, `Dumps`/`Loads` and signed cookies with Django's signatures. |
+| `urls` | Route declaration, a `ServeMux` router, named-route reverse, and IRI/URI conversion. |
+| `views` | Request/response helpers, generic `ListView`/`DetailView`, the date-based archive views and the contenttypes `shortcut` view. |
+| `templates` | A pongo2 engine with Django's tags and filters, humanize's among them. |
+| `forms` | Form fields, widgets, file uploads, and `ModelForm` from model metadata. |
+| `validators` | Django's validators and `ValidationError`, shared by models and forms. |
+| `timezone` | The default time zone of the settings and the current one of a request. |
+| `scaffold` | Project and app scaffolding used by `startproject`/`startapp`. |
+| `feedgenerator` | RSS 2.0, RSS 0.91 and Atom 1.0 feed documents. |
+| `mail` | Email messages and the SMTP, console, file, locmem and dummy backends. |
+| `tasks` | Background tasks, their results, and the immediate and dummy backends. |
+| `files` | File storages, uploaded files, upload handlers and `STORAGES` aliases. |
+| `middleware` | Host validation, security headers, X-Frame-Options, gzip, error pages. |
+| `httpcache` | Cache-Control, Vary and ETag headers, conditional GET and its decorators. |
+| `checks` | The system check framework behind the `check` command. |
+| `djangotest` | Django's test client, assertions and per-test databases. |
+| `fidelity` | Django-as-oracle harnesses for templates, query SQL and migration SQL. |
+
+| Package | Responsibility |
+| --- | --- |
+| `contrib/admin` | The admin site: changelist, actions, add/change/delete, history, permissions. |
+| `contrib/admindocs` | Admin pages that document the models, views and template tags of a project. |
+| `contrib/auth` | Users, groups, permissions, password hashing, auth middleware and signals. |
+| `contrib/contenttypes` | Content types of the installed models. |
+| `contrib/flatpages` | Simple HTML pages of a site, stored in the database. |
+| `contrib/messages` | One-time messages for the next page, in a signed cookie or the session. |
+| `contrib/redirects` | Redirects of the old paths of a site, for the pages that are not found. |
+| `contrib/sessions` | Per-request sessions with signed-cookie, database and file stores. |
+| `contrib/sitemaps` | XML sitemaps of the URLs of a site and the sitemap index views. |
+| `contrib/sites` | The `Site` model and the current site of a request (Django's sites framework). |
+| `contrib/staticfiles` | Static file finders, `collectstatic` with hashed names and a manifest, `findstatic` and debug serving. |
+| `contrib/syndication` | Views that serve the RSS or Atom feed of a channel and its items. |
 
 ## Django fidelity
 

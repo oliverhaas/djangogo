@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/oliverhaas/djangogo/contrib/messages"
+	"github.com/oliverhaas/djangogo/contrib/sessions"
 	"github.com/oliverhaas/djangogo/djangotest"
-	"github.com/oliverhaas/djangogo/messages"
-	"github.com/oliverhaas/djangogo/sessions"
 )
 
 // fakeResponse returns a response whose request carries a message storage

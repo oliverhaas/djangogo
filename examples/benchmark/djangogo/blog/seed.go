@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oliverhaas/djangogo/auth"
+	"github.com/oliverhaas/djangogo/contrib/auth"
 	"github.com/oliverhaas/djangogo/orm"
 )
 

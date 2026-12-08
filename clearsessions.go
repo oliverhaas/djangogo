@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/oliverhaas/djangogo/contrib/sessions"
 	"github.com/oliverhaas/djangogo/manage"
-	"github.com/oliverhaas/djangogo/sessions"
 )
 
 // clearsessionsCommand deletes the expired sessions of the session store

@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/oliverhaas/djangogo/auth"
+	"github.com/oliverhaas/djangogo/contrib/auth"
 	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/urls"
 	"github.com/oliverhaas/djangogo/views"

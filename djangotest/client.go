@@ -15,11 +15,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oliverhaas/djangogo/auth"
+	"github.com/oliverhaas/djangogo/contrib/auth"
+	"github.com/oliverhaas/djangogo/contrib/sessions"
 	"github.com/oliverhaas/djangogo/csrf"
 	"github.com/oliverhaas/djangogo/files"
 	"github.com/oliverhaas/djangogo/orm"
-	"github.com/oliverhaas/djangogo/sessions"
 	"github.com/oliverhaas/djangogo/templates"
 	"github.com/oliverhaas/djangogo/urls"
 )

@@ -3,7 +3,7 @@ package migrations_test
 import (
 	"testing"
 
-	"github.com/oliverhaas/djangogo/contenttypes"
+	"github.com/oliverhaas/djangogo/contrib/contenttypes"
 	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/migrations"
 	"github.com/oliverhaas/djangogo/orm"

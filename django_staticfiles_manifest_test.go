@@ -10,7 +10,7 @@ import (
 
 	"github.com/oliverhaas/djangogo"
 	"github.com/oliverhaas/djangogo/conf"
-	"github.com/oliverhaas/djangogo/staticfiles"
+	"github.com/oliverhaas/djangogo/contrib/staticfiles"
 	"github.com/oliverhaas/djangogo/templates"
 )
 
@@ -111,7 +111,7 @@ func TestCollectstaticDryRunManifestStaticFilesStorage(t *testing.T) {
 // Go: through the command, which gives its stderr to Collect; the port in
 // staticfiles gives Collect a buffer.
 func TestCollectstaticPostProcessingFailure(t *testing.T) {
-	faulty, err := filepath.Abs(filepath.Join("staticfiles", "testdata", "project", "faulty"))
+	faulty, err := filepath.Abs(filepath.Join("contrib", "staticfiles", "testdata", "project", "faulty"))
 	if err != nil {
 		t.Fatal(err)
 	}

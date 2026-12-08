@@ -10,8 +10,8 @@ import (
 	"github.com/oliverhaas/djangogo"
 	"github.com/oliverhaas/djangogo/checks"
 	"github.com/oliverhaas/djangogo/conf"
+	"github.com/oliverhaas/djangogo/contrib/staticfiles"
 	"github.com/oliverhaas/djangogo/files"
-	"github.com/oliverhaas/djangogo/staticfiles"
 )
 
 // staticFixture is an application with a static source directory and the

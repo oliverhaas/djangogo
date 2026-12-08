@@ -13,9 +13,9 @@ import (
 
 	"github.com/oliverhaas/djangogo/checks"
 	"github.com/oliverhaas/djangogo/conf"
+	"github.com/oliverhaas/djangogo/contrib/staticfiles"
 	"github.com/oliverhaas/djangogo/files"
 	"github.com/oliverhaas/djangogo/manage"
-	"github.com/oliverhaas/djangogo/staticfiles"
 )
 
 // collectstaticCommand is Django's collectstatic: it copies the static files

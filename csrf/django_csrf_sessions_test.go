@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/oliverhaas/djangogo/contrib/sessions"
 	"github.com/oliverhaas/djangogo/csrf"
-	"github.com/oliverhaas/djangogo/sessions"
 )
 
 // sessionMode returns a harness that keeps the secret in the session.

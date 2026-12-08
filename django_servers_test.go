@@ -20,9 +20,9 @@ import (
 
 	"github.com/oliverhaas/djangogo"
 	"github.com/oliverhaas/djangogo/conf"
+	"github.com/oliverhaas/djangogo/contrib/staticfiles"
 	"github.com/oliverhaas/djangogo/csrf"
 	"github.com/oliverhaas/djangogo/orm"
-	"github.com/oliverhaas/djangogo/staticfiles"
 	"github.com/oliverhaas/djangogo/urls"
 )
 

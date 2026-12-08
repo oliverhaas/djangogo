@@ -11,10 +11,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/oliverhaas/djangogo/admin"
-	"github.com/oliverhaas/djangogo/auth"
 	"github.com/oliverhaas/djangogo/checks"
 	"github.com/oliverhaas/djangogo/conf"
+	"github.com/oliverhaas/djangogo/contrib/admin"
+	"github.com/oliverhaas/djangogo/contrib/auth"
 	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/orm"
 	"github.com/oliverhaas/djangogo/templates"

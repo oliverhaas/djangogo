@@ -5,9 +5,9 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/oliverhaas/djangogo/contrib/messages"
 	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/forms"
-	"github.com/oliverhaas/djangogo/messages"
 	"github.com/oliverhaas/djangogo/orm"
 	"github.com/oliverhaas/djangogo/views"
 )

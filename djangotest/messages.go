@@ -7,7 +7,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	"github.com/oliverhaas/djangogo/messages"
+	"github.com/oliverhaas/djangogo/contrib/messages"
 )
 
 // messageCapture wraps the handler of a client and records the message

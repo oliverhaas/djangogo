@@ -10,11 +10,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/oliverhaas/djangogo/contrib/sessions"
 	"github.com/oliverhaas/djangogo/csrf"
 	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/files"
 	"github.com/oliverhaas/djangogo/orm"
-	"github.com/oliverhaas/djangogo/sessions"
 	"github.com/oliverhaas/djangogo/templates"
 	"github.com/oliverhaas/djangogo/views"
 )

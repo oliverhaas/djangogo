@@ -9,9 +9,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/oliverhaas/djangogo/contenttypes"
+	"github.com/oliverhaas/djangogo/contrib/contenttypes"
+	"github.com/oliverhaas/djangogo/contrib/sites"
 	"github.com/oliverhaas/djangogo/orm"
-	"github.com/oliverhaas/djangogo/sites"
 )
 
 // ContentTypeShortcut returns Django's contenttypes shortcut view

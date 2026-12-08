@@ -10,12 +10,12 @@ import (
 	"time"
 
 	"github.com/oliverhaas/djangogo/apps"
-	"github.com/oliverhaas/djangogo/auth"
 	"github.com/oliverhaas/djangogo/conf"
+	"github.com/oliverhaas/djangogo/contrib/auth"
+	"github.com/oliverhaas/djangogo/contrib/sessions"
 	_ "github.com/oliverhaas/djangogo/djangotest" // makes the fast MD5 hasher the preferred one
 	"github.com/oliverhaas/djangogo/manage"
 	"github.com/oliverhaas/djangogo/orm"
-	"github.com/oliverhaas/djangogo/sessions"
 )
 
 // newSuperuserApp builds a DB-backed Application with the auth and session

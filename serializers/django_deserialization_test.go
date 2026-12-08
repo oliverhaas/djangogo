@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oliverhaas/djangogo/contenttypes"
+	"github.com/oliverhaas/djangogo/contrib/contenttypes"
 	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/internal/pyjson"
 	"github.com/oliverhaas/djangogo/orm"

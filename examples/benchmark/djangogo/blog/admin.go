@@ -1,6 +1,6 @@
 package blog
 
-import "github.com/oliverhaas/djangogo/admin"
+import "github.com/oliverhaas/djangogo/contrib/admin"
 
 // RegisterAdmin registers the models of the app with the admin site, Django's
 // admin.py.

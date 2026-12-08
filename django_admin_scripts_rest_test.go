@@ -7,17 +7,17 @@ import (
 	"testing"
 
 	"github.com/oliverhaas/djangogo"
-	"github.com/oliverhaas/djangogo/admin"
 	"github.com/oliverhaas/djangogo/apps"
-	"github.com/oliverhaas/djangogo/auth"
 	"github.com/oliverhaas/djangogo/checks"
 	"github.com/oliverhaas/djangogo/conf"
-	"github.com/oliverhaas/djangogo/contenttypes"
+	"github.com/oliverhaas/djangogo/contrib/admin"
+	"github.com/oliverhaas/djangogo/contrib/auth"
+	"github.com/oliverhaas/djangogo/contrib/contenttypes"
+	"github.com/oliverhaas/djangogo/contrib/sessions"
+	"github.com/oliverhaas/djangogo/contrib/sites"
 	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/manage"
 	"github.com/oliverhaas/djangogo/orm"
-	"github.com/oliverhaas/djangogo/sessions"
-	"github.com/oliverhaas/djangogo/sites"
 )
 
 // The tests in this file port the Manage* classes of Django's

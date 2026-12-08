@@ -20,11 +20,11 @@ import (
 	"time"
 
 	"github.com/oliverhaas/djangogo/conf"
+	"github.com/oliverhaas/djangogo/contrib/staticfiles"
 	"github.com/oliverhaas/djangogo/internal/autoreload"
 	"github.com/oliverhaas/djangogo/manage"
 	"github.com/oliverhaas/djangogo/middleware"
 	"github.com/oliverhaas/djangogo/migrations"
-	"github.com/oliverhaas/djangogo/staticfiles"
 )
 
 // Timeouts of the development server. They bound a slow or stalled client

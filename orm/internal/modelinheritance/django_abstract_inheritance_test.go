@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/oliverhaas/djangogo/checks"
-	"github.com/oliverhaas/djangogo/contenttypes"
+	"github.com/oliverhaas/djangogo/contrib/contenttypes"
 	"github.com/oliverhaas/djangogo/djangotest"
 	"github.com/oliverhaas/djangogo/orm"
 )
