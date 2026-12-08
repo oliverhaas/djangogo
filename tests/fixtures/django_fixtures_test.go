@@ -1,3 +1,7 @@
+// Package fixtures_test ports Django's tests/fixtures and the LoadData
+// tests of tests/auth_tests/test_models.py. It lives in its own package so
+// that the models keep the names of Django's models, which the fixtures
+// and the output of dumpdata show, and which the command tests use too.
 package fixtures_test
 
 import (

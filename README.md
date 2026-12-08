@@ -124,7 +124,9 @@ go run . startproject --template https://example.com/blog_template.tgz blog
 
 The packages of the framework sit at the top level. The apps of Django's
 `django.contrib` sit under `contrib/`, for example
-`github.com/oliverhaas/djangogo/contrib/admin`.
+`github.com/oliverhaas/djangogo/contrib/admin`. The tests ported from
+Django sit next to the code they test; `tests/` holds the few Django test
+suites that need a package of their own.
 
 | Package | Responsibility |
 | --- | --- |
