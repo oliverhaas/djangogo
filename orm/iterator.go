@@ -32,43 +32,55 @@ var cursorCount atomic.Uint64
 // Iterator always runs the query: it does not use the rows of a prefetched
 // relation. An error ends the sequence; it comes with the zero T.
 func (qs *QuerySet[T]) Iterator(ctx context.Context, chunkSize int) iter.Seq2[T, error] {
+	rows := qs.q.rowIterator(ctx, chunkSize)
 	return func(yield func(T, error) bool) {
-		var zero T
-		size, err := iteratorChunkSize(chunkSize, len(qs.q.prefetchRelated) > 0)
+		rows(func(row reflect.Value, err error) bool {
+			if err != nil {
+				var zero T
+				return yield(zero, err)
+			}
+			return yield(row.Interface().(T), nil)
+		})
+	}
+}
+
+// rowIterator returns the rows of Iterator one at a time, each a struct of
+// the Go type of the model. An error ends the sequence.
+//
+//go:noinline
+func (q *query) rowIterator(ctx context.Context, chunkSize int) iter.Seq2[reflect.Value, error] {
+	return func(yield func(reflect.Value, error) bool) {
+		size, err := iteratorChunkSize(chunkSize, len(q.prefetchRelated) > 0)
 		if err != nil {
-			yield(zero, err)
+			yield(reflect.Value{}, err)
 			return
 		}
-		query, args, plan, err := qs.q.at(ctx).selectSQL()
+		query, args, plan, err := q.at(ctx).selectSQL()
 		if errors.Is(err, errEmptyResultSet) {
 			return
 		}
 		if err == nil {
-			err = qs.q.lockErr(ctx)
+			err = q.lockErr(ctx)
 		}
 		if err != nil {
-			yield(zero, err)
+			yield(reflect.Value{}, err)
 			return
 		}
-		scan := func(rows *sql.Rows) (T, error) {
+		scan := func(rows *sql.Rows) (reflect.Value, error) {
 			row, _, _, err := plan.scanWithParent(rows)
 			if err != nil {
-				return zero, err
+				return reflect.Value{}, err
 			}
-			qs.q.known.apply(row)
-			return row.Interface().(T), nil
+			q.known.apply(row)
+			return row, nil
 		}
-		var prefetch func([]T) error
-		if len(qs.q.prefetchRelated) > 0 {
-			prefetch = func(chunk []T) error {
-				elems := make([]reflect.Value, len(chunk))
-				for i := range chunk {
-					elems[i] = reflect.ValueOf(&chunk[i]).Elem()
-				}
-				return prefetchRelatedObjects(ctx, qs.q.db, qs.q.model, elems, qs.q.prefetchRelated)
+		var prefetch func([]reflect.Value) error
+		if len(q.prefetchRelated) > 0 {
+			prefetch = func(chunk []reflect.Value) error {
+				return prefetchRelatedObjects(ctx, q.db, q.model, chunk, q.prefetchRelated)
 			}
 		}
-		iterateRows(ctx, qs.q, query, args, size, scan, prefetch, yield)
+		iterateRows(ctx, q, query, args, size, scan, prefetch, yield)
 	}
 }
 

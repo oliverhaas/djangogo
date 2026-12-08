@@ -233,32 +233,31 @@ func (q *query) fetchWithParent(ctx context.Context, each func(row reflect.Value
 	return nil
 }
 
+// The methods of QuerySet that run a query are thin: each passes a
+// reflect.Value of its result to a method of query, which does the work once
+// for every model. A method of a generic type is compiled again for each
+// type argument, so code kept out of QuerySet keeps the compile of a program
+// with many models small. For the same reason, a small helper that such a
+// method calls is marked go:noinline: inlined, it would be compiled into the
+// method for each type argument.
+
+// elemOf returns the value that the pointer p points to.
+//
+//go:noinline
+func elemOf(p any) reflect.Value { return reflect.ValueOf(p).Elem() }
+
+// sliceValue returns s, a slice, as a reflect.Value.
+//
+//go:noinline
+func sliceValue(s any) reflect.Value { return reflect.ValueOf(s) }
+
 // All runs the query and returns every matching row. The objects named by
 // SelectRelated are loaded in the same query, and those named by
 // PrefetchRelated are loaded with one batched IN query per level.
 func (qs *QuerySet[T]) All(ctx context.Context) ([]T, error) {
-	if qs.q.prefetchedList != nil {
-		if cached, ok := qs.q.prefetchedList.([]T); ok {
-			out := make([]T, len(cached))
-			copy(out, cached)
-			return out, nil
-		}
-	}
 	var out []T
-	err := qs.q.fetch(ctx, func(row reflect.Value, _ *rowPlan, _ []any) {
-		out = append(out, row.Interface().(T))
-	})
-	if err != nil {
+	if err := qs.q.allRows(ctx, elemOf(&out), false); err != nil {
 		return nil, err
-	}
-	if len(out) > 0 && len(qs.q.prefetchRelated) > 0 {
-		elems := make([]reflect.Value, len(out))
-		for i := range out {
-			elems[i] = reflect.ValueOf(&out[i]).Elem()
-		}
-		if err := prefetchRelatedObjects(ctx, qs.q.db, qs.q.model, elems, qs.q.prefetchRelated); err != nil {
-			return nil, err
-		}
 	}
 	return out, nil
 }
@@ -267,26 +266,82 @@ func (qs *QuerySet[T]) All(ctx context.Context) ([]T, error) {
 // of its annotations.
 func (qs *QuerySet[T]) AllAnnotated(ctx context.Context) ([]Annotated[T], error) {
 	var out []Annotated[T]
-	err := qs.q.fetch(ctx, func(row reflect.Value, plan *rowPlan, annots []any) {
-		values := make(map[string]any, len(annots))
-		for i, name := range plan.annots {
-			values[name] = annots[i]
-		}
-		out = append(out, Annotated[T]{Object: row.Interface().(T), Annotations: values})
-	})
-	if err != nil {
+	if err := qs.q.allRows(ctx, elemOf(&out), true); err != nil {
 		return nil, err
 	}
-	if len(out) > 0 && len(qs.q.prefetchRelated) > 0 {
-		elems := make([]reflect.Value, len(out))
-		for i := range out {
-			elems[i] = reflect.ValueOf(&out[i].Object).Elem()
+	return out, nil
+}
+
+// cachedRows returns the rows of a prefetched relation that q stands for, a
+// slice of the Go type of the model, and false when q has none.
+func (q *query) cachedRows() (reflect.Value, bool) {
+	if q.prefetchedList == nil || q.model == nil {
+		return reflect.Value{}, false
+	}
+	cached := reflect.ValueOf(q.prefetchedList)
+	if cached.Type() != reflect.SliceOf(q.model.goType) {
+		return reflect.Value{}, false
+	}
+	return cached, true
+}
+
+// allRows sets dst, a slice of the Go type of the model, or with annotated a
+// slice of Annotated of it, to the rows of q. The rows of a prefetched
+// relation are copied without a query.
+func (q *query) allRows(ctx context.Context, dst reflect.Value, annotated bool) error {
+	if cached, ok := q.cachedRows(); ok && !annotated {
+		dst.Set(reflect.AppendSlice(reflect.MakeSlice(cached.Type(), 0, cached.Len()), cached))
+		return nil
+	}
+	return collectRows(ctx, q.db, q.model, q.prefetchRelated, dst, annotated,
+		func(each func(row reflect.Value, annots map[string]any)) error {
+			return q.fetch(ctx, func(row reflect.Value, plan *rowPlan, annots []any) {
+				var values map[string]any
+				if annotated {
+					values = make(map[string]any, len(annots))
+					for i, name := range plan.annots {
+						values[name] = annots[i]
+					}
+				}
+				each(row, values)
+			})
+		})
+}
+
+// collectRows sets dst, a slice of the Go type of m, or with annotated a
+// slice of Annotated of it, to the rows that fetch passes to each, together
+// with their annotations. Then it loads the lookups of prefetch on the rows
+// of dst.
+func collectRows(ctx context.Context, db *DB, m *Model, prefetch []Prefetch, dst reflect.Value, annotated bool,
+	fetch func(each func(row reflect.Value, annots map[string]any)) error,
+) error {
+	out := dst
+	err := fetch(func(row reflect.Value, annots map[string]any) {
+		if annotated {
+			// Annotated holds the row, then its annotations.
+			elem := reflect.New(out.Type().Elem()).Elem()
+			elem.Field(0).Set(row)
+			elem.Field(1).Set(reflect.ValueOf(annots))
+			row = elem
 		}
-		if err := prefetchRelatedObjects(ctx, qs.q.db, qs.q.model, elems, qs.q.prefetchRelated); err != nil {
-			return nil, err
+		out = reflect.Append(out, row)
+	})
+	if err != nil {
+		return err
+	}
+	if out.Len() > 0 && len(prefetch) > 0 {
+		elems := make([]reflect.Value, out.Len())
+		for i := range elems {
+			if elems[i] = out.Index(i); annotated {
+				elems[i] = elems[i].Field(0)
+			}
+		}
+		if err := prefetchRelatedObjects(ctx, db, m, elems, prefetch); err != nil {
+			return err
 		}
 	}
-	return out, nil
+	dst.Set(out)
+	return nil
 }
 
 // Get returns the single row matching the queryset, with any arguments
@@ -302,13 +357,28 @@ func (qs *QuerySet[T]) AllAnnotated(ctx context.Context) ([]Annotated[T], error)
 // queryset of Union, Intersection or Difference, Get takes no arguments, as
 // Django's get() refuses filters there.
 func (qs *QuerySet[T]) Get(ctx context.Context, args ...any) (T, error) {
-	matching, limit := qs.q.getQuery(args)
-	rows, err := (&QuerySet[T]{q: matching}).All(ctx)
-	if err != nil {
-		var zero T
-		return zero, err
+	var out T
+	err := qs.q.getRow(ctx, args, elemOf(&out))
+	return out, err
+}
+
+// getRow sets dst, a value of the Go type of the model, to the row of Get
+// for the conditions args. It leaves dst alone on an error.
+func (q *query) getRow(ctx context.Context, args []any, dst reflect.Value) error {
+	matching, limit := q.getQuery(args)
+	rows := reflect.New(reflect.SliceOf(dst.Type())).Elem()
+	if err := matching.allRows(ctx, rows, false); err != nil {
+		return err
 	}
-	return singleRow(qs.q.model, rows, limit)
+	switch rows.Len() {
+	case 0:
+		return doesNotExist(q.model)
+	case 1:
+		dst.Set(rows.Index(0))
+		return nil
+	default:
+		return multipleObjects(q.model, rows.Len(), limit)
+	}
 }
 
 // getQuery returns the query that Get runs for the conditions args, and the
@@ -356,36 +426,41 @@ func singleRow[R any](m *Model, rows []R, limit int) (R, error) {
 // the queryset has no ordering. It returns ErrDoesNotExist when the queryset
 // is empty, where Django's first() returns None.
 func (qs *QuerySet[T]) First(ctx context.Context) (T, error) {
-	if qs.q.prefetchedList != nil {
-		if cached, ok := qs.q.prefetchedList.([]T); ok {
-			var zero T
-			if len(cached) == 0 {
-				return zero, doesNotExist(qs.q.model)
-			}
-			return cached[0], nil
-		}
-	}
-	q := qs.q
-	if len(q.effectiveOrders()) == 0 {
-		q = q.orderBy([]string{"pk"})
-	}
-	return first[T](ctx, q)
+	var out T
+	err := qs.q.endRow(ctx, elemOf(&out), false)
+	return out, err
 }
 
 // Last returns the last row of the queryset: the first row of the reversed
 // ordering, with a queryset without an ordering ordered by primary key. It
 // returns ErrDoesNotExist when the queryset is empty.
 func (qs *QuerySet[T]) Last(ctx context.Context) (T, error) {
-	if qs.q.prefetchedList != nil {
-		if cached, ok := qs.q.prefetchedList.([]T); ok {
-			var zero T
-			if len(cached) == 0 {
-				return zero, doesNotExist(qs.q.model)
-			}
-			return cached[len(cached)-1], nil
+	var out T
+	err := qs.q.endRow(ctx, elemOf(&out), true)
+	return out, err
+}
+
+// endRow sets dst to the row of First, or with last to the row of Last. It
+// leaves dst alone on an error.
+func (q *query) endRow(ctx context.Context, dst reflect.Value, last bool) error {
+	if cached, ok := q.cachedRows(); ok {
+		if cached.Len() == 0 {
+			return doesNotExist(q.model)
 		}
+		i := 0
+		if last {
+			i = cached.Len() - 1
+		}
+		dst.Set(cached.Index(i))
+		return nil
 	}
-	return first[T](ctx, qs.q.reversed())
+	if last {
+		return q.reversed().firstRow(ctx, dst)
+	}
+	if len(q.effectiveOrders()) == 0 {
+		q = q.orderBy([]string{"pk"})
+	}
+	return q.firstRow(ctx, dst)
 }
 
 // errNoLatestBy is the error of Earliest and Latest without fields on a
@@ -403,24 +478,31 @@ var errChangeSliced = errors.New("orm: cannot change a query once a slice has be
 // replaces the one of the queryset. The error matches ErrDoesNotExist when
 // the queryset is empty. A sliced queryset is an error.
 func (qs *QuerySet[T]) Earliest(ctx context.Context, fields ...any) (T, error) {
-	q, err := qs.q.earliest(fields)
-	if err != nil {
-		var zero T
-		return zero, err
-	}
-	return first[T](ctx, q)
+	var out T
+	err := qs.q.earliestRow(ctx, fields, elemOf(&out), false)
+	return out, err
 }
 
 // Latest returns the last row in the order of fields, Django's latest():
 // the first row in the reverse order. It takes the fields of Earliest and
 // orders by Meta.GetLatestBy without them.
 func (qs *QuerySet[T]) Latest(ctx context.Context, fields ...any) (T, error) {
-	q, err := qs.q.earliest(fields)
+	var out T
+	err := qs.q.earliestRow(ctx, fields, elemOf(&out), true)
+	return out, err
+}
+
+// earliestRow sets dst to the row of Earliest, or with latest to the row of
+// Latest. It leaves dst alone on an error.
+func (q *query) earliestRow(ctx context.Context, fields []any, dst reflect.Value, latest bool) error {
+	q, err := q.earliest(fields)
 	if err != nil {
-		var zero T
-		return zero, err
+		return err
 	}
-	return first[T](ctx, q.reversed())
+	if latest {
+		q = q.reversed()
+	}
+	return q.firstRow(ctx, dst)
 }
 
 // earliest returns q ordered for Earliest: by fields, or else by the
@@ -445,61 +527,75 @@ func (q *query) earliest(fields []any) (*query, error) {
 
 // first returns the first row of q.
 func first[T any](ctx context.Context, q *query) (T, error) {
-	var zero T
+	var out T
+	err := q.firstRow(ctx, elemOf(&out))
+	return out, err
+}
+
+// firstRow sets dst, a value of the Go type of the model, to the first row
+// of q. It leaves dst alone on an error.
+func (q *query) firstRow(ctx context.Context, dst reflect.Value) error {
 	cp := q.clone()
 	cp.limit = 1
-	rows, err := (&QuerySet[T]{q: cp}).All(ctx)
-	if err != nil {
-		return zero, err
+	rows := reflect.New(reflect.SliceOf(dst.Type())).Elem()
+	if err := cp.allRows(ctx, rows, false); err != nil {
+		return err
 	}
-	if len(rows) == 0 {
-		return zero, doesNotExist(q.model)
+	if rows.Len() == 0 {
+		return doesNotExist(q.model)
 	}
-	return rows[0], nil
+	dst.Set(rows.Index(0))
+	return nil
 }
 
 // Count returns the number of rows matching the queryset, with one COUNT(*)
 // query.
 func (qs *QuerySet[T]) Count(ctx context.Context) (int64, error) {
-	if qs.q.err != nil {
-		return 0, qs.q.err
+	return qs.q.cachedCount(ctx)
+}
+
+// cachedCount is Count of the rows of q.
+func (q *query) cachedCount(ctx context.Context) (int64, error) {
+	if q.err != nil {
+		return 0, q.err
 	}
-	if qs.q.prefetchedList != nil {
-		if cached, ok := qs.q.prefetchedList.([]T); ok {
-			return int64(len(cached)), nil
-		}
+	if cached, ok := q.cachedRows(); ok {
+		return int64(cached.Len()), nil
 	}
-	return qs.q.count(ctx)
+	return q.count(ctx)
 }
 
 // Exists reports whether any row matches the queryset, with a SELECT
 // EXISTS(...) that stops at the first match.
 func (qs *QuerySet[T]) Exists(ctx context.Context) (bool, error) {
-	if qs.q.prefetchedList != nil {
-		if cached, ok := qs.q.prefetchedList.([]T); ok {
-			return len(cached) > 0, nil
-		}
+	return qs.q.exists(ctx)
+}
+
+// exists is Exists of the rows of q.
+func (q *query) exists(ctx context.Context) (bool, error) {
+	if cached, ok := q.cachedRows(); ok {
+		return cached.Len() > 0, nil
 	}
-	query, args, err := qs.q.at(ctx).existsSQL()
+	query, args, err := q.at(ctx).existsSQL()
 	if errors.Is(err, errEmptyResultSet) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	rows, err := qs.q.db.conn(ctx).QueryContext(ctx, query, args...)
+	rows, err := q.db.conn(ctx).QueryContext(ctx, query, args...)
 	if err != nil {
-		return false, fmt.Errorf("orm: exists %s: %w", qs.q.model.Name(), err)
+		return false, fmt.Errorf("orm: exists %s: %w", q.model.Name(), err)
 	}
 	defer func() { _ = rows.Close() }()
 	var exists bool
 	if rows.Next() {
 		if err := rows.Scan(&exists); err != nil {
-			return false, fmt.Errorf("orm: exists %s: %w", qs.q.model.Name(), err)
+			return false, fmt.Errorf("orm: exists %s: %w", q.model.Name(), err)
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return false, fmt.Errorf("orm: exists %s: %w", qs.q.model.Name(), err)
+		return false, fmt.Errorf("orm: exists %s: %w", q.model.Name(), err)
 	}
 	return exists, nil
 }
@@ -511,32 +607,36 @@ func (qs *QuerySet[T]) Exists(ctx context.Context) (bool, error) {
 // PrefetchRelated filled, Contains looks at those rows; otherwise it runs
 // one EXISTS query.
 func (qs *QuerySet[T]) Contains(ctx context.Context, obj any) (bool, error) {
-	if err := qs.q.combinedErr("contains"); err != nil {
+	return qs.q.contains(ctx, obj)
+}
+
+// contains is Contains of the rows of q.
+func (q *query) contains(ctx context.Context, obj any) (bool, error) {
+	if err := q.combinedErr("contains"); err != nil {
 		return false, err
 	}
-	m, ok := qs.q.db.Registry().ModelOf(obj)
+	m, ok := q.db.Registry().ModelOf(obj)
 	if !ok {
 		return false, errors.New("orm: 'obj' must be a model instance.") //nolint:revive,staticcheck // Django's message
 	}
-	if m.ConcreteModel() != qs.q.model.ConcreteModel() {
+	if m.ConcreteModel() != q.model.ConcreteModel() {
 		return false, nil
 	}
 	pk, ok := m.PKOf(obj)
 	if !ok {
 		return false, errors.New("orm: QuerySet.contains() cannot be used on unsaved objects.") //nolint:revive,staticcheck // Django's message
 	}
-	if qs.q.prefetchedList != nil {
-		if cached, ok := qs.q.prefetchedList.([]T); ok {
-			want := treeKey(m.PrimaryKey(), pk)
-			for i := range cached {
-				if key, ok := qs.q.model.PKOf(&cached[i]); ok && treeKey(qs.q.model.PrimaryKey(), key) == want {
-					return true, nil
-				}
+	if cached, ok := q.cachedRows(); ok {
+		want := treeKey(m.PrimaryKey(), pk)
+		for i := range cached.Len() {
+			key, ok := q.model.PKOf(cached.Index(i).Addr().Interface())
+			if ok && treeKey(q.model.PrimaryKey(), key) == want {
+				return true, nil
 			}
-			return false, nil
 		}
+		return false, nil
 	}
-	return qs.Filter("pk", pk).Exists(ctx)
+	return q.filter([]any{"pk", pk}, false).exists(ctx)
 }
 
 // Update sets the given fields on every row matching the queryset, in one
@@ -608,10 +708,16 @@ func (q *query) update(ctx context.Context, assignments []any) (int64, error) {
 //
 // CountDeleted reports the number of deleted rows of each model.
 func (qs *QuerySet[T]) Delete(ctx context.Context, opts ...DeleteOption) (int64, error) {
-	if err := qs.q.combinedErr("delete"); err != nil {
+	return qs.q.deleteMatching(ctx, qs, opts)
+}
+
+// deleteMatching deletes the rows of q, Delete of a queryset. self is the
+// queryset, the origin of the delete signals without WithOrigin.
+func (q *query) deleteMatching(ctx context.Context, self any, opts []DeleteOption) (int64, error) {
+	if err := q.combinedErr("delete"); err != nil {
 		return 0, err
 	}
-	if len(qs.q.distinctFields) > 0 {
+	if len(q.distinctFields) > 0 {
 		return 0, errors.New("orm: cannot call delete() after .distinct(*fields)")
 	}
 	var cfg deleteConfig
@@ -619,32 +725,32 @@ func (qs *QuerySet[T]) Delete(ctx context.Context, opts ...DeleteOption) (int64,
 		o(&cfg)
 	}
 	if cfg.origin == nil {
-		cfg.origin = qs
+		cfg.origin = self
 	} else {
 		// Django's Model.delete asks the routers with the hint "instance".
-		qs = qs.withInstance(cfg.origin)
+		q = q.withInstanceHint(cfg.origin)
 	}
-	return qs.forWrite().deleteWithCollector(ctx, cfg)
+	return q.forWrite().deleteWithCollector(ctx, cfg)
 }
 
 // deleteRows runs the DELETE and returns the number of rows affected.
-func (qs *QuerySet[T]) deleteRows(ctx context.Context) (int64, error) {
-	query, args, err := qs.q.at(ctx).deleteSQL()
+func (q *query) deleteRows(ctx context.Context) (int64, error) {
+	query, args, err := q.at(ctx).deleteSQL()
 	if errors.Is(err, errEmptyResultSet) {
 		return 0, nil
 	}
 	if err != nil {
 		return 0, err
 	}
-	result, err := qs.q.db.conn(ctx).ExecContext(ctx, query, args...)
+	result, err := q.db.conn(ctx).ExecContext(ctx, query, args...)
 	if err != nil {
-		err = fmt.Errorf("orm: delete %s: %w", qs.q.model.Name(), err)
-		qs.q.db.markForRollbackOnError(ctx, err)
+		err = fmt.Errorf("orm: delete %s: %w", q.model.Name(), err)
+		q.db.markForRollbackOnError(ctx, err)
 		return 0, err
 	}
 	affected, err := result.RowsAffected()
 	if err != nil {
-		return 0, fmt.Errorf("orm: delete %s: rows affected: %w", qs.q.model.Name(), err)
+		return 0, fmt.Errorf("orm: delete %s: rows affected: %w", q.model.Name(), err)
 	}
 	return affected, nil
 }

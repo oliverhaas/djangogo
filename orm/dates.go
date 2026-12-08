@@ -33,10 +33,23 @@ var truncParts = map[string][]string{
 //
 //	years, err := orm.Query[Article](db).Dates(ctx, "pub_date", "year", "ASC")
 func (qs *QuerySet[T]) Dates(ctx context.Context, field, kind, order string) ([]Date, error) {
+	return qs.q.dates(ctx, field, kind, order)
+}
+
+// DateTimes returns the distinct values of a datetime field of the rows, each
+// truncated to kind, Django's QuerySet.datetimes: the kinds of Dates, and
+// "hour", "minute" and "second". The values are in the current time zone of
+// ctx, timezone.Current, with Settings.UseTZ, and in UTC without it.
+func (qs *QuerySet[T]) DateTimes(ctx context.Context, field, kind, order string) ([]time.Time, error) {
+	return qs.q.dateTimes(ctx, field, kind, order)
+}
+
+// dates runs Dates; see QuerySet.Dates.
+func (q *query) dates(ctx context.Context, field, kind, order string) ([]Date, error) {
 	if !slices.Contains([]string{"year", "month", "week", "day"}, kind) {
 		return nil, errors.New("orm: 'kind' must be one of 'year', 'month', 'week', or 'day'")
 	}
-	times, err := qs.q.truncated(ctx, field, kind, order, false)
+	times, err := q.truncated(ctx, field, kind, order, false)
 	if err != nil {
 		return nil, err
 	}
@@ -47,15 +60,12 @@ func (qs *QuerySet[T]) Dates(ctx context.Context, field, kind, order string) ([]
 	return out, nil
 }
 
-// DateTimes returns the distinct values of a datetime field of the rows, each
-// truncated to kind, Django's QuerySet.datetimes: the kinds of Dates, and
-// "hour", "minute" and "second". The values are in the current time zone of
-// ctx, timezone.Current, with Settings.UseTZ, and in UTC without it.
-func (qs *QuerySet[T]) DateTimes(ctx context.Context, field, kind, order string) ([]time.Time, error) {
+// dateTimes runs DateTimes; see QuerySet.DateTimes.
+func (q *query) dateTimes(ctx context.Context, field, kind, order string) ([]time.Time, error) {
 	if _, ok := truncParts[kind]; !ok {
 		return nil, errors.New("orm: 'kind' must be one of 'year', 'month', 'week', 'day', 'hour', 'minute', or 'second'")
 	}
-	return qs.q.truncated(ctx, field, kind, order, true)
+	return q.truncated(ctx, field, kind, order, true)
 }
 
 // truncated runs Dates (datetimes false) and DateTimes. Where Django selects

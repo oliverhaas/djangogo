@@ -441,7 +441,12 @@ func RefreshFromDB[T any](ctx context.Context, db *DB, obj *T, keys ...string) e
 // no column for it. A key that spans relations is an error. The error
 // matches ErrDoesNotExist when the row no longer exists.
 func (qs *QuerySet[T]) RefreshFromDB(ctx context.Context, obj *T, keys ...string) error {
-	q := qs.q
+	return qs.q.refreshFromDB(ctx, obj, keys)
+}
+
+// refreshFromDB is RefreshFromDB of obj, a pointer to an instance of the
+// model of q.
+func (q *query) refreshFromDB(ctx context.Context, obj any, keys []string) error {
 	if q.err != nil {
 		return q.err
 	}
@@ -496,17 +501,16 @@ func (qs *QuerySet[T]) RefreshFromDB(ctx context.Context, obj *T, keys ...string
 	if fields == nil {
 		fields = m.fields
 	}
-	fresh, err := (&QuerySet[T]{q: q}).Get(ctx)
-	if err != nil {
+	fv := reflect.New(m.goType).Elem()
+	if err := q.getRow(ctx, nil, fv); err != nil {
 		return err
 	}
-	fv := reflect.ValueOf(&fresh).Elem()
 	for _, f := range fields {
 		v.FieldByIndex(f.Index).Set(fv.FieldByIndex(f.Index))
 	}
 	markLoaded(m, v, fields)
 	refreshCaches(m, v, keys)
-	if s, ok := State(&fresh); ok {
+	if s, ok := State(fv.Addr().Interface()); ok {
 		setSaved(m, v, s.DB)
 	}
 	return nil

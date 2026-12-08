@@ -42,6 +42,18 @@ type GenericInlineFormSet[T any] struct {
 	ForConcreteModel bool
 }
 
+// DynamicGenericInlineFormSet is a generic inline formset for a model known
+// only at run time, GenericInlineFormSet for code without the Go type of the
+// model.
+type DynamicGenericInlineFormSet struct {
+	*DynamicModelFormSet
+	// SaveAsNew makes every form add a row; see GenericInlineFormSet.
+	SaveAsNew bool
+	// ForConcreteModel picks the content type of a proxy model; see
+	// GenericInlineFormSet. It is true by default.
+	ForConcreteModel bool
+}
+
 // NewGenericInlineFormSet returns an unbound generic inline formset of T for
 // no object, built with opts as NewModelForm builds one form. ctField names
 // the foreign key of T to contenttypes.ContentType and fkField the object id
@@ -49,32 +61,60 @@ type GenericInlineFormSet[T any] struct {
 // field that is missing, or a content type field that is not a foreign key
 // to ContentType, makes the formset fail (Err) with Django's message.
 func NewGenericInlineFormSet[T any](db *orm.DB, ctField, fkField string, opts ...ModelFormOption) *GenericInlineFormSet[T] {
+	model, _ := db.Registry().ModelOf(new(T))
+	ct, fk, opts, err := genericInlineFields(model, ctField, fkField, opts)
+	s := &GenericInlineFormSet[T]{ModelFormSet: NewModelFormSet[T](db, opts...), ForConcreteModel: true}
+	s.setupGenericInline(ct, fk, err, &s.SaveAsNew, &s.ForConcreteModel)
+	return s
+}
+
+// NewDynamicGenericInlineFormSet returns an unbound generic inline formset of
+// the rows of the model m, NewGenericInlineFormSet for a model known only at
+// run time.
+func NewDynamicGenericInlineFormSet(db *orm.DB, m *orm.Model, ctField, fkField string,
+	opts ...ModelFormOption,
+) *DynamicGenericInlineFormSet {
+	ct, fk, opts, err := genericInlineFields(m, ctField, fkField, opts)
+	s := &DynamicGenericInlineFormSet{DynamicModelFormSet: NewDynamicModelFormSet(db, m, opts...), ForConcreteModel: true}
+	s.setupGenericInline(ct, fk, err, &s.SaveAsNew, &s.ForConcreteModel)
+	return s
+}
+
+// genericInlineFields returns the content type and object id fields of a
+// generic inline formset of model, nil for none, and opts with the option
+// that leaves them out of the forms.
+func genericInlineFields(model *orm.Model, ctField, fkField string, opts []ModelFormOption,
+) (ct, fk *orm.Field, _ []ModelFormOption, err error) {
 	if ctField == "" {
 		ctField = "content_type"
 	}
 	if fkField == "" {
 		fkField = "object_id"
 	}
-	var ct, fk *orm.Field
-	var err error
-	if model, ok := db.Registry().ModelOf(new(T)); ok {
-		ct, fk, err = genericFields(model, ctField, fkField)
-		if err == nil {
-			opts = append(slices.Clip(opts), WithExclude(ct.Attr, fk.Attr))
-		}
+	if model == nil {
+		return nil, nil, opts, nil
 	}
-	s := &GenericInlineFormSet[T]{ModelFormSet: NewModelFormSet[T](db, opts...), ForConcreteModel: true}
+	ct, fk, err = genericFields(model, ctField, fkField)
+	if err == nil {
+		opts = append(slices.Clip(opts), WithExclude(ct.Attr, fk.Attr))
+	}
+	return ct, fk, opts, err
+}
+
+// setupGenericInline makes the formset the generic inline formset of its
+// rows with the fields ct and fk, with the defaults of a generic inline
+// formset. err is the mistake genericInlineFields found.
+func (s *DynamicModelFormSet) setupGenericInline(ct, fk *orm.Field, err error, saveAsNew, forConcrete *bool) {
 	s.Extra, s.CanDelete = 3, true
 	if s.model == nil {
-		return s
+		return
 	}
 	if err != nil {
 		s.fail(err)
-		return s
+		return
 	}
 	s.Prefix = strings.Join([]string{s.model.App(), strings.ToLower(s.model.Name()), ct.Attr, fk.Attr}, "-")
-	s.inline = &inlineSpec{ctField: ct, idField: fk, saveAsNew: &s.SaveAsNew, forConcrete: &s.ForConcreteModel}
-	return s
+	s.inline = &inlineSpec{ctField: ct, idField: fk, saveAsNew: saveAsNew, forConcrete: forConcrete}
 }
 
 // genericFields returns the content type field and the object id field of a
@@ -101,21 +141,7 @@ func genericFields(model *orm.Model, ctName, fkName string) (ct, fk *orm.Field, 
 // Without it, or with nil, the formset has no initial forms.
 func (s *GenericInlineFormSet[T]) WithInstance(parent any) *GenericInlineFormSet[T] {
 	c := *s
-	c.ModelFormSet = s.derive(s.clone())
-	if c.inline == nil {
-		return &c
-	}
-	c.inline.parent, c.inline.parentModel = nil, nil
-	c.inline.saveAsNew, c.inline.forConcrete = &c.SaveAsNew, &c.ForConcreteModel
-	if rv := reflect.ValueOf(parent); parent == nil || (rv.Kind() == reflect.Pointer && rv.IsNil()) {
-		return &c
-	}
-	model, ok := s.db.Registry().ModelOf(parent)
-	if !ok {
-		c.fail(fmt.Errorf("forms: %T is not a registered model", parent))
-		return &c
-	}
-	c.inline.parent, c.inline.parentModel = parent, model
+	c.ModelFormSet = s.wrap(s.withGenericParent(parent, &c.SaveAsNew, &c.ForConcreteModel))
 	return &c
 }
 
@@ -129,15 +155,74 @@ func (s *GenericInlineFormSet[T]) Bind(data url.Values) *GenericInlineFormSet[T]
 // files. The receiver stays unbound.
 func (s *GenericInlineFormSet[T]) BindFiles(data url.Values, uploaded files.UploadedFiles) *GenericInlineFormSet[T] {
 	c := *s
-	c.ModelFormSet = s.ModelFormSet.BindFiles(data, uploaded)
-	if c.inline != nil {
-		c.inline.saveAsNew, c.inline.forConcrete = &c.SaveAsNew, &c.ForConcreteModel
-	}
+	c.ModelFormSet = s.wrap(s.bindGenericInline(data, uploaded, &c.SaveAsNew, &c.ForConcreteModel))
 	return &c
 }
 
 // Instance returns the object of the rows, nil for none.
-func (s *GenericInlineFormSet[T]) Instance() any {
+func (s *GenericInlineFormSet[T]) Instance() any { return s.genericParent() }
+
+// WithInstance returns a copy of the formset for the rows of parent; see
+// GenericInlineFormSet.WithInstance.
+func (s *DynamicGenericInlineFormSet) WithInstance(parent any) *DynamicGenericInlineFormSet {
+	c := *s
+	c.DynamicModelFormSet = s.withGenericParent(parent, &c.SaveAsNew, &c.ForConcreteModel)
+	return &c
+}
+
+// Bind returns a copy of the formset bound to data. The receiver stays
+// unbound.
+func (s *DynamicGenericInlineFormSet) Bind(data url.Values) *DynamicGenericInlineFormSet {
+	return s.BindFiles(data, nil)
+}
+
+// BindFiles returns a copy of the formset bound to data and to the uploaded
+// files. The receiver stays unbound.
+func (s *DynamicGenericInlineFormSet) BindFiles(data url.Values, uploaded files.UploadedFiles) *DynamicGenericInlineFormSet {
+	c := *s
+	c.DynamicModelFormSet = s.bindGenericInline(data, uploaded, &c.SaveAsNew, &c.ForConcreteModel)
+	return &c
+}
+
+// Instance returns the object of the rows, nil for none.
+func (s *DynamicGenericInlineFormSet) Instance() any { return s.genericParent() }
+
+// withGenericParent returns a copy of the generic inline formset for the
+// rows of parent, none for nil or a nil pointer.
+func (s *DynamicModelFormSet) withGenericParent(parent any, saveAsNew, forConcrete *bool) *DynamicModelFormSet {
+	c := s.derive(s.clone())
+	if c.inline == nil {
+		return c
+	}
+	c.inline.parent, c.inline.parentModel = nil, nil
+	c.inline.saveAsNew, c.inline.forConcrete = saveAsNew, forConcrete
+	if rv := reflect.ValueOf(parent); parent == nil || (rv.Kind() == reflect.Pointer && rv.IsNil()) {
+		return c
+	}
+	model, ok := s.db.Registry().ModelOf(parent)
+	if !ok {
+		c.fail(fmt.Errorf("forms: %T is not a registered model", parent))
+		return c
+	}
+	c.inline.parent, c.inline.parentModel = parent, model
+	return c
+}
+
+// bindGenericInline returns a copy of the generic inline formset bound to
+// data and to the uploaded files.
+func (s *DynamicModelFormSet) bindGenericInline(data url.Values, uploaded files.UploadedFiles,
+	saveAsNew, forConcrete *bool,
+) *DynamicModelFormSet {
+	c := s.bindFiles(data, uploaded)
+	if c.inline != nil {
+		c.inline.saveAsNew, c.inline.forConcrete = saveAsNew, forConcrete
+	}
+	return c
+}
+
+// genericParent returns the object of a generic inline formset, nil for
+// none.
+func (s *DynamicModelFormSet) genericParent() any {
 	if s.inline == nil {
 		return nil
 	}
@@ -180,7 +265,7 @@ func (in *inlineSpec) genericRows(ctx context.Context, db *orm.DB) (orm.Cond, er
 
 // setGenericParent points the instance of an extra form at the parent of a
 // generic inline formset, Django's BaseGenericInlineFormSet.save_new.
-func (s *ModelFormSet[T]) setGenericParent(ctx context.Context, mf *ModelForm[T]) error {
+func (s *DynamicModelFormSet) setGenericParent(ctx context.Context, mf *DynamicModelForm) error {
 	in := s.inline
 	if !in.parentHasPK() {
 		return fmt.Errorf("forms: save the object of %s first", s.model.Label())

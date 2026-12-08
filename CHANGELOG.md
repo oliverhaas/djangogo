@@ -2820,9 +2820,37 @@ to follow [Semantic Versioning](https://semver.org/) once it reaches a release.
   `HTMLer`, `MarkSafe`), and `templates.FormatHTMLJoin` joins a list of
   them, Django's `format_html` and `format_html_join`. Like Django,
   `FormatHTML` without args is an error: it panics.
+- Code that knows a model only at run time, as an `*orm.Model`, had no
+  model forms or formsets. `forms.NewDynamicModelForm`,
+  `forms.NewDynamicModelFormSet`, `forms.NewDynamicInlineFormSet` and
+  `forms.NewDynamicGenericInlineFormSet` build them; a row is a pointer to an
+  instance of the model, held as `any`. `orm.AsModelQuerySet` and
+  `orm.AsQuerySet[T]` convert between `*orm.QuerySet[T]` and
+  `*orm.ModelQuerySet`, which gains `DB`, `SelectRelated`,
+  `PrefetchRelated`, `Ordering`, `ExplicitOrdering`, `Ordered`,
+  `TotallyOrdered`, `Reverse`, `Limit`, `Offset`, `Distinct`, `Annotate`,
+  `Values`, `ValuesList`, `Delete`, `Aggregate`, `Dates` and `DateTimes`,
+  and save options on `Create`. `ModelQuerySet.Get` now keeps a limit, an
+  offset and the ordering of `Distinct` with fields, as `QuerySet.Get`
+  does.
 
 ### Changed
 
+- **BREAKING**: a package with many models needed gigabytes of memory to
+  compile: the test binaries of `contrib/admin` and `orm` needed more than
+  8 GB, and the CI runners ran out of memory. `admin.Register`, the inline
+  constructors, the model forms and formsets and the methods of
+  `orm.QuerySet[T]` compiled their code again for each model. They now pass
+  the Go type to untyped code that is compiled once: a model used with
+  `orm.Query` adds about 5 MB of compile memory instead of 10 MB. What
+  changes for the caller:
+  `forms.ChangedObject` takes the pointer type (`ChangedObject[*Author]`
+  in place of `ChangedObject[Author]`); `forms.ModelForm[T]` embeds
+  `*forms.DynamicModelForm` and `forms.ModelFormSet[T]` embeds
+  `*forms.DynamicModelFormSet`, while their own fields and methods keep
+  their types; and `ModelAdmin.GetChangelistQueryset` receives an
+  `*orm.ModelQuerySet`, which `orm.AsQuerySet[T]` turns into an
+  `*orm.QuerySet[T]`.
 - **BREAKING**: the built-in management commands moved from the root
   package to `manage/commands`, which cuts the root package from 102
   files to 34. `djangogo.MigrateEvent`, `djangogo.Reloader` and

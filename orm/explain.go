@@ -27,10 +27,13 @@ var explainOptionName = regexp.MustCompile(`^[\p{L}\p{N}_-]+$`)
 // "serialize" with "text" or "binary". Each row of the plan is a line of
 // the result, with its columns joined by spaces.
 func (qs *QuerySet[T]) Explain(ctx context.Context, format string, options map[string]any) (string, error) {
-	return qs.q.explain(ctx, format, options, func(q *query) (string, []any, error) {
-		query, args, _, err := q.selectSQL()
-		return query, args, err
-	})
+	return qs.q.explain(ctx, format, options, rowsSQL)
+}
+
+// rowsSQL returns the SELECT of the model rows of q, for Explain.
+func rowsSQL(q *query) (string, []any, error) {
+	query, args, _, err := q.selectSQL()
+	return query, args, err
 }
 
 // Explain runs EXPLAIN on the query of the queryset; see QuerySet.Explain.

@@ -610,7 +610,7 @@ func (m *ManyManager[T]) GetOrCreate(ctx context.Context, defaults Defaults, arg
 			return err
 		}
 		var fresh T
-		if err := Query[T](db).populate(txCtx, &fresh, filterArgs, defaults); err != nil {
+		if err := Query[T](db).q.populate(txCtx, elemOf(&fresh), filterArgs, defaults); err != nil {
 			return err
 		}
 		if err := Query[T](db).Create(txCtx, &fresh); err != nil {

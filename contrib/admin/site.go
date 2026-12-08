@@ -340,21 +340,25 @@ func (s *AdminSite) emptyValue() string {
 // Unregister first to register T again. A model that orm.Registry.Swap
 // swapped out is left out, as Django's AdminSite.register ignores it.
 func Register[T any](site *AdminSite, ma ModelAdmin) {
-	var zero T
-	m, ok := site.db.Registry().ModelOf(zero)
+	register(site, reflect.TypeFor[T](), ma)
+}
+
+// register registers the model of Go type t with ma; see Register.
+func register(site *AdminSite, t reflect.Type, ma ModelAdmin) {
+	m, ok := site.db.Registry().ModelOf(reflect.New(t).Interface())
 	if !ok {
-		if t := reflect.TypeFor[T](); isAbstractModel(t) {
+		if isAbstractModel(t) {
 			panic(fmt.Sprintf("The model %s is abstract, so it cannot be registered with admin.", t.Name()))
 		}
-		panic(fmt.Sprintf("admin: Register: no ORM model registered for %T", zero))
+		panic(fmt.Sprintf("admin: Register: no ORM model registered for %v", t))
 	}
 	checkDisplayColumns(ma.DisplayColumns)
 	for _, inline := range ma.Inlines {
 		if inline.resolve == nil {
 			panic("admin: Register: an Inline must be made by TabularInline, StackedInline or their generic counterparts")
 		}
-		if inline.parent != nil && inline.parent != reflect.TypeFor[T]() {
-			panic(fmt.Sprintf("admin: Register: an inline of %v cannot edit %T", inline.parent, zero))
+		if inline.parent != nil && inline.parent != t {
+			panic(fmt.Sprintf("admin: Register: an inline of %v cannot edit %v", inline.parent, t))
 		}
 		checkDisplayColumns(inline.cfg.DisplayColumns)
 	}
@@ -371,7 +375,7 @@ func Register[T any](site *AdminSite, ma ModelAdmin) {
 		slug:  slug,
 		model: m,
 		admin: ma,
-		ops:   buildOps[T](site.db, m),
+		ops:   buildOps(site.db, m),
 	}
 	site.entries = append(site.entries, e)
 	site.byKey[key] = e

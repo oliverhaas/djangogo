@@ -374,11 +374,21 @@ func instanceKeyValue(m *orm.Model, key *orm.Field, value any) (any, bool) {
 // and unique_together constraints (orm.ValidateUnique) and Meta.Constraints
 // (orm.ValidateConstraints) against the database, attaching errors to form
 // fields or non-field errors just as Django's BaseModelForm._post_clean does.
+//
+// The form does its work in the embedded DynamicModelForm; ModelForm gives
+// the instance its Go type.
 type ModelForm[T any] struct {
+	*DynamicModelForm
+}
+
+// DynamicModelForm is a model form for a model known only at run time, such
+// as the model of an admin, ModelForm for code without the Go type of the
+// model. Its instance is a pointer to an instance of the model, held as any.
+type DynamicModelForm struct {
 	*Form
 	modelSide
 
-	instance *T
+	instance any    // a pointer to an instance of the model
 	own      bool   // the caller supplied the instance
 	pkWidget Widget // the WithWidget of the primary key, for a model formset
 }
@@ -408,33 +418,48 @@ func newModelSide(db *orm.DB, m *orm.Model, cfg *modelFormConfig, included map[s
 // validates. T must be registered with the database's registry; otherwise the
 // form has no fields and Err reports the mistake.
 func NewModelForm[T any](db *orm.DB, opts ...ModelFormOption) *ModelForm[T] {
-	mf := &ModelForm[T]{modelSide: modelSide{db: db}, instance: new(T)}
-	model, ok := db.Registry().ModelOf(mf.instance)
+	m, ok := db.Registry().ModelOf(new(T))
 	if !ok {
+		mf := &DynamicModelForm{Form: New(), modelSide: modelSide{db: db}, instance: new(T)}
+		mf.fail(fmt.Errorf("forms: %T is not a registered model", *new(T)))
+		return &ModelForm[T]{mf}
+	}
+	return &ModelForm[T]{NewDynamicModelForm(db, m, opts...)}
+}
+
+// NewDynamicModelForm returns an unbound form for a new instance of the model
+// m, NewModelForm for a model known only at run time.
+func NewDynamicModelForm(db *orm.DB, m *orm.Model, opts ...ModelFormOption) *DynamicModelForm {
+	mf := &DynamicModelForm{modelSide: modelSide{db: db}}
+	if m == nil {
 		mf.Form = New()
-		mf.fail(fmt.Errorf("forms: %T is not a registered model", *mf.instance))
+		mf.fail(errors.New("forms: NewDynamicModelForm needs a model"))
 		return mf
 	}
-	cfg := newModelFormConfig(model, opts)
-	mf.model = model
+	cfg := newModelFormConfig(m, opts)
+	mf.model = m
 	mf.instance = mf.newInstance()
-	form, included := buildModelForm(db, model, cfg)
-	mf.Form, mf.modelSide = form, newModelSide(db, model, cfg, included)
-	if pk := model.PrimaryKey(); pk != nil {
+	form, included := buildModelForm(db, m, cfg)
+	mf.Form, mf.modelSide = form, newModelSide(db, m, cfg, included)
+	if pk := m.PrimaryKey(); pk != nil {
 		mf.pkWidget = cfg.widgets[pk.Attr]
 	}
 	mf.install()
 	return mf
 }
 
-// newInstance returns a new instance of T with the defaults of the model
-// fields, as Django's Model() starts with them.
-func (mf *ModelForm[T]) newInstance() *T {
-	obj := new(T)
+// newInstance returns a pointer to a new instance of the model with the
+// defaults of the model fields, as Django's Model() starts with them.
+func (mf *DynamicModelForm) newInstance() any {
 	if mf.model == nil {
-		return obj
+		if mf.instance == nil {
+			return nil
+		}
+		return reflect.New(reflect.TypeOf(mf.instance).Elem()).Interface()
 	}
-	rv := reflect.ValueOf(obj).Elem()
+	ptr := reflect.New(mf.model.GoType())
+	obj := ptr.Interface()
+	rv := ptr.Elem()
 	for _, field := range mf.model.Fields() {
 		// The ORM calls a function of Meta.DefaultFunc when it saves the
 		// object, with the context of the save.
@@ -463,8 +488,8 @@ func (mf *ModelForm[T]) newInstance() *T {
 	return obj
 }
 
-// install makes the form run the model validation of this ModelForm.
-func (mf *ModelForm[T]) install() {
+// install makes the form run the model validation of this model form.
+func (mf *DynamicModelForm) install() {
 	mf.postCleaners = []func(*Form){mf.postClean}
 }
 
@@ -473,12 +498,28 @@ func (mf *ModelForm[T]) install() {
 // its row when it has a primary key. A nil obj is a new instance, as
 // Django's instance=None.
 func (mf *ModelForm[T]) WithInstance(obj *T) *ModelForm[T] {
+	if obj == nil {
+		return &ModelForm[T]{mf.DynamicModelForm.WithInstance(nil)}
+	}
+	return &ModelForm[T]{mf.DynamicModelForm.WithInstance(obj)}
+}
+
+// WithInstance returns a copy of the form that edits obj, a pointer to an
+// instance of the model; see ModelForm.WithInstance. A nil obj, or a nil
+// pointer, is a new instance. A pointer to another type makes the form fail
+// (Err).
+func (mf *DynamicModelForm) WithInstance(obj any) *DynamicModelForm {
 	c := *mf
 	c.Form = mf.clone()
 	c.bound, c.data = mf.bound, mf.data
-	if obj == nil {
+	if rv := reflect.ValueOf(obj); obj == nil || (rv.Kind() == reflect.Pointer && rv.IsNil()) {
 		c.instance, c.own = mf.newInstance(), false
 		c.install()
+		return &c
+	}
+	if mf.model != nil && reflect.TypeOf(obj) != reflect.PointerTo(mf.model.GoType()) {
+		c.fail(fmt.Errorf("forms: the instance of a %s form must be a *%s, not %T",
+			mf.model.Name(), mf.model.GoType().Name(), obj))
 		return &c
 	}
 	c.instance, c.own = obj, true
@@ -499,7 +540,7 @@ func (mf *ModelForm[T]) WithInstance(obj *T) *ModelForm[T] {
 // the rows related to obj, and none for an unsaved obj. A field with
 // ToFieldName gets the keys of the rows instead, which Django's prepare_value
 // takes from the related objects. An initial value the caller set wins.
-func (mf *ModelForm[T]) manyInitial(obj *T) func(ctx context.Context, f *Form) error {
+func (mf *DynamicModelForm) manyInitial(obj any) func(ctx context.Context, f *Form) error {
 	model, db, included := mf.model, mf.db, mf.includedFields
 	return func(ctx context.Context, f *Form) error {
 		for _, field := range model.ManyToMany() {
@@ -554,12 +595,30 @@ func hasPK(m *orm.Model, obj any) bool {
 // Bind returns a copy of the form bound to data. Without WithInstance the
 // copy edits a new instance of its own.
 func (mf *ModelForm[T]) Bind(data url.Values) *ModelForm[T] {
-	return mf.BindFiles(data, nil)
+	return &ModelForm[T]{mf.DynamicModelForm.BindFiles(data, nil)}
 }
 
 // BindFiles returns a copy of the form bound to data and to the uploaded
 // files, as Bind does.
 func (mf *ModelForm[T]) BindFiles(data url.Values, uploaded files.UploadedFiles) *ModelForm[T] {
+	return &ModelForm[T]{mf.DynamicModelForm.BindFiles(data, uploaded)}
+}
+
+// Instance returns the instance the form edits. After validation it holds the
+// cleaned data.
+func (mf *ModelForm[T]) Instance() *T {
+	obj, _ := mf.instance.(*T)
+	return obj
+}
+
+// Bind returns a copy of the form bound to data; see ModelForm.Bind.
+func (mf *DynamicModelForm) Bind(data url.Values) *DynamicModelForm {
+	return mf.BindFiles(data, nil)
+}
+
+// BindFiles returns a copy of the form bound to data and to the uploaded
+// files; see ModelForm.BindFiles.
+func (mf *DynamicModelForm) BindFiles(data url.Values, uploaded files.UploadedFiles) *DynamicModelForm {
 	c := *mf
 	c.Form = mf.Form.BindFiles(data, uploaded)
 	if !mf.own {
@@ -569,17 +628,17 @@ func (mf *ModelForm[T]) BindFiles(data url.Values, uploaded files.UploadedFiles)
 	return &c
 }
 
-// Instance returns the instance the form edits. After validation it holds the
-// cleaned data.
-func (mf *ModelForm[T]) Instance() *T { return mf.instance }
+// Instance returns the instance the form edits, a pointer to an instance of
+// the model. After validation it holds the cleaned data.
+func (mf *DynamicModelForm) Instance() any { return mf.instance }
 
 // Model returns the model of the form.
-func (mf *ModelForm[T]) Model() *orm.Model { return mf.model }
+func (mf *DynamicModelForm) Model() *orm.Model { return mf.model }
 
 // Adding reports whether saving the form creates a row, Django's
 // instance._state.adding: the form made its own instance, or the instance of
 // WithInstance has no primary key yet.
-func (mf *ModelForm[T]) Adding() bool {
+func (mf *DynamicModelForm) Adding() bool {
 	if !mf.own {
 		return true
 	}
@@ -677,7 +736,7 @@ func (mf *modelSide) updateErrors(f *Form, ve *ValidationError) {
 }
 
 // postClean runs the model validation of the form for its instance.
-func (mf *ModelForm[T]) postClean(f *Form) {
+func (mf *DynamicModelForm) postClean(f *Form) {
 	if mf.model == nil || mf.instance == nil {
 		return
 	}
@@ -753,8 +812,8 @@ func (mf *modelSide) postClean(f *Form, instance any, adding func() bool) {
 // instance to the database: an INSERT when the form creates a row (it has no
 // WithInstance, or the instance has no primary key), the ORM's Save of the
 // instance otherwise, which updates its row and inserts it when the UPDATE
-// finds no row, as Django's Model.save does. Then it writes the many-to-many fields with SaveM2M. It returns the
-// saved instance. For a form that is not valid it returns an error wrapping
+// finds no row, as Django's Model.save does. Then it writes the many-to-many
+// fields with SaveM2M. It returns the saved instance. For a form that is not valid it returns an error wrapping
 // ErrInvalid and writes nothing.
 func (mf *ModelForm[T]) Save(ctx context.Context) (*T, error) {
 	return mf.SaveCommit(ctx, true)
@@ -765,6 +824,20 @@ func (mf *ModelForm[T]) Save(ctx context.Context) (*T, error) {
 // cleaned data, without writing it: the caller saves the instance and then
 // calls SaveM2M, as after Django's save(commit=False).
 func (mf *ModelForm[T]) SaveCommit(ctx context.Context, commit bool) (*T, error) {
+	obj, err := mf.DynamicModelForm.SaveCommit(ctx, commit)
+	t, _ := obj.(*T)
+	return t, err
+}
+
+// Save validates the form and writes the instance to the database; see
+// ModelForm.Save. It returns the saved instance.
+func (mf *DynamicModelForm) Save(ctx context.Context) (any, error) {
+	return mf.SaveCommit(ctx, true)
+}
+
+// SaveCommit is Save with Django's commit argument; see
+// ModelForm.SaveCommit.
+func (mf *DynamicModelForm) SaveCommit(ctx context.Context, commit bool) (any, error) {
 	if mf.model == nil {
 		return nil, mf.Err()
 	}
@@ -799,17 +872,17 @@ func (mf *ModelForm[T]) SaveCommit(ctx context.Context, commit bool) (*T, error)
 // Save of the ORM, Django's Model.save: it stamps the auto_now fields,
 // stores new file content, updates the row and inserts it when the UPDATE
 // finds no row.
-func (mf *ModelForm[T]) saveInstance(ctx context.Context, adding bool) error {
+func (mf *DynamicModelForm) saveInstance(ctx context.Context, adding bool) error {
 	if adding {
 		return mf.create(ctx)
 	}
-	return orm.Query[T](mf.db).Save(ctx, mf.instance)
+	return orm.QueryModel(mf.db, mf.model).Save(ctx, mf.instance)
 }
 
 // create inserts the instance. From then on the form edits the saved row, as
 // a Django instance is no longer adding after its save.
-func (mf *ModelForm[T]) create(ctx context.Context) error {
-	if err := orm.Query[T](mf.db).Create(ctx, mf.instance); err != nil {
+func (mf *DynamicModelForm) create(ctx context.Context) error {
+	if err := orm.QueryModel(mf.db, mf.model).Create(ctx, mf.instance); err != nil {
 		return err
 	}
 	mf.own = true
@@ -822,7 +895,7 @@ func (mf *ModelForm[T]) create(ctx context.Context) error {
 // it after it writes the instance. A caller that saves the instance itself,
 // after SaveCommit with commit false, calls it afterwards. A
 // many-to-many field that WithFields or WithExclude leaves out is not written.
-func (mf *ModelForm[T]) SaveM2M(ctx context.Context) error {
+func (mf *DynamicModelForm) SaveM2M(ctx context.Context) error {
 	if mf.model == nil {
 		return mf.Err()
 	}

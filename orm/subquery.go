@@ -8,7 +8,7 @@ import (
 )
 
 // AnyQuerySet is a queryset of any row type: a *QuerySet[T], a
-// *ValuesQuerySet or a *ValuesListQuerySet. Subquery and Exists take one.
+// *ModelQuerySet, a *ValuesQuerySet or a *ValuesListQuerySet. Subquery and Exists take one.
 // Only the querysets of this package implement it.
 type AnyQuerySet interface {
 	subquery() *query

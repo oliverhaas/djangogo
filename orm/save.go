@@ -96,15 +96,20 @@ func runAfterSaver(ctx context.Context, v reflect.Value) error {
 // force_insert, and takes the other options of Save that an insert allows:
 // ForceInsert with the ancestors to insert, and Assign.
 func (qs *QuerySet[T]) Create(ctx context.Context, obj *T, opts ...SaveOption) error {
-	qs = qs.forWrite()
-	if qs.q.err != nil {
-		return qs.q.err
+	return qs.q.create(ctx, obj, opts)
+}
+
+// create is Create of obj, a pointer to an instance of the model of q.
+func (q *query) create(ctx context.Context, obj any, opts []SaveOption) error {
+	q = q.forWrite()
+	if q.err != nil {
+		return q.err
 	}
 	v := reflect.ValueOf(obj).Elem()
 	if len(opts) == 0 {
-		return createObject(ctx, qs.q.db, qs.q.model, v)
+		return createObject(ctx, q.db, q.model, v)
 	}
-	return saveObject(ctx, qs.q.db, qs.q.model, v, append([]SaveOption{ForceInsert()}, opts...))
+	return saveObject(ctx, q.db, q.model, v, append([]SaveOption{ForceInsert()}, opts...))
 }
 
 // createObject is Create of the struct v, an instance of m.
@@ -362,11 +367,16 @@ func forcedInserts(reg *Registry, m *Model, members []any) (map[*Model]bool, err
 // Save is the per-object path. Update on a queryset writes only the fields it
 // is given, to every matching row, without stamps or signals.
 func (qs *QuerySet[T]) Save(ctx context.Context, obj *T, opts ...SaveOption) error {
-	qs = qs.withInstance(obj).forWrite()
-	if qs.q.err != nil {
-		return qs.q.err
+	return qs.q.save(ctx, obj, opts)
+}
+
+// save is Save of obj, a pointer to an instance of the model of q.
+func (q *query) save(ctx context.Context, obj any, opts []SaveOption) error {
+	q = q.withInstanceHint(obj).forWrite()
+	if q.err != nil {
+		return q.err
 	}
-	return saveObject(ctx, qs.q.db, qs.q.model, reflect.ValueOf(obj).Elem(), opts)
+	return saveObject(ctx, q.db, q.model, reflect.ValueOf(obj).Elem(), opts)
 }
 
 // saveObject is Save of the struct v, an instance of m.

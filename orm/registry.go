@@ -650,6 +650,11 @@ func (r *Registry) ModelOf(v any) (*Model, bool) {
 	if t == nil {
 		return nil, false
 	}
+	return r.modelOfType(t)
+}
+
+// modelOfType is ModelOf for the Go type t of a value.
+func (r *Registry) modelOfType(t reflect.Type) (*Model, bool) {
 	if t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}

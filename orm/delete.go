@@ -263,20 +263,20 @@ func DeleteOrigin(ctx context.Context) any {
 	return ctx.Value(deleteOriginKey{})
 }
 
-// deleteWithCollector runs qs.Delete using the collector when incoming
+// deleteWithCollector runs the Delete of q using the collector when incoming
 // relations or delete signals require it, and falls back to a single DELETE
 // statement on the fast path.
-func (qs *QuerySet[T]) deleteWithCollector(ctx context.Context, cfg deleteConfig) (int64, error) {
-	if qs.q.err != nil {
-		return 0, qs.q.err
+func (q *query) deleteWithCollector(ctx context.Context, cfg deleteConfig) (int64, error) {
+	if q.err != nil {
+		return 0, q.err
 	}
-	if qs.q.sliced() {
+	if q.sliced() {
 		return 0, errDeleteSliced
 	}
-	db, m := qs.q.db, qs.q.model
+	db, m := q.db, q.model
 	counts := make(map[string]int64)
 	if canFastDelete(db.registry, m, nil) {
-		n, err := qs.deleteRows(ctx)
+		n, err := q.deleteRows(ctx)
 		if err != nil {
 			return 0, err
 		}
@@ -291,7 +291,7 @@ func (qs *QuerySet[T]) deleteWithCollector(ctx context.Context, cfg deleteConfig
 
 	var total int64
 	run := func(txCtx context.Context) error {
-		pks, err := qs.q.selectPKs(txCtx)
+		pks, err := q.selectPKs(txCtx)
 		if err != nil {
 			return err
 		}

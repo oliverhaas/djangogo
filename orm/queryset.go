@@ -33,43 +33,38 @@ func Query[T any](db *DB) *QuerySet[T] {
 // hintedQuerySet is Query for a queryset whose routers get hints, Django's
 // _hints.
 func hintedQuerySet[T any](db *DB, hints Hints) *QuerySet[T] {
-	var zero T
-	m, ok := db.Registry().ModelOf(zero)
+	return &QuerySet[T]{q: newTypedQuery(db, reflect.TypeFor[T](), hints)}
+}
+
+// newTypedQuery returns the query of hintedQuerySet for the model of the Go
+// type t.
+func newTypedQuery(db *DB, t reflect.Type, hints Hints) *query {
+	m, ok := db.Registry().modelOfType(t)
 	q := newHintedQuery(db, m, hints)
 	if !ok {
-		t := reflect.TypeFor[T]()
 		if _, abstract := abstractMeta(t); abstract {
 			q.err = fmt.Errorf("orm: Manager isn't available; %s is abstract", structName(t)) //nolint:revive,staticcheck // The texts are Django's messages.
 		} else {
-			q.err = fmt.Errorf("orm: no model registered for %T", zero)
+			q.err = fmt.Errorf("orm: no model registered for %v", t)
 		}
 	}
-	return &QuerySet[T]{q: q}
+	return q
 }
 
 // DB returns the handle the queryset runs on, Django's QuerySet.db: on a
 // handle made by Routing, the database that the routers chose.
 func (qs *QuerySet[T]) DB() *DB { return qs.q.db }
 
-// withInstance returns qs whose routers get the hint "instance", obj, as
-// Django's Model.save and Model.delete ask them. A queryset not started on
-// a handle made by Routing returns itself.
-func (qs *QuerySet[T]) withInstance(obj any) *QuerySet[T] {
-	if qs.q.routing == nil {
-		return qs
+// withInstanceHint returns q whose routers get the hint "instance", obj, as
+// Django's Model.save and Model.delete ask them. A query not started on a
+// handle made by Routing returns itself.
+func (q *query) withInstanceHint(obj any) *query {
+	if q.routing == nil {
+		return q
 	}
-	cp := qs.q.clone()
+	cp := q.clone()
 	cp.hints = Hints{"instance": obj}
-	return &QuerySet[T]{q: cp}
-}
-
-// forWrite returns qs on the database that the routers choose for a write;
-// see Routing.
-func (qs *QuerySet[T]) forWrite() *QuerySet[T] {
-	if qs.q.routing == nil {
-		return qs
-	}
-	return &QuerySet[T]{q: qs.q.forWrite()}
+	return cp
 }
 
 // Model returns the metadata of T, Django's QuerySet.model, or nil when T is
@@ -79,6 +74,14 @@ func (qs *QuerySet[T]) Model() *Model { return qs.q.model }
 // subquery exposes the query, so that a QuerySet can be the value of an "in"
 // lookup: Filter("author__in", orm.Query[Author](db).Filter(...)).
 func (qs *QuerySet[T]) subquery() *query { return qs.q }
+
+// modelQuery returns the query of qs for AsModelQuerySet, nil for a nil qs.
+func (qs *QuerySet[T]) modelQuery() *query {
+	if qs == nil {
+		return nil
+	}
+	return qs.q
+}
 
 // prefetchQuery exposes the underlying *query for Prefetch.QuerySet.
 func (qs *QuerySet[T]) prefetchQuery() *query { return qs.q }
@@ -104,17 +107,23 @@ func (qs *QuerySet[T]) prefetchQuery() *query { return qs.q }
 // Django's select_related(None) does. Django 6.1 deprecates select_related()
 // without arguments, which follows every non-null foreign key.
 func (qs *QuerySet[T]) SelectRelated(fields ...string) *QuerySet[T] {
-	cp := qs.q.clone()
-	if err := qs.q.combinedErr("select_related"); err != nil {
+	return &QuerySet[T]{q: qs.q.withSelectRelated(fields)}
+}
+
+// withSelectRelated returns a clone of q that loads the relations fields
+// with a JOIN; see QuerySet.SelectRelated.
+func (q *query) withSelectRelated(fields []string) *query {
+	cp := q.clone()
+	if err := q.combinedErr("select_related"); err != nil {
 		cp.setErr(err)
-		return &QuerySet[T]{q: cp}
+		return cp
 	}
 	if len(fields) == 0 {
 		cp.selectRelated = nil
-		return &QuerySet[T]{q: cp}
+		return cp
 	}
 	cp.selectRelated = append(cp.selectRelated, fields...)
-	return &QuerySet[T]{q: cp}
+	return cp
 }
 
 // PrefetchRelated returns a clone that loads the named relations using one
@@ -131,28 +140,34 @@ func (qs *QuerySet[T]) SelectRelated(fields ...string) *QuerySet[T] {
 // clears previously configured prefetches, matching Django's
 // prefetch_related(None).
 func (qs *QuerySet[T]) PrefetchRelated(lookups ...any) *QuerySet[T] {
-	cp := qs.q.clone()
-	if err := qs.q.combinedErr("prefetch_related"); err != nil {
+	return &QuerySet[T]{q: qs.q.withPrefetchRelated(lookups)}
+}
+
+// withPrefetchRelated returns a clone of q that prefetches lookups; see
+// QuerySet.PrefetchRelated.
+func (q *query) withPrefetchRelated(lookups []any) *query {
+	cp := q.clone()
+	if err := q.combinedErr("prefetch_related"); err != nil {
 		cp.setErr(err)
-		return &QuerySet[T]{q: cp}
+		return cp
 	}
 	specs, reset, err := parsePrefetchLookups(lookups)
 	if err != nil {
 		cp.setErr(err)
-		return &QuerySet[T]{q: cp}
+		return cp
 	}
 	if reset {
 		cp.prefetchRelated = nil
-		return &QuerySet[T]{q: cp}
+		return cp
 	}
 	for _, spec := range specs {
 		if (pathNames{filtered: cp.filtered}).filteredRelation(prefetchRoot(spec)) != nil {
 			cp.setErr(errors.New("orm: prefetch_related() is not supported with FilteredRelation"))
-			return &QuerySet[T]{q: cp}
+			return cp
 		}
 	}
 	cp.prefetchRelated = append(cp.prefetchRelated, specs...)
-	return &QuerySet[T]{q: cp}
+	return cp
 }
 
 // prefetchRoot returns the first name of the path that spec stores its
@@ -217,7 +232,14 @@ func (qs *QuerySet[T]) OrderBy(terms ...any) *QuerySet[T] {
 // and no aggregate annotation groups the rows. It is empty for an unordered
 // queryset.
 func (qs *QuerySet[T]) Ordering() []any {
-	return orderArgs(qs.q.effectiveOrders())
+	return qs.q.ordering()
+}
+
+// ordering returns the terms of QuerySet.Ordering.
+//
+//go:noinline
+func (q *query) ordering() []any {
+	return orderArgs(q.effectiveOrders())
 }
 
 // ExplicitOrdering returns the terms of the OrderBy calls of qs, in the form
@@ -225,10 +247,16 @@ func (qs *QuerySet[T]) Ordering() []any {
 // the default ordering of the model: it is empty when OrderBy was not called
 // or its last call cleared the ordering.
 func (qs *QuerySet[T]) ExplicitOrdering() []any {
-	if !qs.q.explicitOrder {
+	return qs.q.explicitOrdering()
+}
+
+// explicitOrdering returns the terms of OrderBy of q; see
+// QuerySet.ExplicitOrdering.
+func (q *query) explicitOrdering() []any {
+	if !q.explicitOrder {
 		return []any{}
 	}
-	return orderArgs(qs.q.orders)
+	return orderArgs(q.orders)
 }
 
 // Ordered reports whether the rows come in a defined order, Django's
@@ -394,7 +422,13 @@ func (qs *QuerySet[T]) Distinct(fields ...string) *QuerySet[T] {
 //		...
 //	})
 func (qs *QuerySet[T]) SelectForUpdate(opts ...LockOption) *QuerySet[T] {
-	cp := qs.q.forWrite().clone()
+	return &QuerySet[T]{q: qs.q.selectForUpdate(opts)}
+}
+
+// selectForUpdate returns a clone of q that locks its rows; see
+// QuerySet.SelectForUpdate.
+func (q *query) selectForUpdate(opts []LockOption) *query {
+	cp := q.forWrite().clone()
 	cp.forUpdate = true
 	cp.lock = lockConfig{}
 	for _, opt := range opts {
@@ -403,7 +437,7 @@ func (qs *QuerySet[T]) SelectForUpdate(opts ...LockOption) *QuerySet[T] {
 	if cp.lock.noWait && cp.lock.skipLocked {
 		cp.setErr(errors.New("orm: the nowait option cannot be used with skip_locked.")) //nolint:revive,staticcheck // Django's message
 	}
-	return &QuerySet[T]{q: cp}
+	return cp
 }
 
 // Annotate returns a clone with named expressions added to every row. The

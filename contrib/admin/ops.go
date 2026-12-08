@@ -30,8 +30,8 @@ type querySpec struct {
 	offset          int
 }
 
-// applySpec translates spec onto a typed *orm.QuerySet[T].
-func applySpec[T any](qs *orm.QuerySet[T], spec querySpec) *orm.QuerySet[T] {
+// applySpec translates spec onto qs.
+func applySpec(qs *orm.ModelQuerySet, spec querySpec) *orm.ModelQuerySet {
 	for _, f := range spec.filters {
 		qs = qs.Filter(f)
 	}
@@ -59,21 +59,19 @@ func applySpec[T any](qs *orm.QuerySet[T], spec querySpec) *orm.QuerySet[T] {
 	return qs
 }
 
-// modelOps is the type-erased set of CRUD and query operations for one
-// registered model. Register[T] builds these closures over the generic ORM so
-// that views and the site can manipulate rows without knowing the concrete
-// model type. Every closure works with any values that are concretely *T.
+// modelOps is the set of CRUD and query operations for one registered model,
+// so that views and the site can manipulate rows without knowing the Go type
+// of the model. A row is a pointer to an instance of the model, held as any.
 type modelOps struct {
-	// newPtr returns a fresh *T as an any.
+	// newPtr returns a pointer to a new instance of the model.
 	newPtr func() any
 	// totallyOrdered reports whether ordering decides the position of every
 	// row, orm.QuerySet.TotallyOrdered. An empty ordering does not.
 	totallyOrdered func(ordering []any) bool
 	// all returns every row of the default manager, ordered by the given
-	// OrderBy terms, as a []any whose elements are *T pointing into a stable
-	// backing slice.
+	// OrderBy terms.
 	all func(ctx context.Context, ordering []string) ([]any, error)
-	// query executes spec and returns matching rows as []any of *T.
+	// query executes spec and returns the matching rows.
 	query func(ctx context.Context, spec querySpec) ([]any, error)
 	// count executes COUNT(*) for spec (ignoring limit/offset/ordering).
 	count func(ctx context.Context, spec querySpec) (int64, error)
@@ -94,7 +92,7 @@ type modelOps struct {
 	// facetCounts counts, for each facet, the rows matching spec that match
 	// the facet, by facet key, in one query: Django's get_facet_queryset.
 	facetCounts func(ctx context.Context, spec querySpec, facets []facet) (map[string]int64, error)
-	// get returns the row of spec with the given primary key as a *T, or
+	// get returns the row of spec with the given primary key, or
 	// orm.ErrDoesNotExist when no such row exists.
 	get func(ctx context.Context, spec querySpec, pk any) (any, error)
 	// querySet returns the queryset of spec, for
@@ -103,9 +101,9 @@ type modelOps struct {
 	// rootOrdering returns the OrderBy terms of the queryset that base, a
 	// result of ModelAdmin.GetQueryset, starts from, or of the default
 	// manager when base is nil: orm.QuerySet.ExplicitOrdering. It fails
-	// when base is not a *orm.QuerySet of the model.
+	// when base is not a queryset of the rows of the model.
 	rootOrdering func(base orm.AnyQuerySet) ([]any, error)
-	// create inserts obj (a *T) as a new row, writing back the assigned PK.
+	// create inserts obj as a new row, writing back the assigned PK.
 	create func(ctx context.Context, obj any) error
 	// update saves obj, the row loaded with the given primary key.
 	update func(ctx context.Context, pk any, obj any) error
@@ -119,54 +117,38 @@ type modelOps struct {
 	changelistSet func(opts []forms.ModelFormOption, rows []any, spec *querySpec) changelistSet
 }
 
-// buildOps constructs the type-erased modelOps for model T against db, capturing
-// m so update can build column assignments from the model's non-auto fields.
-func buildOps[T any](db *orm.DB, m *orm.Model) modelOps {
+// buildOps returns the modelOps of the model m against db.
+func buildOps(db *orm.DB, m *orm.Model) modelOps {
+	// asBase returns base as a queryset of the rows of m.
+	asBase := func(base orm.AnyQuerySet) (*orm.ModelQuerySet, bool) {
+		qs, ok := orm.AsModelQuerySet(base)
+		return qs, ok && qs.Model() == m
+	}
 	// start returns the queryset of spec, which starts from spec.base, else
 	// from the default manager.
-	start := func(spec querySpec) *orm.QuerySet[T] {
-		if base, ok := spec.base.(*orm.QuerySet[T]); ok && base != nil {
+	start := func(spec querySpec) *orm.ModelQuerySet {
+		if base, ok := asBase(spec.base); ok {
 			return applySpec(base, spec)
 		}
-		return applySpec(orm.DefaultQuery[T](db), spec)
+		return applySpec(orm.DefaultQueryModel(db, m), spec)
 	}
 	return modelOps{
-		newPtr: func() any { return new(T) },
+		newPtr: func() any { return reflect.New(m.GoType()).Interface() },
 
 		totallyOrdered: func(ordering []any) bool {
-			return len(ordering) > 0 && orm.Query[T](db).OrderBy(ordering...).TotallyOrdered()
+			return len(ordering) > 0 && orm.QueryModel(db, m).OrderBy(ordering...).TotallyOrdered()
 		},
 
 		all: func(ctx context.Context, ordering []string) ([]any, error) {
-			qs := orm.DefaultQuery[T](db)
+			qs := orm.DefaultQueryModel(db, m)
 			for _, o := range ordering {
 				qs = qs.OrderBy(o)
 			}
-			rows, err := qs.All(ctx)
-			if err != nil {
-				return nil, err
-			}
-			out := make([]any, len(rows))
-			for i := range rows {
-				// Address into the slice; element addresses are stable for
-				// the lifetime of the returned slice so reflection on each
-				// *T reads the right struct.
-				out[i] = &rows[i]
-			}
-			return out, nil
+			return qs.All(ctx)
 		},
 
 		query: func(ctx context.Context, spec querySpec) ([]any, error) {
-			qs := start(spec)
-			rows, err := qs.All(ctx)
-			if err != nil {
-				return nil, err
-			}
-			out := make([]any, len(rows))
-			for i := range rows {
-				out[i] = &rows[i]
-			}
-			return out, nil
+			return start(spec).All(ctx)
 		},
 
 		count: func(ctx context.Context, spec querySpec) (int64, error) {
@@ -255,31 +237,27 @@ func buildOps[T any](db *orm.DB, m *orm.Model) modelOps {
 		},
 
 		get: func(ctx context.Context, spec querySpec, pk any) (any, error) {
-			v, err := start(spec).Get(ctx, "pk", pk)
-			if err != nil {
-				return nil, err
-			}
-			return &v, nil
+			return start(spec).Get(ctx, "pk", pk)
 		},
 
 		querySet: func(spec querySpec) orm.AnyQuerySet { return start(spec) },
 
 		rootOrdering: func(base orm.AnyQuerySet) ([]any, error) {
-			switch qs := base.(type) {
-			case nil:
-				return orm.DefaultQuery[T](db).ExplicitOrdering(), nil
-			case *orm.QuerySet[T]:
-				if qs == nil {
-					return orm.DefaultQuery[T](db).ExplicitOrdering(), nil
-				}
+			if base == nil {
+				return orm.DefaultQueryModel(db, m).ExplicitOrdering(), nil
+			}
+			if qs, ok := asBase(base); ok {
 				return qs.ExplicitOrdering(), nil
 			}
-			return nil, fmt.Errorf("admin: GetQueryset of %s returned a %T, not a *orm.QuerySet[%s]",
-				m.Label(), base, reflect.TypeFor[T]().Name())
+			if rv := reflect.ValueOf(base); rv.Kind() == reflect.Pointer && rv.IsNil() {
+				return orm.DefaultQueryModel(db, m).ExplicitOrdering(), nil
+			}
+			return nil, fmt.Errorf("admin: GetQueryset of %s returned a %T, not a queryset of %s rows",
+				m.Label(), base, m.Name())
 		},
 
 		create: func(ctx context.Context, obj any) error {
-			return orm.Query[T](db).Create(ctx, obj.(*T))
+			return orm.QueryModel(db, m).Create(ctx, obj)
 		},
 
 		update: func(ctx context.Context, pk any, obj any) error {
@@ -294,26 +272,25 @@ func buildOps[T any](db *orm.DB, m *orm.Model) modelOps {
 					}
 				}
 			}
-			return orm.Query[T](db).Save(ctx, obj.(*T))
+			return orm.QueryModel(db, m).Save(ctx, obj)
 		},
 
 		del: func(ctx context.Context, obj, pk any) error {
-			_, err := orm.Query[T](db).Filter("pk", pk).Delete(ctx, orm.WithOrigin(obj))
+			_, err := orm.QueryModel(db, m).Filter("pk", pk).Delete(ctx, orm.WithOrigin(obj))
 			return err
 		},
 
 		changelistSet: func(opts []forms.ModelFormOption, rows []any, spec *querySpec) changelistSet {
-			fs := forms.NewModelFormSet[T](db, opts...)
+			fs := forms.NewDynamicModelFormSet(db, m, opts...)
 			fs.Extra = 0
 			if spec != nil {
 				fs.QuerySet = start(*spec)
 			} else {
-				fs.Objects = make([]*T, len(rows))
-				for i, row := range rows {
-					fs.Objects[i] = row.(*T)
-				}
+				// A non-nil Objects, also for no rows, keeps the formset
+				// from loading the rows itself.
+				fs.Objects = append(make([]any, 0, len(rows)), rows...)
 			}
-			return &typedChangelistSet[T]{fs: fs}
+			return &modelChangelistSet{fs: fs}
 		},
 	}
 }
@@ -332,35 +309,38 @@ type changelistSet interface {
 	adding() []bool
 }
 
-// typedChangelistSet is the changelistSet of a ModelFormSet of T.
-type typedChangelistSet[T any] struct {
-	fs *forms.ModelFormSet[T]
+// modelChangelistSet is the changelistSet of a forms.DynamicModelFormSet.
+type modelChangelistSet struct {
+	fs *forms.DynamicModelFormSet
 }
 
 // base returns the formset.
-func (t *typedChangelistSet[T]) base() *forms.FormSet { return t.fs.FormSet }
+func (c *modelChangelistSet) base() *forms.FormSet { return c.fs.FormSet }
 
 // bind binds the formset to data and the uploaded files.
-func (t *typedChangelistSet[T]) bind(data url.Values, uploaded files.UploadedFiles) {
-	t.fs = t.fs.BindFiles(data, uploaded)
+func (c *modelChangelistSet) bind(data url.Values, uploaded files.UploadedFiles) {
+	c.fs = c.fs.BindFiles(data, uploaded)
 }
 
 // instances returns the instance of each form, aligned with Forms.
-func (t *typedChangelistSet[T]) instances() []any {
-	mfs := t.fs.ModelForms()
-	out := make([]any, len(mfs))
+func (c *modelChangelistSet) instances() []any { return formInstances(c.fs) }
+
+// adding reports, aligned with Forms, whether saving the form creates a row.
+func (c *modelChangelistSet) adding() []bool {
+	mfs := c.fs.ModelForms()
+	out := make([]bool, len(mfs))
 	for i, mf := range mfs {
-		out[i] = mf.Instance()
+		out[i] = mf.Adding()
 	}
 	return out
 }
 
-// adding reports, aligned with Forms, whether saving the form creates a row.
-func (t *typedChangelistSet[T]) adding() []bool {
-	mfs := t.fs.ModelForms()
-	out := make([]bool, len(mfs))
+// formInstances returns the instance of each form of fs, aligned with Forms.
+func formInstances(fs *forms.DynamicModelFormSet) []any {
+	mfs := fs.ModelForms()
+	out := make([]any, len(mfs))
 	for i, mf := range mfs {
-		out[i] = mf.Adding()
+		out[i] = mf.Instance()
 	}
 	return out
 }

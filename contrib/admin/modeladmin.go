@@ -671,8 +671,9 @@ type ModelAdmin struct {
 	// GetQueryset for r. An empty condition filters nothing.
 	GetQuerysetFilter func(r *http.Request) orm.Cond
 	// GetChangelistQueryset returns the rows that the changelist shows for
-	// r from qs, a *orm.QuerySet of the model: the rows of GetQueryset after
-	// the list filters, the search and the ordering of the request. It
+	// r from qs, an *orm.ModelQuerySet of the model (orm.AsQuerySet makes it
+	// a typed queryset): the rows of GetQueryset after the list filters, the
+	// search and the ordering of the request. It
 	// stands for the get_queryset of a ChangeList subclass that Django's
 	// get_changelist returns. The result pages, the actions on all rows and
 	// the date hierarchy use it; the full result count and the facets count

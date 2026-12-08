@@ -10,20 +10,20 @@ import (
 )
 
 // TestOps exposes the unexported modelOps closures to external tests so the
-// type-erased CRUD operations can be exercised directly. It exists only in test
+// untyped CRUD operations can be exercised directly. It exists only in test
 // builds.
 type TestOps struct {
 	ops modelOps
 }
 
-// OpsFor builds the type-erased operations for model T against db, mirroring what
+// OpsFor builds the untyped operations for model T against db, mirroring what
 // Register[T] captures, and wraps them for external tests.
 func OpsFor[T any](db *orm.DB) TestOps {
 	m, ok := db.Registry().ModelOf(*new(T))
 	if !ok {
 		panic("admin: OpsFor: no model registered")
 	}
-	return TestOps{ops: buildOps[T](db, m)}
+	return TestOps{ops: buildOps(db, m)}
 }
 
 // NewPtr returns a fresh *T as an any.

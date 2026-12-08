@@ -10,12 +10,11 @@ permissions:
   contents: read
 
 env:
-  # Every model type that a test registers in the admin instantiates the
-  # generic querysets and formsets again, and the test package of the admin
-  # compiles with more than 8 GB. Several such compiles at once ran the
-  # 16 GB runner out of memory, and systemd then stopped the runner. One
-  # package at a time keeps the jobs within memory.
-  GOFLAGS: -p=1
+  # Each model type compiles the methods of the generic querysets again. The
+  # test package of the ORM has about 900 models, and its -race compile
+  # needs about 6 GB. More than two such compiles at once can run the 16 GB
+  # runner out of memory, and systemd then stops the runner.
+  GOFLAGS: -p=2
 
 jobs:
   lint:

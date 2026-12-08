@@ -176,57 +176,63 @@ type Inline struct {
 // TabularInline returns an inline that edits the rows of T that point at a
 // row of P as the rows of a table, Django's TabularInline.
 func TabularInline[P, T any](cfg InlineModelAdmin) Inline {
-	return newInline[P, T](cfg, "admin/edit_inline/tabular.html")
+	return newInline(cfg, "admin/edit_inline/tabular.html", reflect.TypeFor[P](), reflect.TypeFor[T]())
 }
 
 // StackedInline returns an inline that edits the rows of T that point at a
 // row of P one below the other, each laid out as the change form, Django's
 // StackedInline.
 func StackedInline[P, T any](cfg InlineModelAdmin) Inline {
-	return newInline[P, T](cfg, "admin/edit_inline/stacked.html")
+	return newInline(cfg, "admin/edit_inline/stacked.html", reflect.TypeFor[P](), reflect.TypeFor[T]())
 }
 
-// newInline returns the inline of T in P drawn with template.
-func newInline[P, T any](cfg InlineModelAdmin, template string) Inline {
+// inlineModel returns the model of the rows of an inline, of Go type t, and
+// its entry.
+func inlineModel(db *orm.DB, cfg InlineModelAdmin, t reflect.Type) (*orm.Model, *entry, error) {
+	m, ok := db.Registry().ModelOf(reflect.New(t).Interface())
+	if !ok {
+		return nil, nil, fmt.Errorf("admin: inline: no ORM model registered for %v", t)
+	}
+	return m, &entry{
+		app:   m.App(),
+		slug:  strings.ToLower(m.Name()),
+		model: m,
+		admin: cfg.modelAdmin(),
+		ops:   buildOps(db, m),
+	}, nil
+}
+
+// newInline returns the inline of the rows of Go type model in the rows of
+// Go type parent, drawn with template.
+func newInline(cfg InlineModelAdmin, template string, parent, model reflect.Type) Inline {
 	return Inline{
 		cfg:      cfg,
 		template: template,
-		parent:   reflect.TypeFor[P](),
-		model:    reflect.TypeFor[T](),
+		parent:   parent,
+		model:    model,
 		resolve: func(site *AdminSite) (*inlineAdmin, error) {
 			db := site.db
-			var zero T
-			m, ok := db.Registry().ModelOf(zero)
-			if !ok {
-				return nil, fmt.Errorf("admin: inline: no ORM model registered for %T", zero)
+			m, e, err := inlineModel(db, cfg, model)
+			if err != nil {
+				return nil, err
 			}
-			var zeroParent P
-			parentModel, _ := db.Registry().ModelOf(zeroParent)
-			in := &inlineAdmin{
-				cfg:      cfg,
-				template: template,
-				parent:   parentModel,
-				entry: &entry{
-					app:   m.App(),
-					slug:  strings.ToLower(m.Name()),
-					model: m,
-					admin: cfg.modelAdmin(),
-					ops:   buildOps[T](db, m),
-				},
+			parentModel, _ := db.Registry().ModelOf(reflect.New(parent).Interface())
+			in := &inlineAdmin{cfg: cfg, template: template, parent: parentModel, entry: e}
+			if parentModel == nil {
+				return in, fmt.Errorf("forms: %v is not a registered model", parent)
 			}
-			probe := forms.NewInlineFormSet[P, T](db, cfg.FKName)
+			probe := forms.NewDynamicInlineFormSet(db, parentModel, m, cfg.FKName)
 			if err := probe.Err(); err != nil {
 				return in, err
 			}
 			in.fk = probe.FK()
 			in.newFormSet = func(parent any, ordering []string, none, saveAsNew bool, opts []forms.ModelFormOption) inlineSet {
-				fs := forms.NewInlineFormSet[P, T](db, cfg.FKName, opts...)
-				fs.QuerySet = inlineQuerySet[T](db, ordering, none)
-				p, _ := parent.(*P)
-				set := fs.WithInstance(p)
+				fs := forms.NewDynamicInlineFormSet(db, parentModel, m, cfg.FKName, opts...)
+				fs.QuerySet = inlineQuerySet(db, m, ordering, none)
+				set := fs.WithInstance(parent)
 				set.SaveAsNew = saveAsNew
-				return &typedInlineSet[T]{fs: set.ModelFormSet, rebind: func(data url.Values, uploaded files.UploadedFiles) *forms.ModelFormSet[T] {
-					return set.BindFiles(data, uploaded).ModelFormSet
+				return &modelInlineSet{fs: set.DynamicModelFormSet, rebind: func(data url.Values, uploaded files.UploadedFiles) *forms.DynamicModelFormSet {
+					return set.BindFiles(data, uploaded).DynamicModelFormSet
 				}}
 			}
 			return in, nil
@@ -239,20 +245,21 @@ func newInline[P, T any](cfg InlineModelAdmin, template string) Inline {
 // of a table, Django's GenericTabularInline. CTField and CTFKField of cfg
 // name the fields of the generic foreign key.
 func GenericTabularInline[T any](cfg InlineModelAdmin) Inline {
-	return newGenericInline[T](cfg, "admin/edit_inline/tabular.html")
+	return newGenericInline(cfg, "admin/edit_inline/tabular.html", reflect.TypeFor[T]())
 }
 
 // GenericStackedInline returns an inline that edits the rows of T that point
 // at the edited row, of any model, through a generic foreign key, one below
 // the other, Django's GenericStackedInline.
 func GenericStackedInline[T any](cfg InlineModelAdmin) Inline {
-	return newGenericInline[T](cfg, "admin/edit_inline/stacked.html")
+	return newGenericInline(cfg, "admin/edit_inline/stacked.html", reflect.TypeFor[T]())
 }
 
-// newGenericInline returns the generic inline of T drawn with template. Its
-// forms keep the permission guards and the check of protected rows of the
-// other inlines, which Django's GenericInlineModelAdmin leaves out.
-func newGenericInline[T any](cfg InlineModelAdmin, template string) Inline {
+// newGenericInline returns the generic inline of the rows of Go type model
+// drawn with template. Its forms keep the permission guards and the check of
+// protected rows of the other inlines, which Django's GenericInlineModelAdmin
+// leaves out.
+func newGenericInline(cfg InlineModelAdmin, template string, model reflect.Type) Inline {
 	if cfg.CTField == "" {
 		cfg.CTField = "content_type"
 	}
@@ -262,35 +269,24 @@ func newGenericInline[T any](cfg InlineModelAdmin, template string) Inline {
 	return Inline{
 		cfg:      cfg,
 		template: template,
-		model:    reflect.TypeFor[T](),
+		model:    model,
 		resolve: func(site *AdminSite) (*inlineAdmin, error) {
 			db := site.db
-			var zero T
-			m, ok := db.Registry().ModelOf(zero)
-			if !ok {
-				return nil, fmt.Errorf("admin: inline: no ORM model registered for %T", zero)
+			m, e, err := inlineModel(db, cfg, model)
+			if err != nil {
+				return nil, err
 			}
-			in := &inlineAdmin{
-				cfg:      cfg,
-				template: template,
-				entry: &entry{
-					app:   m.App(),
-					slug:  strings.ToLower(m.Name()),
-					model: m,
-					admin: cfg.modelAdmin(),
-					ops:   buildOps[T](db, m),
-				},
-			}
+			in := &inlineAdmin{cfg: cfg, template: template, entry: e}
 			if err := genericInlineError(m, cfg.CTField, cfg.CTFKField); err != nil {
 				return in, err
 			}
 			in.newFormSet = func(parent any, ordering []string, none, saveAsNew bool, opts []forms.ModelFormOption) inlineSet {
-				fs := forms.NewGenericInlineFormSet[T](db, cfg.CTField, cfg.CTFKField, opts...)
-				fs.QuerySet = inlineQuerySet[T](db, ordering, none)
+				fs := forms.NewDynamicGenericInlineFormSet(db, m, cfg.CTField, cfg.CTFKField, opts...)
+				fs.QuerySet = inlineQuerySet(db, m, ordering, none)
 				set := fs.WithInstance(parent)
 				set.SaveAsNew = saveAsNew
-				return &typedInlineSet[T]{fs: set.ModelFormSet, rebind: func(data url.Values, uploaded files.UploadedFiles) *forms.ModelFormSet[T] {
-					return set.BindFiles(data, uploaded).ModelFormSet
+				return &modelInlineSet{fs: set.DynamicModelFormSet, rebind: func(data url.Values, uploaded files.UploadedFiles) *forms.DynamicModelFormSet {
+					return set.BindFiles(data, uploaded).DynamicModelFormSet
 				}}
 			}
 			return in, nil
@@ -340,11 +336,11 @@ type inlineCheckError struct {
 // Error returns the message.
 func (e *inlineCheckError) Error() string { return "admin: " + e.msg }
 
-// inlineQuerySet returns the rows of the default manager of T for the
+// inlineQuerySet returns the rows of the default manager of m for the
 // formset of an inline, Django's InlineModelAdmin.get_queryset: ordered by
 // ordering when it is not empty, none of them when none is true.
-func inlineQuerySet[T any](db *orm.DB, ordering []string, none bool) *orm.QuerySet[T] {
-	qs := orm.DefaultQuery[T](db)
+func inlineQuerySet(db *orm.DB, m *orm.Model, ordering []string, none bool) *orm.ModelQuerySet {
+	qs := orm.DefaultQueryModel(db, m)
 	if len(ordering) > 0 {
 		qs = qs.OrderBy()
 	}
@@ -435,50 +431,39 @@ func (in *inlineAdmin) fkAttr() string {
 	return in.fk.Attr
 }
 
-// typedInlineSet is the inlineSet of an InlineFormSet or a
-// GenericInlineFormSet of T, through its model formset.
-type typedInlineSet[T any] struct {
-	fs *forms.ModelFormSet[T]
+// modelInlineSet is the inlineSet of a forms.DynamicInlineFormSet or a
+// forms.DynamicGenericInlineFormSet, through its model formset.
+type modelInlineSet struct {
+	fs *forms.DynamicModelFormSet
 	// rebind binds the inline formset to data and the uploaded files and
 	// returns its model formset.
-	rebind func(data url.Values, uploaded files.UploadedFiles) *forms.ModelFormSet[T]
+	rebind func(data url.Values, uploaded files.UploadedFiles) *forms.DynamicModelFormSet
 }
 
 // base returns the formset.
-func (t *typedInlineSet[T]) base() *forms.FormSet { return t.fs.FormSet }
+func (t *modelInlineSet) base() *forms.FormSet { return t.fs.FormSet }
 
 // bind binds the formset to data and the uploaded files.
-func (t *typedInlineSet[T]) bind(data url.Values, uploaded files.UploadedFiles) {
+func (t *modelInlineSet) bind(data url.Values, uploaded files.UploadedFiles) {
 	t.fs = t.rebind(data, uploaded)
 }
 
 // instances returns the instance of each form, aligned with Forms.
-func (t *typedInlineSet[T]) instances() []any {
-	mfs := t.fs.ModelForms()
-	out := make([]any, len(mfs))
-	for i, mf := range mfs {
-		out[i] = mf.Instance()
-	}
-	return out
-}
+func (t *modelInlineSet) instances() []any { return formInstances(t.fs) }
 
 // save saves the rows of the forms.
-func (t *typedInlineSet[T]) save(ctx context.Context) error {
+func (t *modelInlineSet) save(ctx context.Context) error {
 	_, err := t.fs.Save(ctx)
 	return err
 }
 
 // changes returns the rows that the last save added, changed and deleted.
-func (t *typedInlineSet[T]) changes() (added []any, changed []changedRow, deleted []any) {
-	for _, o := range t.fs.NewObjects() {
-		added = append(added, o)
-	}
+func (t *modelInlineSet) changes() (added []any, changed []changedRow, deleted []any) {
+	added = append(added, t.fs.NewObjects()...)
 	for _, c := range t.fs.ChangedObjects() {
 		changed = append(changed, changedRow{obj: c.Object, fields: c.Fields})
 	}
-	for _, o := range t.fs.DeletedObjects() {
-		deleted = append(deleted, o)
-	}
+	deleted = append(deleted, t.fs.DeletedObjects()...)
 	return added, changed, deleted
 }
 

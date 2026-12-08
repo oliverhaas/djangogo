@@ -37,9 +37,15 @@ var (
 // once. Every object needs a primary key; a relation field to an unsaved
 // object is an error. IgnoreConflicts and UpdateConflicts are errors.
 func (qs *QuerySet[T]) BulkUpdate(ctx context.Context, objs []*T, fields []string, opts ...BulkOption) (int64, error) {
-	qs = qs.forWrite()
-	if qs.q.err != nil {
-		return 0, qs.q.err
+	return qs.q.bulkUpdate(ctx, sliceValue(objs), fields, opts)
+}
+
+// bulkUpdate is BulkUpdate of objs, a slice of pointers to instances of the
+// model of q.
+func (q *query) bulkUpdate(ctx context.Context, objs reflect.Value, fields []string, opts []BulkOption) (int64, error) {
+	q = q.forWrite()
+	if q.err != nil {
+		return 0, q.err
 	}
 	cfg := &bulkConfig{}
 	for _, opt := range opts {
@@ -53,17 +59,18 @@ func (qs *QuerySet[T]) BulkUpdate(ctx context.Context, objs []*T, fields []strin
 	case len(fields) == 0:
 		return 0, errBulkUpdateNoFields
 	}
-	db, m := qs.q.db, qs.q.model
+	db, m := q.db, q.model
 	pk := m.PrimaryKey()
 	if pk == nil {
 		return 0, fmt.Errorf("orm: model %s has no primary key", m.Name())
 	}
-	values := make([]reflect.Value, len(objs))
-	for i, obj := range objs {
-		if obj == nil {
+	values := make([]reflect.Value, objs.Len())
+	for i := range values {
+		obj := objs.Index(i)
+		if obj.IsNil() {
 			return 0, fmt.Errorf("orm: bulk update %s: object %d is nil", m.Name(), i)
 		}
-		values[i] = reflect.ValueOf(obj).Elem()
+		values[i] = obj.Elem()
 		if pkFieldIsZero(pk, values[i].FieldByIndex(pk.Index)) && !rawPKAlwaysSet(pk) {
 			return 0, errBulkUpdateUnsaved
 		}
@@ -76,7 +83,7 @@ func (qs *QuerySet[T]) BulkUpdate(ctx context.Context, objs []*T, fields []strin
 	if err != nil {
 		return 0, err
 	}
-	if len(objs) == 0 {
+	if len(values) == 0 {
 		return 0, nil
 	}
 	only := func(f *Field) bool { return slices.Contains(targets, f) }
@@ -127,7 +134,7 @@ func (qs *QuerySet[T]) BulkUpdate(ctx context.Context, objs []*T, fields []strin
 	var total int64
 	run := func(ctx context.Context) error {
 		for _, b := range batches {
-			n, err := qs.Filter("pk__in", b.keys).q.update(ctx, b.pairs)
+			n, err := q.filter([]any{"pk__in", b.keys}, false).update(ctx, b.pairs)
 			if err != nil {
 				return err
 			}
@@ -152,12 +159,12 @@ func (qs *QuerySet[T]) BulkUpdate(ctx context.Context, objs []*T, fields []strin
 
 // bulkUpdateAssigned returns the expressions of AssignTo for the objects of
 // BulkUpdate, by index and field. Each one must name one of targets.
-func bulkUpdateAssigned[T any](m *Model, cfg *bulkConfig, objs []*T, targets []*Field) ([]map[*Field]Expr, error) {
+func bulkUpdateAssigned(m *Model, cfg *bulkConfig, objs reflect.Value, targets []*Field) ([]map[*Field]Expr, error) {
 	byObj, err := assignedTo(cfg, objs)
 	if err != nil || byObj == nil {
-		return make([]map[*Field]Expr, len(objs)), err
+		return make([]map[*Field]Expr, objs.Len()), err
 	}
-	out := make([]map[*Field]Expr, len(objs))
+	out := make([]map[*Field]Expr, objs.Len())
 	for i, as := range byObj {
 		for _, a := range as {
 			f, ok := lookupField(m, a.key)

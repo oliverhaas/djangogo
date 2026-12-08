@@ -84,6 +84,8 @@ func (vl *ValuesListQuerySet) Extra(e Extra) *ValuesListQuerySet {
 }
 
 // withExtra returns a clone with the SQL of e added, Django's add_extra.
+//
+//go:noinline
 func (q *query) withExtra(e Extra) *query {
 	cp := q.clone()
 	if err := q.combinedErr("extra"); err != nil {

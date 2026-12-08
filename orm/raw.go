@@ -105,6 +105,12 @@ func skipQuoted(s string, start int) int {
 // RawQuerySet maps the rows of a hand-written SELECT to model T, the
 // counterpart of Django's Manager.raw(). Build one with Raw or QuerySet.Raw.
 type RawQuerySet[T any] struct {
+	r *rawQuery
+}
+
+// rawQuery is the state of a RawQuerySet, apart from its row type, so that
+// its methods are compiled once for every model.
+type rawQuery struct {
 	db              *DB
 	model           *Model
 	query           string
@@ -121,21 +127,29 @@ func (*RawQuerySet[T]) isRawQuerySet() {}
 // executing the raw SQL query. Calling PrefetchRelated() with no arguments or
 // PrefetchRelated(nil) clears previously configured prefetches.
 func (r *RawQuerySet[T]) PrefetchRelated(lookups ...any) *RawQuerySet[T] {
-	out := *r
+	return &RawQuerySet[T]{r: r.r.withPrefetch(lookups)}
+}
+
+// withPrefetch returns a copy of r with the lookups of PrefetchRelated.
+//
+//go:noinline
+func (r *rawQuery) withPrefetch(lookups []any) *rawQuery {
+	out := new(rawQuery)
+	*out = *r
 	out.prefetchRelated = append([]Prefetch(nil), r.prefetchRelated...)
 	specs, reset, err := parsePrefetchLookups(lookups)
 	if err != nil {
 		if out.err == nil {
 			out.err = err
 		}
-		return &out
+		return out
 	}
 	if reset {
 		out.prefetchRelated = nil
-		return &out
+		return out
 	}
 	out.prefetchRelated = append(out.prefetchRelated, specs...)
-	return &out
+	return out
 }
 
 // Raw prepares a hand-written SELECT whose rows are mapped to model T by
@@ -155,16 +169,19 @@ func (r *RawQuerySet[T]) PrefetchRelated(lookups ...any) *RawQuerySet[T] {
 // the query hooks. On a handle made by Routing it runs on the database that
 // the routers choose for a read of T.
 func Raw[T any](db *DB, query string, args ...any) *RawQuerySet[T] {
-	var zero T
-	r := &RawQuerySet[T]{db: db, query: query, args: args}
-	m, ok := db.Registry().ModelOf(zero)
+	return &RawQuerySet[T]{r: newRawQuery(db, reflect.TypeFor[T](), query, args)}
+}
+
+// newRawQuery returns the raw query of Raw for the model of the Go type t.
+func newRawQuery(db *DB, t reflect.Type, query string, args []any) *rawQuery {
+	r := &rawQuery{db: db, query: query, args: args}
+	m, ok := db.Registry().modelOfType(t)
 	if !ok {
-		r.err = fmt.Errorf("orm: no model registered for %T", zero)
+		r.err = fmt.Errorf("orm: no model registered for %v", t)
+		return r
 	}
 	r.model = m
-	if ok {
-		r.db, r.err = db.route(m, false, nil)
-	}
+	r.db, r.err = db.route(m, false, nil)
 	return r
 }
 
@@ -176,13 +193,20 @@ func Raw[T any](db *DB, query string, args ...any) *RawQuerySet[T] {
 //
 // The filters, the ordering and the other settings of qs do not apply.
 func (qs *QuerySet[T]) Raw(query string, args ...any) *RawQuerySet[T] {
-	return &RawQuerySet[T]{
-		db:              qs.q.db,
-		model:           qs.q.model,
+	return &RawQuerySet[T]{r: qs.q.raw(query, args)}
+}
+
+// raw returns the raw query of QuerySet.Raw.
+//
+//go:noinline
+func (q *query) raw(query string, args []any) *rawQuery {
+	return &rawQuery{
+		db:              q.db,
+		model:           q.model,
 		query:           query,
 		args:            args,
-		prefetchRelated: append([]Prefetch(nil), qs.q.prefetchRelated...),
-		err:             qs.q.err,
+		prefetchRelated: append([]Prefetch(nil), q.prefetchRelated...),
+		err:             q.err,
 	}
 }
 
@@ -192,7 +216,16 @@ func (qs *QuerySet[T]) Raw(query string, args ...any) *RawQuerySet[T] {
 // lookups or relation hops. A translation of a column the result does not
 // have is ignored.
 func (r *RawQuerySet[T]) Translations(columns map[string]string) *RawQuerySet[T] {
-	out := *r
+	return &RawQuerySet[T]{r: r.r.withTranslations(columns)}
+}
+
+// withTranslations returns a copy of r with the translations of
+// Translations.
+//
+//go:noinline
+func (r *rawQuery) withTranslations(columns map[string]string) *rawQuery {
+	out := new(rawQuery)
+	*out = *r
 	out.translations = make(map[string]string, len(r.translations)+len(columns))
 	for k, v := range r.translations {
 		out.translations[k] = v
@@ -200,7 +233,7 @@ func (r *RawQuerySet[T]) Translations(columns map[string]string) *RawQuerySet[T]
 	for k, v := range columns {
 		out.translations[k] = v
 	}
-	return &out
+	return out
 }
 
 // String returns the query with its parameters filled in, for logs and
@@ -209,7 +242,10 @@ func (r *RawQuerySet[T]) Translations(columns map[string]string) *RawQuerySet[T]
 //	<RawQuerySet: SELECT * FROM author WHERE last_name = foo>
 //
 // The text is not quoted SQL and must never be executed.
-func (r *RawQuerySet[T]) String() string {
+func (r *RawQuerySet[T]) String() string { return r.r.String() }
+
+// String is RawQuerySet.String.
+func (r *rawQuery) String() string {
 	filled := replaceParams(r.query, func(n int) string {
 		if n > len(r.args) {
 			return "?"
@@ -226,20 +262,8 @@ var errRawPrimaryKey = errors.New("orm: raw query must include the primary key")
 // All runs the query and returns one T per row.
 func (r *RawQuerySet[T]) All(ctx context.Context) ([]T, error) {
 	var out []T
-	err := r.fetch(ctx, func(row reflect.Value, _ map[string]any) {
-		out = append(out, row.Interface().(T))
-	})
-	if err != nil {
+	if err := r.r.rows(ctx, elemOf(&out), false); err != nil {
 		return nil, err
-	}
-	if len(out) > 0 && len(r.prefetchRelated) > 0 {
-		elems := make([]reflect.Value, len(out))
-		for i := range out {
-			elems[i] = reflect.ValueOf(&out[i]).Elem()
-		}
-		if err := prefetchRelatedObjects(ctx, r.db, r.model, elems, r.prefetchRelated); err != nil {
-			return nil, err
-		}
 	}
 	return out, nil
 }
@@ -249,26 +273,24 @@ func (r *RawQuerySet[T]) All(ctx context.Context) ([]T, error) {
 // attributes. Such a value is what the driver returned, with text as a string.
 func (r *RawQuerySet[T]) AllAnnotated(ctx context.Context) ([]Annotated[T], error) {
 	var out []Annotated[T]
-	err := r.fetch(ctx, func(row reflect.Value, extra map[string]any) {
-		out = append(out, Annotated[T]{Object: row.Interface().(T), Annotations: extra})
-	})
-	if err != nil {
+	if err := r.r.rows(ctx, elemOf(&out), true); err != nil {
 		return nil, err
-	}
-	if len(out) > 0 && len(r.prefetchRelated) > 0 {
-		elems := make([]reflect.Value, len(out))
-		for i := range out {
-			elems[i] = reflect.ValueOf(&out[i].Object).Elem()
-		}
-		if err := prefetchRelatedObjects(ctx, r.db, r.model, elems, r.prefetchRelated); err != nil {
-			return nil, err
-		}
 	}
 	return out, nil
 }
 
+// rows sets dst, a slice of the Go type of the model, or with annotated a
+// slice of Annotated of it, to the rows of r, with their prefetched
+// relations loaded.
+func (r *rawQuery) rows(ctx context.Context, dst reflect.Value, annotated bool) error {
+	return collectRows(ctx, r.db, r.model, r.prefetchRelated, dst, annotated,
+		func(each func(row reflect.Value, extra map[string]any)) error {
+			return r.fetch(ctx, each)
+		})
+}
+
 // fetch runs the query and calls each with every row and its extra columns.
-func (r *RawQuerySet[T]) fetch(ctx context.Context, each func(row reflect.Value, extra map[string]any)) error {
+func (r *rawQuery) fetch(ctx context.Context, each func(row reflect.Value, extra map[string]any)) error {
 	if r.err != nil {
 		return r.err
 	}

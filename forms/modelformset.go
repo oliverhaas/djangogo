@@ -2,6 +2,7 @@ package forms
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"net/url"
@@ -15,10 +16,12 @@ import (
 )
 
 // ChangedObject is a row that ModelFormSet.Save changed, with the names of the
-// fields that changed, an entry of Django's changed_objects.
-type ChangedObject[T any] struct {
+// fields that changed, an entry of Django's changed_objects. P is the type of
+// a pointer to the row: *T of a ModelFormSet of T, any of a
+// DynamicModelFormSet.
+type ChangedObject[P any] struct {
 	// Object is the saved row.
-	Object *T
+	Object P
 	// Fields are the names of the changed fields, Django's form.changed_data.
 	Fields []string
 }
@@ -42,8 +45,12 @@ type ChangedObject[T any] struct {
 // fail with Django's "Please correct the duplicate values below." Initial
 // holds the initial data of the extra forms, Django's initial argument of a
 // model formset.
+//
+// The formset does its work in the embedded DynamicModelFormSet. The fields
+// of ModelFormSet take the place of the fields of the same names of the
+// DynamicModelFormSet, which it does not use.
 type ModelFormSet[T any] struct {
-	*FormSet
+	*DynamicModelFormSet
 	// QuerySet selects the rows of the initial forms; nil selects the rows of
 	// the default manager.
 	// Rows that the queryset does not order completely are also ordered by
@@ -53,9 +60,6 @@ type ModelFormSet[T any] struct {
 	// them already. It takes the place of QuerySet, as Django's queryset
 	// argument takes an evaluated queryset; the formset keeps their order.
 	Objects []*T
-	// EditOnly makes Save change and delete the existing rows only and never
-	// add one, Django's edit_only.
-	EditOnly bool
 	// NewForm returns a new form for one row, Django's form argument. It
 	// defaults to NewModelForm with the options of NewModelFormSet.
 	NewForm func() *ModelForm[T]
@@ -69,52 +73,210 @@ type ModelFormSet[T any] struct {
 	// DeleteExisting deletes a row whose form is marked for deletion,
 	// Django's delete_existing. Nil deletes the row when commit is true.
 	DeleteExisting func(ctx context.Context, obj *T, commit bool) error
+}
 
-	db     *orm.DB
-	model  *orm.Model
-	inline *inlineSpec
-	st     *modelFormSetState[T]
+// DynamicModelFormSet is a model formset for a model known only at run time,
+// such as the model of an admin, ModelFormSet for code without the Go type of
+// the model. A row is a pointer to an instance of the model, held as any.
+type DynamicModelFormSet struct {
+	*FormSet
+	// QuerySet selects the rows of the initial forms, a *orm.QuerySet or an
+	// *orm.ModelQuerySet of the model; nil selects the rows of the default
+	// manager. See ModelFormSet.QuerySet.
+	QuerySet orm.AnyQuerySet
+	// Objects holds the rows of the initial forms when the caller has loaded
+	// them already; see ModelFormSet.Objects.
+	Objects []any
+	// EditOnly makes Save change and delete the existing rows only and never
+	// add one, Django's edit_only.
+	EditOnly bool
+	// NewForm returns a new form for one row, Django's form argument. Nil
+	// makes NewDynamicModelForm with the options of NewDynamicModelFormSet.
+	NewForm func() *DynamicModelForm
+	// SaveNew saves the instance of an extra form; see ModelFormSet.SaveNew.
+	SaveNew func(ctx context.Context, form *DynamicModelForm, commit bool) (any, error)
+	// SaveExisting saves the changed row of an initial form; see
+	// ModelFormSet.SaveExisting.
+	SaveExisting func(ctx context.Context, form *DynamicModelForm, obj any, commit bool) (any, error)
+	// DeleteExisting deletes a row whose form is marked for deletion; see
+	// ModelFormSet.DeleteExisting.
+	DeleteExisting func(ctx context.Context, obj any, commit bool) error
+
+	db       *orm.DB
+	model    *orm.Model
+	formOpts []ModelFormOption
+	inline   *inlineSpec
+	st       *modelFormSetState
+	// cfg holds the settings that apply: those of the ModelFormSet that
+	// embeds the formset, nil for its own.
+	cfg formSetConfig
+}
+
+// formSetConfig gives a DynamicModelFormSet the settings that the caller set
+// on it or on the ModelFormSet that embeds it.
+type formSetConfig interface {
+	configQuerySet() orm.AnyQuerySet
+	configObjects() ([]any, bool)
+	newModelForm() *DynamicModelForm
+	saveNewHook() func(ctx context.Context, form *DynamicModelForm, commit bool) (any, error)
+	saveExistingHook() func(ctx context.Context, form *DynamicModelForm, obj any, commit bool) (any, error)
+	deleteExistingHook() func(ctx context.Context, obj any, commit bool) error
 }
 
 // modelFormSetState is what a model formset learns while it builds,
 // validates and saves its forms.
-type modelFormSetState[T any] struct {
-	objects      []*T
+type modelFormSetState struct {
+	objects      []any
 	loaded       bool
-	byPK         map[string]*T
+	byPK         map[string]any
 	pkRows       []modelRow
 	pkRowsLoaded bool
 	data         url.Values // the data of the forms when it differs from the formset's
-	forms        map[*Form]*ModelForm[T]
+	forms        map[*Form]*DynamicModelForm
 	// addPrefix is the Form.AddPrefixFunc of the forms, nil until the first
 	// form is made.
 	addPrefix func(prefix, name string) string
 
-	newObjects     []*T
-	changedObjects []ChangedObject[T]
-	deletedObjects []*T
-	savedForms     []*ModelForm[T]
+	newObjects     []any
+	changedObjects []ChangedObject[any]
+	deletedObjects []any
+	savedForms     []*DynamicModelForm
 }
 
 // NewModelFormSet returns an unbound formset of model forms for T, built
 // with opts as NewModelForm builds one form. T must be registered with the
 // database's registry; otherwise Err reports the mistake.
 func NewModelFormSet[T any](db *orm.DB, opts ...ModelFormOption) *ModelFormSet[T] {
-	s := &ModelFormSet[T]{FormSet: NewFormSet(nil), db: db}
-	s.NewForm = func() *ModelForm[T] { return NewModelForm[T](db, opts...) }
-	if model, ok := db.Registry().ModelOf(new(T)); ok {
-		s.model = model
-	} else {
-		s.fail(fmt.Errorf("forms: %T is not a registered model", *new(T)))
+	m, ok := db.Registry().ModelOf(new(T))
+	core := newModelFormSet(db, m, opts)
+	if !ok {
+		core.fail(fmt.Errorf("forms: %T is not a registered model", *new(T)))
 	}
+	s := &ModelFormSet[T]{DynamicModelFormSet: core}
+	s.NewForm = func() *ModelForm[T] { return NewModelForm[T](db, opts...) }
+	core.cfg = s
+	return s
+}
+
+// NewDynamicModelFormSet returns an unbound formset of model forms for the
+// model m, NewModelFormSet for a model known only at run time.
+func NewDynamicModelFormSet(db *orm.DB, m *orm.Model, opts ...ModelFormOption) *DynamicModelFormSet {
+	s := newModelFormSet(db, m, opts)
+	if m == nil {
+		s.fail(errors.New("forms: NewDynamicModelFormSet needs a model"))
+	}
+	return s
+}
+
+// newModelFormSet returns an unbound formset of the model m, nil for a model
+// that is not registered.
+func newModelFormSet(db *orm.DB, m *orm.Model, opts []ModelFormOption) *DynamicModelFormSet {
+	s := &DynamicModelFormSet{FormSet: NewFormSet(nil), db: db, model: m, formOpts: opts}
 	s.install()
 	return s
 }
 
+// config returns the settings that apply to the formset.
+func (s *DynamicModelFormSet) config() formSetConfig {
+	if s.cfg == nil {
+		return s
+	}
+	return s.cfg
+}
+
+// configQuerySet returns QuerySet.
+func (s *DynamicModelFormSet) configQuerySet() orm.AnyQuerySet { return s.QuerySet }
+
+// configObjects returns Objects, and whether they are set.
+func (s *DynamicModelFormSet) configObjects() ([]any, bool) { return s.Objects, s.Objects != nil }
+
+// newModelForm returns a new form of NewForm.
+func (s *DynamicModelFormSet) newModelForm() *DynamicModelForm {
+	if s.NewForm == nil {
+		return NewDynamicModelForm(s.db, s.model, s.formOpts...)
+	}
+	return s.NewForm()
+}
+
+// saveNewHook returns SaveNew.
+func (s *DynamicModelFormSet) saveNewHook() func(context.Context, *DynamicModelForm, bool) (any, error) {
+	return s.SaveNew
+}
+
+// saveExistingHook returns SaveExisting.
+func (s *DynamicModelFormSet) saveExistingHook() func(context.Context, *DynamicModelForm, any, bool) (any, error) {
+	return s.SaveExisting
+}
+
+// deleteExistingHook returns DeleteExisting.
+func (s *DynamicModelFormSet) deleteExistingHook() func(context.Context, any, bool) error {
+	return s.DeleteExisting
+}
+
+// configQuerySet returns QuerySet.
+func (s *ModelFormSet[T]) configQuerySet() orm.AnyQuerySet {
+	if s.QuerySet == nil {
+		return nil
+	}
+	return s.QuerySet
+}
+
+// configObjects returns Objects, and whether they are set.
+func (s *ModelFormSet[T]) configObjects() ([]any, bool) {
+	if s.Objects == nil {
+		return nil, false
+	}
+	out := make([]any, len(s.Objects))
+	for i, obj := range s.Objects {
+		out[i] = obj
+	}
+	return out, true
+}
+
+// newModelForm returns a new form of NewForm.
+func (s *ModelFormSet[T]) newModelForm() *DynamicModelForm {
+	if s.NewForm == nil {
+		return s.DynamicModelFormSet.newModelForm()
+	}
+	return s.NewForm().DynamicModelForm
+}
+
+// saveNewHook returns SaveNew.
+func (s *ModelFormSet[T]) saveNewHook() func(context.Context, *DynamicModelForm, bool) (any, error) {
+	if s.SaveNew == nil {
+		return nil
+	}
+	return func(ctx context.Context, form *DynamicModelForm, commit bool) (any, error) {
+		return s.SaveNew(ctx, &ModelForm[T]{form}, commit)
+	}
+}
+
+// saveExistingHook returns SaveExisting.
+func (s *ModelFormSet[T]) saveExistingHook() func(context.Context, *DynamicModelForm, any, bool) (any, error) {
+	if s.SaveExisting == nil {
+		return nil
+	}
+	return func(ctx context.Context, form *DynamicModelForm, obj any, commit bool) (any, error) {
+		t, _ := obj.(*T)
+		return s.SaveExisting(ctx, &ModelForm[T]{form}, t, commit)
+	}
+}
+
+// deleteExistingHook returns DeleteExisting.
+func (s *ModelFormSet[T]) deleteExistingHook() func(context.Context, any, bool) error {
+	if s.DeleteExisting == nil {
+		return nil
+	}
+	return func(ctx context.Context, obj any, commit bool) error {
+		t, _ := obj.(*T)
+		return s.DeleteExisting(ctx, t, commit)
+	}
+}
+
 // install gives the formset fresh state and the hooks that build its forms
 // from rows.
-func (s *ModelFormSet[T]) install() {
-	s.st = &modelFormSetState[T]{forms: map[*Form]*ModelForm[T]{}}
+func (s *DynamicModelFormSet) install() {
+	s.st = &modelFormSetState{forms: map[*Form]*DynamicModelForm{}}
 	s.hooks = &formSetHooks{
 		form:         func(_ *FormSet, i int) *Form { return s.makeForm(i) },
 		bind:         func(_ *FormSet, i int, f *Form) *Form { return s.bindForm(i, f) },
@@ -125,15 +287,26 @@ func (s *ModelFormSet[T]) install() {
 	}
 }
 
-// derive returns a copy of the formset around fs with fresh state.
-func (s *ModelFormSet[T]) derive(fs *FormSet) *ModelFormSet[T] {
+// derive returns a copy of the formset around fs with fresh state. The copy
+// uses its own settings; a ModelFormSet that embeds it points it at its
+// own.
+func (s *DynamicModelFormSet) derive(fs *FormSet) *DynamicModelFormSet {
 	c := *s
 	c.FormSet = fs
+	c.cfg = nil
 	if s.inline != nil {
 		in := *s.inline
 		c.inline = &in
 	}
 	c.install()
+	return &c
+}
+
+// wrap returns a copy of s around core, which uses the settings of the copy.
+func (s *ModelFormSet[T]) wrap(core *DynamicModelFormSet) *ModelFormSet[T] {
+	c := *s
+	c.DynamicModelFormSet = core
+	core.cfg = &c
 	return &c
 }
 
@@ -146,19 +319,57 @@ func (s *ModelFormSet[T]) Bind(data url.Values) *ModelFormSet[T] {
 // BindFiles returns a copy of the formset bound to data and to the uploaded
 // files. The receiver stays unbound.
 func (s *ModelFormSet[T]) BindFiles(data url.Values, uploaded files.UploadedFiles) *ModelFormSet[T] {
+	return s.wrap(s.bindFiles(data, uploaded))
+}
+
+// Bind returns a copy of the formset bound to data. The receiver stays
+// unbound.
+func (s *DynamicModelFormSet) Bind(data url.Values) *DynamicModelFormSet {
+	return s.BindFiles(data, nil)
+}
+
+// BindFiles returns a copy of the formset bound to data and to the uploaded
+// files. The receiver stays unbound.
+func (s *DynamicModelFormSet) BindFiles(data url.Values, uploaded files.UploadedFiles) *DynamicModelFormSet {
+	return s.bindFiles(data, uploaded)
+}
+
+// bindFiles returns a copy of the formset bound to data and to the uploaded
+// files.
+func (s *DynamicModelFormSet) bindFiles(data url.Values, uploaded files.UploadedFiles) *DynamicModelFormSet {
 	return s.derive(s.FormSet.BindFiles(data, uploaded))
 }
 
 // Model returns the model of the formset.
-func (s *ModelFormSet[T]) Model() *orm.Model { return s.model }
+func (s *DynamicModelFormSet) Model() *orm.Model { return s.model }
 
 // GetQuerySet returns the rows of the initial forms as a queryset, Django's
-// get_queryset: QuerySet or the rows of the default manager, ordered by primary key after its own
-// ordering unless that ordering is total.
+// get_queryset: QuerySet or the rows of the default manager, ordered by
+// primary key after its own ordering unless that ordering is total.
 func (s *ModelFormSet[T]) GetQuerySet() *orm.QuerySet[T] {
-	qs := s.QuerySet
-	if qs == nil {
-		qs = orm.DefaultQuery[T](s.db)
+	if s.model == nil {
+		return orm.DefaultQuery[T](s.db)
+	}
+	qs, _ := orm.AsQuerySet[T](s.DynamicModelFormSet.GetQuerySet())
+	return qs
+}
+
+// GetQuerySet returns the rows of the initial forms as a queryset; see
+// ModelFormSet.GetQuerySet. QuerySet of another model, or of other rows,
+// makes the formset fail (Err) and selects no row.
+func (s *DynamicModelFormSet) GetQuerySet() *orm.ModelQuerySet {
+	qs := orm.DefaultQueryModel(s.db, s.model)
+	if s.model == nil {
+		return qs // fails with the error of a missing model
+	}
+	if base := s.config().configQuerySet(); base != nil {
+		rows, ok := orm.AsModelQuerySet(base)
+		if !ok || rows.Model() != s.model {
+			s.fail(fmt.Errorf("forms: the queryset of a %s formset is a %T, not one of %s rows",
+				s.model.Name(), base, s.model.Name()))
+			return qs.None()
+		}
+		qs = rows
 	}
 	if in := s.inline; in != nil {
 		switch {
@@ -185,29 +396,26 @@ func (s *ModelFormSet[T]) GetQuerySet() *orm.QuerySet[T] {
 }
 
 // objects returns the rows of the initial forms, loaded on the first call.
-func (s *ModelFormSet[T]) objects() []*T {
+func (s *DynamicModelFormSet) objects() []any {
 	if s.st.loaded {
 		return s.st.objects
 	}
 	s.st.loaded = true
-	s.st.byPK = map[string]*T{}
+	s.st.byPK = map[string]any{}
 	// An inline formset of a parent without a primary key has no rows,
 	// Django's queryset.none().
 	if s.model == nil || (s.inline != nil && !s.inline.parentHasPK()) {
 		return nil
 	}
-	if s.Objects != nil {
-		s.st.objects = s.Objects
+	if objs, ok := s.config().configObjects(); ok {
+		s.st.objects = objs
 	} else {
 		rows, err := s.GetQuerySet().All(s.context())
 		if err != nil {
 			s.fail(fmt.Errorf("forms: loading the rows of the formset: %w", err))
 			return nil
 		}
-		s.st.objects = make([]*T, len(rows))
-		for i := range rows {
-			s.st.objects[i] = &rows[i]
-		}
+		s.st.objects = rows
 	}
 	for _, obj := range s.st.objects {
 		if key, ok := instancePK(s.model, obj); ok {
@@ -220,7 +428,7 @@ func (s *ModelFormSet[T]) objects() []*T {
 // initialCount returns the number of initial forms: none for an inline
 // formset that saves as new, the submitted count for a bound formset, and
 // one per row otherwise.
-func (s *ModelFormSet[T]) initialCount() int {
+func (s *DynamicModelFormSet) initialCount() int {
 	if s.inline != nil && *s.inline.saveAsNew {
 		return 0
 	}
@@ -231,7 +439,7 @@ func (s *ModelFormSet[T]) initialCount() int {
 }
 
 // extraInitial returns the entry of Initial for extra form i.
-func (s *ModelFormSet[T]) extraInitial(i int) map[string]any {
+func (s *DynamicModelFormSet) extraInitial(i int) map[string]any {
 	n := s.InitialFormCount()
 	if i >= n && i-n < len(s.Initial) {
 		return s.Initial[i-n]
@@ -242,7 +450,7 @@ func (s *ModelFormSet[T]) extraInitial(i int) map[string]any {
 // pkKey converts a submitted primary key to the key of its row, as the
 // to_python of the primary key field does. The second result is false for a
 // value that is not a primary key.
-func (s *ModelFormSet[T]) pkKey(raw string) (string, any, bool) {
+func (s *DynamicModelFormSet) pkKey(raw string) (string, any, bool) {
 	pk := s.model.PrimaryKey()
 	kind := pk.Kind
 	if pk.Rel != nil {
@@ -271,7 +479,7 @@ func (s *ModelFormSet[T]) pkKey(raw string) (string, any, bool) {
 // submittedPK returns the primary key submitted for form i. The forms name
 // it with their AddPrefixFunc, as Django builds a form to call its
 // overridden add_prefix.
-func (s *ModelFormSet[T]) submittedPK(i int) (string, bool) {
+func (s *DynamicModelFormSet) submittedPK(i int) (string, bool) {
 	name := s.model.PrimaryKey().Attr
 	key := s.AddPrefix(i) + "-" + name
 	if s.st.addPrefix != nil {
@@ -287,7 +495,7 @@ func (s *ModelFormSet[T]) submittedPK(i int) (string, bool) {
 // formObject returns the row that initial form i edits: the row of the
 // submitted primary key for a bound formset, row i otherwise. It is nil
 // when the submitted key selects no row of the queryset.
-func (s *ModelFormSet[T]) formObject(i int) *T {
+func (s *DynamicModelFormSet) formObject(i int) any {
 	if !s.bound {
 		if objs := s.objects(); i < len(objs) {
 			return objs[i]
@@ -308,8 +516,8 @@ func (s *ModelFormSet[T]) formObject(i int) *T {
 
 // makeForm returns a new form i, -1 for the empty form, Django's
 // _construct_form up to the formset settings.
-func (s *ModelFormSet[T]) makeForm(i int) *Form {
-	mf := s.NewForm()
+func (s *DynamicModelFormSet) makeForm(i int) *Form {
+	mf := s.config().newModelForm()
 	// The forms of a formset are alike, so the hook of this one names the
 	// primary key of every form.
 	s.st.addPrefix = mf.AddPrefixFunc
@@ -330,7 +538,7 @@ func (s *ModelFormSet[T]) makeForm(i int) *Form {
 }
 
 // bindForm binds form i to the data of the formset.
-func (s *ModelFormSet[T]) bindForm(_ int, f *Form) *Form {
+func (s *DynamicModelFormSet) bindForm(_ int, f *Form) *Form {
 	mf := s.st.forms[f]
 	data := s.data
 	if s.inline.fkAttr() != "" && *s.inline.saveAsNew {
@@ -355,7 +563,7 @@ func (s *ModelFormSet[T]) bindForm(_ int, f *Form) *Form {
 // foreign key of an inline formset to form i, Django's add_fields of
 // BaseModelFormSet and BaseInlineFormSet. The primary key is required on
 // the initial forms.
-func (s *ModelFormSet[T]) addFields(f *Form, i int) {
+func (s *DynamicModelFormSet) addFields(f *Form, i int) {
 	mf := s.st.forms[f]
 	if s.model == nil || mf == nil {
 		s.baseAddFields(f, i)
@@ -381,7 +589,7 @@ func (s *ModelFormSet[T]) addFields(f *Form, i int) {
 
 // pkField returns the hidden primary key field of a form. It shows the key
 // of the row the form edits and cleans to that row.
-func (s *ModelFormSet[T]) pkField(mf *ModelForm[T], required bool) Field {
+func (s *DynamicModelFormSet) pkField(mf *DynamicModelForm, required bool) Field {
 	widget := mf.pkWidget
 	if widget == nil {
 		widget = HiddenInput{}
@@ -402,7 +610,7 @@ func (s *ModelFormSet[T]) pkField(mf *ModelForm[T], required bool) Field {
 
 // findPKRows returns the rows of loadPKRows whose primary keys are pks, the
 // find function of the hidden primary key fields.
-func (s *ModelFormSet[T]) findPKRows(ctx context.Context, _ string, pks []any) ([]modelRow, error) {
+func (s *DynamicModelFormSet) findPKRows(ctx context.Context, _ string, pks []any) ([]modelRow, error) {
 	rows, err := s.loadPKRows(ctx)
 	if err != nil {
 		return nil, err
@@ -423,11 +631,11 @@ func (s *ModelFormSet[T]) findPKRows(ctx context.Context, _ string, pks []any) (
 // once for all forms: the rows of the submitted keys for a bound formset, as
 // Django's field accepts any row of the default manager of the model, and
 // the rows of the queryset for an unbound one.
-func (s *ModelFormSet[T]) loadPKRows(ctx context.Context) ([]modelRow, error) {
+func (s *DynamicModelFormSet) loadPKRows(ctx context.Context) ([]modelRow, error) {
 	if s.st.pkRowsLoaded {
 		return s.st.pkRows, nil
 	}
-	var objs []*T
+	var objs []any
 	if s.bound {
 		var keys []any
 		for i := range s.TotalFormCount() {
@@ -438,13 +646,11 @@ func (s *ModelFormSet[T]) loadPKRows(ctx context.Context) ([]modelRow, error) {
 			}
 		}
 		if len(keys) > 0 {
-			rows, err := orm.DefaultQuery[T](s.db).Filter("pk__in", keys).All(ctx)
+			rows, err := orm.DefaultQueryModel(s.db, s.model).Filter("pk__in", keys).All(ctx)
 			if err != nil {
 				return nil, err
 			}
-			for i := range rows {
-				objs = append(objs, &rows[i])
-			}
+			objs = rows
 		}
 	} else {
 		objs = s.objects()
@@ -482,6 +688,16 @@ func (s *ModelFormSet[T]) ModelForms() []*ModelForm[T] {
 	forms := s.Forms()
 	out := make([]*ModelForm[T], len(forms))
 	for i, f := range forms {
+		out[i] = &ModelForm[T]{s.st.forms[f]}
+	}
+	return out
+}
+
+// ModelForms returns the forms of the formset as model forms, in order.
+func (s *DynamicModelFormSet) ModelForms() []*DynamicModelForm {
+	forms := s.Forms()
+	out := make([]*DynamicModelForm, len(forms))
+	for i, f := range forms {
 		out[i] = s.st.forms[f]
 	}
 	return out
@@ -493,7 +709,7 @@ func (s *ModelFormSet[T]) ModelForms() []*ModelForm[T] {
 // form that repeats the values of an earlier one gets the non-field error
 // "Please correct the duplicate values below." and loses those values from
 // its cleaned data; the formset gets one error per repetition.
-func (s *ModelFormSet[T]) validateUnique() error {
+func (s *DynamicModelFormSet) validateUnique() error {
 	if s.model == nil {
 		return nil
 	}
@@ -577,7 +793,7 @@ func (s *ModelFormSet[T]) validateUnique() error {
 // one comparable key. The second result is false when f has none of the
 // values or one of them is empty. Rows are compared by primary key, and the
 // foreign key of an inline formset is the same in every form.
-func (s *ModelFormSet[T]) uniqueKey(f *Form, check []string) (string, bool) {
+func (s *DynamicModelFormSet) uniqueKey(f *Form, check []string) (string, bool) {
 	var parts []string
 	for _, name := range check {
 		value, ok := f.cleaned[name]
@@ -604,7 +820,7 @@ func (s *ModelFormSet[T]) uniqueKey(f *Form, check []string) (string, bool) {
 // uniqueErrorMessage returns the error of the formset for a repeated unique
 // check, Django's get_unique_error_message. The foreign key of an inline
 // formset is left out.
-func (s *ModelFormSet[T]) uniqueErrorMessage(check []string) string {
+func (s *DynamicModelFormSet) uniqueErrorMessage(check []string) string {
 	var names []string
 	for _, name := range check {
 		if name != s.inline.fkAttr() {
@@ -642,6 +858,32 @@ func (s *ModelFormSet[T]) Save(ctx context.Context) ([]*T, error) {
 // rows, which the caller saves before calling SaveM2M, and leaves the rows
 // of the deleted forms in DeletedObjects for the caller to delete.
 func (s *ModelFormSet[T]) SaveCommit(ctx context.Context, commit bool) ([]*T, error) {
+	saved, err := s.DynamicModelFormSet.SaveCommit(ctx, commit)
+	return typedRows[T](saved), err
+}
+
+// typedRows returns rows, pointers to instances of T, as a []*T, nil for
+// nil.
+func typedRows[T any](rows []any) []*T {
+	if rows == nil {
+		return nil
+	}
+	out := make([]*T, len(rows))
+	for i, row := range rows {
+		out[i], _ = row.(*T)
+	}
+	return out
+}
+
+// Save validates the formset when needed and saves it; see
+// ModelFormSet.Save.
+func (s *DynamicModelFormSet) Save(ctx context.Context) ([]any, error) {
+	return s.SaveCommit(ctx, true)
+}
+
+// SaveCommit is Save with Django's commit argument; see
+// ModelFormSet.SaveCommit.
+func (s *DynamicModelFormSet) SaveCommit(ctx context.Context, commit bool) ([]any, error) {
 	if s.ctx == nil {
 		s.SetContext(ctx)
 	}
@@ -662,13 +904,13 @@ func (s *ModelFormSet[T]) SaveCommit(ctx context.Context, commit bool) ([]*T, er
 
 // saveExistingObjects saves and deletes the rows of the initial forms,
 // Django's save_existing_objects.
-func (s *ModelFormSet[T]) saveExistingObjects(ctx context.Context, commit bool) ([]*T, error) {
-	s.st.changedObjects, s.st.deletedObjects = []ChangedObject[T]{}, []*T{}
+func (s *DynamicModelFormSet) saveExistingObjects(ctx context.Context, commit bool) ([]any, error) {
+	s.st.changedObjects, s.st.deletedObjects = []ChangedObject[any]{}, []any{}
 	deleted := map[*Form]bool{}
 	for _, f := range s.DeletedForms() {
 		deleted[f] = true
 	}
-	saved := []*T{}
+	saved := []any{}
 	for _, f := range s.InitialForms() {
 		mf := s.st.forms[f]
 		// A form without its row (a key outside the queryset, or a row
@@ -684,7 +926,7 @@ func (s *ModelFormSet[T]) saveExistingObjects(ctx context.Context, commit bool) 
 				return saved, err
 			}
 		case f.HasChanged():
-			s.st.changedObjects = append(s.st.changedObjects, ChangedObject[T]{Object: obj, Fields: f.ChangedData()})
+			s.st.changedObjects = append(s.st.changedObjects, ChangedObject[any]{Object: obj, Fields: f.ChangedData()})
 			out, err := s.saveExisting(ctx, mf, obj, commit)
 			if err != nil {
 				return saved, err
@@ -700,8 +942,8 @@ func (s *ModelFormSet[T]) saveExistingObjects(ctx context.Context, commit bool) 
 
 // saveNewObjects adds the rows of the changed extra forms, Django's
 // save_new_objects.
-func (s *ModelFormSet[T]) saveNewObjects(ctx context.Context, commit bool) ([]*T, error) {
-	s.st.newObjects = []*T{}
+func (s *DynamicModelFormSet) saveNewObjects(ctx context.Context, commit bool) ([]any, error) {
+	s.st.newObjects = []any{}
 	for _, f := range s.ExtraForms() {
 		if !f.HasChanged() || s.shouldDelete(f) {
 			continue
@@ -722,7 +964,7 @@ func (s *ModelFormSet[T]) saveNewObjects(ctx context.Context, commit bool) ([]*T
 // saveNew saves the instance of an extra form with SaveNew or the form. An
 // inline formset first points it at the parent as it is now, which can have
 // been saved since the formset was built.
-func (s *ModelFormSet[T]) saveNew(ctx context.Context, mf *ModelForm[T], commit bool) (*T, error) {
+func (s *DynamicModelFormSet) saveNew(ctx context.Context, mf *DynamicModelForm, commit bool) (any, error) {
 	switch {
 	case s.inline.fkAttr() != "":
 		s.setParentFK(mf)
@@ -731,48 +973,39 @@ func (s *ModelFormSet[T]) saveNew(ctx context.Context, mf *ModelForm[T], commit 
 			return nil, err
 		}
 	}
-	if s.SaveNew != nil {
-		return s.SaveNew(ctx, mf, commit)
+	if save := s.config().saveNewHook(); save != nil {
+		return save(ctx, mf, commit)
 	}
-	return saveForm(ctx, mf, commit)
+	return mf.SaveCommit(ctx, commit)
 }
 
 // saveExisting saves the row of an initial form with SaveExisting or the
 // form.
-func (s *ModelFormSet[T]) saveExisting(ctx context.Context, mf *ModelForm[T], obj *T, commit bool) (*T, error) {
-	if s.SaveExisting != nil {
-		return s.SaveExisting(ctx, mf, obj, commit)
+func (s *DynamicModelFormSet) saveExisting(ctx context.Context, mf *DynamicModelForm, obj any, commit bool) (any, error) {
+	if save := s.config().saveExistingHook(); save != nil {
+		return save(ctx, mf, obj, commit)
 	}
-	return saveForm(ctx, mf, commit)
-}
-
-// saveForm saves a model form, or with commit false returns its instance,
-// Django's form.save(commit).
-func saveForm[T any](ctx context.Context, mf *ModelForm[T], commit bool) (*T, error) {
-	if !commit {
-		return mf.Instance(), nil
-	}
-	return mf.Save(ctx)
+	return mf.SaveCommit(ctx, commit)
 }
 
 // deleteExisting deletes a row with DeleteExisting, or itself when commit is
 // true.
-func (s *ModelFormSet[T]) deleteExisting(ctx context.Context, obj *T, commit bool) error {
-	if s.DeleteExisting != nil {
-		return s.DeleteExisting(ctx, obj, commit)
+func (s *DynamicModelFormSet) deleteExisting(ctx context.Context, obj any, commit bool) error {
+	if del := s.config().deleteExistingHook(); del != nil {
+		return del(ctx, obj, commit)
 	}
 	if !commit {
 		return nil
 	}
 	pk := s.model.PrimaryKey()
 	value := reflect.ValueOf(obj).Elem().FieldByIndex(pk.Index).Interface()
-	_, err := orm.Query[T](s.db).Filter("pk", value).Delete(ctx, orm.WithOrigin(obj))
+	_, err := orm.QueryModel(s.db, s.model).Filter("pk", value).Delete(ctx, orm.WithOrigin(obj))
 	return err
 }
 
 // SaveM2M writes the many-to-many fields of the forms that SaveCommit with
 // commit false returned, once the caller has saved their instances.
-func (s *ModelFormSet[T]) SaveM2M(ctx context.Context) error {
+func (s *DynamicModelFormSet) SaveM2M(ctx context.Context) error {
 	for _, mf := range s.st.savedForms {
 		if err := mf.SaveM2M(ctx); err != nil {
 			return err
@@ -782,19 +1015,40 @@ func (s *ModelFormSet[T]) SaveM2M(ctx context.Context) error {
 }
 
 // NewObjects returns the rows that the last Save added.
-func (s *ModelFormSet[T]) NewObjects() []*T { return s.st.newObjects }
+func (s *ModelFormSet[T]) NewObjects() []*T { return typedRows[T](s.st.newObjects) }
 
 // ChangedObjects returns the rows that the last Save changed, with the
 // changed fields.
-func (s *ModelFormSet[T]) ChangedObjects() []ChangedObject[T] { return s.st.changedObjects }
+func (s *ModelFormSet[T]) ChangedObjects() []ChangedObject[*T] {
+	if s.st.changedObjects == nil {
+		return nil
+	}
+	out := make([]ChangedObject[*T], len(s.st.changedObjects))
+	for i, c := range s.st.changedObjects {
+		obj, _ := c.Object.(*T)
+		out[i] = ChangedObject[*T]{Object: obj, Fields: c.Fields}
+	}
+	return out
+}
 
 // DeletedObjects returns the rows whose forms the last Save found marked for
 // deletion.
-func (s *ModelFormSet[T]) DeletedObjects() []*T { return s.st.deletedObjects }
+func (s *ModelFormSet[T]) DeletedObjects() []*T { return typedRows[T](s.st.deletedObjects) }
+
+// NewObjects returns the rows that the last Save added.
+func (s *DynamicModelFormSet) NewObjects() []any { return s.st.newObjects }
+
+// ChangedObjects returns the rows that the last Save changed, with the
+// changed fields.
+func (s *DynamicModelFormSet) ChangedObjects() []ChangedObject[any] { return s.st.changedObjects }
+
+// DeletedObjects returns the rows whose forms the last Save found marked for
+// deletion.
+func (s *DynamicModelFormSet) DeletedObjects() []any { return s.st.deletedObjects }
 
 // setParentFK points the instance of an inline form at the parent, as
 // Django's BaseInlineFormSet._construct_form and save_new do.
-func (s *ModelFormSet[T]) setParentFK(mf *ModelForm[T]) {
+func (s *DynamicModelFormSet) setParentFK(mf *DynamicModelForm) {
 	if mf.model == nil || mf.instance == nil {
 		return
 	}
@@ -979,6 +1233,15 @@ type InlineFormSet[P, T any] struct {
 	SaveAsNew bool
 }
 
+// DynamicInlineFormSet is an inline formset for models known only at run
+// time, InlineFormSet for code without the Go types of the models. The
+// parent is a pointer to an instance of the parent model, held as any.
+type DynamicInlineFormSet struct {
+	*DynamicModelFormSet
+	// SaveAsNew makes every form add a row; see InlineFormSet.SaveAsNew.
+	SaveAsNew bool
+}
+
 // NewInlineFormSet returns an unbound inline formset of T for a new parent
 // of P, built with opts as NewModelForm builds one form. fkName names the
 // foreign key of T to P, Django's fk_name; "" finds the only one. A foreign
@@ -986,26 +1249,109 @@ type InlineFormSet[P, T any] struct {
 // with Django's message.
 func NewInlineFormSet[P, T any](db *orm.DB, fkName string, opts ...ModelFormOption) *InlineFormSet[P, T] {
 	s := &InlineFormSet[P, T]{ModelFormSet: NewModelFormSet[T](db, opts...)}
-	s.Extra, s.CanDelete = 3, true
 	parentModel, ok := db.Registry().ModelOf(new(P))
 	if !ok {
+		s.Extra, s.CanDelete = 3, true
 		s.fail(fmt.Errorf("forms: %T is not a registered model", *new(P)))
 		return s
 	}
-	if s.model == nil {
+	s.setupInline(parentModel, fkName, &s.SaveAsNew)
+	return s
+}
+
+// NewDynamicInlineFormSet returns an unbound inline formset of the rows of
+// model for a new parent of the model parent, NewInlineFormSet for models
+// known only at run time.
+func NewDynamicInlineFormSet(db *orm.DB, parent, model *orm.Model, fkName string, opts ...ModelFormOption) *DynamicInlineFormSet {
+	s := &DynamicInlineFormSet{DynamicModelFormSet: NewDynamicModelFormSet(db, model, opts...)}
+	if parent == nil {
+		s.Extra, s.CanDelete = 3, true
+		s.fail(errors.New("forms: NewDynamicInlineFormSet needs a parent model"))
 		return s
+	}
+	s.setupInline(parent, fkName, &s.SaveAsNew)
+	return s
+}
+
+// setupInline makes the formset the inline formset of its rows that point at
+// a new parent of parentModel, with the defaults of an inline formset.
+func (s *DynamicModelFormSet) setupInline(parentModel *orm.Model, fkName string, saveAsNew *bool) {
+	s.Extra, s.CanDelete = 3, true
+	if s.model == nil {
+		return
 	}
 	fk, err := inlineForeignKey(parentModel, s.model, fkName)
 	if err != nil {
 		s.fail(err)
-		return s
+		return
 	}
 	if fk.Unique || fk.Rel.Kind == orm.RelO2O {
 		s.MaxNum = 1
 	}
 	s.Prefix = accessorName(s.model, fk)
-	s.inline = &inlineSpec{fk: fk, parentModel: parentModel, parent: new(P), ownParent: true, saveAsNew: &s.SaveAsNew}
-	return s
+	s.inline = &inlineSpec{
+		fk: fk, parentModel: parentModel, parent: newInstance(parentModel),
+		ownParent: true, saveAsNew: saveAsNew,
+	}
+}
+
+// newInstance returns a pointer to a new instance of m.
+func newInstance(m *orm.Model) any { return reflect.New(m.GoType()).Interface() }
+
+// withParent returns a copy of the inline formset for the rows of parent, a
+// new parent for nil or a nil pointer. A parent that is not a pointer to an
+// instance of the parent model makes the copy fail (Err).
+func (s *DynamicModelFormSet) withParent(parent any, saveAsNew *bool) *DynamicModelFormSet {
+	c := s.derive(s.clone())
+	if c.inline == nil {
+		return c
+	}
+	own := parent == nil
+	if !own {
+		v := reflect.ValueOf(parent)
+		want := reflect.PointerTo(c.inline.parentModel.GoType())
+		if v.Type() != want {
+			c.fail(fmt.Errorf("forms: the parent of a %s formset must be a %s, not %T",
+				c.model.Name(), want, parent))
+			return c
+		}
+		own = v.IsNil()
+	}
+	if own {
+		parent = newInstance(c.inline.parentModel)
+	}
+	c.inline.parent = parent
+	c.inline.ownParent = own
+	c.inline.saveAsNew = saveAsNew
+	return c
+}
+
+// bindInline returns a copy of the inline formset bound to data and to the
+// uploaded files, Django's BaseInlineFormSet.__init__ with data.
+func (s *DynamicModelFormSet) bindInline(data url.Values, uploaded files.UploadedFiles, saveAsNew *bool) *DynamicModelFormSet {
+	c := s.bindFiles(data, uploaded)
+	if c.inline == nil {
+		return c
+	}
+	c.inline.saveAsNew = saveAsNew
+	if c.inline.ownParent {
+		c.inline.parent = newInstance(c.inline.parentModel)
+	}
+	if len(data) > 0 {
+		if err := c.inline.setParentKeyDefault(c.context()); err != nil {
+			c.fail(err)
+		}
+	}
+	return c
+}
+
+// inlineFK returns the foreign key of an inline formset, nil when the
+// formset failed to find it.
+func (s *DynamicModelFormSet) inlineFK() *orm.Field {
+	if s.inline == nil {
+		return nil
+	}
+	return s.inline.fk
 }
 
 // inlineForeignKey returns the foreign key of model to parent, Django's
@@ -1075,17 +1421,12 @@ func accessorName(model *orm.Model, fk *orm.Field) string {
 // Django's instance argument. Without it, or with nil, the parent is a new,
 // unsaved row and the formset has no initial forms.
 func (s *InlineFormSet[P, T]) WithInstance(parent *P) *InlineFormSet[P, T] {
-	own := parent == nil
-	if own {
-		parent = new(P)
+	var p any
+	if parent != nil {
+		p = parent
 	}
 	c := *s
-	c.ModelFormSet = s.derive(s.clone())
-	if c.inline != nil {
-		c.inline.parent = parent
-		c.inline.ownParent = own
-		c.inline.saveAsNew = &c.SaveAsNew
-	}
+	c.ModelFormSet = s.wrap(s.withParent(p, &c.SaveAsNew))
 	return &c
 }
 
@@ -1099,18 +1440,7 @@ func (s *InlineFormSet[P, T]) Bind(data url.Values) *InlineFormSet[P, T] {
 // files. The receiver stays unbound.
 func (s *InlineFormSet[P, T]) BindFiles(data url.Values, uploaded files.UploadedFiles) *InlineFormSet[P, T] {
 	c := *s
-	c.ModelFormSet = s.ModelFormSet.BindFiles(data, uploaded)
-	if c.inline != nil {
-		c.inline.saveAsNew = &c.SaveAsNew
-		if c.inline.ownParent {
-			c.inline.parent = new(P)
-		}
-		if len(data) > 0 {
-			if err := c.inline.setParentKeyDefault(c.context()); err != nil {
-				c.fail(err)
-			}
-		}
-	}
+	c.ModelFormSet = s.wrap(s.bindInline(data, uploaded, &c.SaveAsNew))
 	return &c
 }
 
@@ -1125,9 +1455,39 @@ func (s *InlineFormSet[P, T]) Instance() *P {
 
 // FK returns the foreign key of T to P, nil when the formset failed to find
 // it.
-func (s *InlineFormSet[P, T]) FK() *orm.Field {
+func (s *InlineFormSet[P, T]) FK() *orm.Field { return s.inlineFK() }
+
+// WithInstance returns a copy of the formset for the rows of parent, a
+// pointer to an instance of the parent model; see InlineFormSet.WithInstance.
+func (s *DynamicInlineFormSet) WithInstance(parent any) *DynamicInlineFormSet {
+	c := *s
+	c.DynamicModelFormSet = s.withParent(parent, &c.SaveAsNew)
+	return &c
+}
+
+// Bind returns a copy of the formset bound to data. The receiver stays
+// unbound.
+func (s *DynamicInlineFormSet) Bind(data url.Values) *DynamicInlineFormSet {
+	return s.BindFiles(data, nil)
+}
+
+// BindFiles returns a copy of the formset bound to data and to the uploaded
+// files. The receiver stays unbound.
+func (s *DynamicInlineFormSet) BindFiles(data url.Values, uploaded files.UploadedFiles) *DynamicInlineFormSet {
+	c := *s
+	c.DynamicModelFormSet = s.bindInline(data, uploaded, &c.SaveAsNew)
+	return &c
+}
+
+// Instance returns the parent of the rows, a pointer to an instance of the
+// parent model.
+func (s *DynamicInlineFormSet) Instance() any {
 	if s.inline == nil {
 		return nil
 	}
-	return s.inline.fk
+	return s.inline.parent
 }
+
+// FK returns the foreign key of the rows to the parent, nil when the formset
+// failed to find it.
+func (s *DynamicInlineFormSet) FK() *orm.Field { return s.inlineFK() }

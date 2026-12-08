@@ -42,31 +42,38 @@ type CreateDefaults map[string]any
 // other failure, and a constraint violation that the lookup does not explain,
 // is returned as it is.
 func (qs *QuerySet[T]) GetOrCreate(ctx context.Context, defaults Defaults, args ...any) (T, bool, error) {
-	qs = qs.forWrite()
-	var zero T
-	obj, err := qs.Get(ctx, args...)
+	var out T
+	created, err := qs.q.getOrCreate(ctx, defaults, args, elemOf(&out))
+	return out, created, err
+}
+
+// getOrCreate sets dst, a value of the Go type of the model, to the row of
+// GetOrCreate and reports whether it was created. It leaves dst alone on an
+// error.
+func (q *query) getOrCreate(ctx context.Context, defaults Defaults, args []any, dst reflect.Value) (bool, error) {
+	q = q.forWrite()
+	err := q.getRow(ctx, args, dst)
 	if err == nil {
-		return obj, false, nil
+		return false, nil
 	}
 	if !errors.Is(err, ErrDoesNotExist) {
-		return zero, false, err
+		return false, err
 	}
-	var fresh T
-	if err := qs.populate(ctx, &fresh, args, defaults); err != nil {
-		return zero, false, err
+	fresh := reflect.New(dst.Type()).Elem()
+	if err := q.populate(ctx, fresh, args, defaults); err != nil {
+		return false, err
 	}
-	createErr := qs.q.db.Atomic(ctx, func(ctx context.Context) error {
-		return qs.Create(ctx, &fresh)
+	createErr := q.db.Atomic(ctx, func(ctx context.Context) error {
+		return q.create(ctx, fresh.Addr().Interface(), nil)
 	})
 	if createErr == nil {
-		return fresh, true, nil
+		dst.Set(fresh)
+		return true, nil
 	}
-	if errors.Is(createErr, ErrIntegrity) {
-		if existing, err := qs.Get(ctx, args...); err == nil {
-			return existing, false, nil
-		}
+	if errors.Is(createErr, ErrIntegrity) && q.getRow(ctx, args, dst) == nil {
+		return false, nil
 	}
-	return zero, false, createErr
+	return false, createErr
 }
 
 // UpdateOrCreate updates the row matching the conditions with defaults, or
@@ -79,32 +86,36 @@ func (qs *QuerySet[T]) GetOrCreate(ctx context.Context, defaults Defaults, args 
 // name a private field, such as a generic foreign key, the update writes
 // every field, as in Django.
 func (qs *QuerySet[T]) UpdateOrCreate(ctx context.Context, defaults Defaults, args ...any) (T, bool, error) {
-	qs = qs.forWrite()
-	var (
-		out     T
-		created bool
-	)
+	var out T
+	created, err := qs.q.updateOrCreate(ctx, defaults, args, elemOf(&out))
+	return out, created, err
+}
+
+// updateOrCreate sets dst, a value of the Go type of the model, to the row
+// of UpdateOrCreate and reports whether it was created. It leaves dst alone
+// on an error.
+func (q *query) updateOrCreate(ctx context.Context, defaults Defaults, args []any, dst reflect.Value) (bool, error) {
+	q = q.forWrite()
 	args, createDefaults := splitCreateDefaults(defaults, args)
-	err := qs.q.db.Atomic(ctx, func(ctx context.Context) error {
-		obj, isNew, err := qs.SelectForUpdate().GetOrCreate(ctx, createDefaults, args...)
-		if err != nil {
+	out := reflect.New(dst.Type()).Elem()
+	var created bool
+	err := q.db.Atomic(ctx, func(ctx context.Context) error {
+		var err error
+		created, err = q.selectForUpdate(nil).getOrCreate(ctx, createDefaults, args, out)
+		if err != nil || created {
 			return err
 		}
-		out, created = obj, isNew
-		if created {
-			return nil
-		}
-		opts, ok, err := applyUpdateDefaults(ctx, qs.q.db, qs.q.model, &out, defaults)
+		opts, ok, err := applyUpdateDefaults(ctx, q.db, q.model, out.Addr().Interface(), defaults)
 		if err != nil || !ok {
 			return err
 		}
-		return qs.Save(ctx, &out, opts...)
+		return q.save(ctx, out.Addr().Interface(), opts)
 	})
 	if err != nil {
-		var zero T
-		return zero, false, err
+		return false, err
 	}
-	return out, created, nil
+	dst.Set(out)
+	return created, nil
 }
 
 // splitCreateDefaults removes a CreateDefaults from the conditions args and
@@ -178,9 +189,8 @@ func sortedKeys(d Defaults) []string {
 // from defaults, which win over the conditions. Conditions that are Q objects,
 // span a relation, or carry a lookup only take part in the lookup, as in
 // Django.
-func (qs *QuerySet[T]) populate(ctx context.Context, obj *T, args []any, defaults Defaults) error {
-	m, db := qs.q.model, qs.q.db
-	elem := reflect.ValueOf(obj).Elem()
+func (q *query) populate(ctx context.Context, elem reflect.Value, args []any, defaults Defaults) error {
+	m, db := q.model, q.db
 	for i := 0; i < len(args); i++ {
 		key, ok := args[i].(string)
 		if !ok {

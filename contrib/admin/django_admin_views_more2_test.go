@@ -108,7 +108,8 @@ func registerMoreViews2Admins(db *orm.DB) func(site *admin.AdminSite) {
 		// GadgetAdmin, whose CustomChangeList shows no rows.
 		admin.Register[Gadget](site, admin.ModelAdmin{
 			GetChangelistQueryset: func(_ *http.Request, qs orm.AnyQuerySet) orm.AnyQuerySet {
-				return qs.(*orm.QuerySet[Gadget]).OrderBy("pk").Filter("pk", 9999) // Doesn't exist
+				gadgets, _ := orm.AsQuerySet[Gadget](qs)
+				return gadgets.OrderBy("pk").Filter("pk", 9999) // Doesn't exist
 			},
 		})
 		// ReadOnlyPizzaAdmin

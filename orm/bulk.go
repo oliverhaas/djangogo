@@ -108,19 +108,20 @@ func AssignTo(obj any, key string, value Expr) BulkOption {
 // assignedTo returns the assignments of AssignTo for each of objs, by index,
 // or nil without any. It fails when AssignTo names an object that objs does
 // not hold.
-func assignedTo[T any](cfg *bulkConfig, objs []*T) ([][]assignment, error) {
+func assignedTo(cfg *bulkConfig, objs reflect.Value) ([][]assignment, error) {
 	if cfg.assignErr != nil {
 		return nil, cfg.assignErr
 	}
 	if len(cfg.assigned) == 0 {
 		return nil, nil
 	}
-	out := make([][]assignment, len(objs))
+	out := make([][]assignment, objs.Len())
 	matched := make(map[any]bool, len(cfg.assigned))
-	for i, obj := range objs {
-		if a, ok := cfg.assigned[any(obj)]; ok {
+	for i := range objs.Len() {
+		obj := objs.Index(i).Interface()
+		if a, ok := cfg.assigned[obj]; ok {
 			out[i] = a
-			matched[any(obj)] = true
+			matched[obj] = true
 		}
 	}
 	if len(matched) != len(cfg.assigned) {
@@ -173,9 +174,15 @@ func bulkConflict(m *Model, cfg *bulkConfig) (*conflictClause, error) {
 // them carry a primary key. A model with no column but its generated key is
 // written one row per statement. Several statements run in one transaction.
 func (qs *QuerySet[T]) BulkCreate(ctx context.Context, objs []*T, opts ...BulkOption) error {
-	qs = qs.forWrite()
-	if qs.q.err != nil {
-		return qs.q.err
+	return qs.q.bulkCreate(ctx, sliceValue(objs), opts)
+}
+
+// bulkCreate is BulkCreate of objs, a slice of pointers to instances of the
+// model of q.
+func (q *query) bulkCreate(ctx context.Context, objs reflect.Value, opts []BulkOption) error {
+	q = q.forWrite()
+	if q.err != nil {
+		return q.err
 	}
 	cfg := &bulkConfig{}
 	for _, opt := range opts {
@@ -184,11 +191,11 @@ func (qs *QuerySet[T]) BulkCreate(ctx context.Context, objs []*T, opts ...BulkOp
 	if cfg.batchSizeErr != nil {
 		return cfg.batchSizeErr
 	}
-	db, m := qs.q.db, qs.q.model
+	db, m := q.db, q.model
 	if m.parentLink != nil {
 		return fmt.Errorf("orm: bulk create %s: can't bulk create a multi-table inherited model", m.Name())
 	}
-	if len(objs) == 0 {
+	if objs.Len() == 0 {
 		return nil
 	}
 	conflict, err := bulkConflict(m, cfg)
@@ -209,12 +216,13 @@ func (qs *QuerySet[T]) BulkCreate(ctx context.Context, objs []*T, opts ...BulkOp
 	// objects that carry a key and those that do not are inserted separately.
 	var withPK, withoutPK []reflect.Value
 	// rows holds the objects in the order of objs, for assignBulkOrders.
-	rows := make([]reflect.Value, 0, len(objs))
-	for i, obj := range objs {
-		if obj == nil {
+	rows := make([]reflect.Value, 0, objs.Len())
+	for i := range objs.Len() {
+		obj := objs.Index(i)
+		if obj.IsNil() {
 			return fmt.Errorf("orm: bulk create %s: object %d is nil", m.Name(), i)
 		}
-		v := reflect.ValueOf(obj).Elem()
+		v := obj.Elem()
 		if err := syncLoadedRelations(db, m, v, "bulk_create"); err != nil {
 			return err
 		}
@@ -236,7 +244,7 @@ func (qs *QuerySet[T]) BulkCreate(ctx context.Context, objs []*T, opts ...BulkOp
 			if err != nil {
 				return err
 			}
-			rowExprs[any(obj)] = exprs
+			rowExprs[obj.Interface()] = exprs
 		}
 		rows = append(rows, v)
 		if auto && v.FieldByIndex(pk.Index).IsZero() {
