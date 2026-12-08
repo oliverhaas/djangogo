@@ -9,6 +9,14 @@ on:
 permissions:
   contents: read
 
+env:
+  # Every model type that a test registers in the admin instantiates the
+  # generic querysets and formsets again, and the test package of the admin
+  # compiles with more than 8 GB. Several such compiles at once ran the
+  # 16 GB runner out of memory, and systemd then stopped the runner. One
+  # package at a time keeps the jobs within memory.
+  GOFLAGS: -p=1
+
 jobs:
   lint:
     runs-on: ubuntu-latest
@@ -19,7 +27,8 @@ jobs:
           go-version-file: go.mod
       - uses: golangci/golangci-lint-action@v9
         with:
-          version: latest
+          # The version the local gate runs, so that both format alike.
+          version: v2.12.2
 
   test:
     runs-on: ubuntu-latest

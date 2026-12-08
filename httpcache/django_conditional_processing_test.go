@@ -71,8 +71,10 @@ func (c *cpClient) do(method, path string) *httptest.ResponseRecorder {
 	return rec
 }
 
-func (c *cpClient) get(path string) *httptest.ResponseRecorder  { return c.do(http.MethodGet, path) }
-func (c *cpClient) put(path string) *httptest.ResponseRecorder  { return c.do(http.MethodPut, path) }
+func (c *cpClient) get(path string) *httptest.ResponseRecorder { return c.do(http.MethodGet, path) }
+
+func (c *cpClient) put(path string) *httptest.ResponseRecorder { return c.do(http.MethodPut, path) }
+
 func (c *cpClient) head(path string) *httptest.ResponseRecorder { return c.do(http.MethodHead, path) }
 
 // cpCheck selects the headers assertFullResponse checks.
