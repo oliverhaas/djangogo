@@ -3,7 +3,7 @@
 //
 // The defining property is Django's: one model definition drives the ORM,
 // migrations, admin, and forms, on a pure-Go, single-binary foundation (no
-// runtime Python). See PLAN.md for the build roadmap.
+// runtime Python).
 //
 // This is an early proof-of-concept; APIs are unstable.
 package djangogo
