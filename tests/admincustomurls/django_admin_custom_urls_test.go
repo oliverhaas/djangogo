@@ -1,4 +1,4 @@
-package customurls_test
+package admincustomurls_test
 
 import (
 	"context"

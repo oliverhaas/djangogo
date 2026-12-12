@@ -1,7 +1,7 @@
-// Package customops holds migration operations of a package other than
+// Package custommigrationoperations holds migration operations of a package other than
 // migrations, for the tests of the migration writer. It ports Django's
 // tests/custom_migration_operations/operations.py.
-package customops
+package custommigrationoperations
 
 import (
 	"context"

@@ -125,7 +125,7 @@ go run . startproject --template https://example.com/blog_template.tgz blog
 The packages of the framework sit at the top level. The apps of Django's
 `django.contrib` sit under `contrib/`, for example
 `github.com/oliverhaas/djangogo/contrib/admin`. The tests ported from
-Django sit next to the code they test; `tests/` holds the few Django test
+Django sit next to the code they test; `tests/` holds the Django test
 suites that need a package of their own.
 
 | Package | Responsibility |
@@ -137,6 +137,7 @@ suites that need a package of their own.
 | `orm` | Model metadata, the registry, and the generic `Query[T]` builder. |
 | `orm/backends` | Dialect implementations: `sqlite` and `postgres`. |
 | `migrations` | Autodetection, generated migration files, the runner, and the recorder. |
+| `serializers` | Model instances to and from JSON, JSON Lines, XML and YAML, natural keys included (`dumpdata`/`loaddata`). |
 | `dispatch` | `Signal`, the receivers that code calls when an event happens. |
 | `csrf` | CSRF token middleware. |
 | `csp` | Content Security Policy headers, their nonce, and per-view policy overrides. |

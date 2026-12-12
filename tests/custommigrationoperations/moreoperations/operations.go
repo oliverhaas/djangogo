@@ -1,7 +1,7 @@
-// Package moreops holds an operation with the name of an operation of
-// package customops, for the tests of the migration writer. It ports
+// Package moreoperations holds an operation with the name of an operation of
+// package custommigrationoperations, for the tests of the migration writer. It ports
 // Django's tests/custom_migration_operations/more_operations.py.
-package moreops
+package moreoperations
 
 import (
 	"context"

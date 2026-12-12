@@ -1,4 +1,4 @@
-package registration_test
+package adminregistration_test
 
 import (
 	"errors"

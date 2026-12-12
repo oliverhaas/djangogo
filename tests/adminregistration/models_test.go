@@ -1,11 +1,11 @@
-// Package registration_test ports Django's tests/admin_registration. It
+// Package adminregistration_test ports Django's tests/admin_registration. It
 // lives in its own package so that the models keep the names of Django's
 // models, which the messages name.
 //
 // Go: the options of a ModelAdmin are the fields of its literal, and
 // Register takes one model. django_admin_registration_more_test.go marks the
 // tests without a Go counterpart.
-package registration_test
+package adminregistration_test
 
 import "github.com/oliverhaas/djangogo/orm"
 

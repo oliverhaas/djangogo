@@ -1,7 +1,7 @@
-// Package customurls_test ports Django's tests/admin_custom_urls. It
+// Package admincustomurls_test ports Django's tests/admin_custom_urls. It
 // lives in its own package so that the models keep the names of Django's
 // models, which the names of the admin routes carry.
-package customurls_test
+package admincustomurls_test
 
 // Action is tests/admin_custom_urls/models.py::Action, with a primary key
 // that is a CharField.
