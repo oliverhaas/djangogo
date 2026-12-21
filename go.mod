@@ -6,9 +6,9 @@ require (
 	github.com/flosch/pongo2/v6 v6.1.0
 	github.com/jackc/pgx/v5 v5.13.0
 	go.yaml.in/yaml/v3 v3.0.6
-	golang.org/x/crypto v0.61.0
+	golang.org/x/crypto v0.62.0
 	golang.org/x/image v0.49.0
-	golang.org/x/net v0.64.0
+	golang.org/x/net v0.65.0
 	golang.org/x/term v0.49.0
 	golang.org/x/text v0.45.0
 	modernc.org/sqlite v1.64.0
